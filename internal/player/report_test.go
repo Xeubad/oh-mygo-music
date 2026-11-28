@@ -1,0 +1,151 @@
+package player
+
+import (
+	"testing"
+	"time"
+
+	"mygo-music/internal/music"
+)
+
+// Playing three seconds is three seconds heard.
+func TestReportCountsHeardTime(t *testing.T) {
+	var r playReport
+	r.follow(music.Track{ID: "1", Duration: 600000}, 0)
+	r.tick(time.Second, true)
+	r.tick(2*time.Second, true)
+	r.tick(3*time.Second, true)
+	if got := r.heard; got != 3*time.Second {
+		t.Errorf("heard %s of a song played for three seconds", got)
+	}
+}
+
+// A pause moves the position without anything being heard.
+func TestReportIgnoresPaused(t *testing.T) {
+	var r playReport
+	r.follow(music.Track{ID: "1", Duration: 600000}, 0)
+	r.tick(time.Second, true)
+	r.tick(30*time.Second, false)
+	r.tick(31*time.Second, true)
+	if got := r.heard; got != 2*time.Second {
+		t.Errorf("heard %s while a pause moved the position", got)
+	}
+}
+
+// A seek forward counts one tick at most, and a seek back not at all.
+func TestReportCapsSeek(t *testing.T) {
+	var r playReport
+	r.follow(music.Track{ID: "1", Duration: 600000}, 0)
+	r.tick(time.Second, true)
+	r.tick(4*time.Minute, true)
+	r.tick(3*time.Minute, true)
+	if got := r.heard; got != 2*time.Second {
+		t.Errorf("heard %s across two seeks", got)
+	}
+}
+
+// A track nobody heard isn't reported.
+func TestReportSkipsUnheard(t *testing.T) {
+	var r playReport
+	r.follow(music.Track{ID: "1", Duration: 600000}, 0)
+	if end := r.settle(false); end != nil {
+		t.Errorf("reported %+v of a track never heard", end)
+	}
+}
+
+// A play is settled once, however many times it stops.
+func TestReportSettlesOnce(t *testing.T) {
+	var r playReport
+	r.follow(music.Track{ID: "1", Duration: 600000}, 0)
+	r.tick(time.Second, true)
+	r.tick(2*time.Second, true)
+	r.tick(3*time.Second, true)
+	if end := r.settle(false); end == nil || end.Heard != 3*time.Second {
+		t.Fatalf("first settle: %+v", end)
+	}
+	if end := r.settle(true); end != nil {
+		t.Errorf("settled again: %+v", end)
+	}
+}
+
+// The track that was playing is settled as interrupted when another begins.
+func TestReportSettlesWhenTrackChanges(t *testing.T) {
+	p := &Player{after: func(time.Duration, func()) {}}
+	var ends []PlayEnd
+	p.Reported = func(end PlayEnd) { ends = append(ends, end) }
+	first := music.Track{ID: "1", Duration: 600000}
+	p.track = &first
+	p.beginReport()
+	p.report.tick(time.Second, true)
+	p.report.tick(2*time.Second, true)
+	second := music.Track{ID: "2", Duration: 600000}
+	p.track = &second
+	p.beginReport()
+	if len(ends) != 1 {
+		t.Fatalf("settled %d times, want once: %+v", len(ends), ends)
+	}
+	if ends[0].Track.ID != "1" || ends[0].Heard != 2*time.Second || ends[0].Finished {
+		t.Errorf("settled %+v", ends[0])
+	}
+}
+
+// A track played to its end is settled as finished.
+func TestReportSettlesFinishedAtEnd(t *testing.T) {
+	p := &Player{after: func(time.Duration, func()) {}}
+	var ends []PlayEnd
+	p.Reported = func(end PlayEnd) { ends = append(ends, end) }
+	track := music.Track{ID: "1", Duration: 600000}
+	p.track = &track
+	p.playing = true
+	p.stopAfterTrack = true
+	p.beginReport()
+	p.report.tick(time.Second, true)
+	p.report.tick(2*time.Second, true)
+	p.ended()
+	if len(ends) != 1 || !ends[0].Finished {
+		t.Fatalf("settled %+v at the end", ends)
+	}
+	if ends[0].Heard != 2*time.Second {
+		t.Errorf("heard %s", ends[0].Heard)
+	}
+}
+
+// A source turned off hears nothing, however much of the track played.
+func TestReportSkipsSourcesTurnedOff(t *testing.T) {
+	p := &Player{after: func(time.Duration, func()) {}}
+	p.Record = func(string) bool { return false }
+	var ends []PlayEnd
+	p.Reported = func(end PlayEnd) { ends = append(ends, end) }
+	track := music.Track{ID: "1", Source: "off", Duration: 600000}
+	p.track = &track
+	p.playing = true
+	p.beginReport()
+	p.report.tick(time.Second, true)
+	p.report.tick(2*time.Second, true)
+	p.stopAfterTrack = true
+	p.ended()
+	if len(ends) != 0 {
+		t.Errorf("a source turned off was told %+v", ends)
+	}
+}
+
+// A pause is not the end of a play: nothing is settled until a track changes.
+func TestReportPauseDoesNotSettle(t *testing.T) {
+	ch, p := posted()
+	defer p.out.Close()
+	p.after = func(time.Duration, func()) {}
+	for len(ch) > 0 {
+		(<-ch)()
+	}
+	var ends []PlayEnd
+	p.Reported = func(end PlayEnd) { ends = append(ends, end) }
+	p.beginReport()
+	p.report.tick(time.Second, true)
+	p.report.tick(2*time.Second, true)
+	p.TogglePlay()
+	for len(ch) > 0 {
+		(<-ch)()
+	}
+	if len(ends) != 0 {
+		t.Errorf("settled %+v on a pause", ends)
+	}
+}

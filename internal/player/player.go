@@ -53,6 +53,10 @@ type Player struct {
 	Changed func()
 	// SleepEnded 在“播完再暂停”到达曲尾并暂停时触发。
 	SleepEnded func()
+	// Record 报告某个源是否要被通知播放，听众的设置说了算；nil 表示都通知。
+	Record func(source string) bool
+	// Reported 听见一首歌停下来：heard 是实听时长，finished 是自然播完。
+	Reported func(PlayEnd)
 
 	queue       []music.Track
 	queueIDs    []uint64
@@ -122,7 +126,9 @@ type Player struct {
 	volumeAsked  int
 	volumeQueued bool
 
-	recorded string // the track last told its source it played
+	recorded string     // the track last told its source it played
+	report   playReport // 当前播放的计时，结算时回传给源
+	sampling bool       // 计时采样链在跑，避免重复启动
 
 	ahead              *ahead // the next track's audio, asked for before its turn
 	transition         *transitionOutput
@@ -171,6 +177,8 @@ func (p *Player) sync() {
 		mygo.NowPlaying.Clear()
 		return
 	}
+	// 暂停后采样链会停，恢复播放从这里重新接上。
+	p.sampleReport()
 	state := mygo.PlaybackPaused
 	if p.playing {
 		state = mygo.PlaybackPlaying
@@ -197,6 +205,8 @@ func (p *Player) announce(t *music.Track, artwork []byte) {
 }
 
 func (p *Player) ended() {
+	// 到达结尾就是这首歌播完了；下一首无论怎么来，这次播放先结算。
+	p.settleReport(true)
 	p.commitTransitions()
 	if p.stopAfterTrack {
 		p.stopAfterTrack = false
@@ -1014,17 +1024,20 @@ func (p *Player) record() {
 	if p.playback != nil && p.playback.recorded {
 		return
 	}
-	src, ok := p.sourceOf(p.track).(music.Recorder)
 	key := p.track.Source + "\x00" + p.track.ID
-	if !ok || key == p.recorded {
+	if key == p.recorded {
 		return
 	}
 	p.recorded = key
 	if p.playback != nil {
 		p.playback.recorded = true
 	}
-	t := *p.track
-	go src.Played(t)
+	// 开播先结算上一首；上报结束的源不一定也实现 Recorder，两者分开判断。
+	p.beginReport()
+	if src, ok := p.sourceOf(p.track).(music.Recorder); ok && (p.Record == nil || p.Record(p.track.Source)) {
+		t := *p.track
+		go src.Played(t)
+	}
 }
 
 // loadSkipping loads the track at order[at], to play or not, from from,
@@ -1034,6 +1047,8 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 }
 
 func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duration, playback *playbackAttempt) {
+	// 切歌那一帧的位置先算给上一首，结算时不会漏掉最后不到一秒。
+	p.report.tick(p.Position(), p.playing)
 	if playback == nil || playback != p.playback {
 		p.stagePlaybackID++
 	}

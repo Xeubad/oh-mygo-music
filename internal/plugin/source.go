@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"time"
 
 	"mygo-music/internal/music"
 )
@@ -294,6 +295,21 @@ func (p *Plugin) Played(t music.Track) {
 	}
 }
 
+// Stopped tells the plugin how a play ended, if it has "stopped": for a
+// service that counts listening from it. Durations are milliseconds, as a
+// track's are.
+func (p *Plugin) Stopped(t music.Track, heard, duration time.Duration, finished bool) {
+	params := map[string]any{
+		"id":       t.ID,
+		"heard":    heard.Milliseconds(),
+		"duration": duration.Milliseconds(),
+		"finished": finished,
+	}
+	if err := p.call("stopped", params, nil); err != nil && !errors.Is(err, music.ErrUnsupported) {
+		log.Printf("plugin %s: stopped: %v", p.manifest.ID, err)
+	}
+}
+
 func (p *Plugin) Lyrics(id string) (*music.Lyrics, error) {
 	var l music.Lyrics
 	if err := p.call("lyrics", map[string]string{"id": id}, &l); err != nil {
@@ -359,8 +375,9 @@ func (p *Plugin) RemoteUse(deviceID string) error {
 }
 
 var (
-	_ music.Source   = (*Plugin)(nil)
-	_ music.Recorder = (*Plugin)(nil)
+	_ music.Source       = (*Plugin)(nil)
+	_ music.Recorder     = (*Plugin)(nil)
+	_ music.PlayReporter = (*Plugin)(nil)
 )
 
 // hasHeader reports whether headers has name, in any case.

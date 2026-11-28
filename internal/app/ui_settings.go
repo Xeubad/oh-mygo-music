@@ -871,6 +871,35 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 		add("podcasts", T("Podcasts"), iconPodcast, func(row settingsRow, block settingsBlock) { a.captionSettings(row, c) })
 	}
 
+	if a.canReportPlay() {
+		add("playreport", T("Playback Reporting"), iconGlobe, func(row settingsRow, block settingsBlock) {
+			row(T("Report Plays to the Source"), T("Let a plugin tell its service how much of a song you heard, so it shows in your listening history there. What's sent is the track and how long it played."), func() {
+				on := !s.PlayReportOff
+				if ui.Switch(c.Key("play-report"), &on).Label(T("Report Plays to the Source")).Changed() {
+					s.PlayReportOff = !on
+					a.changed()
+				}
+			})
+			for _, lib := range a.libs {
+				if !lib.src.Can("played") && !lib.src.Can("stopped") {
+					continue
+				}
+				name := lib.src.Info().Name
+				row(name, T("Report plays from this source"), func() {
+					on := !slices.Contains(s.PlayReportOffSources, lib.id)
+					if ui.Switch(c.Key("play-report-"+lib.id), &on).Label(name).Disabled(s.PlayReportOff).Changed() {
+						if on {
+							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
+						} else {
+							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
+						}
+						a.changed()
+					}
+				})
+			}
+		})
+	}
+
 	add("experiments", T("Experiments"), iconFlask, func(row settingsRow, block settingsBlock) {
 		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
 			if ui.Switch(c.Key("smoke"), &s.Smoke).Label(T("Smoke on the Progress Bar")).Changed() {
