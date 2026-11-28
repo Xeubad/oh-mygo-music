@@ -133,6 +133,9 @@ export function recent() {
 export function played({ id }) {
   console.log(`played ${id}`);
 }
+export function stopped({ id, heard, duration, finished }) {
+  console.log(`stopped ${id} after ${heard}ms of ${duration}${finished ? ", finished" : ""}`);
+}
 export function liked() {
   const ids = load("liked", []);
   return { tracks: ids.map(byId), more: false };

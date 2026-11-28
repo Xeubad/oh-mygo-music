@@ -45,6 +45,11 @@ type settings struct {
 	// DisabledPlugins are the IDs of the plugins turned off. All are on until
 	// then, the built-in one included.
 	DisabledPlugins []string `json:"disabledPlugins,omitempty"`
+	// PlayReportOff 关闭全部播放上报（听歌打卡）。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关闭后才跨重启保留。
+	PlayReportOff bool `json:"playReportOff,omitempty"`
+	// PlayReportOffSources 是单独关掉播放上报的源，其余源照常回传。
+	PlayReportOffSources []string `json:"playReportOffSources,omitempty"`
 	// PluginsChecked is when plugins were last checked for new versions, once a
 	// day, and PluginUpdates the versions found, by plugin.
 	PluginsChecked time.Time         `json:"pluginsChecked,omitzero"`

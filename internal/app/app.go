@@ -508,6 +508,7 @@ func Run() error {
 			a.scheduleBetterLyricsSync()
 		}
 		a.setBetterLyricsIntegration()
+		a.setupPlayReport()
 		a.volume = a.settings.Volume
 		a.mutedFrom = a.settings.MutedFrom
 		if a.volume < 0 || a.volume > 1 {

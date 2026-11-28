@@ -417,6 +417,12 @@ type Recorder interface {
 	Played(track Track)
 }
 
+// A PlayReporter is a source that wants to know how a play ended, to report
+// it to its service: how much of the track was heard, and whether it ran out.
+type PlayReporter interface {
+	Stopped(track Track, heard, duration time.Duration, finished bool)
+}
+
 // Source is where music comes from. Everything but Info and Can may take a
 // while and is called off the main thread. A source that doesn't do something
 // answers ErrUnsupported, and Can says so beforehand for the views to leave it

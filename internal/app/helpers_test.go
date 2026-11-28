@@ -106,6 +106,7 @@ type fakeSource struct {
 	lyrics      func(id string) (*music.Lyrics, error)
 	stream      func(id, quality string) (*music.Stream, error)
 	setSetting  func(key, value string) error
+	stopped     func(track music.Track, heard, duration time.Duration, finished bool)
 }
 
 func newFakeSource(id string) *fakeSource {
@@ -344,6 +345,12 @@ func (s *fakeSource) Stream(id, quality string) (*music.Stream, error) {
 		return nil, music.ErrUnavailable
 	}
 	return s.stream(id, quality)
+}
+
+func (s *fakeSource) Stopped(track music.Track, heard, duration time.Duration, finished bool) {
+	if s.stopped != nil {
+		s.stopped(track, heard, duration, finished)
+	}
 }
 func (s *fakeSource) RemotePlay(ids []string, start int, position int64) error {
 	return music.ErrUnsupported
