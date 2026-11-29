@@ -221,11 +221,12 @@ func (d colorStagePaint) rippleWatermark(l *colorStageLayout, pal wavePalette, e
 	}
 	w, h := d.s.w, d.s.h
 	runes := []rune(word)
-	size := max(28, min(h*.42, w*.8/float32(max(1, len(runes))))) * .8
+	size := max(28, min(h*.34, w*.8/float32(max(1, len(runes))))) * .8
 	font := ui.Font{Size: size, Weight: 800}
-	// 没有整层柔焦时走安卓低版本的透明度：填充和阴影一起乘入场进度。
+	// 手机版的水印罩着按字号换算的模糊，落成一片柔光；MyGo 这里没有整层柔焦，
+	// 改用很低的浓度让它退到背景，避免大字压过正文。
 	p := rippleEase(clamp01(elapsed / waveKeywordIn))
-	fade := .92 * .55 * p
+	fade := .30 * p
 	// MyGo 的文字模糊参数是 2σ，直接用安卓换算前的值即可。
 	shadow := ui.NewTextShadow(0, 0, max(8, h*.02), pal.keyword.Alpha(.3*fade))
 	span := ui.Span{Text: word, Shadow: shadow}
