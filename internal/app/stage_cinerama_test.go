@@ -296,8 +296,9 @@ func TestStardriftMeteorSchedule(t *testing.T) {
 	if math.Hypot(float64(later.x-first.x), float64(later.y-first.y)) < 100 {
 		t.Fatalf("0.4 秒只走了 %.1f 像素", math.Hypot(float64(later.x-first.x), float64(later.y-first.y)))
 	}
-	cross := float32(math.Hypot(1280, 720)+600) / 600
-	period := cross * 1.4
+	// 与 sdMeteorAt 一致：约 2.6 秒穿屏，周期是它的 1.08 倍。
+	cross := float32(2.6)
+	period := cross * 1.08
 	if _, ok := sdMeteorAt(7, 1280, 720, 1, cross+(period-cross)/2); ok {
 		t.Fatal("穿屏之后、下一轮之前不该有流星")
 	}

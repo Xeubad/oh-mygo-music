@@ -151,10 +151,12 @@ type sdMeteor struct {
 	x, y, vx, vy, length, width, tint float32
 }
 
-// sdMeteorAt 是这一帧的流星：按固定排班算位置，屏外时没有。数量固定 1 颗，周期比穿屏时间稍长。
+// sdMeteorAt 是这一帧的流星：按固定排班算位置，屏外时没有。
+// 速度按屏幕对角线定，保证约 2.6 秒穿过画面：手机竖屏和桌面横屏都能看见整段飞行，
+// 不会因为横屏更矮而在零点几秒内飞出屏幕。
 func sdMeteorAt(seed uint32, w, h, unit, t float32) (sdMeteor, bool) {
-	cross := (float32(math.Hypot(float64(w), float64(h))) + 600*unit) / (600 * unit)
-	period := cross * 1.4
+	cross := float32(2.6)
+	period := cross * 1.08
 	n := int(math.Floor(float64(t / period)))
 	local := t - float32(n)*period
 	if local > cross {
@@ -173,7 +175,8 @@ func sdMeteorAt(seed uint32, w, h, unit, t float32) (sdMeteor, bool) {
 		x, y = -40*unit-r.next()*90*unit, r.next()*h
 	}
 	angle := float32(math.Atan2(float64(h/2-y), float64(w/2-x))) + (r.next()-.5)*.9
-	speed := (420 + r.next()*360) * unit
+	// 按对角线定速：屏幕越矮，速度越慢，飞行时间保持一致。
+	speed := float32(math.Hypot(float64(w), float64(h))) / cross * (.9 + r.next()*.2)
 	vx := float32(math.Cos(float64(angle))) * speed
 	vy := float32(math.Sin(float64(angle))) * speed
 	// 只给出生点的话流星永远停在屏外；按本轮已走的时间推进到现在的位置。
@@ -454,9 +457,10 @@ func (d sdPaint) meteor(m sdMeteor) {
 	const segments = 7
 	for i := 0; i < segments; i++ {
 		a, b := float32(i)/segments, float32(i+1)/segments
-		w := m.width * (1 - .7*a)
+		// 尾端不再收到 1 像素以下，否则整条尾巴在光栅化时几乎消失。
+		w := max(1, m.width*(1-.45*a))
 		d.p.Line(d.x+tailX+(m.x-tailX)*a, d.y+tailY+(m.y-tailY)*a,
-			d.x+tailX+(m.x-tailX)*b, d.y+tailY+(m.y-tailY)*b, w, base.Alpha(.9*b))
+			d.x+tailX+(m.x-tailX)*b, d.y+tailY+(m.y-tailY)*b, w, base.Alpha(.35+.6*b))
 	}
 	var head ui.Path
 	sdSparkle(&head, d.x+m.x, d.y+m.y, m.width*2.6)
