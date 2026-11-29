@@ -54,6 +54,9 @@ type settings struct {
 	// day, and PluginUpdates the versions found, by plugin.
 	PluginsChecked time.Time         `json:"pluginsChecked,omitzero"`
 	PluginUpdates  map[string]string `json:"pluginUpdates,omitempty"`
+	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关闭后才跨重启保留。
+	PluginAutoUpdateOff bool `json:"pluginAutoUpdateOff,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`

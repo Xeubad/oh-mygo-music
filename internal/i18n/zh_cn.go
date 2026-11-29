@@ -458,6 +458,8 @@ var zhCN = map[string]string{
 	"Duration":                                               "时长",
 	"Download and Install Automatically":                     "自动下载并安装",
 	"Download new versions in the background, to take effect the next time the app opens": "在后台下载新版本，下次打开时生效",
+	"Update Plugins Automatically": "自动更新插件",
+	"Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you.": "在后台安装 GitHub 上插件的新版本。播放中会等停下来再装，要求新权限的更新会等你确认。",
 	"Can reach %s":          "可访问 %s",
 	"Can reach any website": "可访问任何网站",
 	"This plugin wants to start programs, which can do anything you can. Only allow it if you trust it.": "这个插件想启动程序，这些程序能做你能做的任何事。只有信任它时才允许。",
