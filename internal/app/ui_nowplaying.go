@@ -316,6 +316,19 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				ui.Box(c.Key("np-pane-blur")).Absolute().Top(0).Left(w * 0.26).Right(0).Bottom(0).PassThrough().
 					Material(glass.Blur{Radius: radius, Mask: &ui.LinearGradient{From: ui.Transparent, To: ui.RGB(0, 0, 0), Angle: 90}})
 			}
+			if a.npPane == paneStage && a.animationStyle(tr) == "rush" {
+				// 背景铺到控件背后，歌词仍在舞台安全区内滚动。
+				pos, motion := pl.Position(), a.stageMotion(c)
+				bg, rhythm := a.settings.StageAnimation.RushBackground, a.settings.StageAnimation.RushRhythm
+				frame := stageFrame{accent: accent, pos: pos, motion: motion, rushBackground: bg, rushRhythm: rhythm}
+				if bg == "rhythm" && motion > 0 {
+					frame.levels, frame.hasLevels = pl.StageLevelsAt(pos)
+				}
+				drawStageListRushBackground(c, frame)
+				if pl.Playing() && motion > 0 && (bg == "flow" || bg == "rhythm" && frame.hasLevels) {
+					c.After(time.Second / 30)
+				}
+			}
 		})
 		// Over the backdrop, which is positioned too: positioned elements
 		// paint over those in the flow.

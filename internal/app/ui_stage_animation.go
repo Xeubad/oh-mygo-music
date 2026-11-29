@@ -55,8 +55,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	h = max(1, h-npTabsHeight)
 	frame := stageFrame{style: style, lines: lines, current: current, pos: pos, w: w, h: h,
 		motion: a.stageMotion(c), accent: accent, levels: levels, hasLevels: hasLevels, sparks: a.settings.StageSparks,
-		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), rushBackground: a.settings.StageAnimation.RushBackground,
-		rushRhythm: a.settings.StageAnimation.RushRhythm, title: tr.Name, artist: tr.ArtistNames()}
+		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), title: tr.Name, artist: tr.ArtistNames()}
 	if style == "rush" {
 		frame.seekRevision, frame.playbackID = a.pl.StageTempoRevision(), a.pl.StagePlaybackID()
 		frame.spectrum = a.settings.StageAnimation.Spectrum

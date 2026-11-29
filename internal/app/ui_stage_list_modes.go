@@ -139,7 +139,7 @@ func (a *app) renderStageScroll(c *ui.Context, s stageFrame, look stageListLook)
 				if active+1 < len(layout.rows) {
 					next = layout.rows[active+1].at
 				}
-				c.After(rushFrameDelay(row, next, s.pos, s.motion > 0, s.rushBackground == "flow" || s.hasLevels && (s.rushBackground == "rhythm" || s.spectrum)))
+				c.After(rushFrameDelay(row, next, s.pos, s.motion > 0, s.hasLevels && s.spectrum))
 			}
 		}
 		offset, manual := state.follow(c, s, layout.target(active), max(0, layout.end-layout.key.height), fresh)

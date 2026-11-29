@@ -14,7 +14,9 @@ func (a *app) renderRushStage(c *ui.Context, s stageFrame) {
 	if s.w <= 0 || s.h <= 0 {
 		return
 	}
-	drawStageListRushBackground(c, s)
+	if s.preview {
+		drawStageListRushBackground(c, s)
+	}
 	width := min(s.w*0.84, 720)
 	look := stageListLook{font: max(14, min(64, s.w*0.07, s.h*0.16)), anchor: 1.0 / 3.0, align: ui.Start,
 		box: ui.Rect{X: max(s.w*0.075, (s.w-width)*0.34), W: width, H: s.h}}
