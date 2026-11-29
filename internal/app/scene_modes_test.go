@@ -19,15 +19,16 @@ func stageSceneTestCanvas(a *app, s *stageFrame) *ui.Tester {
 }
 
 // 同一句的画面随媒体进度变化，倒拖并暂停后回到对应帧。
+// 跳一跳按块推进、同块停留期内画面本来就不变，其节奏由 TestJumpBlockCoalesce 覆盖。
 func TestStageSceneSeekFrame(t *testing.T) {
-	for _, style := range []string{"marquee", "galaxy", "jump"} {
+	for _, style := range []string{"marquee", "galaxy"} {
 		t.Run(style, func(t *testing.T) {
 			s := stageFrame{style: style, lines: stagePreviewLyricsZH, current: 1, pos: 4200 * time.Millisecond,
 				w: 130, h: 60, accent: ui.Hex("#aab4fa"), motion: 1, preview: true, playing: true}
 			tester := stageSceneTestCanvas(&app{}, &s)
 			tester.Frame()
 			before := slices.Clone(tester.Image().Pix)
-			s.pos = 4750 * time.Millisecond
+			s.pos = 6300 * time.Millisecond
 			tester.Frame()
 			if bytes.Equal(before, tester.Image().Pix) {
 				t.Fatal("同一句的画面没有跟随媒体进度变化")

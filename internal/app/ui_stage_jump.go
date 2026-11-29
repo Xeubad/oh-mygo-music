@@ -987,6 +987,32 @@ type jumpDraftRow struct {
 	hasWords  bool
 }
 
+// jumpMinGapSec 是相邻两块台阶之间至少留出的秒数。
+const jumpMinGapSec = 1.2
+
+// jumpCoalesce 把块数压到句子时长允许的上限：每块至少 jumpMinGapSec 秒。
+// 只合并相邻块、文字顺序不变，所以台阶仍然读得通，只是不再连滚带爬。
+func jumpCoalesce(units []jumpDraftUnit, span float64, measure func(string) float32) []jumpDraftUnit {
+	if len(units) <= 1 || span <= 0 {
+		return units
+	}
+	target := max(1, int(span/jumpMinGapSec))
+	if len(units) <= target {
+		return units
+	}
+	out := make([]jumpDraftUnit, 0, target)
+	for i := 0; i < target; i++ {
+		from, to := i*len(units)/target, (i+1)*len(units)/target
+		var text strings.Builder
+		for _, unit := range units[from:to] {
+			text.WriteString(unit.text)
+		}
+		combined := text.String()
+		out = append(out, jumpDraftUnit{text: combined, span: max(.05, measure(combined)), start: units[from].start})
+	}
+	return out
+}
+
 func jumpBuildCourse(lines []lyrics.Line, config jumpConfig, measure func(string) float32) *jumpCourse {
 	face := config.face
 	height := jumpPillarHeightOf(face, jumpPillarHeight)
@@ -1026,6 +1052,9 @@ func jumpBuildCourse(lines []lyrics.Line, config jumpConfig, measure func(string
 		if len(units) == 0 {
 			continue
 		}
+		// 短句里块多时，逐字时间会把每块压到半秒以内，台阶一路狂奔；
+		// 按句长压到每块至少 jumpMinGapSec 秒，长句不受影响。
+		units = jumpCoalesce(units, line.End.Seconds()-line.At.Seconds(), measure)
 		drafts = append(drafts, jumpDraftRow{lineIndex: i, units: units, times: jumpLineTimesOf(line), hasWords: len(line.Words) > 1})
 	}
 	times := make([]jumpLineTimes, len(drafts))
