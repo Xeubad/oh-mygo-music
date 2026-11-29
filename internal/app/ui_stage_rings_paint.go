@@ -353,6 +353,14 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 			bands[bandCount*4+3] = energy * energy * .05
 			bandCount++
 		}
+		// 当前句紧贴字身再压一圈：年轮按半径扩散，句首那几帧最内圈还是上一句更宽的轮廓，
+		// 文字会显得浮在一个空胶囊里。这一圈始终跟着当前句的 shape 走。
+		if src.open && bandCount < ringsMaxBands {
+			i := bandCount * 4
+			bands[i], bands[i+1] = 0, 1.6*dens
+			bands[i+2], bands[i+3] = .85, .16
+			bandCount++
+		}
 
 		shape := src.shape
 		rects, stride := shape.coarse, 2
