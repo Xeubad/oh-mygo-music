@@ -78,7 +78,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 			a.stageQuiet(c, dim, min(64, max(36, w*0.045)), w)
 		})
 	})
-	if frame.playing && style != "rush" && style != "classic" {
+	if frame.playing && style != "rush" && style != "classic" && style != "vinyl" {
 		switch {
 		case frame.motion == 0 || style == "classic" && !a.settings.StageAnimation.Spectrum:
 			c.After(stageBoundaryWait(lines, current, pos))

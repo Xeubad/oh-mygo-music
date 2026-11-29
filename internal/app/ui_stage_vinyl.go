@@ -286,6 +286,8 @@ func stageVinylKey(s stageFrame, deck vinylDeck, locale string) uint64 {
 	h := fnv32(s.trackKey)
 	h = h*31 + fnv32(locale)
 	h = h*31 + uint32(s.w*4) + uint32(s.h*7)
+	// 当前句的字体和取词窗口都不同，换句必须重排，否则高亮会停在首句。
+	h = h*31 + uint32(max(s.current, 0))
 	h = h*31 + fnv32(s.title)*3 + fnv32(s.artist)*5
 	for i := range s.lines {
 		l := &s.lines[i]
@@ -368,6 +370,46 @@ func vinylRowAlpha(distance int) float32 {
 	return max(.16, .62-float32(distance-1)*.15)
 }
 
+// vinylFrameDelay：唱词、入场和缩回期间按 30 帧推进，句间空隙只等到下一句，
+// 与 Classic/Rush 的调度规则一致，避免空转重建整页。
+func vinylFrameDelay(s stageFrame, row *stageVinylRow) time.Duration {
+	frame := time.Second / 30
+	wait := time.Second
+	add := func(at time.Duration) {
+		if at > s.pos {
+			wait = min(wait, at-s.pos)
+		}
+	}
+	if row == nil || row.index < 0 || row.index >= len(s.lines) {
+		return wait
+	}
+	line := s.lines[row.index]
+	add(line.At)
+	add(line.End)
+	if row.index+1 < len(s.lines) {
+		add(s.lines[row.index+1].At)
+	}
+	if s.motion <= 0 {
+		return wait
+	}
+	// 入场抬升期间逐帧推进；跳到句中时入场已满，不会重播。
+	active := s.pos >= line.At && s.pos < line.At+vinylRowEnter
+	if len(row.words) == 0 {
+		// 没有逐字时间时整句顺序填色，句内都要连续刷新。
+		active = active || s.pos >= line.At && s.pos < line.End
+	}
+	for _, w := range row.words {
+		add(w.start)
+		add(w.end + vinylWordPop)
+		// 唱完后 180ms 内还在缩回，不能提前停帧。
+		active = active || s.pos >= w.start && s.pos < w.end+vinylWordPop
+	}
+	if active {
+		return min(frame, wait)
+	}
+	return wait
+}
+
 // vinylLineWords 把逐词时间换算成“到这一词的 UTF-16 偏移”。
 func vinylLineWords(line lyrics.Line) ([]stageListWord, int) {
 	units := stageListTextUnits(line.Text)
@@ -446,6 +488,13 @@ func (a *app) showStageVinylLyrics(c *ui.Context, s stageFrame, deck vinylDeck, 
 		if rows[i].active {
 			active = i
 		}
+	}
+	if s.playing {
+		var row *stageVinylRow
+		if active >= 0 {
+			row = &rows[active]
+		}
+		c.After(vinylFrameDelay(s, row))
 	}
 	total := func() float32 {
 		sum := float32(0)
@@ -576,11 +625,50 @@ func (a *app) showStageVinylRow(c *ui.Context, s stageFrame, deck vinylDeck, row
 		if row.sub != nil {
 			p.TextLayout(row.sub, r.X, r.Y+subTop, white.Alpha(.7*alpha*enter))
 		}
-		if row.active && s.motion > 0 && len(row.words) > 0 && row.units > 0 {
+		if row.active && s.motion > 0 && row.index >= 0 && row.index < len(s.lines) {
 			// 逐字填色：唱到的部分盖一层封面色，正在唱的词按 180ms 的节奏放大 6%。
-			drawStageVinylKaraoke(p, row, r.X, r.Y, s.pos, sung.Alpha(alpha))
+			if len(row.words) > 0 && row.units > 0 {
+				drawStageVinylKaraoke(p, row, r.X, r.Y, s.pos, sung.Alpha(alpha))
+			} else {
+				drawStageVinylLineFill(p, row, s.lines[row.index], c.Direction(), r.X, r.Y, s.pos, sung.Alpha(alpha))
+			}
 		}
 	})
+}
+
+// drawStageVinylLineFill 给没有逐字时间的整句按句内时间填色：把进度换算成文字宽度，
+// 逐行裁出已唱的一段；切到句中时也停在正确位置。
+// shortcut: 只按从左到右填充，右到左语言暂不猜方向，留白保持原样。
+func drawStageVinylLineFill(p *ui.Painter, row *stageVinylRow, line lyrics.Line, dir ui.Direction, x, y float32, pos time.Duration, ink ui.Color) {
+	if dir == ui.RightToLeft {
+		return
+	}
+	progress := vinylWordProgress(pos, line.At, line.End)
+	if progress <= 0 || progress >= 1 {
+		if progress >= 1 {
+			p.TextLayout(row.text, x, y, ink)
+		}
+		return
+	}
+	rows := row.text.Lines()
+	total := float32(0)
+	for _, textLine := range rows {
+		total += textLine.Rect.W
+	}
+	if total <= 0 {
+		return
+	}
+	left := total * progress
+	for _, textLine := range rows {
+		w := min(left, textLine.Rect.W)
+		left -= w
+		if w <= 0 {
+			break
+		}
+		clip := ui.Rect{X: x + textLine.Rect.X - 1, Y: y + textLine.Rect.Y - textLine.Rect.H*.2,
+			W: w + 1, H: textLine.Rect.H * 1.4}
+		p.Clip(clip, 0, func() { p.TextLayout(row.text, x, y, ink) })
+	}
 }
 
 // drawStageVinylKaraoke 按词裁出已唱的部分；正在唱的词在自己的盒子里放大。
@@ -633,7 +721,7 @@ func vinylWordScale(pos, start, end time.Duration) float32 {
 	if end <= start || pos <= start {
 		return 1
 	}
-	peak := vinylEaseOut(clamp01(float32((min(pos, end)-start) / vinylWordPop)))
+	peak := vinylEaseOut(clamp01(float32((min(pos, end) - start) / vinylWordPop)))
 	level := peak
 	if pos > end {
 		level = peak * (1 - vinylEaseOut(clamp01(float32((pos-end)/vinylWordPop))))
