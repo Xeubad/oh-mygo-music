@@ -454,13 +454,18 @@ func (d sdPaint) meteor(m sdMeteor) {
 	speed := max(.001, float32(math.Hypot(float64(m.vx), float64(m.vy))))
 	tailX := m.x - m.vx/speed*m.length
 	tailY := m.y - m.vy/speed*m.length
-	const segments = 7
+	// Painter.Line 只画水平/垂直线，斜线会被画成包围盒的边、断成一串短杠；
+	// 尾巴必须用折线描边，并按段递减线宽和浓度做出锥形。
+	const segments = 8
+	points := make([][2]float32, segments+1)
+	for i := range points {
+		t := float32(i) / segments
+		points[i] = [2]float32{d.x + tailX + (m.x-tailX)*t, d.y + tailY + (m.y-tailY)*t}
+	}
 	for i := 0; i < segments; i++ {
-		a, b := float32(i)/segments, float32(i+1)/segments
-		// 尾端不再收到 1 像素以下，否则整条尾巴在光栅化时几乎消失。
-		w := max(1, m.width*(1-.45*a))
-		d.p.Line(d.x+tailX+(m.x-tailX)*a, d.y+tailY+(m.y-tailY)*a,
-			d.x+tailX+(m.x-tailX)*b, d.y+tailY+(m.y-tailY)*b, w, base.Alpha(.35+.6*b))
+		a := float32(i) / segments
+		w := max(1, m.width*(1-.55*a))
+		d.p.StrokePolyline(points[i:i+2], w, base.Alpha(.25+.7*float32(i+1)/segments))
 	}
 	var head ui.Path
 	sdSparkle(&head, d.x+m.x, d.y+m.y, m.width*2.6)
