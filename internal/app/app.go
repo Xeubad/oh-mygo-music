@@ -511,6 +511,8 @@ func Run() error {
 			a.syncCaptions()
 			a.publishBetterLyrics()
 			a.scheduleBetterLyricsSync()
+			// 停下播放后，把等着的插件更新装上。
+			a.retryAutoUpdates()
 		}
 		a.setBetterLyricsIntegration()
 		a.setupPlayReport()

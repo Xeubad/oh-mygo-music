@@ -936,6 +936,13 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 					setUpdateDownloads(on)
 				}
 			})
+			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
+				on := !s.PluginAutoUpdateOff
+				if ui.Switch(c.Key("plugin-auto-update"), &on).Label(T("Update Plugins Automatically")).Changed() {
+					s.PluginAutoUpdateOff = !on
+					a.changed()
+				}
+			})
 			row(Tf("Current Version %s", mygo.App.Version()), "", func() {
 				if ui.Button(c.Key("check-updates"), T("Check for Updates")).Clicked() {
 					checkForUpdates()

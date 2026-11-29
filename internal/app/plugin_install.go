@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/buildinfo"
 	"mygo-music/internal/plugin"
 )
 
@@ -105,6 +106,9 @@ type pluginInstaller struct {
 	// into view.
 	marked string
 	reveal bool
+	// autoPending is whether the updates a check found are waiting for playback
+	// to stop, so installing them doesn't cut a song short.
+	autoPending bool
 }
 
 // checkResult is what checking a plugin for a new version came to.
@@ -380,9 +384,39 @@ func (a *app) checkPluginUpdates() {
 			a.settings.PluginUpdates = found
 			a.installer.found = releases
 			a.settings.save()
+			a.autoUpdatePlugins()
 			a.redraw()
 		})
 	}()
+}
+
+// autoUpdatePlugins installs what the daily check found, unless playback is on:
+// updating the source playing would restart it. Plugins that ask for more than
+// the listener allowed aren't installed here; their Update button asks first.
+func (a *app) autoUpdatePlugins() {
+	in := &a.installer
+	if a.settings.PluginAutoUpdateOff || len(a.settings.PluginUpdates) == 0 {
+		return
+	}
+	if a.pl != nil && a.pl.Playing() {
+		in.autoPending = true
+		return
+	}
+	in.autoPending = false
+	for _, lib := range a.allLibs {
+		if _, ok := a.settings.PluginUpdates[lib.id]; ok {
+			a.updatePlugin(lib, true)
+		}
+	}
+}
+
+// retryAutoUpdates installs the updates that waited for playback to stop. The
+// player says when it stops.
+func (a *app) retryAutoUpdates() {
+	if !a.installer.autoPending || a.settings.PluginAutoUpdateOff {
+		return
+	}
+	a.autoUpdatePlugins()
 }
 
 // checkPluginUpdate checks one plugin for a new version now, as the listener
@@ -433,8 +467,9 @@ func (a *app) checkPluginUpdate(lib *library) {
 }
 
 // updatePlugin installs the new version of a plugin. One that asks for more than
-// the listener allowed asks them again, first.
-func (a *app) updatePlugin(lib *library) {
+// the listener allowed asks them again, first; an automatic one never asks, and
+// waits for playback to stop.
+func (a *app) updatePlugin(lib *library, auto bool) {
 	p := pluginOf(lib)
 	if p == nil {
 		return
@@ -468,11 +503,47 @@ func (a *app) updatePlugin(lib *library) {
 		} else {
 			pending, err = fetchPlugin(o.Repo, pluginsDir())
 		}
+		if err == nil && needsNewerApp(pending.Manifest) {
+			// 装上去也加载不了，还会顶掉能用的旧版；留着更新按钮等应用升级。
+			a.post(func() {
+				delete(in.updating, id)
+				in.updateErr[id] = installError(&plugin.NeedsNewerApp{Plugin: pending.Manifest.Name, Version: pending.Manifest.MinAppVersion})
+			})
+			return
+		}
 		if err == nil && asksForMore(had, pending.Manifest.Permissions) {
+			if auto {
+				// 自动更新不替听众答应新权限；更新按钮还在，点了会再问。
+				a.post(func() { delete(in.updating, id) })
+				return
+			}
 			a.post(func() {
 				delete(in.updating, id)
 				a.cancelInstall()
 				in.open, in.github, in.err, in.pending = true, false, "", pending
+			})
+			return
+		}
+		if err == nil && auto {
+			// 下载期间可能刚开始播放，回主线程再确认一次。
+			a.post(func() {
+				if a.pl != nil && a.pl.Playing() {
+					delete(in.updating, id)
+					in.autoPending = true
+					return
+				}
+				go func() {
+					err := pending.Install(pluginsDir())
+					a.post(func() {
+						delete(in.updating, id)
+						if err == nil {
+							err = a.pluginInstalled(id)
+						}
+						if err != nil {
+							in.updateErr[id] = installError(err)
+						}
+					})
+				}()
 			})
 			return
 		}
@@ -489,6 +560,11 @@ func (a *app) updatePlugin(lib *library) {
 			}
 		})
 	}()
+}
+
+// needsNewerApp reports whether a plugin wants a newer app than this one.
+func needsNewerApp(m plugin.Manifest) bool {
+	return m.MinAppVersion != "" && plugin.IsNewer(m.MinAppVersion, buildinfo.PluginVersion())
 }
 
 // asksForMore reports whether a new version asks for anything the old didn't.
@@ -647,7 +723,7 @@ func (a *app) pluginUpdateButton(c *ui.Context, lib *library) {
 		label = T("Updating…")
 	}
 	if ui.Button(c.Key("update"), label).Disabled(in.updating[lib.id]).Clicked() {
-		a.updatePlugin(lib)
+		a.updatePlugin(lib, false)
 	}
 }
 
