@@ -385,7 +385,9 @@ func (a *app) showStageListRow(c *ui.Context, st *stageListState, s stageFrame, 
 		item.TransformOrigin(origin, 0.5).Scale(scale, scale)
 		if !on && !manual && active >= 0 && s.motion > 0 {
 			// 只柔化非焦点行，手动浏览时保持清晰，方便找句。
-			item.Blur(min(2.5, float32(absStageListIndex(i-active))*0.65))
+			// 手机版按屏宽约 1.2% 的模糊做景深，邻近句几乎不可读，这里按同一比例放大。
+			blur := min(s.w*.014, float32(absStageListIndex(i-active))*s.w*.005)
+			item.Blur(max(1, blur))
 		}
 		item.Draw(func(p *ui.Painter, r ui.Rect) {
 			x, y := r.X+pad, r.Y+l.gap/2
