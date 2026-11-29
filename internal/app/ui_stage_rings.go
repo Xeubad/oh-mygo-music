@@ -30,6 +30,7 @@ const (
 	ringsWideHalf   = 0.42 // 宽字的字身半高（按字号）
 	ringsLatinHalf  = 0.38 // 拉丁字的字身半高
 	ringsGlowRadius = 0.39 // 点亮字的阴影半径（按字号，原版 Shadow 的 blurRadius）
+	ringsTextDrop   = 0.62 // 文字相对字身框下移的比例：手机版文字落在胶囊正中
 )
 
 type ringsGlyph struct {
@@ -382,8 +383,9 @@ func (d colorStagePaint) drawRingsGlyphs(l *ringsLayout, alpha float32) {
 			d.p.Transform(ui.Rotation(g.rotation).Then(ui.Scaling(scale, scale)), g.x, g.y, draw)
 		}
 		// 暗字按行盒居中画；亮字连同阴影走同一份排版，两种画法共用同一组度量才对得齐。
+		shift := l.size * ringsTextDrop
 		transform(func() {
-			d.p.Glyphs(g.glyphs, g.x-g.width/2, g.y+(l.ascent-l.descent)/2, white.Alpha(ringsDim*alpha))
+			d.p.Glyphs(g.glyphs, g.x-g.width/2, g.y+shift+(l.ascent-l.descent)/2, white.Alpha(ringsDim*alpha))
 		})
 		if lit <= 0 {
 			continue
@@ -397,7 +399,7 @@ func (d colorStagePaint) drawRingsGlyphs(l *ringsLayout, alpha float32) {
 		layout := glowLayoutFor(g.text, l.font, &g.glow, blur, level, d.s.accent)
 		_, h := layout.Size()
 		transform(func() {
-			d.p.TextLayout(layout, g.x-g.width/2, g.y-h/2, white.Alpha(lit*alpha))
+			d.p.TextLayout(layout, g.x-g.width/2, g.y-h/2+shift, white.Alpha(lit*alpha))
 		})
 	}
 }
@@ -424,3 +426,4 @@ func (d colorStagePaint) drawRings(cache *colorStageCache) {
 	}
 	d.drawRingsGlyphs(current, fade)
 }
+
