@@ -303,6 +303,9 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 	for _, src := range sources {
 		extra -= len(src.shape.coarse) + len(src.shape.polygon)/2
 	}
+	// myMusic 的圈线以 360dp 屏宽为基准；桌面按同一逻辑宽度换算成像素，
+	// 否则在 960px 宽的窗口里只剩手机版三分之一的粗细，年轮会退成细线。
+	dens := d.s.w / 360
 	beat := time.Duration(ringsBeat * float64(time.Second))
 	for _, src := range sources {
 		first := bandCount
@@ -339,7 +342,7 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 			}
 			r := float32((now-birth).Seconds()/10) * fade
 			i := bandCount * 4
-			bands[i], bands[i+1] = r, .5+1.9*float32(math.Pow(float64(e), 1.5))
+			bands[i], bands[i+1] = r, dens*(.5+1.9*float32(math.Pow(float64(e), 1.5)))
 			bands[i+2], bands[i+3] = (.25+.75*e)*weight, e*e*.05*weight
 			bandCount++
 		}
