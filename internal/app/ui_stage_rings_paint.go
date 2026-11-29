@@ -267,9 +267,15 @@ func ringsStaticEnergy(birth time.Duration) float32 {
 	return .2 + .45*(.5+.5*float32(math.Sin(float64(sample)*.13)))*(.5+.5*float32(math.Sin(float64(sample)*.031)))
 }
 
-func ringsWindow(birth, start, end time.Duration) float32 {
-	return float32(cinSmoothstep((birth-start+20*time.Millisecond).Seconds()/.27) *
-		cinSmoothstep((end+20*time.Millisecond-birth).Seconds()/.27))
+// ringsFadeIn 是圈出生时的淡入，避免句首第一圈硬切。
+func ringsFadeIn(birth, start time.Duration) float32 {
+	return float32(cinSmoothstep((birth - start + 20*time.Millisecond).Seconds() / .27))
+}
+
+// ringsSpreadAlpha：圈按自己的传播距离淡出。手机版的年轮不随句子结束消失，
+// 会一路扩散到屏幕外，整屏的层次正是这样由前后几句的圈叠出来的。
+func ringsSpreadAlpha(spread float32) float32 {
+	return 1 - float32(cinSmoothstep(float64(spread)))
 }
 
 func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSource) {
@@ -321,7 +327,12 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 			if still {
 				e = ringsStaticEnergy(birth)
 			} else {
-				weight = ringsWindow(birth, src.start, end)
+				// 出生时淡入，之后按传播距离淡出，不再随句子结束整批消失。
+				spread := float32((now - birth).Seconds() / ringsHistory.Seconds())
+				if spread >= 1 {
+					continue
+				}
+				weight = ringsFadeIn(birth, src.start) * ringsSpreadAlpha(spread)
 			}
 			if weight <= .001 {
 				continue
