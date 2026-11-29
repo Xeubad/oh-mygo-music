@@ -83,11 +83,21 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 		case frame.motion == 0 || style == "classic" && !a.settings.StageAnimation.Spectrum:
 			c.After(stageBoundaryWait(lines, current, pos))
 		default:
-			c.After(time.Second / 30)
+			// 波形、年轮这类大面积描边一帧要几十毫秒，按 30 帧追只会越拖越久；
+			// 它们是背景氛围，20 帧足够顺，能把帧预算让出来。
+			if stageHeavyStyle(style) {
+				c.After(time.Second / 20)
+			} else {
+				c.After(time.Second / 30)
+			}
 		}
 	}
 }
 
+// stageHeavyStyle 是每帧要铺满整屏的样式：动感波光的水波、52Hz 的年轮。
+func stageHeavyStyle(style string) bool {
+	return style == "ripple" || style == "52hz"
+}
 func (a *app) renderStageAnimation(c *ui.Context, s stageFrame) {
 	box := ui.Box(c.Key(s.style)).Absolute().Top(0).Right(0).Bottom(0).Left(0).Clip()
 	if s.style == "rush" && !s.preview && s.motion > 0 {
