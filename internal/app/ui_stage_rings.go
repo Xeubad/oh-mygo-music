@@ -18,7 +18,7 @@ import (
 
 const (
 	ringsLineHeight = 1.34 // 行距倍数（原版 LINE_HEIGHT）
-	ringsGap        = 0.55 // 年轮离字身的间距（原版 RING_GAP）
+	ringsGap        = 0.16 // 年轮离字身的间距：手机版胶囊贴着文字，原版 0.55 在横屏会留出一大片空白
 	ringsCorner     = 0.14 // 圆角（原版 RING_CORNER）
 	ringsBeat       = 0.72 // 没有真实拍点时的拍间隔（原版 STATIC_BEAT_S）
 	ringsLightMin   = 0.12 // 点亮用时下限（秒）
@@ -27,10 +27,8 @@ const (
 	ringsDim        = 0.3  // 没唱到的字的透明度
 	ringsLineFade   = 0.45 // 整句淡入淡出（秒）
 	ringsOpacity    = 0.8  // 年轮浓度
-	ringsWideHalf   = 0.36 // 宽字的字身半高（按字号）
-	ringsLatinHalf  = 0.38 // 拉丁字的字身半高
+	ringsCJKPAD     = 0.08 // 汉字墨迹在基线下方的余量（按字号），汉字没有下伸部
 	ringsGlowRadius = 0.39 // 点亮字的阴影半径（按字号，原版 Shadow 的 blurRadius）
-	ringsTextDrop   = 0.62 // 文字相对字身框下移的比例：Painter.Glyphs 的 y 与字身框中心差约 0.6 个字高
 )
 
 type ringsGlyph struct {
@@ -273,24 +271,33 @@ func (r *ringsRandom) next() float32 {
 }
 
 // ringsRects 把字变成年轮源：宽字一字一个，拉丁字母按词合成一个外接矩形。
+// ringsRects 把每个字（或拉丁词）折算成字身框，供年轮着色器当轮廓用。
+// 纵向范围按字体度量算：g.y 是行中心，落笔基线在同一坐标系里的 offset 处，
+// 墨迹从基线往上 ascent、往下 descent，框才能真的包住字。
 func ringsRects(l *ringsLayout) []ringsRect {
+	drop := (l.ascent - l.descent) / 2
+	up := drop - l.ascent
+	// 汉字没有下伸部，用拉丁的 descent 会在字下方留出一截空白；改用字号的一个小比例。
+	downCJK := drop + l.size*ringsCJKPAD
+	down := drop + l.descent
 	var out []ringsRect
 	for i := 0; i < len(l.glyphs); {
 		g := l.glyphs[i]
 		if g.wide || g.word < 0 {
-			out = append(out, ringsRect{cx: g.x, cy: g.y, hw: g.width * .46 * g.scale, hh: l.size * ringsWideHalf * g.scale, row: g.row})
+			out = append(out, ringsRect{cx: g.x, cy: g.y + (up+downCJK)/2*g.scale,
+				hw: g.width * .46 * g.scale, hh: (downCJK - up) / 2 * g.scale, row: g.row})
 			i++
 			continue
 		}
 		left, right := g.x, g.x
-		topY, bottom := g.y, g.y
+		topY, bottom := g.y+up*g.scale, g.y+down*g.scale
 		j := i
 		for ; j < len(l.glyphs) && l.glyphs[j].word == g.word && !l.glyphs[j].wide; j++ {
 			h := l.glyphs[j]
 			left = min(left, h.x-h.width*.46*h.scale)
 			right = max(right, h.x+h.width*.46*h.scale)
-			topY = min(topY, h.y-l.size*ringsLatinHalf*h.scale)
-			bottom = max(bottom, h.y+l.size*ringsLatinHalf*h.scale)
+			topY = min(topY, h.y+up*h.scale)
+			bottom = max(bottom, h.y+down*h.scale)
 		}
 		out = append(out, ringsRect{cx: (left + right) / 2, cy: (topY + bottom) / 2, hw: (right - left) / 2, hh: (bottom - topY) / 2, row: g.row})
 		i = j
@@ -384,9 +391,8 @@ func (d colorStagePaint) drawRingsGlyphs(l *ringsLayout, alpha float32) {
 		}
 		// 暗字按行盒居中画；亮字连同阴影走同一份排版，两种画法共用同一组度量才对得齐。
 		// 字形落笔点比字身框中心高约 0.6 个字高，要补回来才落在圈内正中。
-		shift := l.size * ringsTextDrop
 		transform(func() {
-			d.p.Glyphs(g.glyphs, g.x-g.width/2, g.y+shift+(l.ascent-l.descent)/2, white.Alpha(ringsDim*alpha))
+			d.p.Glyphs(g.glyphs, d.x+g.x-g.width/2, d.y+g.y+(l.ascent-l.descent)/2, white.Alpha(ringsDim*alpha))
 		})
 		if lit <= 0 {
 			continue
@@ -400,7 +406,7 @@ func (d colorStagePaint) drawRingsGlyphs(l *ringsLayout, alpha float32) {
 		layout := glowLayoutFor(g.text, l.font, &g.glow, blur, level, d.s.accent)
 		_, h := layout.Size()
 		transform(func() {
-			d.p.TextLayout(layout, g.x-g.width/2, g.y-h/2+shift, white.Alpha(lit*alpha))
+			d.p.TextLayout(layout, d.x+g.x-g.width/2, d.y+g.y-h/2, white.Alpha(lit*alpha))
 		})
 	}
 }
@@ -427,4 +433,3 @@ func (d colorStagePaint) drawRings(cache *colorStageCache) {
 	}
 	d.drawRingsGlyphs(current, fade)
 }
-
