@@ -40,7 +40,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	current := lyrics.Index(lines, pos)
 	var levels [player.Bands]float32
 	var hasLevels bool
-	if style == "rush" {
+	if style == "rush" || style == "classic" {
 		levels, hasLevels = a.pl.StageLevelsAt(pos)
 	} else {
 		levels, hasLevels = a.pl.Levels()
@@ -56,7 +56,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	frame := stageFrame{style: style, lines: lines, current: current, pos: pos, w: w, h: h,
 		motion: a.stageMotion(c), accent: accent, levels: levels, hasLevels: hasLevels, sparks: a.settings.StageSparks,
 		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), title: tr.Name, artist: tr.ArtistNames()}
-	if style == "rush" {
+	if style == "rush" || style == "classic" {
 		frame.seekRevision, frame.playbackID = a.pl.StageTempoRevision(), a.pl.StagePlaybackID()
 		frame.spectrum = a.settings.StageAnimation.Spectrum
 	}
@@ -78,7 +78,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 			a.stageQuiet(c, dim, min(64, max(36, w*0.045)), w)
 		})
 	})
-	if frame.playing && style != "rush" {
+	if frame.playing && style != "rush" && style != "classic" {
 		switch {
 		case frame.motion == 0 || style == "classic" && !a.settings.StageAnimation.Spectrum:
 			c.After(stageBoundaryWait(lines, current, pos))

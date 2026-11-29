@@ -33,7 +33,7 @@ func drawRushSweep(c *ui.Context, words []stageListFlowWord, x, y, font float32,
 }
 
 // 刷新跟随实际可见动效；字与字之间的空隙不必持续重建视图。
-func rushFrameDelay(row *stageListRow, next time.Duration, pos time.Duration, animate, background bool) time.Duration {
+func stageListFrameDelay(row *stageListRow, next time.Duration, pos time.Duration, animate, background bool) time.Duration {
 	frame := time.Second / 30
 	if animate && background {
 		return frame
@@ -49,6 +49,12 @@ func rushFrameDelay(row *stageListRow, next time.Duration, pos time.Duration, an
 	if row != nil {
 		add(row.end)
 		active = row.index < 0 && pos >= row.at && pos < row.end
+		// Classic 使用字形范围扫光，Rush 使用逐词盒子；共享同一唤醒边界。
+		for _, w := range row.words {
+			add(w.start)
+			add(w.end)
+			active = active || pos >= w.start && pos < w.end
+		}
 		for _, w := range row.flow {
 			add(w.start)
 			add(w.end)

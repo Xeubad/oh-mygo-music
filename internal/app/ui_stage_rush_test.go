@@ -31,13 +31,13 @@ func TestRushEstimatedAndSourceTiming(t *testing.T) {
 // 扫光结束要画到边界，词间空隙则不必维持动画帧率。
 func TestRushFrameDelayAtWordBoundaries(t *testing.T) {
 	row := &stageListRow{end: 3 * time.Second, flow: []stageListFlowWord{{start: time.Second, end: 2 * time.Second}}}
-	if got := rushFrameDelay(row, 4*time.Second, 1990*time.Millisecond, true, false); got != 10*time.Millisecond {
+	if got := stageListFrameDelay(row, 4*time.Second, 1990*time.Millisecond, true, false); got != 10*time.Millisecond {
 		t.Fatalf("sweep end delay = %s, want 10ms", got)
 	}
-	if got := rushFrameDelay(row, 4*time.Second, 2200*time.Millisecond, true, false); got <= time.Second/30 || got > 800*time.Millisecond {
+	if got := stageListFrameDelay(row, 4*time.Second, 2200*time.Millisecond, true, false); got <= time.Second/30 || got > 800*time.Millisecond {
 		t.Fatalf("word gap delay = %s", got)
 	}
-	if got := rushFrameDelay(row, 4*time.Second, 1500*time.Millisecond, false, true); got != 500*time.Millisecond {
+	if got := stageListFrameDelay(row, 4*time.Second, 1500*time.Millisecond, false, true); got != 500*time.Millisecond {
 		t.Fatalf("reduced motion delay = %s, want 500ms", got)
 	}
 }

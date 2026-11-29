@@ -97,6 +97,8 @@ func (a *app) renderStageListMode(c *ui.Context, s stageFrame) {
 }
 
 func (a *app) renderStageScroll(c *ui.Context, s stageFrame, look stageListLook) {
+	// 播放和预览均以媒体时间定位，避免外部索引与扫光位置不一致。
+	s.current = lyrics.Index(s.lines, s.pos)
 	key := stageListLayoutKey{style: s.style, track: s.trackKey, locale: c.Locale(), count: len(s.lines),
 		width: look.box.W, height: look.box.H, direction: c.Direction(), playbackID: s.playbackID}
 	if len(s.lines) > 0 {
@@ -123,7 +125,7 @@ func (a *app) renderStageScroll(c *ui.Context, s stageFrame, look stageListLook)
 		}
 		layout := &state.layout
 		active := layout.active(s)
-		if s.style == "rush" {
+		if s.style == "rush" || s.style == "classic" {
 			if state.seekRevision != s.seekRevision {
 				state.seekRevision = s.seekRevision
 				state.manual = time.Time{}
@@ -139,7 +141,7 @@ func (a *app) renderStageScroll(c *ui.Context, s stageFrame, look stageListLook)
 				if active+1 < len(layout.rows) {
 					next = layout.rows[active+1].at
 				}
-				c.After(rushFrameDelay(row, next, s.pos, s.motion > 0, s.hasLevels && s.spectrum))
+				c.After(stageListFrameDelay(row, next, s.pos, s.motion > 0, s.hasLevels && s.spectrum))
 			}
 		}
 		offset, manual := state.follow(c, s, layout.target(active), max(0, layout.end-layout.key.height), fresh)
@@ -426,7 +428,13 @@ func (a *app) showStageListRow(c *ui.Context, st *stageListState, s stageFrame, 
 		} else {
 			origin = 0
 		}
-		item.TransformOrigin(origin, 0.5).Scale(scale, scale)
+		item.TransformOrigin(origin, 0.5)
+		if s.motion > 0 && !s.preview {
+			// 行身份稳定时只插值姿态，文字排版不会随缩放重算。
+			item.AnimatePose(ui.Pose{Scale: scale}, ui.Animation{Duration: 240 * time.Millisecond})
+		} else {
+			item.Scale(scale, scale)
+		}
 	}
 	sweep := on && s.motion > 0 && len(row.words) > 0 && row.units > 0
 	if sweep {
