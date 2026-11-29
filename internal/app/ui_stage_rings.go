@@ -27,10 +27,10 @@ const (
 	ringsDim        = 0.3  // 没唱到的字的透明度
 	ringsLineFade   = 0.45 // 整句淡入淡出（秒）
 	ringsOpacity    = 0.8  // 年轮浓度
-	ringsWideHalf   = 0.42 // 宽字的字身半高（按字号）
+	ringsWideHalf   = 0.36 // 宽字的字身半高（按字号）
 	ringsLatinHalf  = 0.38 // 拉丁字的字身半高
 	ringsGlowRadius = 0.39 // 点亮字的阴影半径（按字号，原版 Shadow 的 blurRadius）
-	ringsTextDrop   = 0.62 // 文字相对字身框下移的比例：手机版文字落在胶囊正中
+	ringsTextDrop   = 0.62 // 文字相对字身框下移的比例：Painter.Glyphs 的 y 与字身框中心差约 0.6 个字高
 )
 
 type ringsGlyph struct {
@@ -383,6 +383,7 @@ func (d colorStagePaint) drawRingsGlyphs(l *ringsLayout, alpha float32) {
 			d.p.Transform(ui.Rotation(g.rotation).Then(ui.Scaling(scale, scale)), g.x, g.y, draw)
 		}
 		// 暗字按行盒居中画；亮字连同阴影走同一份排版，两种画法共用同一组度量才对得齐。
+		// 字形落笔点比字身框中心高约 0.6 个字高，要补回来才落在圈内正中。
 		shift := l.size * ringsTextDrop
 		transform(func() {
 			d.p.Glyphs(g.glyphs, g.x-g.width/2, g.y+shift+(l.ascent-l.descent)/2, white.Alpha(ringsDim*alpha))
