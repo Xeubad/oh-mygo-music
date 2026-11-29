@@ -943,6 +943,18 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 	return spec.at(frame)
 }
 
+// StageLevelsAt 让舞台用同一个媒体时间绘制歌词和频谱；暂停可读，定位未完成时不读旧数据。
+func (p *Player) StageLevelsAt(pos time.Duration) ([Bands]float32, bool) {
+	if p.stream == nil || p.out == nil || p.seeking || p.Remote() {
+		return [Bands]float32{}, false
+	}
+	_, spec := p.stream.source()
+	if spec == nil {
+		return [Bands]float32{}, false
+	}
+	return spec.at(int64(pos.Seconds() * float64(p.stream.SampleRate())))
+}
+
 func (p *Player) stop() {
 	// 停止不需要重建未听到的缓冲，直接关闭输出先唤醒任何等待网络的解码。
 	if p.transition != nil {

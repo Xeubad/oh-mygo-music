@@ -29,6 +29,7 @@ type stageListState struct {
 	}
 	pressedRow   int // 即使拖出可见区，也保留按下的那一行直到松手
 	dragDistance float32
+	seekRevision uint64
 }
 
 type stageListLayout struct {
@@ -43,6 +44,7 @@ type stageListLayout struct {
 
 type stageListLayoutKey struct {
 	style, track, locale string
+	playbackID           uint64
 	first                *lyrics.Line
 	count                int
 	width, height        float32
@@ -82,25 +84,21 @@ func (a *app) renderStageListMode(c *ui.Context, s stageFrame) {
 	if s.w <= 0 || s.h <= 0 {
 		return
 	}
-	// 经典列表照 myMusic LyricsList：左对齐大字，当前句停在 42% 高度处。
-	look := stageListLook{font: max(13, min(56, s.w*0.058, s.h*0.16)), anchor: 0.42, align: ui.Start}
-	width := min(s.w*0.9, 880)
-	look.box = ui.Rect{X: (s.w - width) / 2, W: width, H: s.h}
 	switch s.style {
-	case "rush":
-		drawStageListRushBackground(c, s)
-		// 照 myMusic Rush：字号约窗口宽的 7%，当前句停在三分之一处，最多 720dp 宽、靠左。
-		look.font, look.anchor, look.align = max(14, min(64, s.w*0.070, s.h*0.16)), 1.0/3.0, ui.Start
-		look.box.W = min(s.w*0.84, 720)
-		look.box.X = max(s.w*0.075, (s.w-look.box.W)*0.34)
 	case "vinyl":
-		// 黑胶唱片是一整块固定版式（唱片 + 前 2/后 4 句），不走可滚动的列表视口。
+		// 黑胶唱片是固定版式，不走可滚动的列表视口。
 		a.stageListVinyl(c, s)
-		return
+	default:
+		width := min(s.w*0.9, 880)
+		look := stageListLook{font: max(13, min(56, s.w*0.058, s.h*0.16)), anchor: 0.42, align: ui.Start,
+			box: ui.Rect{X: (s.w - width) / 2, W: width, H: s.h}}
+		a.renderStageScroll(c, s, look)
 	}
+}
 
+func (a *app) renderStageScroll(c *ui.Context, s stageFrame, look stageListLook) {
 	key := stageListLayoutKey{style: s.style, track: s.trackKey, locale: c.Locale(), count: len(s.lines),
-		width: look.box.W, height: look.box.H, direction: c.Direction()}
+		width: look.box.W, height: look.box.H, direction: c.Direction(), playbackID: s.playbackID}
 	if len(s.lines) > 0 {
 		key.first = &s.lines[0]
 	}
@@ -108,9 +106,12 @@ func (a *app) renderStageListMode(c *ui.Context, s stageFrame) {
 		Width(look.box.W).Height(look.box.H).Clip().PassThrough()
 	viewport.Children(func() {
 		if s.preview {
-			layout := makeStageListLayout(s, look, key)
+			layout := ui.Local(viewport, "preview-layout", func() stageListLayout { return stageListLayout{} })
+			if layout.key != key || layout.font != look.font {
+				*layout = makeStageListLayout(s, look, key)
+			}
 			active := layout.active(s)
-			showStageListRows(c, a, nil, s, &layout, active, layout.target(active), false)
+			showStageListRows(c, a, nil, s, layout, active, layout.target(active), false)
 			return
 		}
 		state := &a.stageList
@@ -122,6 +123,25 @@ func (a *app) renderStageListMode(c *ui.Context, s stageFrame) {
 		}
 		layout := &state.layout
 		active := layout.active(s)
+		if s.style == "rush" {
+			if state.seekRevision != s.seekRevision {
+				state.seekRevision = s.seekRevision
+				state.manual = time.Time{}
+				state.pressedRow, state.dragDistance = -1, 0
+				fresh = true
+			}
+			if s.playing {
+				var row *stageListRow
+				if active >= 0 {
+					row = &layout.rows[active]
+				}
+				var next time.Duration
+				if active+1 < len(layout.rows) {
+					next = layout.rows[active+1].at
+				}
+				c.After(rushFrameDelay(row, next, s.pos, s.motion > 0, s.rushBackground == "flow" || s.hasLevels && (s.rushBackground == "rhythm" || s.spectrum)))
+			}
+		}
 		offset, manual := state.follow(c, s, layout.target(active), max(0, layout.end-layout.key.height), fresh)
 		scroll := ui.Scroll(c.Key("list-scroll")).Absolute().Top(0).Left(0).Bottom(0).Right(0).
 			Scrollbars(true).TrackScroll(&state.scroll)
@@ -361,6 +381,10 @@ func (a *app) showStageListRow(c *ui.Context, st *stageListState, s stageFrame, 
 			scale = 1
 		}
 		item.TransformOrigin(origin, 0.5).Scale(scale, scale)
+		if !on && !manual && active >= 0 && s.motion > 0 {
+			// 只柔化非焦点行，手动浏览时保持清晰，方便找句。
+			item.Blur(min(2.5, float32(absStageListIndex(i-active))*0.65))
+		}
 		item.Draw(func(p *ui.Painter, r ui.Rect) {
 			x, y := r.X+pad, r.Y+l.gap/2
 			if row.subtitle != nil {
@@ -371,24 +395,21 @@ func (a *app) showStageListRow(c *ui.Context, st *stageListState, s stageFrame, 
 			switch {
 			case i < active:
 				tone = 1
-			case on:
+			case on && s.motion > 0:
 				tone = 0.5
+			case on:
+				tone = 1
 			}
 			for _, w := range row.flow {
-				p.TextLayout(w.layout, x+w.x, y+w.y, ink.Alpha(alpha*tone))
+				wordTone := tone
+				if on && s.motion > 0 && stageListFlowProgress(w, s.pos) >= 1 {
+					wordTone = 1
+				}
+				p.TextLayout(w.layout, x+w.x, y+w.y, ink.Alpha(alpha*wordTone))
 			}
 		})
 		if on && s.motion > 0 {
-			feather := l.font * (16.0 / 28.0)
-			item.Children(func() {
-				for wi, w := range row.flow {
-					progress := stageListFlowProgress(w, s.pos)
-					if progress <= 0 {
-						continue
-					}
-					drawStageListFlowWord(c, wi, w, pad, l.gap/2, ink.Alpha(alpha), progress, feather)
-				}
-			})
+			item.Children(func() { drawRushSweep(c, row.flow, pad, l.gap/2, l.font, s.pos, ink.Alpha(alpha)) })
 		}
 		return
 	}
@@ -437,13 +458,7 @@ func stageListFlowProgress(w stageListFlowWord, pos time.Duration) float32 {
 
 // drawStageListFlowWord 在词的盒子里画羽化扫光：左侧已唱区域实心，右侧用 16/28 个字高的渐变收边。
 func drawStageListFlowWord(c *ui.Context, key int, w stageListFlowWord, x, y float32, ink ui.Color, progress, feather float32) {
-	box := ui.Box(c.Key(key)).Absolute().Left(x+w.x).Top(y+w.y).Width(w.w).Height(w.h).Clip()
-	if progress >= 1 {
-		box.PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-			p.TextLayout(w.layout, r.X, r.Y, ink)
-		})
-		return
-	}
+	box := ui.Box(c.Key(key)).Absolute().Left(x + w.x).Top(y + w.y).Width(w.w).Height(w.h).Clip()
 	lit := w.w*progress + feather
 	lo, hi := clamp01((lit-feather)/max(1, w.w)), clamp01(lit/max(1, w.w))
 	box.PassThrough().MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
@@ -462,16 +477,18 @@ func makeStageListFlow(line lyrics.Line, font ui.Font, width, gap float32, shape
 		text       string
 		start, end time.Duration
 	}
+	words := line.Words
+	if len(words) == 0 {
+		words = lyrics.SpreadWords(line.Text, line.At, max(line.At, line.End))
+	}
 	var tokens []token
-	if line.WordsSource {
-		for _, w := range line.Words {
-			if text := strings.TrimSpace(w.Text); text != "" {
-				tokens = append(tokens, token{text, w.Start, w.End})
-			}
+	for _, w := range words {
+		if text := strings.TrimSpace(w.Text); text != "" {
+			tokens = append(tokens, token{text, w.Start, w.End})
 		}
 	}
 	if len(tokens) == 0 {
-		// 没有逐字时间：整句当一个词，到句首整句亮。
+		// 没有可排版的词时保留整句，避免源数据不完整导致文字消失。
 		tokens = []token{{strings.TrimSpace(line.Text), line.At, line.At}}
 	}
 	shape.Width = width
@@ -689,9 +706,9 @@ func drawStageListRushBackground(c *ui.Context, s stageFrame) {
 	if s.motion > 0 {
 		phase = s.pos.Seconds() * 0.45
 	}
-	// 暂停、缺音频和减少动效时不使用上一帧遗留的电平。
+	// 暂停时仍取当前位置的电平；没有对应音频时不沿用旧画面。
 	var bass, mid float32
-	if s.hasLevels && s.motion > 0 && (s.playing || s.preview) {
+	if s.hasLevels && s.motion > 0 {
 		for i, level := range s.levels {
 			if i < len(s.levels)/3 {
 				bass = max(bass, clamp01(level))
@@ -734,4 +751,3 @@ func drawStageListRushGlow(p *ui.Painter, r ui.Rect, color ui.Color, x, y, opaci
 	p.FillRadialGradient(r, ui.RadialGradient{Center: ui.Point{X: x, Y: y}, Radius: max(r.W*0.62, r.H*0.76),
 		Stops: []ui.GradientStop{{Color: color.Alpha(opacity), At: 0}, {Color: color.Alpha(0), At: 1}}}, 0)
 }
-

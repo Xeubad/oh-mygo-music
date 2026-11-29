@@ -24,6 +24,8 @@ type stageFrame struct {
 	art                                 *artwork
 	trackKey, rushBackground            string
 	rushRhythm                          string
+	seekRevision, playbackID            uint64
+	spectrum                            bool
 	// 黑胶唱片的碟心与歌名行要用；其他样式不读。
 	title, artist string
 }
@@ -36,7 +38,13 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	w, h := c.Size()
 	pos := a.pl.Position()
 	current := lyrics.Index(lines, pos)
-	levels, hasLevels := a.pl.Levels()
+	var levels [player.Bands]float32
+	var hasLevels bool
+	if style == "rush" {
+		levels, hasLevels = a.pl.StageLevelsAt(pos)
+	} else {
+		levels, hasLevels = a.pl.Levels()
+	}
 	// 顶栏浮在舞台上面，单独留出安全区，避免滚动歌词挡住切换按钮。
 	stage := ui.Box(c.Key("animated-stage")).Grow(1).Basis(0).MinHeight(0).Clip().Lang(lyrics.Lang(lines))
 	if r := stage.LayoutBounds(); r.H > 0 && r.W == w {
@@ -49,6 +57,10 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 		motion: a.stageMotion(c), accent: accent, levels: levels, hasLevels: hasLevels, sparks: a.settings.StageSparks,
 		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), rushBackground: a.settings.StageAnimation.RushBackground,
 		rushRhythm: a.settings.StageAnimation.RushRhythm, title: tr.Name, artist: tr.ArtistNames()}
+	if style == "rush" {
+		frame.seekRevision, frame.playbackID = a.pl.StageTempoRevision(), a.pl.StagePlaybackID()
+		frame.spectrum = a.settings.StageAnimation.Spectrum
+	}
 	if style == "52hz" && frame.motion != 0 {
 		if energy, ok := a.pl.StageRingEnergy(pos); ok {
 			frame.ringEnergy = energy
@@ -67,7 +79,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 			a.stageQuiet(c, dim, min(64, max(36, w*0.045)), w)
 		})
 	})
-	if frame.playing {
+	if frame.playing && style != "rush" {
 		switch {
 		case frame.motion == 0 || style == "classic" && !a.settings.StageAnimation.Spectrum:
 			c.After(stageBoundaryWait(lines, current, pos))
@@ -78,9 +90,16 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 }
 
 func (a *app) renderStageAnimation(c *ui.Context, s stageFrame) {
-	ui.Box(c.Key(s.style)).Absolute().Top(0).Right(0).Bottom(0).Left(0).Clip().Children(func() {
+	box := ui.Box(c.Key(s.style)).Absolute().Top(0).Right(0).Bottom(0).Left(0).Clip()
+	if s.style == "rush" && !s.preview && s.motion > 0 {
+		fade := ui.Animation{Duration: 180 * time.Millisecond}
+		box.Transition(ui.ElementTransition{Animation: &fade, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+	}
+	box.Children(func() {
 		switch s.style {
-		case "classic", "rush", "vinyl":
+		case "rush":
+			a.renderRushStage(c, s)
+		case "classic", "vinyl":
 			a.renderStageListMode(c, s)
 		case "rainbow", "52hz", "miside", "ripple":
 			renderStageColorMode(c, s)

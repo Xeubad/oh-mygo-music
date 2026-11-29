@@ -24,7 +24,7 @@ func stageListTestLines() []lyrics.Line {
 func stageListTestView(c *ui.Context, a *app, frame stageFrame) {
 	frame.w, frame.h = c.Size()
 	ui.Box(c.Key(frame.style)).Fill().Clip().Background(ui.RGB(17, 18, 25)).Lang(lyrics.Lang(frame.lines)).Children(func() {
-		a.renderStageListMode(c, frame)
+		a.renderStageAnimation(c, frame)
 	})
 }
 
