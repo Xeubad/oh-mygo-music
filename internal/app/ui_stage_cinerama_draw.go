@@ -800,7 +800,8 @@ func (d cinPaint) drawRibbon(art *cinRibbonArt, plan *cinPlan, t float64) {
 				// 只从带首前至多一份处开始铺字，不画已滚出左端的重复字；原版字无阴影。
 				x := cx - l - float32(math.Mod(scroll, float64(s.textUnit)))
 				for ; x < cx+l; x += s.textUnit {
-					d.text(s.text, x, cy, 0, ink)
+					// text 自己会再加 d.x/d.y，而 cx/cy 已是画布绝对坐标，这里先减回去。
+					d.text(s.text, x-d.x, cy-d.y, 0, ink)
 				}
 			})
 		})
