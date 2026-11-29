@@ -16,17 +16,17 @@ import (
 // 移植取舍：星星按“星位 × 轮次”算出位置和节奏（不存历史），每句落点用该句自己的随机序列，
 // 于是同一播放位置永远同一帧；流星按固定排班算位置，也不用逐帧积分。
 const (
-	sdZoomS       = .5
-	sdBaseFont    = 64
+	sdZoomS        = .5
+	sdBaseFont     = 64
 	sdMeanStarLife = 3.2
-	sdStillT      = 12.5
-	sdStarColors  = 3
-	sdAlphaLevels = 10
-	sdPulseMax    = 1.2
-	sdRingScale   = 1.45
-	sdRingInner   = .05
-	sdPlaceTries  = 12
-	sdMaxTrailGap = 3
+	sdStillT       = 12.5
+	sdStarColors   = 3
+	sdAlphaLevels  = 10
+	sdPulseMax     = 1.2
+	sdRingScale    = 1.45
+	sdRingInner    = .05
+	sdPlaceTries   = 12
+	sdMaxTrailGap  = 3
 )
 
 // sdRandom 是一串稳定的伪随机数：同一个种子永远给同一串。
@@ -174,9 +174,12 @@ func sdMeteorAt(seed uint32, w, h, unit, t float32) (sdMeteor, bool) {
 	}
 	angle := float32(math.Atan2(float64(h/2-y), float64(w/2-x))) + (r.next()-.5)*.9
 	speed := (420 + r.next()*360) * unit
+	vx := float32(math.Cos(float64(angle))) * speed
+	vy := float32(math.Sin(float64(angle))) * speed
+	// 只给出生点的话流星永远停在屏外；按本轮已走的时间推进到现在的位置。
 	return sdMeteor{
-		x: x, y: y,
-		vx: float32(math.Cos(float64(angle))) * speed, vy: float32(math.Sin(float64(angle))) * speed,
+		x: x + vx*local, y: y + vy*local,
+		vx: vx, vy: vy,
 		length: (110 + r.next()*90) * unit, width: (1.6 + r.next()*1.4) * unit,
 		tint: r.next(),
 	}, true
@@ -271,7 +274,7 @@ func sdTimings(line *lyrics.Line) []sdRune {
 			continue
 		}
 		out = append(out, sdRune{
-			char: string(r),
+			char:  string(r),
 			start: float32(starts[i].Seconds()), end: float32(ends[i].Seconds()),
 			punct: sdPunct(r), latin: sdLatin(r),
 		})

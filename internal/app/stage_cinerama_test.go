@@ -285,6 +285,17 @@ func TestStardriftMeteorSchedule(t *testing.T) {
 	if !ok || again != first {
 		t.Fatal("同一时刻的流星不稳定")
 	}
+	// 流星必须跟着本轮用时前进，否则停在屏外出生点上永远看不见。
+	later, ok := sdMeteorAt(7, 1280, 720, 1, 1.9)
+	if !ok {
+		t.Fatal("同一轮内应当一直有流星")
+	}
+	if later.x == first.x && later.y == first.y {
+		t.Fatal("流星没有随播放位置前进")
+	}
+	if math.Hypot(float64(later.x-first.x), float64(later.y-first.y)) < 100 {
+		t.Fatalf("0.4 秒只走了 %.1f 像素", math.Hypot(float64(later.x-first.x), float64(later.y-first.y)))
+	}
 	cross := float32(math.Hypot(1280, 720)+600) / 600
 	period := cross * 1.4
 	if _, ok := sdMeteorAt(7, 1280, 720, 1, cross+(period-cross)/2); ok {
