@@ -62,6 +62,31 @@ func TestRecognitionEntryStartsRound(t *testing.T) {
 	a.stopRecognition()
 }
 
+// A round while the app plays listens to the app's own sound: playback is
+// left running, and the panel knows it is not the room.
+func TestRecognitionListensToPlayingAudio(t *testing.T) {
+	a := newTestApp()
+	a.pl.Hold(0)
+	started := make(chan struct{}, 1)
+	a.recognitionCapture = func() (audioCapture, error) {
+		started <- struct{}{}
+		return newFakeCapture(), nil
+	}
+	a.startRecognition()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the recorder was never made")
+	}
+	if !a.recognition.internal {
+		t.Fatal("the round listens to the microphone while the app plays")
+	}
+	if !a.pl.Playing() {
+		t.Fatal("starting a round paused playback")
+	}
+	a.stopRecognition()
+}
+
 // A round already open is not replaced by a second one.
 func TestRecognitionStartsOneRound(t *testing.T) {
 	a := newTestApp()

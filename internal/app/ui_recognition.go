@@ -18,7 +18,7 @@ func (a *app) recognitionEntry(c *ui.Context) {
 	p := a.pal
 	b := ui.ButtonBase(c.Key("recognize-song")).Height(32).Radius(9).PaddingX(10).Gap(8).
 		AlignItems(ui.Center).FocusRing(false).Margin(0, 0, 14, 0).
-		Label(T("Listen for a song")).Tooltip(T("Recognize a song playing around you"))
+		Label(T("Listen for a song")).Tooltip(T("Recognize the song that's playing"))
 	if a.recognition.open {
 		b.Background(p.accent.Alpha(0.14)).Border(1, p.accent.Alpha(0.5))
 	} else {
@@ -77,8 +77,13 @@ func (a *app) recognitionBody(c *ui.Context, d *recognitionState) {
 	ui.Text(c, title).FontSize(17).FontWeight(700)
 	switch d.phase {
 	case recListening:
-		ui.Text(c, T("Hold the music near this computer for about 3 seconds. The recording is used here and not saved.")).
-			FontSize(12.5).TextColor(p.muted)
+		if d.internal {
+			ui.Text(c, T("Listening to what's playing in this app for about 3 seconds. The audio is used here and not saved.")).
+				FontSize(12.5).TextColor(p.muted)
+		} else {
+			ui.Text(c, T("Hold the music near this computer for about 3 seconds. The recording is used here and not saved.")).
+				FontSize(12.5).TextColor(p.muted)
+		}
 		ui.Progress(c, float64(d.progress))
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			if pillButton(c.Key("recognition-cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
@@ -106,7 +111,7 @@ func (a *app) recognitionBody(c *ui.Context, d *recognitionState) {
 		}
 		a.recognitionFooter(c, d)
 	case recFailed:
-		ui.Text(c, a.recognitionFailureText(d.failure)).FontSize(12.5).TextColor(p.muted)
+		ui.Text(c, a.recognitionFailureText(d)).FontSize(12.5).TextColor(p.muted)
 		a.recognitionFooter(c, d)
 	}
 }
@@ -158,14 +163,20 @@ func (a *app) restartRecognition() {
 
 // recognitionFailureText says what went wrong, in words a listener can act
 // on: a device problem, audio a fingerprint cannot use, a timeout, or the
-// service itself.
-func (a *app) recognitionFailureText(failure recFailure) string {
-	switch failure {
+// service itself. 内录时的设备与格式问题不是麦克风能解决的。
+func (a *app) recognitionFailureText(d *recognitionState) string {
+	switch d.failure {
 	case recHost:
 		return T("The song recognition component isn't available on this computer.")
 	case recDevice:
+		if d.internal {
+			return T("The player's audio could not be read. Try again while a song is playing.")
+		}
 		return T("No microphone is available, or the system did not allow it. Check the microphone and its permission, then try again.")
 	case recFormat:
+		if d.internal {
+			return T("This song is too short to recognize. Try another song.")
+		}
 		return T("The microphone's audio could not be used. Try another input device.")
 	case recTimeout:
 		return T("Recognizing took too long. Try again.")

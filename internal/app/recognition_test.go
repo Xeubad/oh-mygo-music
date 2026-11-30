@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -68,6 +71,98 @@ func (m *fakeMatcher) Recognize(ctx context.Context, rawdata string, duration, l
 		close(m.asked)
 	}
 	return candidates, err
+}
+
+// fakeAudio is the player's sound as OpenAudio gives it: interleaved frames
+// from where it was positioned, and nothing past its end.
+type fakeAudio struct {
+	rate, channels int
+	frames         []float32 // interleaved, left then right
+	pos            int       // the frame Read returns next
+	from           int64
+	closed         atomic.Int32
+}
+
+func (f *fakeAudio) SampleRate() int { return f.rate }
+func (f *fakeAudio) Channels() int   { return f.channels }
+
+func (f *fakeAudio) SetPosition(frame int64) error {
+	f.from, f.pos = frame, int(frame)
+	return nil
+}
+
+func (f *fakeAudio) Read(dst []float32) (int, error) {
+	n := 0
+	for (f.pos+1)*f.channels <= len(f.frames) && n+f.channels <= len(dst) {
+		copy(dst[n:n+f.channels], f.frames[f.pos*f.channels:(f.pos+1)*f.channels])
+		f.pos++
+		n += f.channels
+	}
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func (f *fakeAudio) Close() error {
+	f.closed.Add(1)
+	return nil
+}
+
+// The app's own audio is read from where playback was, mixed down to mono,
+// and the shared stream is let go when the round ends.
+func TestPlayerCaptureReadsPlayingAudio(t *testing.T) {
+	rate, seconds := 8000, 3
+	// 左声道 0.5、右声道 0.25，混音后应是 0.375。2 秒处起还有整段 3 秒。
+	frames := make([]float32, (seconds*rate+2*rate)*2)
+	for i := 0; i < len(frames); i += 2 {
+		frames[i], frames[i+1] = 0.5, 0.25
+	}
+	src := &fakeAudio{rate: rate, channels: 2, frames: frames}
+	c := &playerCapture{src: src, from: 2 * time.Second}
+	var last float32
+	pcm, gotRate, err := c.Capture(context.Background(), seconds, func(done float32) { last = done })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRate != rate || len(pcm) != seconds*rate {
+		t.Fatalf("got %d samples at %d Hz", len(pcm), gotRate)
+	}
+	if src.from != int64(2*rate) {
+		t.Fatalf("read from frame %d, want %d", src.from, 2*rate)
+	}
+	if pcm[0] != 0.375 || pcm[len(pcm)-1] != 0.375 {
+		t.Fatalf("mix = %v … %v", pcm[0], pcm[len(pcm)-1])
+	}
+	if last != 1 {
+		t.Fatalf("progress ended at %v", last)
+	}
+	c.Close()
+	c.Close()
+	if src.closed.Load() != 1 {
+		t.Fatalf("closed %d times", src.closed.Load())
+	}
+}
+
+// A song that ends before the clip is complete cannot make a fingerprint:
+// it fails as bad audio rather than a service problem.
+func TestPlayerCaptureShortSong(t *testing.T) {
+	src := &fakeAudio{rate: 8000, channels: 2, frames: make([]float32, 8000*2)}
+	c := &playerCapture{src: src}
+	if _, _, err := c.Capture(context.Background(), 3, nil); !errors.Is(err, recognition.ErrBadAudio) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Cancelling the round stops reading instead of waiting for the clip.
+func TestPlayerCaptureCancelled(t *testing.T) {
+	src := &fakeAudio{rate: 8000, channels: 2, frames: make([]float32, 8000*3*2)}
+	c := &playerCapture{src: src}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := c.Capture(ctx, 3, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
 }
 
 // Pressing a candidate searches the app's sources for the song it names: no

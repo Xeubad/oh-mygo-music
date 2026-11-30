@@ -3,11 +3,15 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/player"
 	"mygo-music/internal/recognition"
 )
 
@@ -76,6 +80,7 @@ var errRecognitionHost = errors.New("recognition: no web view on this system")
 type recognitionState struct {
 	open       bool
 	phase      recPhase
+	internal   bool // 识别的是应用内正在播放的音频，而不是周围的声音
 	noMatch    bool
 	failure    recFailure
 	candidates []recognition.Candidate
@@ -88,15 +93,95 @@ type recognitionState struct {
 // Windows is the first platform; elsewhere the entry does not exist.
 func recognitionAvailable() bool { return runtime.GOOS == "windows" }
 
-// newRecognitionCapture returns the recorder of a round.
-func (a *app) newRecognitionCapture() (audioCapture, error) {
+// newRecognitionCapture returns the recorder of a round, and whether it is
+// the app's own playing audio rather than the room. 应用正在放歌时直接读
+// 播放中的音频：不用停播，也不占用麦克风；取不到时（比如源在别的
+// 应用里播放）才退回麦克风。
+func (a *app) newRecognitionCapture() (audioCapture, bool, error) {
 	if !recognitionAvailable() {
-		return nil, errors.New("recognition: not supported on this system")
+		return nil, false, errors.New("recognition: not supported on this system")
 	}
+	internal := a.pl != nil && a.pl.Playing()
 	if a.recognitionCapture != nil {
-		return a.recognitionCapture()
+		capture, err := a.recognitionCapture()
+		return capture, internal, err
 	}
-	return newWebViewCapture()
+	if internal {
+		src, err := a.pl.OpenAudio()
+		if err == nil {
+			return &playerCapture{src: src, from: recognitionFrom(a.pl)}, true, nil
+		}
+	}
+	capture, err := newWebViewCapture()
+	return capture, false, err
+}
+
+// recognitionFrom is where the clip of the playing song starts: at the
+// position playing, or earlier when the song has less than the clip left.
+// 从当前位置往后读，快结束时退一点，保证 3 秒完整。
+func recognitionFrom(pl *player.Player) time.Duration {
+	from := pl.Position()
+	if d := pl.Duration(); d > 0 && from+recognitionSeconds*time.Second > d {
+		from = max(d-recognitionSeconds*time.Second, 0)
+	}
+	return from
+}
+
+// playerCapture is the app's own sound: a second decoder of the download
+// playing, from where playback was, mixed down to mono. 它只读同一首歌的
+// 下载，不暂停也不改变播放；因此不会把两首歌的音频拼进一个指纹。
+type playerCapture struct {
+	src  player.Audio
+	from time.Duration
+	once sync.Once
+}
+
+// Capture reads the clip from the shared download. Read waits for what has
+// not come in yet, so a streaming source takes as long as the network needs.
+func (c *playerCapture) Capture(ctx context.Context, seconds int, progress func(done float32)) ([]float32, int, error) {
+	rate, channels := c.src.SampleRate(), c.src.Channels()
+	if rate <= 0 || channels <= 0 {
+		return nil, 0, errors.New("recognition: the player gave no audio format")
+	}
+	if err := c.src.SetPosition(int64(c.from.Seconds() * float64(rate))); err != nil {
+		return nil, 0, fmt.Errorf("recognition: %w", err)
+	}
+	want := rate * seconds // 单声道样本数
+	pcm := make([]float32, 0, want)
+	buf := make([]float32, 8192*channels)
+	for len(pcm) < want {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		n, err := c.src.Read(buf)
+		// 交错的多声道样本取平均，和采集页面的混音一致。
+		for i := 0; i+channels <= n; i += channels {
+			var sum float32
+			for j := 0; j < channels; j++ {
+				sum += buf[i+j]
+			}
+			pcm = append(pcm, sum/float32(channels))
+		}
+		if progress != nil {
+			progress(min(float32(len(pcm))/float32(want), 1))
+		}
+		if err != nil {
+			if len(pcm) >= want {
+				break
+			}
+			if errors.Is(err, io.EOF) {
+				// 歌在 3 秒内结束了，凑不出指纹。
+				return nil, 0, fmt.Errorf("%w: the song ended", recognition.ErrBadAudio)
+			}
+			return nil, 0, err
+		}
+	}
+	return pcm[:want], rate, nil
+}
+
+// Close lets the shared download go; playback keeps its own.
+func (c *playerCapture) Close() {
+	c.once.Do(func() { _ = c.src.Close() })
 }
 
 // recognitionMatcher returns the client that asks the service.
@@ -120,28 +205,30 @@ func (a *app) startRecognition() {
 	a.recognition.gen++
 	gen := a.recognition.gen
 	ctx, cancel := context.WithTimeout(context.Background(), recognitionRoundTimeout)
-	a.recognition = recognitionState{open: true, phase: recListening, gen: gen, cancel: cancel}
-	// 正在播放时先停声，面板写明“暂停并识别”；结束后不自动续播，
-	// 免得覆盖期间用户的播放操作。
-	if a.pl != nil && a.pl.Playing() {
-		a.pl.PauseForPreview()
-	}
-	go a.runRecognition(ctx, gen)
-}
-
-// runRecognition is one round, off the main thread. Every answer is posted
-// back with its generation: a round the listener stopped cannot change the
-// panel or start anything else.
-func (a *app) runRecognition(ctx context.Context, gen uint64) {
-	capture, err := a.newRecognitionCapture()
+	// 采集器在主线程上建好：它要读播放器的状态，而之后只在它自己的 goroutine 里用。
+	capture, internal, err := a.newRecognitionCapture()
 	if err != nil {
 		failure := recDevice
 		if errors.Is(err, errRecognitionHost) {
 			failure = recHost
 		}
-		a.post(func() { a.failRecognition(gen, failure) })
+		a.recognition = recognitionState{open: true, phase: recFailed, failure: failure, gen: gen}
+		cancel()
 		return
 	}
+	a.recognition = recognitionState{open: true, phase: recListening, gen: gen, cancel: cancel, internal: internal}
+	// 内录时音乐照常播放；只有退回麦克风采集时才需要停声，
+	// 结束后不自动续播，免得覆盖期间用户的播放操作。
+	if !internal && a.pl != nil && a.pl.Playing() {
+		a.pl.PauseForPreview()
+	}
+	go a.runRecognition(ctx, gen, capture)
+}
+
+// runRecognition is one round, off the main thread. Every answer is posted
+// back with its generation: a round the listener stopped cannot change the
+// panel or start anything else.
+func (a *app) runRecognition(ctx context.Context, gen uint64, capture audioCapture) {
 	defer capture.Close()
 	cctx, cancel := context.WithTimeout(ctx, recognitionCaptureTimeout)
 	pcm, rate, err := capture.Capture(cctx, recognitionSeconds, func(done float32) {
