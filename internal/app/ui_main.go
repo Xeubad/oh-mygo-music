@@ -51,7 +51,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.stagePanel.open {
+	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.stagePanel.open && !a.recognition.open {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -115,6 +115,7 @@ func (a *app) view(c *ui.Context) {
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
 	a.stagePanelView(c)
+	a.recognitionDialog(c)
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -128,7 +129,7 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.stagePanel.open {
+	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.stagePanel.open || a.recognition.open {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
@@ -282,6 +283,7 @@ func (a *app) sidebar(c *ui.Context) {
 		if a.can("search") {
 			a.searchField(c)
 		}
+		a.recognitionEntry(c)
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
 			for _, n := range a.sidebarItems() {

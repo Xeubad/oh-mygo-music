@@ -136,5 +136,6 @@ go test ./internal/... # 运行测试
 - [egoist / MyGo Music](https://github.com/egoist/mygo-music) — 上游播放器、界面与插件生态。
 - [MyGo](https://github.com/egoist/mygo) — 原生桌面界面框架。
 - [folia-major](https://github.com/chthollyphile/folia-major) — 歌词舞台动画的参考来源。
+- [NeteaseCloudMusic-Audio-Recognize-Reverse](https://github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse) — 纯 Go 的网易云识曲指纹兼容实现（GPL-3.0），听歌识曲在本机用它计算指纹；不包含 NetEase 插件的 JS/WASM 资产。
 
-本项目基于 **AGPL-3.0** 开源，详见 [LICENSE](LICENSE)。
+本项目基于 **AGPL-3.0** 开源，详见 [LICENSE](LICENSE)。第三方组件与许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
