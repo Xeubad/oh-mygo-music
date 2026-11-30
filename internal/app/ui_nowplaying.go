@@ -308,7 +308,8 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				// 律动舞台无左侧卡片，轻柔模糊底层封面并压低亮度，避免封面细节与大字歌词争夺视线。
 				shade := ui.Box(c.Key("np-stage-blur")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
 					Background(ui.RGBA(8, 9, 13, 0.24*style.shadeScale()))
-				if blur {
+				// 动感波光自己铺一层不透明的满屏底色，这层模糊看不见却每帧都要重算，省掉。
+				if blur && a.animationStyle(tr) != "ripple" {
 					shade.Material(glass.Blur{Radius: radius * 0.65})
 				}
 			case blur && !(a.mvShown(c) && a.mv.hasPicture(tr)):
