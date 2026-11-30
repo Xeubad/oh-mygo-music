@@ -26,6 +26,8 @@ type stageFrame struct {
 	rushRhythm                          string
 	seekRevision, playbackID            uint64
 	spectrum                            bool
+	// accel 由绘制回调写入本帧是否走硬件渲染器：波光据此决定请求节奏。
+	accel *bool
 	// 黑胶唱片的碟心与歌名行要用；其他样式不读。
 	title, artist string
 }
@@ -56,7 +58,8 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	h = max(1, h-npTabsHeight)
 	frame := stageFrame{style: style, lines: lines, current: current, pos: pos, w: w, h: h,
 		motion: a.stageMotion(c), accent: accent, levels: levels, hasLevels: hasLevels, sparks: a.settings.StageSparks,
-		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), title: tr.Name, artist: tr.ArtistNames()}
+		playing: a.pl.Playing(), art: art, trackKey: a.lyricKey(tr), title: tr.Name, artist: tr.ArtistNames(),
+		accel: &a.stageAccel}
 	if style == "rush" || style == "classic" {
 		frame.seekRevision, frame.playbackID = a.pl.StageTempoRevision(), a.pl.StagePlaybackID()
 		frame.spectrum = a.settings.StageAnimation.Spectrum
@@ -93,13 +96,22 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 		default:
 			// 波形、年轮这类大面积描边一帧要几十毫秒，按 30 帧追只会越拖越久；
 			// 它们是背景氛围，20 帧足够顺，能把帧预算让出来。
-			if stageHeavyStyle(style) {
-				c.After(time.Second / 20)
-			} else {
-				c.After(time.Second / 30)
-			}
+			c.After(stageInterval(style, a.stageAccel))
 		}
 	}
+}
+
+// stageInterval 是舞台动效请求下一帧的间隔。波光在硬件渲染器上实测单帧不足
+// 1ms（离屏 D3D11，1180×780 与 1750×1160 都是），可以按 30 帧请求；软件绘制
+// 一帧仍有 25–40ms，继续守 20 帧，免得越追越拖。52Hz 的年轮无论后端都按 20 帧。
+func stageInterval(style string, accel bool) time.Duration {
+	if style == "ripple" && accel {
+		return time.Second / 30
+	}
+	if stageHeavyStyle(style) {
+		return time.Second / 20
+	}
+	return time.Second / 30
 }
 
 // stageHeavyStyle 是每帧要铺满整屏的样式：动感波光的水波、52Hz 的年轮。

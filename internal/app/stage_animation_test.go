@@ -90,3 +90,24 @@ func TestStageDirectorStylePriority(t *testing.T) {
 		t.Fatalf("automatic style = %q", got)
 	}
 }
+
+// 波光只在硬件渲染器上提到 30 帧；软件绘制和 52Hz 的年轮仍守 20 帧，
+// 其他样式本来就按 30 帧请求。
+func TestStageIntervalFollowsBackend(t *testing.T) {
+	cases := []struct {
+		style string
+		accel bool
+		want  time.Duration
+	}{
+		{"ripple", true, time.Second / 30},
+		{"ripple", false, time.Second / 20},
+		{"52hz", true, time.Second / 20},
+		{"52hz", false, time.Second / 20},
+		{"marquee", false, time.Second / 30},
+	}
+	for _, c := range cases {
+		if got := stageInterval(c.style, c.accel); got != c.want {
+			t.Errorf("stageInterval(%q, accel=%v) = %v, want %v", c.style, c.accel, got, c.want)
+		}
+	}
+}

@@ -81,6 +81,10 @@ func renderStageColorMode(c *ui.Context, s stageFrame) {
 		s.accent = ui.RGB(101, 186, 255)
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+		// 记下本帧的后端：波光只在硬件渲染器上把请求节奏提到 30 帧。
+		if s.accel != nil {
+			*s.accel = p.Accelerated()
+		}
 		paint := colorStagePaint{p: p, s: s, x: r.X, y: r.Y, em: em, light: s.preview || !p.Accelerated(), cache: cache}
 		switch s.style {
 		case "rainbow":
