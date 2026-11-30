@@ -29,6 +29,11 @@ const (
 	vinylWordPop     = 180 * time.Millisecond
 	vinylWordPopTo   = 1.06
 	vinylMinDiscPct  = .12
+	// vinylUnlitAlpha 是高亮行还没唱到的字压到的浓度：整句仍是封面色，只是暗一档。
+	vinylUnlitAlpha = .6
+	// vinylGlowEm（按字号）和 vinylGlowAlpha 是高亮行背后的同色柔光，替代原来的白字打底。
+	vinylGlowEm    = .7
+	vinylGlowAlpha = .5
 )
 
 // 光晕与落地阴影的色标：原模组 blur 之后的径向分布，按唱片半径归一。
@@ -262,14 +267,30 @@ func drawStageVinylArm(p *ui.Painter, disc ui.Rect, s stageFrame) {
 
 // stageVinylRow 是一句排好后的样子（位置相对歌词区左上角）。
 type stageVinylRow struct {
-	index  int
-	text   *ui.TextLayout
-	sub    *ui.TextLayout
-	words  []stageListWord
-	units  int
-	top    float32
-	height float32
-	active bool
+	index   int
+	text    *ui.TextLayout
+	sub     *ui.TextLayout
+	src     string // 塑形用的原文和字体，高亮行的柔光按需重排
+	font    ui.Font
+	glow    *ui.TextLayout
+	glowInk ui.Color
+	words   []stageListWord
+	units   int
+	top     float32
+	height  float32
+	active  bool
+}
+
+// glowLayout 是高亮行的同色柔光排版：Span 只带阴影，第一次画高亮时才塑形，
+// 换封面色才重排，逐帧绘制不用再算。
+func (r *stageVinylRow) glowLayout(width float32, sung ui.Color) *ui.TextLayout {
+	if r.glow != nil && r.glowInk == sung {
+		return r.glow
+	}
+	blur := max(8, r.font.Size*vinylGlowEm)
+	r.glowInk = sung
+	r.glow = ui.ShapeRichText([]ui.Span{{Text: r.src, Shadow: ui.NewTextShadow(0, 0, blur, sung.Alpha(vinylGlowAlpha))}}, r.font, width)
+	return r.glow
 }
 
 // stageVinylCache 缓存整份排版；换歌、换尺寸、换语言才重排。
@@ -446,7 +467,7 @@ func stageVinylLayout(s stageFrame, deck vinylDeck, locale string) *stageVinylCa
 		}
 		text := ui.ShapeText(strings.TrimSpace(line.Text), font, area.W)
 		_, height := text.Size()
-		row := stageVinylRow{index: i, text: text, height: height, active: on}
+		row := stageVinylRow{index: i, text: text, height: height, active: on, src: strings.TrimSpace(line.Text), font: font}
 		row.words, row.units = vinylLineWords(*line)
 		if strings.TrimSpace(line.Translation) != "" {
 			sub := ui.ShapeText(strings.TrimSpace(line.Translation), subFont, area.W)
@@ -620,12 +641,22 @@ func (a *app) showStageVinylRow(c *ui.Context, s stageFrame, deck vinylDeck, row
 		subTop = th + deck.font*.62*.18
 	}
 	item.Draw(func(p *ui.Painter, r ui.Rect) {
+		// 高亮行整句用封面色画：唱到的部分满色，没唱到的压暗；背后垫一层同色柔光。
+		// 不再拿白字打底，字形的抗锯齿边缘就不会透出浅白描边。
+		lit := row.active && s.motion > 0 && row.index >= 0 && row.index < len(s.lines)
 		ink := white.Alpha(alpha * enter)
+		if lit {
+			ink = sung.Alpha(alpha * enter * vinylUnlitAlpha)
+			// 阴影会跳过完全透明的前景，用最淡的一档白字带出柔光；入场第一帧字还透明时不先亮。
+			if enter > .01 {
+				p.TextLayout(row.glowLayout(area.W, sung), r.X, r.Y, white.Alpha(1./255))
+			}
+		}
 		p.TextLayout(row.text, r.X, r.Y, ink)
 		if row.sub != nil {
 			p.TextLayout(row.sub, r.X, r.Y+subTop, white.Alpha(.7*alpha*enter))
 		}
-		if row.active && s.motion > 0 && row.index >= 0 && row.index < len(s.lines) {
+		if lit {
 			// 逐字填色：唱到的部分盖一层封面色，正在唱的词按 180ms 的节奏放大 6%。
 			if len(row.words) > 0 && row.units > 0 {
 				drawStageVinylKaraoke(p, row, r.X, r.Y, s.pos, sung.Alpha(alpha))
