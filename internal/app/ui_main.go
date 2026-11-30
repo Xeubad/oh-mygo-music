@@ -233,6 +233,8 @@ func (a *app) load(r route) {
 		if r.id == communityTab {
 			a.loadCommunity()
 		}
+	case pageAISearch:
+		// 结果由 startAISearch 的后台任务写入，进入页面不重新请求。
 	}
 }
 
@@ -466,6 +468,8 @@ func (a *app) content(c *ui.Context) {
 		a.playlistPage(c)
 	case pageSearch:
 		a.searchPage(c)
+	case pageAISearch:
+		a.aiSearchPage(c)
 	case pageStations:
 		a.stationsPage(c)
 	case pageArtist:

@@ -217,6 +217,9 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 		})
 	}
 	a.searchScopeControl(c)
+	if r.kind == music.SearchTracks {
+		a.aiSearchEntry(c, r.query)
+	}
 	if r.kind == music.SearchTracks && a.countDownloadable(d.res.Tracks) > 0 {
 		ui.Row(c).Wrap().Gap(10).Margin(0, 0, 14, 0).Children(func() {
 			a.batchDownloadButtons(c, d.res.Tracks)

@@ -1,0 +1,155 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/music"
+)
+
+// TestAISearchExpandsPlaylistsAndDedupes 检查 AI 搜索把歌单展开成曲目，
+// 并按 (source, id) 去重：两个歌单里的同一首歌只出现一次。
+func TestAISearchExpandsPlaylistsAndDedupes(t *testing.T) {
+	a := newTestApp()
+	a.id = "fake"
+	a.settings.AIBaseURL = keywordServer(t, []string{"写代码", "专注"})
+	a.settings.AIModel = "m"
+
+	src := fake(a)
+	src.search = func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error) {
+		if kind != music.SearchPlaylists {
+			return &music.SearchResult{}, nil
+		}
+		return &music.SearchResult{Playlists: []music.Playlist{
+			{ID: "p1", Name: "写代码专用", Owner: "云音乐官方歌单", TrackCount: 20},
+			{ID: "p2", Name: "随便听听", TrackCount: 5},
+		}}, nil
+	}
+	src.playlist = func(id string) (*music.Playlist, error) {
+		switch id {
+		case "p1":
+			return &music.Playlist{ID: id, Tracks: []music.Track{{ID: "t1", Name: "A"}, {ID: "t2", Name: "B"}}}, nil
+		default:
+			// 与 p1 重复的 t1，加一首新的 t3。
+			return &music.Playlist{ID: id, Tracks: []music.Track{{ID: "t1", Name: "A"}, {ID: "t3", Name: "C"}}}, nil
+		}
+	}
+
+	ch := posts(a)
+	a.startAISearch("写代码的纯音乐")
+	until(t, ch, func() bool { return a.aiSearch.stage == aiSearchDone })
+
+	got := a.aiSearch.tracks
+	if len(got) != 3 {
+		t.Fatalf("tracks = %d, want 3 after dedupe: %+v", len(got), got)
+	}
+	names := []string{got[0].Name, got[1].Name, got[2].Name}
+	want := []string{"A", "B", "C"}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Errorf("tracks[%d] = %q, want %q", i, names[i], want[i])
+		}
+	}
+	for i := range got {
+		if got[i].Source != "fake" {
+			t.Errorf("track %d source = %q, want fake", i, got[i].Source)
+		}
+	}
+}
+
+// TestAISearchAsksOtherSourcesOnlyWhenShort 检查当前源曲目不够时才扩到其他源。
+func TestAISearchAsksOtherSourcesOnlyWhenShort(t *testing.T) {
+	a := newTestApp()
+	a.id = "fake"
+	a.settings.AIBaseURL = keywordServer(t, []string{"写代码"})
+	a.settings.AIModel = "m"
+
+	src := fake(a)
+	src.search = func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error) {
+		if kind != music.SearchPlaylists {
+			return &music.SearchResult{}, nil
+		}
+		return &music.SearchResult{Playlists: []music.Playlist{{ID: "p1", Name: "写代码", TrackCount: 2}}}, nil
+	}
+	src.playlist = func(id string) (*music.Playlist, error) {
+		return &music.Playlist{ID: id, Tracks: []music.Track{{ID: "a1", Name: "A1"}, {ID: "a2", Name: "A2"}}}, nil
+	}
+
+	second := addFake(a, newFakeSource("other"))
+	second.src.(*fakeSource).search = func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error) {
+		if kind != music.SearchPlaylists {
+			return &music.SearchResult{}, nil
+		}
+		return &music.SearchResult{Playlists: []music.Playlist{{ID: "q1", Name: "写代码 too", TrackCount: 2}}}, nil
+	}
+	second.src.(*fakeSource).playlist = func(id string) (*music.Playlist, error) {
+		return &music.Playlist{ID: id, Tracks: []music.Track{{ID: "b1", Name: "B1"}}}, nil
+	}
+
+	ch := posts(a)
+	a.startAISearch("写代码的纯音乐")
+	until(t, ch, func() bool { return a.aiSearch.stage == aiSearchDone })
+
+	sources := map[string]bool{}
+	for _, tr := range a.aiSearch.tracks {
+		sources[tr.Source] = true
+	}
+	if !sources["fake"] || !sources["other"] {
+		t.Fatalf("sources = %v, want both fake and other", sources)
+	}
+}
+
+// keywordServer answers a completion with the terms as a JSON array.
+func keywordServer(t *testing.T, terms []string) string {
+	t.Helper()
+	body, err := json.Marshal(terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		msg := map[string]any{"content": string(body)}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// With MM_FRAMES set, saves the AI search page while it thinks and once its
+// tracks are in.
+func TestAISearchFrame(t *testing.T) {
+	dir := os.Getenv("MM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	query := "music for coding at night"
+	states := []struct {
+		name string
+		st   aiSearchState
+	}{
+		{"ai-search-thinking.png", aiSearchState{query: query, stage: aiSearchThinking}},
+		{"ai-search-done.png", aiSearchState{
+			query:    query,
+			stage:    aiSearchDone,
+			keywords: []string{"City Pop", "late night", "coding"},
+			tracks: []music.Track{
+				song("1", "Rainy Night Lady", "RA MU"),
+				song("2", "Midnight Door", "Miki Matsubara"),
+				song("3", "Ride on Time", "Tatsuro Yamashita"),
+			},
+		}},
+	}
+	for _, s := range states {
+		a := newTestApp()
+		st := s.st
+		a.aiSearch = &st
+		a.route = route{page: pageAISearch, src: "fake", query: query}
+		tt := ui.NewTester(a.view, 1200, 800)
+		tt.Frame()
+		saveFrame(t, dir, s.name, tt.Image())
+	}
+}

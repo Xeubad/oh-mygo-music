@@ -144,6 +144,9 @@ func (a *app) crossHeader(c *ui.Context, cs *crossSearch) {
 	}
 	a.heading(c, "“"+cs.query+"”", sub)
 	a.searchScopeControl(c)
+	if cs.kind == music.SearchTracks {
+		a.aiSearchEntry(c, cs.query)
+	}
 	a.crossSourceChips(c, cs)
 }
 
