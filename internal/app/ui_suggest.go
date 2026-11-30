@@ -72,9 +72,11 @@ func (a *app) searchField(c *ui.Context) {
 		// NSSearchField's does: the query, and the results the sidebar
 		// goes back to.
 		clearable := a.query != "" || a.searched.query != "" && a.searched.src == a.id
-		end := float32(10)
+		// 清除按钮压在输入框右侧；输入框要让出这段宽度，长关键词才不会盖住它。
+		// 用外边距而不是内边距：文字只在自己的框内裁切，内边距挡不住。
+		var margin float32
 		if clearable {
-			end = 28
+			margin = 28
 		}
 		// AI 图标跟在放大镜后面：右侧已经留给清除按钮，长关键词会压到它。
 		ai := a.aiReady()
@@ -83,7 +85,7 @@ func (a *app) searchField(c *ui.Context) {
 			start = 57
 		}
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(start).PaddingEnd(end).
+		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(start).PaddingEnd(10).MarginEnd(margin).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search"))
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted).Absolute().Left(10).Top(8).IgnoreInput(true)
 		if ai {
