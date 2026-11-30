@@ -110,11 +110,10 @@ func (d colorStagePaint) ripple(l *colorStageLayout) {
 	if d.s.motion != 0 {
 		t = max(0, d.s.pos.Seconds())
 	}
-	d.rippleWash(pal)
-	d.rippleWaves(t, pal)
+	d.rippleBackground(t, pal)
 	if l == nil {
 		// 间奏没有正文也要预热，下一句出场才不用现场塑形。
-		d.prefetchGlow(pal)
+		d.prefetchGlow()
 		return
 	}
 	elapsed := float32((d.s.pos - l.line.At).Milliseconds())
@@ -124,13 +123,12 @@ func (d colorStagePaint) ripple(l *colorStageLayout) {
 	d.rippleWatermark(l, pal, elapsed)
 	d.rippleTokens(l, pal, elapsed)
 	d.rippleSubtitle(l, pal, elapsed)
-	d.prefetchGlow(pal)
+	d.prefetchGlow()
 }
 
-// prefetchGlow 每帧给下一句预热一个字的辉光档位。入场动画把浓度从 0 拉到满，
-// 每档都是一份新的阴影排版；集中在换句那几帧塑形，就会出现一次明显的卡顿。
-func (d colorStagePaint) prefetchGlow(pal wavePalette) {
-	if d.light || d.s.motion == 0 {
+// 下一句的水印和字影逐帧准备小字号排版；首次显示时才光栅化，不提前占用图集。
+func (d colorStagePaint) prefetchGlow() {
+	if d.s.preview || d.s.motion == 0 {
 		return
 	}
 	cache := d.cache
@@ -147,17 +145,42 @@ func (d colorStagePaint) prefetchGlow(pal wavePalette) {
 	}
 	if cache.glowLine != next {
 		cache.glowLine, cache.glowNext = next, 0
+		d.waveWatermarkMask(l)
+		return
 	}
 	if cache.glowNext >= len(l.pieces) {
 		return
 	}
 	// 只建这一句，避免把整首的排版都攒在缓存里。
-	g := &l.pieces[cache.glowNext]
-	blur := max(10, d.s.h*.03)
-	for level := 1; level <= cinGlowLevels; level++ {
-		glowLayoutAtFor(g.text, l.textFont, &g.glow, 0, 1, blur, level, pal.keyword)
-	}
+	d.waveTokenMask(l, &l.pieces[cache.glowNext])
 	cache.glowNext++
+}
+
+// 只给氛围层设像素预算，文字仍使用窗口本身的分辨率。小卡片无需二次采样。
+func (d colorStagePaint) rippleBackground(t float64, pal wavePalette) {
+	w, h := d.s.w, d.s.h
+	k := min(float32(1), 640/max(w, h))
+	if k == 1 {
+		d.rippleWash(pal)
+		d.rippleWaves(t, pal)
+		return
+	}
+	cw, ch := max(1, int(math.Round(float64(w*k)))), max(1, int(math.Round(float64(h*k))))
+	c := d.cache // 尺寸在上层缓存键内；暂停或减少动态效果时也不必重绘同一相位。
+	if c.waveCanvas == nil || c.wavePhase != t || c.waveColors != pal {
+		if c.waveCanvas == nil {
+			c.waveCanvas = ui.NewCanvas(cw, ch)
+		}
+		c.waveCanvas.Draw(d.p, func(cp *ui.Painter) {
+			bg := d
+			bg.p, bg.x, bg.y = cp, 0, 0
+			bg.s.w, bg.s.h = float32(cw), float32(ch)
+			bg.rippleWash(pal)
+			bg.rippleWaves(t, pal)
+		})
+		c.wavePhase, c.waveColors = t, pal
+	}
+	d.p.Image(c.waveCanvas.Bitmap(), ui.Rect{X: d.x, Y: d.y, W: w, H: h}, ui.FillBox)
 }
 
 // rippleWash 是底色：主色压暗后的椭圆径向渐变，横向拉宽成 135%。
@@ -251,33 +274,26 @@ func (d colorStagePaint) rippleArc(cx, cy, radius, start, span, width float32, i
 
 // rippleWatermark 是正文背后的大字水印：越长字越小，入场时由大变小、由淡变清。
 func (d colorStagePaint) rippleWatermark(l *colorStageLayout, pal wavePalette, elapsed float32) {
-	word := rippleKeyword(l.line, strings.TrimSpace(l.line.Text))
-	if word == "" {
+	p := rippleEase(clamp01(elapsed / waveKeywordIn))
+	zoom := 1.06 - .06*p
+	if d.s.preview {
+		// 卡片上的水印本来就很小；直接画字，免去缩放往返时对小位图的二次采样。
+		word, font := d.waveWatermarkFont(l)
+		if word == "" {
+			return
+		}
+		shadow := ui.NewTextShadow(0, 0, max(8, d.s.h*.02), pal.keyword.Alpha(.09*p))
+		shape := ui.ShapeRichText([]ui.Span{{Text: word, Shadow: shadow}}, font, d.s.w)
+		w, h := shape.Size()
+		x, y := d.x+d.s.w/2, d.y+d.s.h/2
+		d.p.Transform(ui.Scaling(zoom, zoom), x, y, func() { d.p.TextLayout(shape, x-w/2, y-h/2, pal.keyword.Alpha(.264*p)) })
 		return
 	}
-	w, h := d.s.w, d.s.h
-	runes := []rune(word)
-	size := max(28, min(h*.34, w*.8/float32(max(1, len(runes))))) * .8
-	font := ui.Font{Size: size, Weight: 800}
-	// 手机版的水印罩着按字号换算的模糊，落成一片柔光；MyGo 这里没有整层柔焦，
-	// 改用很低的浓度让它退到背景，避免大字压过正文。
-	p := rippleEase(clamp01(elapsed / waveKeywordIn))
-	fade := .30 * p
-	// MyGo 的文字模糊参数是 2σ，直接用安卓换算前的值即可。
-	shadow := ui.NewTextShadow(0, 0, max(8, h*.02), pal.keyword.Alpha(.3*fade))
-	span := ui.Span{Text: word, Shadow: shadow}
-	shape := ui.ShapeRichText([]ui.Span{span}, font, w)
-	sw, sh := shape.Size()
-	if sw > w*.96 {
-		font.Size *= w * .96 / sw
-		shape = ui.ShapeRichText([]ui.Span{span}, font, w)
-		sw, sh = shape.Size()
+	mask := d.waveWatermarkMask(l)
+	if mask == nil {
+		return
 	}
-	scale := 1.06 - .06*p
-	x, y := d.x+w/2, d.y+h*.5
-	d.p.Transform(ui.Scaling(scale, scale), x, y, func() {
-		d.p.TextLayout(shape, x-sw/2, y-sh/2, pal.keyword.Alpha(.88*fade))
-	})
+	mask.draw(d.p, d.x+(d.s.w-mask.w*zoom)/2, d.y+(d.s.h-mask.h*zoom)/2, zoom, pal.keyword.Alpha(p))
 }
 
 // rippleTokens 画正文：按“字或词”从中间往两边浮现，外侧的从自己那一侧滑进来。
@@ -288,8 +304,6 @@ func (d colorStagePaint) rippleTokens(l *colorStageLayout, pal wavePalette, elap
 	}
 	mid := float32(n-1) / 2
 	motion := d.s.motion
-	// 原版正文一直挂着主色阴影：σ = max(10px, 屏高 3%)/2，偏移向下 1px。
-	blur := max(10, d.s.h*.03)
 	asc := l.textFont.Metrics().Ascent
 	for i := range l.pieces {
 		g := &l.pieces[i]
@@ -303,11 +317,16 @@ func (d colorStagePaint) rippleTokens(l *colorStageLayout, pal wavePalette, elap
 		if p <= 0 {
 			continue
 		}
-		level := int(math.Round(float64(clamp01(.5*p)) * cinGlowLevels))
-		if level > 0 && len(g.glyphs) > 0 {
-			layout := glowLayoutAtFor(g.text, l.textFont, &g.glow, 0, 1, blur, level, pal.keyword)
-			d.p.TextLayout(layout, d.x+g.x+dx+g.glyphs[0].X, d.y+g.y-asc, pal.tint.Alpha(.97*p))
-			continue
+		if len(g.glyphs) > 0 && d.s.preview {
+			level := int(math.Round(float64(.5*p) * cinGlowLevels))
+			if level > 0 {
+				shape := glowLayoutAtFor(g.text, l.textFont, &g.glow, 0, 1, max(10, d.s.h*.03), level, pal.keyword)
+				d.p.TextLayout(shape, d.x+g.x+dx+g.glyphs[0].X, d.y+g.y-asc, pal.tint.Alpha(.97*p))
+				continue
+			}
+		} else if len(g.glyphs) > 0 {
+			mask := d.waveTokenMask(l, g)
+			mask.draw(d.p, d.x+g.x+dx+g.glyphs[0].X, d.y+g.y-asc+1, 1, pal.keyword.Alpha(p))
 		}
 		d.glyph(*g, dx, 0, pal.tint.Alpha(.97*p))
 	}

@@ -36,6 +36,7 @@ func (a *app) animationStyle(tr *music.Track) string {
 
 func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art *artwork, style string, accent ui.Color) {
 	w, h := c.Size()
+	windowH := h
 	pos := a.pl.Position()
 	current := lyrics.Index(lines, pos)
 	var levels [player.Bands]float32
@@ -67,6 +68,13 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 	}
 	// 间奏里热评升上来时，律动画面淡出，和歌词页一致（ui_quiet.go）。
 	dim, _ := a.quietShown(c, stage, tr, lines, true)
+	if style == "ripple" && dim == 0 && a.npT == 1 && a.npShift == 0 {
+		// 只裁满宽且位置稳定的区域，边沿留出余量；无歌词、热评和开合动画仍需完整封面。
+		r := stage.LayoutBounds()
+		if r.X == 0 && r.W == w && r.Y == topBar(c) && r.Y+r.H == windowH-96 && r.H > npTabsHeight+4 {
+			a.backdropCache.covered = ui.Rect{X: r.X, Y: r.Y + npTabsHeight + 2, W: r.W, H: r.H - npTabsHeight - 4}
+		}
+	}
 	stage.Children(func() {
 		ui.Box(c.Key("safe-area")).Absolute().Top(npTabsHeight).Right(0).Bottom(0).Left(0).Children(func() {
 			quietUnder(ui.Box(c.Key("stage-scene")).Absolute().Top(0).Right(0).Bottom(0).Left(0).PassThrough(), dim).Children(func() {

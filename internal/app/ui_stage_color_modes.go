@@ -120,7 +120,8 @@ type colorStagePiece struct {
 	text        string  // 单元的原文，辉光排版要用
 	x, y, width float32 // 字形原点、基线及可见单元在该行上的宽度
 	start, end  time.Duration
-	glow        *cinGlow // 唱和时的阴影排版，逐帧复用
+	glow        *cinGlow  // 唱和时的阴影排版，逐帧复用
+	waveGlow    *waveMask // 波光仅缓存低分辨率的柔光，正文仍按原字号画
 }
 
 type colorStageLayout struct {
@@ -128,6 +129,7 @@ type colorStageLayout struct {
 	pieces         []colorStagePiece
 	font, width, y float32
 	textFont       ui.Font // 塑形字体，辉光排版和基线对齐复用
+	watermark      *waveMask
 }
 
 type colorStageCache struct {
@@ -138,6 +140,10 @@ type colorStageCache struct {
 	rings       [4]*ringsLayout
 	ringsNext   int
 	ringsValues *shader.Values
+	ringsRaster ringsRaster
+	waveCanvas  *ui.Canvas
+	wavePhase   float64
+	waveColors  wavePalette
 	miside      [4]*misideLayout
 	misideNext  int
 	// 动感波光的辉光档位预热进度：预热哪一句、下一个要建的是第几个字。

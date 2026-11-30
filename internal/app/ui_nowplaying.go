@@ -246,6 +246,7 @@ func (a *app) npRise(e ui.Element, n int) ui.Element {
 // nowPlayingView fills the window with what plays: its cover over a slow
 // drift of its own colors, the controls, and lyrics that follow the song.
 func (a *app) nowPlayingView(c *ui.Context) {
+	a.backdropCache.covered = ui.Rect{} // 只相信本次构建的舞台；切页、无歌词或尺寸变动时完整绘制。
 	pl := a.pl
 	tr := pl.Current()
 	w, h := c.Size()
@@ -284,6 +285,10 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		}
 		// Its colors bloom out of the bar's cover as it opens.
 		bloom := ui.Box(c.Key("bloom")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
+		// 年轮是透明的，不能删掉底下的封面模糊；封面不动时缓存合成结果，让歌词刷新不再触发整屏模糊。
+		if a.npPane == paneStage && a.animationStyle(tr) == "52hz" && a.settings.CoverBackdrop && !a.settings.Fog && !a.mvShown(c) {
+			bloom.Cache()
+		}
 		if t := a.npT; t < 1 && !a.npStill {
 			from := a.npFromRect(w, h)
 			s := 1 + 0.3*(1-clamp01(t))

@@ -175,6 +175,7 @@ var Limits vec4
 var SlotCount int
 var Fade float
 var Near, Far vec3
+var Origin vec2
 
 func jitter(p vec2) float {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -190,7 +191,8 @@ func boxDist(p vec2, b vec4, corner float) float {
 	k := abs(p-b.xy)-b.zw+r
 	return length(max(k, vec2(0)))+min(max(k.x,k.y),0)-r
 }
-func Fragment(dst vec4, p vec2) vec4 {
+func Fragment(dst vec4, pos vec2) vec4 {
+	p := pos + Origin
 	firstElem := 0
 	firstBand := 0
 	nearest := 20000.0
@@ -254,12 +256,12 @@ func Fragment(dst vec4, p vec2) vec4 {
 var ringsShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(ringsFragment) })
 
 type ringsUniforms struct {
-	elements, bands, slots, bounds, limits, count, fade, near, far shader.Uniform
+	elements, bands, slots, bounds, limits, count, fade, near, far, origin shader.Uniform
 }
 
 var ringsShaderUniforms = sync.OnceValue(func() ringsUniforms {
 	u := ringsShader().Uniform
-	return ringsUniforms{u("Elements"), u("Bands"), u("Slots"), u("Bounds"), u("Limits"), u("SlotCount"), u("Fade"), u("Near"), u("Far")}
+	return ringsUniforms{u("Elements"), u("Bands"), u("Slots"), u("Bounds"), u("Limits"), u("SlotCount"), u("Fade"), u("Near"), u("Far"), u("Origin")}
 })
 
 func ringsStaticEnergy(birth time.Duration) float32 {
@@ -298,6 +300,7 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 	var slots, bounds [ringsMaxSlots * 4]float32
 	var limits [ringsMaxSlots]float32
 	var elemCount, bandCount, slotCount int
+	x0, y0, x1, y1 := d.s.w, d.s.h, float32(0), float32(0)
 	// 先留够所有源的粗轮廓，再给新源升级细轮廓，避免换句时旧轮廓直接消失。
 	extra := ringsMaxElements
 	for _, src := range sources {
@@ -391,10 +394,23 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 		slots[i], slots[i+1], slots[i+2], slots[i+3] = float32(elemCount), float32(bandCount), shape.gap, corner
 		bounds[i], bounds[i+1], bounds[i+2], bounds[i+3] = (left+right)/2, (top+bottom)/2, (right-left)/2, (bottom-top)/2
 		maxRadius := bands[first*4] + bands[first*4+1] + 1.2
-		limits[slotCount] = shape.gap + maxRadius/.89
+		limit := shape.gap + maxRadius/.89
+		limits[slotCount] = limit
+		x0, y0 = min(x0, left-limit), min(y0, top-limit)
+		x1, y1 = max(x1, right+limit), max(y1, bottom+limit)
 		slotCount++
 	}
 	if slotCount == 0 {
+		return
+	}
+	// 外接框外的像素一定透明；GPU 也不必为屏幕其余部分执行片元程序。
+	x0, y0 = max(0, x0), max(0, y0)
+	x1, y1 = min(d.s.w, x1), min(d.s.h, y1)
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	if !d.p.Accelerated() {
+		cache.ringsRaster.draw(d, x0, y0, x1, y1, fade, elems[:elemCount*4], bands[:bandCount*4], slots[:slotCount*4], bounds[:slotCount*4], limits[:])
 		return
 	}
 	fx, u := ringsShader(), ringsShaderUniforms()
@@ -403,6 +419,6 @@ func (d colorStagePaint) paintRings(cache *colorStageCache, sources []ringsSourc
 	}
 	v := cache.ringsValues.Floats(u.elements, elems[:elemCount*4]...).Floats(u.bands, bands[:bandCount*4]...).
 		Floats(u.slots, slots[:slotCount*4]...).Floats(u.bounds, bounds[:slotCount*4]...).Floats(u.limits, limits[:]...).
-		Int(u.count, int32(slotCount)).Float(u.fade, fade).Color(u.near, d.s.accent).Color(u.far, white)
-	fx.Draw(d.p, ui.Rect{X: d.x, Y: d.y, W: d.s.w, H: d.s.h}, shader.Options{Values: v})
+		Int(u.count, int32(slotCount)).Float(u.fade, fade).Color(u.near, d.s.accent).Color(u.far, white).Floats(u.origin, x0, y0)
+	fx.Draw(d.p, ui.Rect{X: d.x + x0, Y: d.y + y0, W: x1 - x0, H: y1 - y0}, shader.Options{Values: v})
 }
