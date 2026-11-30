@@ -141,6 +141,7 @@ type app struct {
 
 	query     string
 	searchBox ui.Handle
+	aiOn      bool // 侧栏搜索回车走 AI 找歌，而不是普通搜索
 
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings

@@ -6,18 +6,6 @@ import (
 	"mygo-music/internal/i18n"
 )
 
-// aiSearchEntry is the button that starts an AI search from a search page.
-func (a *app) aiSearchEntry(c *ui.Context, query string) {
-	if !a.aiReady() {
-		return
-	}
-	ui.Row(c).Margin(0, 0, 14, 0).Children(func() {
-		if ui.Button(c.Key("ai-search"), T("AI Search")).Height(28).PaddingX(12).Clicked() {
-			a.startAISearch(query)
-		}
-	})
-}
-
 // aiSearchPage shows one AI search: the terms it understood, then the tracks
 // the sources actually returned.
 func (a *app) aiSearchPage(c *ui.Context) {

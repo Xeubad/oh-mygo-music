@@ -147,9 +147,44 @@ func TestAISearchFrame(t *testing.T) {
 		a := newTestApp()
 		st := s.st
 		a.aiSearch = &st
+		a.aiOn = true // 侧栏的 AI 图标点亮时一并看看
+		a.settings.AIBaseURL, a.settings.AIModel = "https://example.com/v1", "m"
+		a.query = query
 		a.route = route{page: pageAISearch, src: "fake", query: query}
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		saveFrame(t, dir, s.name, tt.Image())
+	}
+}
+
+// 侧栏的 AI 图标只切换模式：点它不发起搜索，回车才走 AI 找歌。
+func TestAISearchFromSearchField(t *testing.T) {
+	a := newTestApp()
+	a.settings.AIBaseURL = keywordServer(t, []string{"focus"})
+	a.settings.AIModel = "m"
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+
+	if err := tt.Click("AI Search"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.aiOn || a.aiSearch != nil {
+		t.Fatalf("clicking the icon searched: aiOn=%v", a.aiOn)
+	}
+
+	if err := tt.Click("Search"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("coding")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.aiSearch == nil || a.aiSearch.query != "coding" {
+		t.Fatalf("search = %+v", a.aiSearch)
+	}
+	until(t, ch, func() bool { return a.aiSearch.stage == aiSearchDone })
+	if len(a.aiSearch.keywords) != 1 || a.aiSearch.keywords[0] != "focus" {
+		t.Fatalf("keywords = %v", a.aiSearch.keywords)
 	}
 }

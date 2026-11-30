@@ -76,10 +76,37 @@ func (a *app) searchField(c *ui.Context) {
 		if clearable {
 			end = 28
 		}
+		// AI 图标跟在放大镜后面：右侧已经留给清除按钮，长关键词会压到它。
+		ai := a.aiReady()
+		start := float32(31)
+		if ai {
+			start = 57
+		}
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(end).
+		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(start).PaddingEnd(end).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search"))
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted).Absolute().Left(10).Top(8).IgnoreInput(true)
+		if ai {
+			spark := ui.ButtonBase(c.Key("ai-mode")).Size(22, 22).Radius(11).Center().Absolute().Left(28).Top(4).
+				KeepFocus().FocusRing(false).Label(T("AI Search")).Tooltip(T("AI Search"))
+			if a.aiOn {
+				spark.Background(p.accent.Alpha(0.14))
+			}
+			fill := p.faint
+			switch {
+			case a.aiOn:
+				fill = p.accent
+			case spark.Hovered():
+				fill = p.muted
+			}
+			spark.Children(func() {
+				ui.Text(c, "AI").FontSize(10).FontWeight(700).TextColor(fill).SingleLine()
+			})
+			if spark.Clicked() {
+				// 只切换模式，真正的搜索仍由回车或选中项发起。
+				a.aiOn = !a.aiOn
+			}
+		}
 		if clearable {
 			x := ui.ButtonBase(c.Key("clear-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
 				KeepFocus().FocusRing(false).Label(T("Clear Search"))
@@ -144,8 +171,13 @@ func (a *app) searchField(c *ui.Context) {
 				return
 			}
 			panel.Label(T("Suggestions"))
-			// The query first, which Enter searches as typed.
-			option("query", Tf("Search for “%s”", q), 500)
+			// The query first, which Enter searches as typed; in AI mode it
+			// says so, since that is what the search becomes.
+			first := Tf("Search for “%s”", q)
+			if a.aiOn {
+				first = Tf("AI Search · %s", q)
+			}
+			option("query", first, 500)
 			if s.query == q && len(s.items) > 0 {
 				ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
 				for _, item := range s.items {
@@ -158,9 +190,19 @@ func (a *app) searchField(c *ui.Context) {
 			a.choose(key, q)
 		} else if in.Submitted() && q != "" {
 			cb.SetOpen(false)
-			a.search(q)
+			a.runSearch(q)
 		}
 	})
+}
+
+// runSearch searches for q through the search field: with AI when its mode is
+// on, plainly otherwise.
+func (a *app) runSearch(q string) {
+	if a.aiOn && a.aiReady() {
+		a.startAISearch(q)
+		return
+	}
+	a.search(q)
 }
 
 // choose goes where the option chosen in the search field's popup goes.
@@ -171,15 +213,15 @@ func (a *app) choose(key, q string) {
 	}
 	if h, ok := strings.CutPrefix(key, "history:"); ok {
 		a.query = h
-		a.search(h)
+		a.runSearch(h)
 		return
 	}
 	if key == "query" {
-		a.search(q)
+		a.runSearch(q)
 		return
 	}
 	if item, ok := strings.CutPrefix(key, "suggest:"); ok {
 		a.query = item
-		a.search(item)
+		a.runSearch(item)
 	}
 }
