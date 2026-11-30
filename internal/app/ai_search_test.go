@@ -137,14 +137,15 @@ func TestAISearchFrame(t *testing.T) {
 			stage:    aiSearchDone,
 			keywords: []string{"City Pop", "late night", "coding"},
 			tracks: []music.Track{
-				song("1", "Rainy Night Lady", "RA MU"),
-				song("2", "Midnight Door", "Miki Matsubara"),
-				song("3", "Ride on Time", "Tatsuro Yamashita"),
+				songAt("fake", "1", "Rainy Night Lady", "RA MU"),
+				songAt("fake", "2", "Midnight Door", "Miki Matsubara"),
+				songAt("other", "3", "Ride on Time", "Tatsuro Yamashita"),
 			},
 		}},
 	}
 	for _, s := range states {
 		a := newTestApp()
+		addFake(a, newFakeSource("other"))
 		st := s.st
 		a.aiSearch = &st
 		a.aiOn = true // 侧栏的 AI 图标点亮时一并看看
@@ -186,5 +187,41 @@ func TestAISearchFromSearchField(t *testing.T) {
 	until(t, ch, func() bool { return a.aiSearch.stage == aiSearchDone })
 	if len(a.aiSearch.keywords) != 1 || a.aiSearch.keywords[0] != "focus" {
 		t.Fatalf("keywords = %v", a.aiSearch.keywords)
+	}
+}
+
+// songAt is a song of a source's, with the source it came from.
+func songAt(source, id, name string, artists ...string) music.Track {
+	tr := song(id, name, artists...)
+	tr.Source = source
+	return tr
+}
+
+// AI 找歌的结果按来源分组，来源筛选只留下选中的那个源。
+func TestAISearchFiltersBySource(t *testing.T) {
+	a := newTestApp()
+	addFake(a, newFakeSource("other"))
+	a.aiSearch = &aiSearchState{
+		query:  "coding",
+		stage:  aiSearchDone,
+		tracks: []music.Track{songAt("fake", "1", "Local Song"), songAt("other", "2", "Other Song")},
+	}
+	a.route = route{page: pageAISearch, src: "fake", query: "coding"}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+
+	if err := tt.Click("other"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.aiSearch.filter != "other" {
+		t.Fatalf("filter = %q", a.aiSearch.filter)
+	}
+	if err := tt.Click("All"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.aiSearch.filter != "" {
+		t.Fatalf("filter after All = %q", a.aiSearch.filter)
 	}
 }

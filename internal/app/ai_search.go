@@ -35,6 +35,7 @@ type aiSearchState struct {
 	stage    aiSearchStage
 	keywords []string
 	tracks   []music.Track
+	filter   string // 按来源查看时留下的源 ID，"" 表示全部
 	err      string
 	cancel   context.CancelFunc
 }

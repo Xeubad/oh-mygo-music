@@ -159,9 +159,16 @@ func (a *app) crossSourceChips(c *ui.Context, cs *crossSearch) {
 }
 
 func (a *app) crossChip(c *ui.Context, cs *crossSearch, id, label string) {
+	if a.sourceChip(c, "cross-filter:"+id, label, cs.filter == id) {
+		cs.filter = id
+	}
+}
+
+// sourceChip is the pill that filters results by source; it says whether it
+// was clicked this frame.
+func (a *app) sourceChip(c *ui.Context, key, label string, on bool) bool {
 	p := a.pal
-	on := cs.filter == id
-	chip := ui.ButtonBase(c.Key("cross-filter:" + id)).Height(26).PaddingX(11).Radius(999).
+	chip := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(11).Radius(999).
 		Center().FocusRing(false).Label(label)
 	if on {
 		chip.Background(p.accent.Alpha(0.14)).Border(1, p.accent.Alpha(0.5))
@@ -175,9 +182,7 @@ func (a *app) crossChip(c *ui.Context, cs *crossSearch, id, label string) {
 		}
 		ui.Text(c, label).FontSize(12).TextColor(text).SingleLine()
 	})
-	if chip.Clicked() {
-		cs.filter = id
-	}
+	return chip.Clicked()
 }
 
 // searchScopeControl switches between the active source and every source.
