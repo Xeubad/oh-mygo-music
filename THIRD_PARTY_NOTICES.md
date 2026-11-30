@@ -1,0 +1,25 @@
+# 第三方声明
+
+本项目以 **AGPL-3.0** 分发，见 [LICENSE](LICENSE)。下列组件随发行包一同构建或以源码方式获取；本文件记录来源与许可，不改变项目自身的许可。
+
+## NeteaseCloudMusic-Audio-Recognize-Reverse
+
+- 来源：https://github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse
+- 固定版本：`v0.0.0-20261102202333-5d7f00f8e902`（commit `5d7f00f8e902`），`go.mod`/`go.sum` 固定
+- 许可证：GNU General Public License v3.0（GPL-3.0），见该仓库 `LICENSE`
+- 用途：听歌识曲时在本机计算网易云音频指纹；仓库不包含、本项目也不使用网易浏览器扩展的 `afp.js` / `afp.wasm.js`
+- 未修改该组件源码
+
+该组件在构建时用到的传递依赖：
+
+| 模块 | 许可证 |
+|---|---|
+| `github.com/go-audio/audio`、`riff`、`wav` | Apache-2.0 |
+| `github.com/kazzmir/opus-go` | BSD-3-Clause |
+| `github.com/pion/opus` | MIT |
+
+## 与 AGPL-3.0 的组合
+
+本项目是 AGPL-3.0。GPL-3.0 第 13 节允许把 GPL-3.0 作品与 AGPL-3.0 作品链接或组合为一件作品并分发；组合作品整体按 AGPL-3.0 分发，AGPL-3.0 第 13 节的网络条款适用于整个组合。上述宽松许可依赖与 AGPL-3.0 兼容。
+
+**分发义务（待发版检查）**：发布安装包时需随附本声明与 GPL-3.0 全文或其链接，并向接收者提供对应源码的获取方式——本项目源码，以及 `NeteaseCloudMusic-Audio-Recognize-Reverse` 上述固定版本的源码。具体发行 bundled 内容与源码提供方式在发版检查时核对；本次任务不构建、不发布安装包。

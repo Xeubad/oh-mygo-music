@@ -20,6 +20,7 @@ import (
 	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
+	"mygo-music/internal/recognition"
 )
 
 // vibrancyForPlatform 决定窗口背景材质。Windows 上系统透明关闭时 Mica 会画成
@@ -113,7 +114,7 @@ type app struct {
 	aiAsked        map[string]bool              // songs already asked about after a like
 	aiBar          aiBarState                   // the suggestion after a like, kept until answered
 	aiRefine       aiRefineState                // talking the suggestion into another playlist
-	aiSearch       *aiSearchState                // a natural-language search, from terms to tracks
+	aiSearch       *aiSearchState               // a natural-language search, from terms to tracks
 	aiPrefs        *preferenceStore             // what the AI learned from adopted suggestions
 	deleting       deleteDialog                 // whether to delete a playlist, asked
 	toast          string                       // a message to show once
@@ -164,6 +165,11 @@ type app struct {
 	cross      *crossSearch
 	crossEpoch uint64
 
+	// recognition 是听歌识曲面板与它背后的一轮；识别与采集可注入假实现测试。
+	recognition        recognitionState
+	recognitionClient  recognitionClient
+	recognitionCapture func() (audioCapture, error)
+
 	nowPlaying    bool
 	npOpen        bool    // Now Playing as it last showed: open or not
 	npT           float32 // how far open Now Playing last showed, 0 to 1
@@ -213,9 +219,9 @@ type app struct {
 	backgroundTasksOpen bool
 	// 用户手动收起后，新的下载/分享任务不再自动撑开面板，只更新胶囊上的数量。
 	backgroundTasksPinned bool
-	downloads           downloadCenter
-	downloadPrompt      downloadPromptState
-	trackSelect         trackSelectState
+	downloads             downloadCenter
+	downloadPrompt        downloadPromptState
+	trackSelect           trackSelectState
 	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
 	playbackDetailsOpen    bool
@@ -506,6 +512,8 @@ func Run() error {
 		a.restoreDownloads()
 		a.pl.Changed = func() {
 			a.mv.forceSync = true
+			// 录音期间用户重新播放或切歌，尊重用户动作，停止这一轮采集。
+			a.recognitionPlaybackChanged()
 			if draft := a.sharing; draft != nil && draft.clipPreviewActive && a.pl.Playing() {
 				a.stopSharePreview(draft)
 			}
@@ -548,6 +556,7 @@ func Run() error {
 		})
 		a.setMenu()
 		a.initGlobalShortcuts()
+		a.recognitionClient = recognition.NewClient()
 		a.boot()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
@@ -562,6 +571,9 @@ func Run() error {
 			a.checkSleepTimer()
 		})
 		a.win.OnHide(a.syncDock)
+		// 窗口隐藏或最小化时，识曲面板所依赖的可见状态与设备都该停下。
+		a.win.OnHide(func() { a.stopRecognition() })
+		a.win.OnMinimize(func() { a.stopRecognition() })
 		// Hidden, it draws nothing for a while: what the heap took for
 		// the pages it showed goes back to the system, which Go would
 		// keep for minutes.
@@ -601,6 +613,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		a.stopRecognition()
 		a.closeMV()
 		a.cancelSleepTimer()
 		a.stopBackgroundTasks()
