@@ -29,11 +29,35 @@ const (
 	aiSearchDone
 )
 
+// aiSourcePhase is how far one source has got in an AI search.
+type aiSourcePhase int
+
+const (
+	aiSourceQueued aiSourcePhase = iota
+	aiSourceSearching
+	aiSourceExpanding
+	aiSourceDone
+)
+
+// aiSourceProgress is one source's share of the search process: the phase it
+// is in, the playlists it picked, and the tracks they gave.
+type aiSourceProgress struct {
+	id        string
+	phase     aiSourcePhase
+	playlists []music.Playlist
+	tracks    int
+}
+
+// aiProgressReport tells the page how a source is getting on. 它在各源的
+// goroutine 里调用，回调自己回到主线程。
+type aiProgressReport func(id string, phase aiSourcePhase, playlists []music.Playlist, tracks int)
+
 // aiSearchState is one AI search, from the description to the tracks.
 type aiSearchState struct {
 	query    string
 	stage    aiSearchStage
 	keywords []string
+	sources  []*aiSourceProgress // 搜索过程，按实际询问顺序排列
 	tracks   []music.Track
 	filter   string // 按来源查看时留下的源 ID，"" 表示全部
 	err      string
@@ -65,6 +89,29 @@ func (a *app) startAISearch(query string) {
 	// 主线程的源列表与当前源在这里取快照，后面的 goroutine 不再读 app。
 	current := a.id
 	libs := append([]*library(nil), a.libs...)
+	// 过程列表的顺序与搜索顺序一致：当前来源在前，其它来源随后。
+	for _, lib := range libs {
+		if lib.can("search") && lib.id == current {
+			st.sources = append(st.sources, &aiSourceProgress{id: lib.id})
+		}
+	}
+	for _, lib := range libs {
+		if lib.can("search") && lib.id != current {
+			st.sources = append(st.sources, &aiSourceProgress{id: lib.id})
+		}
+	}
+	report := func(id string, phase aiSourcePhase, playlists []music.Playlist, tracks int) {
+		a.post(func() {
+			if a.aiSearch != st {
+				return
+			}
+			for _, src := range st.sources {
+				if src.id == id {
+					src.phase, src.playlists, src.tracks = phase, playlists, tracks
+				}
+			}
+		})
+	}
 
 	go func() {
 		defer cancel()
@@ -87,7 +134,7 @@ func (a *app) startAISearch(query string) {
 			}
 			st.keywords, st.stage = terms, aiSearchSearching
 		})
-		tracks := a.aiSearchPlaylists(ctx, current, libs, terms)
+		tracks := a.aiSearchPlaylists(ctx, current, libs, terms, report)
 		a.post(func() {
 			if a.aiSearch != st {
 				return
@@ -99,7 +146,7 @@ func (a *app) startAISearch(query string) {
 
 // aiSearchPlaylists asks the current source first, then the others only when
 // its playlists did not yield enough tracks. 这是渐进式：慢源不拖累首屏。
-func (a *app) aiSearchPlaylists(ctx context.Context, current string, libs []*library, terms []string) []music.Track {
+func (a *app) aiSearchPlaylists(ctx context.Context, current string, libs []*library, terms []string, report aiProgressReport) []music.Track {
 	var first, rest []*library
 	for _, lib := range libs {
 		if !lib.can("search") {
@@ -111,17 +158,17 @@ func (a *app) aiSearchPlaylists(ctx context.Context, current string, libs []*lib
 			rest = append(rest, lib)
 		}
 	}
-	tracks := a.playlistsFor(ctx, first, terms)
+	tracks := a.playlistsFor(ctx, first, terms, report)
 	if len(tracks) >= aiSearchEnough || ctx.Err() != nil {
 		return dedupeAITracks(tracks)
 	}
-	tracks = append(tracks, a.playlistsFor(ctx, rest, terms)...)
+	tracks = append(tracks, a.playlistsFor(ctx, rest, terms, report)...)
 	return dedupeAITracks(tracks)
 }
 
 // playlistsFor searches the terms on each source at once; one slow source
 // never holds up the others.
-func (a *app) playlistsFor(ctx context.Context, libs []*library, terms []string) []music.Track {
+func (a *app) playlistsFor(ctx context.Context, libs []*library, terms []string, report aiProgressReport) []music.Track {
 	if len(libs) == 0 {
 		return nil
 	}
@@ -131,7 +178,7 @@ func (a *app) playlistsFor(ctx context.Context, libs []*library, terms []string)
 		wg.Add(1)
 		go func(i int, lib *library) {
 			defer wg.Done()
-			parts[i] = a.playlistsFromLib(ctx, lib, terms)
+			parts[i] = a.playlistsFromLib(ctx, lib, terms, report)
 		}(i, lib)
 	}
 	wg.Wait()
@@ -144,7 +191,8 @@ func (a *app) playlistsFor(ctx context.Context, libs []*library, terms []string)
 
 // playlistsFromLib collects playlists for every term, ranks them, and expands
 // the best one or two. 不能展开的源只贡献歌单名，不贡献曲目。
-func (a *app) playlistsFromLib(ctx context.Context, lib *library, terms []string) []music.Track {
+func (a *app) playlistsFromLib(ctx context.Context, lib *library, terms []string, report aiProgressReport) []music.Track {
+	report(lib.id, aiSourceSearching, nil, 0)
 	var found []music.Playlist
 	for _, term := range terms {
 		if ctx.Err() != nil {
@@ -161,8 +209,10 @@ func (a *app) playlistsFromLib(ctx context.Context, lib *library, terms []string
 		found = found[:aiSearchMaxPlaylists]
 	}
 	if !lib.can("playlist") {
+		report(lib.id, aiSourceDone, found, 0)
 		return nil
 	}
+	report(lib.id, aiSourceExpanding, found, 0)
 	var tracks []music.Track
 	for _, pl := range found {
 		if ctx.Err() != nil || len(tracks) >= aiSearchMaxTracks {
@@ -180,6 +230,7 @@ func (a *app) playlistsFromLib(ctx context.Context, lib *library, terms []string
 		}
 		tracks = append(tracks, full.Tracks...)
 	}
+	report(lib.id, aiSourceDone, found, len(tracks))
 	return tracks
 }
 

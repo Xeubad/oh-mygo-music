@@ -1,6 +1,8 @@
 package app
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -126,24 +128,68 @@ func (a *app) aiSearchSources(c *ui.Context, st *aiSearchState) {
 
 func (a *app) aiSearchStatus(c *ui.Context, st *aiSearchState) {
 	p := a.pal
-	row := func(text string) {
+	line := func(text string) {
 		ui.Row(c).Margin(2, 12, 10, 12).Children(func() {
 			ui.Text(c, text).FontSize(13).TextColor(p.muted)
 		})
 	}
-	switch {
-	case st.err != "":
-		row(T("AI search failed") + ": " + st.err)
+	if st.err != "" {
+		line(T("AI search failed") + ": " + st.err)
 		ui.Row(c).Margin(2, 0, 10, 12).Children(func() {
 			if ui.Button(c.Key("ai-retry"), T("Retry")).Height(26).PaddingX(12).Clicked() {
 				a.startAISearch(st.query)
 			}
 		})
-	case st.stage == aiSearchThinking:
-		row(T("Understanding the request…"))
-	case st.stage == aiSearchSearching:
-		row(T("Searching playlists across sources…"))
-	default:
-		row(T("Nothing found"))
+		return
 	}
+	if st.stage == aiSearchThinking {
+		line(T("Understanding the request…"))
+		return
+	}
+	// 搜索过程：每个来源一行，说明它在排队、搜歌单、展开歌单，还是已有几首。
+	ui.Column(c).Margin(2, 10, 14, 8).Gap(12).Children(func() {
+		for _, src := range st.sources {
+			a.aiSourceProgressRow(c, src)
+		}
+	})
+	if st.stage == aiSearchDone && len(st.tracks) == 0 {
+		line(T("Nothing found"))
+	}
+}
+
+// aiSourceProgressRow is one source's line in the search process.
+func (a *app) aiSourceProgressRow(c *ui.Context, src *aiSourceProgress) {
+	p := a.pal
+	name := src.id
+	if lib := a.libOf(src.id); lib != nil {
+		name = lib.name()
+	}
+	status, color := "", p.muted
+	switch src.phase {
+	case aiSourceQueued:
+		status, color = T("Waiting"), p.faint
+	case aiSourceSearching:
+		status = T("Searching playlists…")
+	case aiSourceExpanding:
+		status = T("Expanding playlists…")
+	case aiSourceDone:
+		if len(src.playlists) == 0 {
+			status = T("No playlists")
+		} else {
+			status = Tf("%d playlists", len(src.playlists)) + " · " + i18n.Songs(src.tracks)
+		}
+	}
+	ui.Column(c).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, name).FontSize(13).FontWeight(600)
+			ui.Text(c, status).FontSize(12).TextColor(color)
+		})
+		if len(src.playlists) > 0 {
+			names := make([]string, len(src.playlists))
+			for i := range src.playlists {
+				names[i] = src.playlists[i].Name
+			}
+			ui.Text(c, strings.Join(names, " · ")).FontSize(12).TextColor(p.faint).SingleLine()
+		}
+	})
 }

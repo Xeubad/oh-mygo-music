@@ -132,6 +132,18 @@ func TestAISearchFrame(t *testing.T) {
 		st   aiSearchState
 	}{
 		{"ai-search-thinking.png", aiSearchState{query: query, stage: aiSearchThinking}},
+		{"ai-search-searching.png", aiSearchState{
+			query:    query,
+			stage:    aiSearchSearching,
+			keywords: []string{"City Pop", "late night", "coding"},
+			sources: []*aiSourceProgress{
+				{id: "fake", phase: aiSourceExpanding, playlists: []music.Playlist{
+					{ID: "p1", Name: "Late Night City Pop"},
+					{ID: "p2", Name: "Coding Focus"},
+				}},
+				{id: "other", phase: aiSourceQueued},
+			},
+		}},
 		{"ai-search-done.png", aiSearchState{
 			query:    query,
 			stage:    aiSearchDone,
@@ -223,5 +235,31 @@ func TestAISearchFiltersBySource(t *testing.T) {
 	tt.Frame()
 	if a.aiSearch.filter != "" {
 		t.Fatalf("filter after All = %q", a.aiSearch.filter)
+	}
+}
+
+// AI 搜索会把每个来源的进度回报给页面，结束时都标成完成。
+func TestAISearchReportsSourceProgress(t *testing.T) {
+	a := newTestApp()
+	a.settings.AIBaseURL = keywordServer(t, []string{"focus"})
+	a.settings.AIModel = "m"
+	src := fake(a)
+	src.search = func(q string, kind music.SearchKind, offset int) (*music.SearchResult, error) {
+		if kind == music.SearchPlaylists {
+			return &music.SearchResult{Playlists: []music.Playlist{{ID: "p1", Name: "Focus"}}}, nil
+		}
+		return &music.SearchResult{}, nil
+	}
+	src.playlist = func(id string) (*music.Playlist, error) {
+		return &music.Playlist{Tracks: []music.Track{song("t1", "One")}}, nil
+	}
+	ch := posts(a)
+	a.startAISearch("coding")
+	until(t, ch, func() bool { return a.aiSearch.stage == aiSearchDone })
+	if len(a.aiSearch.sources) != 1 {
+		t.Fatalf("sources = %d", len(a.aiSearch.sources))
+	}
+	if s := a.aiSearch.sources[0]; s.phase != aiSourceDone || s.tracks != 1 || len(s.playlists) != 1 {
+		t.Fatalf("progress = %+v", s)
 	}
 }
