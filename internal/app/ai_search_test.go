@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -119,13 +119,12 @@ func keywordServer(t *testing.T, terms []string) string {
 	return srv.URL
 }
 
-// With MM_FRAMES set, saves the AI search page while it thinks and once its
-// tracks are in.
+// 用同一描述检查阶段切换、深浅色和空结果，截图不依赖模型或音乐服务的响应速度。
 func TestAISearchFrame(t *testing.T) {
-	dir := os.Getenv("MM_FRAMES")
-	if dir == "" {
-		t.Skip()
-	}
+	dir := framesDir(t)
+	lang := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(lang) })
 	query := "music for coding at night"
 	states := []struct {
 		name string
@@ -137,12 +136,17 @@ func TestAISearchFrame(t *testing.T) {
 			stage:    aiSearchSearching,
 			keywords: []string{"City Pop", "late night", "coding"},
 			sources: []*aiSourceProgress{
-				{id: "fake", phase: aiSourceExpanding, playlists: []music.Playlist{
+				{id: "fake", phase: aiSourceDone},
+				{id: "radio", phase: aiSourceSearching},
+				{id: "other", phase: aiSourceExpanding, playlists: []music.Playlist{
 					{ID: "p1", Name: "Late Night City Pop"},
 					{ID: "p2", Name: "Coding Focus"},
 				}},
-				{id: "other", phase: aiSourceQueued},
 			},
+		}},
+		{"ai-search-empty.png", aiSearchState{
+			query: query, stage: aiSearchDone, keywords: []string{"City Pop", "coding"},
+			sources: []*aiSourceProgress{{id: "fake", phase: aiSourceDone}, {id: "radio", phase: aiSourceDone}},
 		}},
 		{"ai-search-done.png", aiSearchState{
 			query:    query,
@@ -157,7 +161,13 @@ func TestAISearchFrame(t *testing.T) {
 	}
 	for _, s := range states {
 		a := newTestApp()
-		addFake(a, newFakeSource("other"))
+		fake(a).info.Name = "Local Library"
+		other := newFakeSource("other")
+		other.info.Name = "Cloud Music"
+		addFake(a, other)
+		radio := newFakeSource("radio")
+		radio.info.Name = "Open Radio"
+		addFake(a, radio)
 		st := s.st
 		a.aiSearch = &st
 		a.aiOn = true // 侧栏的 AI 图标点亮时一并看看
@@ -165,8 +175,12 @@ func TestAISearchFrame(t *testing.T) {
 		a.query = query
 		a.route = route{page: pageAISearch, src: "fake", query: query}
 		tt := ui.NewTester(a.view, 1200, 800)
-		tt.Frame()
+		tt.SetDark(false)
 		saveFrame(t, dir, s.name, tt.Image())
+		if st.stage == aiSearchSearching {
+			tt.SetDark(true)
+			saveFrame(t, dir, "ai-search-searching-dark.png", tt.Image())
+		}
 	}
 }
 

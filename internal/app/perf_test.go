@@ -178,6 +178,39 @@ func TestBackgroundTaskIdleFrameBudget(t *testing.T) {
 	}
 }
 
+// 活跃阶段只能重画指示器，不能反复构建过程区；结束或减少动态效果时也不应请求连续帧。
+func TestAISearchProcessFrameBudget(t *testing.T) {
+	a := newTestApp()
+	st := &aiSearchState{stage: aiSearchSearching, sources: []*aiSourceProgress{
+		{id: "one", phase: aiSourceSearching},
+		{id: "two", phase: aiSourceExpanding, playlists: []music.Playlist{{Name: "Focus"}}},
+	}}
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		a.pal = paletteFor(c.Theme())
+		a.aiSearchStatus(c, st)
+	}, 640, 480)
+	check := func(state string, wantSpinner bool) {
+		t.Helper()
+		tt.Frame()
+		before := builds
+		tt.Advance(time.Second)
+		_, spinner := tt.AccessByRole(ui.RoleProgress, T("In progress"))
+		if spinner != wantSpinner || builds != before || tt.FramePending() {
+			t.Errorf("%s: spinner=%t, rebuilds=%d, continuous frames=%t", state, spinner, builds-before, tt.FramePending())
+		}
+	}
+	check("active", true)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	check("reduced motion", false)
+	st.stage = aiSearchDone
+	tt.SetPreferences(ui.Preferences{})
+	check("finished", false)
+	st.stage, st.err = aiSearchThinking, "offline"
+	check("failed", false)
+}
+
 // 首页特色卡播放时继续请求唱片动画帧。
 func TestHomeFeatureCardPlayingFrameBudget(t *testing.T) {
 	a := newTestApp()
