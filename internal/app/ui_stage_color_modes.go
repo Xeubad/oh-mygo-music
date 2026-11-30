@@ -81,7 +81,7 @@ func renderStageColorMode(c *ui.Context, s stageFrame) {
 		s.accent = ui.RGB(101, 186, 255)
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-		paint := colorStagePaint{p: p, s: s, x: r.X, y: r.Y, em: em, light: s.preview || !p.Accelerated()}
+		paint := colorStagePaint{p: p, s: s, x: r.X, y: r.Y, em: em, light: s.preview || !p.Accelerated(), cache: cache}
 		switch s.style {
 		case "rainbow":
 			paint.aurora(layout)
@@ -140,6 +140,9 @@ type colorStageCache struct {
 	ringsValues *shader.Values
 	miside      [4]*misideLayout
 	misideNext  int
+	// 动感波光的辉光档位预热进度：预热哪一句、下一个要建的是第几个字。
+	glowLine *lyrics.Line
+	glowNext int
 }
 
 // misideLayoutFor 和 ringsLayoutFor 一样只缓存最近几句。
@@ -315,6 +318,7 @@ type colorStagePaint struct {
 	s        stageFrame
 	x, y, em float32
 	light    bool
+	cache    *colorStageCache
 }
 
 func (d colorStagePaint) glyph(g colorStagePiece, dx, dy float32, ink ui.Color) {

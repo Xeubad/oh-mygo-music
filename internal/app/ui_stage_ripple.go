@@ -113,6 +113,8 @@ func (d colorStagePaint) ripple(l *colorStageLayout) {
 	d.rippleWash(pal)
 	d.rippleWaves(t, pal)
 	if l == nil {
+		// 间奏没有正文也要预热，下一句出场才不用现场塑形。
+		d.prefetchGlow(pal)
 		return
 	}
 	elapsed := float32((d.s.pos - l.line.At).Milliseconds())
@@ -122,6 +124,40 @@ func (d colorStagePaint) ripple(l *colorStageLayout) {
 	d.rippleWatermark(l, pal, elapsed)
 	d.rippleTokens(l, pal, elapsed)
 	d.rippleSubtitle(l, pal, elapsed)
+	d.prefetchGlow(pal)
+}
+
+// prefetchGlow 每帧给下一句预热一个字的辉光档位。入场动画把浓度从 0 拉到满，
+// 每档都是一份新的阴影排版；集中在换句那几帧塑形，就会出现一次明显的卡顿。
+func (d colorStagePaint) prefetchGlow(pal wavePalette) {
+	if d.light || d.s.motion == 0 {
+		return
+	}
+	cache := d.cache
+	if cache == nil || d.s.current < 0 || d.s.current+1 >= len(d.s.lines) {
+		return
+	}
+	next := &d.s.lines[d.s.current+1]
+	if strings.TrimSpace(next.Text) == "" {
+		return
+	}
+	l := cache.layout(next, d.em)
+	if l == nil || len(l.pieces) == 0 {
+		return
+	}
+	if cache.glowLine != next {
+		cache.glowLine, cache.glowNext = next, 0
+	}
+	if cache.glowNext >= len(l.pieces) {
+		return
+	}
+	// 只建这一句，避免把整首的排版都攒在缓存里。
+	g := &l.pieces[cache.glowNext]
+	blur := max(10, d.s.h*.03)
+	for level := 1; level <= cinGlowLevels; level++ {
+		glowLayoutAtFor(g.text, l.textFont, &g.glow, 0, 1, blur, level, pal.keyword)
+	}
+	cache.glowNext++
 }
 
 // rippleWash 是底色：主色压暗后的椭圆径向渐变，横向拉宽成 135%。
