@@ -49,7 +49,6 @@ const (
 	pageSection
 	pageDownloads
 	pagePlugins // the plugins others made, of no source
-	pageAISearch
 )
 
 type route struct {
@@ -114,7 +113,6 @@ type app struct {
 	aiAsked        map[string]bool              // songs already asked about after a like
 	aiBar          aiBarState                   // the suggestion after a like, kept until answered
 	aiRefine       aiRefineState                // talking the suggestion into another playlist
-	aiSearch       *aiSearchState               // a natural-language search, from terms to tracks
 	aiPrefs        *preferenceStore             // what the AI learned from adopted suggestions
 	deleting       deleteDialog                 // whether to delete a playlist, asked
 	toast          string                       // a message to show once
@@ -142,7 +140,6 @@ type app struct {
 
 	query     string
 	searchBox ui.Handle
-	aiOn      bool // 侧栏搜索回车走 AI 找歌，而不是普通搜索
 
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
