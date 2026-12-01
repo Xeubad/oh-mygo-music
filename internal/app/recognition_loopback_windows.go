@@ -109,6 +109,11 @@ func (c *loopbackCapture) Capture(ctx context.Context, seconds int, progress fun
 			if err := capture.GetBuffer(&data, &frames, &flags, &devicePos, &qpcPos); err != nil {
 				return nil, 0, wrapSystemAudio("cannot read loopback", err)
 			}
+			// 空包也要 release；否则这个内层循环会一直问同一个包。
+			if frames == 0 {
+				_ = capture.ReleaseBuffer(frames)
+				break
+			}
 			if flags&wca.AUDCLNT_BUFFERFLAGS_SILENT != 0 || data == nil {
 				// 静音包也计入长度，后面的静音判断才知道确实没声音。
 				pcm = append(pcm, make([]float32, int(frames))...)
