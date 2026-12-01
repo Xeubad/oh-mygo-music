@@ -77,13 +77,9 @@ func (a *app) recognitionBody(c *ui.Context, d *recognitionState) {
 	ui.Text(c, title).FontSize(17).FontWeight(700)
 	switch d.phase {
 	case recListening:
-		if d.internal {
-			ui.Text(c, T("Listening to what's playing in this app for about 3 seconds. The audio is used here and not saved.")).
-				FontSize(12.5).TextColor(p.muted)
-		} else {
-			ui.Text(c, T("Hold the music near this computer for about 3 seconds. The recording is used here and not saved.")).
-				FontSize(12.5).TextColor(p.muted)
-		}
+		a.recognitionSourcePicker(c, d)
+		ui.Text(c, a.recognitionListeningText(d)).
+			FontSize(12.5).TextColor(p.muted)
 		ui.Progress(c, float64(d.progress))
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			if pillButton(c.Key("recognition-cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
@@ -111,9 +107,59 @@ func (a *app) recognitionBody(c *ui.Context, d *recognitionState) {
 		}
 		a.recognitionFooter(c, d)
 	case recFailed:
+		// 失败后仍可换一路来源重试；切换会停掉旧采集并重开。
+		a.recognitionSourcePicker(c, d)
 		ui.Text(c, a.recognitionFailureText(d)).FontSize(12.5).TextColor(p.muted)
 		a.recognitionFooter(c, d)
 	}
+}
+
+// recognitionListeningText says which source the round is hearing. 系统声音
+// 明说是输出混音，不暗示按进程隔离。
+func (a *app) recognitionListeningText(d *recognitionState) string {
+	switch d.active {
+	case recSourceApp:
+		return T("Listening to what's playing in this app for about 3 seconds. The audio is used here and not saved.")
+	case recSourceSystem:
+		return T("Listening to this computer's output mix for about 3 seconds. The audio is used here and not saved.")
+	default:
+		return T("Hold the music near this computer for about 3 seconds. The recording is used here and not saved.")
+	}
+}
+
+// recognitionSourcePicker is the three sources a round can listen to. Picking
+// one stops the current capture and starts the same round from that source;
+// an explicit source is never swapped for another behind the listener's back.
+func (a *app) recognitionSourcePicker(c *ui.Context, d *recognitionState) {
+	p := a.pal
+	sources := []struct {
+		key, label, tooltip string
+		src                 recSource
+	}{
+		{"recognition-source-app", T("This app"), T("Read the song this app is playing, without pausing it."), recSourceApp},
+		{"recognition-source-system", T("System audio"), T("Record this computer's output mix. Other sounds and this app's own playback can be included; pause what you don't want to recognize."), recSourceSystem},
+		{"recognition-source-ambient", T("Ambient"), T("Record the room with the microphone, for another device's sound."), recSourceAmbient},
+	}
+	ui.Row(c).Gap(6).Children(func() {
+		for _, s := range sources {
+			selected := d.active == s.src
+			bg, fg := p.hover, p.text
+			if selected {
+				bg, fg = p.accent.Alpha(0.16), p.accent
+			}
+			b := ui.ButtonBase(c.Key(s.key)).Height(30).Radius(8).PaddingX(12).AlignItems(ui.Center).
+				FocusRing(false).Label(s.label).Tooltip(s.tooltip).Background(bg)
+			if b.Hovered() && !selected {
+				b.Background(p.hover.Over(p.bg))
+			}
+			b.Children(func() {
+				ui.Text(c, s.label).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
+			})
+			if b.Clicked() {
+				a.switchRecognitionSource(s.src)
+			}
+		}
+	})
 }
 
 // recognitionCandidateRow is one song the service named, as its own entry:
@@ -155,22 +201,30 @@ func (a *app) recognitionFooter(c *ui.Context, d *recognitionState) {
 	})
 }
 
-// restartRecognition closes the finished round and begins another.
+// restartRecognition closes the finished round and begins another from the
+// same choice, explicit or implicit.
 func (a *app) restartRecognition() {
-	a.stopRecognition()
-	a.startRecognition()
+	a.beginRecognition(a.recognition.source)
 }
 
 // recognitionFailureText says what went wrong, in words a listener can act
-// on: a device problem, audio a fingerprint cannot use, a timeout, or the
-// service itself. 内录时的设备与格式问题不是麦克风能解决的。
+// on: a device problem, system audio, silence, audio a fingerprint cannot
+// use, a timeout, or the service itself. 内录时的设备与格式问题不是麦克风
+// 能解决的。
 func (a *app) recognitionFailureText(d *recognitionState) string {
 	switch d.failure {
 	case recHost:
 		return T("The song recognition component isn't available on this computer.")
+	case recSystem:
+		return T("System audio isn't available. Check the computer's output device, then try again.")
+	case recSilence:
+		if d.active == recSourceSystem {
+			return T("Nothing was heard from the computer's output. Play some sound, then try again.")
+		}
+		return T("Nothing was heard. Check that the sound is playing and the volume is up, then try again.")
 	case recDevice:
 		if d.internal {
-			return T("The player's audio could not be read. Try again while a song is playing.")
+			return T("This app's audio could not be read. Start a song, or choose another source.")
 		}
 		return T("No microphone is available, or the system did not allow it. Check the microphone and its permission, then try again.")
 	case recFormat:

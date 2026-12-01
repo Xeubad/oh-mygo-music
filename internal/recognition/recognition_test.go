@@ -93,3 +93,21 @@ func TestResampleToFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// 静音判定按峰值：空片段、全零和低于门限的片段都算没听到，正常音量不算。
+func TestSilent(t *testing.T) {
+	if !Silent(nil) {
+		t.Fatal("an empty clip is not silent")
+	}
+	if !Silent(make([]float32, 100)) {
+		t.Fatal("an all-zero clip is not silent")
+	}
+	quiet := make([]float32, 100)
+	quiet[50] = 0.0015
+	if Silent(quiet) {
+		t.Fatal("a clip above the threshold was taken for silence")
+	}
+	if Silent([]float32{0, -0.5, 0}) {
+		t.Fatal("a loud clip was taken for silence")
+	}
+}

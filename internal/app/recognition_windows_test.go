@@ -13,9 +13,14 @@ import (
 	"mygo-music/internal/recognition"
 )
 
-// threeSeconds is a clip the fingerprint takes: 3 seconds at 48 kHz.
+// threeSeconds is a clip the fingerprint takes: 3 seconds at 48 kHz, loud
+// enough not to be taken for silence.
 func threeSeconds() []float32 {
-	return make([]float32, 48000*recognition.Seconds)
+	pcm := make([]float32, 48000*recognition.Seconds)
+	for i := range pcm {
+		pcm[i] = 0.1
+	}
+	return pcm
 }
 
 // untilPhase runs what the app posts until the panel reaches phase, and gives
@@ -41,7 +46,7 @@ func untilPhase(t *testing.T, ch chan func(), a *app, phase recPhase) {
 func TestRecognitionEntryStartsRound(t *testing.T) {
 	a := newTestApp()
 	started := make(chan struct{}, 1)
-	a.recognitionCapture = func() (audioCapture, error) {
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
 		capture := newFakeCapture()
 		started <- struct{}{}
 		return capture, nil
@@ -68,7 +73,7 @@ func TestRecognitionListensToPlayingAudio(t *testing.T) {
 	a := newTestApp()
 	a.pl.Hold(0)
 	started := make(chan struct{}, 1)
-	a.recognitionCapture = func() (audioCapture, error) {
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
 		started <- struct{}{}
 		return newFakeCapture(), nil
 	}
@@ -91,7 +96,7 @@ func TestRecognitionListensToPlayingAudio(t *testing.T) {
 func TestRecognitionStartsOneRound(t *testing.T) {
 	a := newTestApp()
 	var created atomic.Int32
-	a.recognitionCapture = func() (audioCapture, error) {
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
 		created.Add(1)
 		return newFakeCapture(), nil
 	}
@@ -108,7 +113,7 @@ func TestRecognitionStartsOneRound(t *testing.T) {
 func TestRecognitionCancelReleasesCapture(t *testing.T) {
 	a := newTestApp()
 	capture := newFakeCapture()
-	a.recognitionCapture = func() (audioCapture, error) { return capture, nil }
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return capture, nil }
 	a.startRecognition()
 	select {
 	case <-capture.started:
@@ -141,7 +146,7 @@ func TestRecognitionShowsCandidates(t *testing.T) {
 	posts := posts(a)
 	capture := newFakeCapture()
 	capture.pcm, capture.rate = threeSeconds(), 48000
-	a.recognitionCapture = func() (audioCapture, error) { return capture, nil }
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return capture, nil }
 	matcher := newFakeMatcher()
 	matcher.candidates = []recognition.Candidate{{Service: recognition.Service, ID: "1", Name: "Song", Artists: []string{"Artist"}}}
 	a.recognitionClient = matcher
@@ -171,7 +176,7 @@ func TestRecognitionFailureRetries(t *testing.T) {
 	posts := posts(a)
 	capture := newFakeCapture()
 	capture.pcm, capture.rate = threeSeconds(), 48000
-	a.recognitionCapture = func() (audioCapture, error) { return capture, nil }
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return capture, nil }
 	matcher := newFakeMatcher()
 	matcher.err = errors.New("service down")
 	a.recognitionClient = matcher
@@ -182,7 +187,7 @@ func TestRecognitionFailureRetries(t *testing.T) {
 		t.Fatalf("failure = %d", a.recognition.failure)
 	}
 	// 重试换一个新采集器，旧的一轮不再改写面板。
-	a.recognitionCapture = func() (audioCapture, error) { return newFakeCapture(), nil }
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return newFakeCapture(), nil }
 	a.restartRecognition()
 	if !a.recognition.open || a.recognition.phase != recListening {
 		t.Fatalf("retry did not begin a round: %+v", a.recognition)
@@ -196,7 +201,7 @@ func TestRecognitionNoMatch(t *testing.T) {
 	posts := posts(a)
 	capture := newFakeCapture()
 	capture.pcm, capture.rate = threeSeconds(), 48000
-	a.recognitionCapture = func() (audioCapture, error) { return capture, nil }
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return capture, nil }
 	matcher := newFakeMatcher()
 	matcher.err = recognition.ErrNoMatch
 	a.recognitionClient = matcher
@@ -206,5 +211,162 @@ func TestRecognitionNoMatch(t *testing.T) {
 	if !a.recognition.noMatch || a.recognition.failure != recOK {
 		t.Fatalf("state = %+v", a.recognition)
 	}
+	a.stopRecognition()
+}
+
+// waitClosed waits for a recorder to be released, rather than sleeping a fixed
+// time and hoping the goroutine got there.
+func waitClosed(t *testing.T, c *fakeCapture) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for c.closed.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("the recorder was not released")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// Explicitly choosing this app's audio with nothing playing reports that
+// source's failure; it must not quietly switch to the microphone.
+func TestRecognitionExplicitAppWithoutPlaybackFails(t *testing.T) {
+	a := newTestApp()
+	a.beginRecognition(recSourceApp)
+	if a.recognition.phase != recFailed || a.recognition.failure != recDevice {
+		t.Fatalf("state = %+v", a.recognition)
+	}
+	if a.recognition.source != recSourceApp || a.recognition.active != recSourceApp {
+		t.Fatalf("source = %v, active = %v", a.recognition.source, a.recognition.active)
+	}
+}
+
+// Explicitly choosing system audio while the app plays keeps playback going
+// and does not read the app's own audio instead.
+func TestRecognitionExplicitSystemKeepsPlayback(t *testing.T) {
+	a := newTestApp()
+	a.pl.Hold(0)
+	capture := newFakeCapture()
+	asked := make(chan recSource, 1)
+	a.recognitionCapture = func(src recSource) (audioCapture, error) {
+		asked <- src
+		return capture, nil
+	}
+	a.beginRecognition(recSourceSystem)
+	select {
+	case src := <-asked:
+		if src != recSourceSystem {
+			t.Fatalf("asked for source %v", src)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the recorder was never made")
+	}
+	if !a.pl.Playing() {
+		t.Fatal("choosing system audio paused playback")
+	}
+	if a.recognition.active != recSourceSystem || a.recognition.internal {
+		t.Fatalf("state = %+v", a.recognition)
+	}
+	a.stopRecognition()
+}
+
+// Explicitly choosing the microphone while the app plays neither pauses it
+// nor lets a playback change end the round the listener asked for.
+func TestRecognitionExplicitAmbientKeepsRound(t *testing.T) {
+	a := newTestApp()
+	a.pl.Hold(0)
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return newFakeCapture(), nil }
+	a.beginRecognition(recSourceAmbient)
+	if !a.pl.Playing() {
+		t.Fatal("choosing the microphone paused playback")
+	}
+	if a.recognition.active != recSourceAmbient {
+		t.Fatalf("active = %v", a.recognition.active)
+	}
+	a.recognitionPlaybackChanged()
+	if !a.recognition.open || a.recognition.phase != recListening {
+		t.Fatalf("playback ended a round the listener chose: %+v", a.recognition)
+	}
+	a.stopRecognition()
+}
+
+// Switching sources releases the old recorder and makes the old round's late
+// answer change nothing.
+func TestRecognitionSwitchSourceReleasesOld(t *testing.T) {
+	a := newTestApp()
+	made := make(chan *fakeCapture, 4)
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
+		c := newFakeCapture()
+		made <- c
+		return c, nil
+	}
+	a.beginRecognition(recSourceAuto)
+	first := <-made
+	<-first.started
+	gen := a.recognition.gen
+	a.switchRecognitionSource(recSourceSystem)
+	second := <-made
+	<-second.started
+	if a.recognition.gen == gen {
+		t.Fatal("the generation did not advance")
+	}
+	waitClosed(t, first)
+	if a.recognition.source != recSourceSystem || a.recognition.active != recSourceSystem {
+		t.Fatalf("state = %+v", a.recognition)
+	}
+	a.finishRecognition(gen, []recognition.Candidate{{Name: "Late"}}, nil)
+	if len(a.recognition.candidates) != 0 {
+		t.Fatalf("a late round changed the panel: %+v", a.recognition)
+	}
+	a.stopRecognition()
+}
+
+// A silent clip says nothing was heard, and is never sent to the service.
+func TestRecognitionSilenceFails(t *testing.T) {
+	a := newTestApp()
+	posts := posts(a)
+	capture := newFakeCapture()
+	capture.pcm, capture.rate = make([]float32, 48000*recognition.Seconds), 48000
+	a.recognitionCapture = func(recSource) (audioCapture, error) { return capture, nil }
+	matcher := newFakeMatcher()
+	a.recognitionClient = matcher
+	a.beginRecognition(recSourceAmbient)
+	close(capture.release)
+	untilPhase(t, posts, a, recFailed)
+	if a.recognition.failure != recSilence {
+		t.Fatalf("failure = %d", a.recognition.failure)
+	}
+	select {
+	case <-matcher.asked:
+		t.Fatal("silence was sent to the service")
+	default:
+	}
+	a.stopRecognition()
+}
+
+// The panel's source buttons switch the round: the old recorder is released
+// and the new source takes over.
+func TestRecognitionSourcePickerSwitches(t *testing.T) {
+	a := newTestApp()
+	made := make(chan *fakeCapture, 4)
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
+		c := newFakeCapture()
+		made <- c
+		return c, nil
+	}
+	a.beginRecognition(recSourceAuto)
+	first := <-made
+	<-first.started
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click("System audio"); err != nil {
+		t.Fatal(err)
+	}
+	second := <-made
+	<-second.started
+	if a.recognition.source != recSourceSystem || a.recognition.active != recSourceSystem {
+		t.Fatalf("state = %+v", a.recognition)
+	}
+	waitClosed(t, first)
 	a.stopRecognition()
 }

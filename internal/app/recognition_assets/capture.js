@@ -30,10 +30,16 @@ const Rec = (() => {
     if (!stopped) {
       return context.sampleRate;
     }
-    // 关掉回声消除、降噪与自动增益：识曲要的是环境声本身。
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
+    try {
+      // 关掉回声消除、降噪与自动增益：识曲要的是环境声本身。
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (error) {
+      // 权限拒绝与设备缺失要分开提示，所以把 DOMException 名称交回 Go 分类，
+      // 而不是抛成采集失败。
+      return 'error:' + (error && error.name ? error.name : 'unknown');
+    }
     context = new AudioContext({ latencyHint: 'interactive' });
     await context.resume();
     await context.audioWorklet.addModule('worklet.js');
