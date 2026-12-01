@@ -106,3 +106,19 @@ func ResampleToFingerprint(pcm []float32, rate int) ([]float32, error) {
 	}
 	return out, nil
 }
+
+// silencePeak is the peak below which a clip is taken as "nothing was heard":
+// about -60 dBFS. Anything quieter is not useful to a fingerprint, so the
+// panel says so instead of asking the service about silence.
+const silencePeak = 1e-3
+
+// Silent says a clip is too quiet to hold anything a listener meant to
+// recognize. An empty clip counts as silent.
+func Silent(pcm []float32) bool {
+	for _, v := range pcm {
+		if math.Abs(float64(v)) >= silencePeak {
+			return false
+		}
+	}
+	return true
+}

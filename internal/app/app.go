@@ -165,7 +165,7 @@ type app struct {
 	// recognition 是听歌识曲面板与它背后的一轮；识别与采集可注入假实现测试。
 	recognition        recognitionState
 	recognitionClient  recognitionClient
-	recognitionCapture func() (audioCapture, error)
+	recognitionCapture func(recSource) (audioCapture, error)
 
 	nowPlaying    bool
 	npOpen        bool    // Now Playing as it last showed: open or not

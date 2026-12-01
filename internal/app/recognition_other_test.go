@@ -13,7 +13,7 @@ import (
 func TestRecognitionEntryHiddenOffWindows(t *testing.T) {
 	a := newTestApp()
 	made := 0
-	a.recognitionCapture = func() (audioCapture, error) {
+	a.recognitionCapture = func(recSource) (audioCapture, error) {
 		made++
 		return newFakeCapture(), nil
 	}

@@ -132,11 +132,11 @@ func (c *webViewCapture) Capture(ctx context.Context, seconds int, progress func
 	if err != nil {
 		return nil, 0, fmt.Errorf("recognition: %w", err)
 	}
-	rate, ok := ready.(float64)
-	if !ok || rate <= 0 || rate > 192000 {
-		return nil, 0, errors.New("recognition: the recorder gave no sample rate")
+	rate, err := recognitionPageRate(ready)
+	if err != nil {
+		return nil, 0, err
 	}
-	want := int(rate) * seconds
+	want := rate * seconds
 	pcm := make([]float32, 0, want+4096)
 	tick := time.NewTicker(recognitionPoll)
 	defer tick.Stop()
@@ -163,13 +163,27 @@ func (c *webViewCapture) Capture(ctx context.Context, seconds int, progress func
 			}
 			if len(pcm) >= want {
 				c.stopPage()
-				return pcm[:want], int(rate), nil
+				return pcm[:want], rate, nil
 			}
 			if progress != nil {
 				progress(float32(len(pcm)) / float32(want))
 			}
 		}
 	}
+}
+
+// recognitionPageRate reads what the page's begin() answered: the sample rate,
+// or a DOMException name the page returned instead of throwing. 权限和设备
+// 受阻归为设备问题，面板才不会误报成识曲服务失败。
+func recognitionPageRate(ready interface{}) (int, error) {
+	if s, ok := ready.(string); ok && strings.HasPrefix(s, "error:") {
+		return 0, fmt.Errorf("%w: %s", errRecognitionDevice, strings.TrimPrefix(s, "error:"))
+	}
+	rate, ok := ready.(float64)
+	if !ok || rate <= 0 || rate > 192000 {
+		return 0, errors.New("recognition: the recorder gave no sample rate")
+	}
+	return int(rate), nil
 }
 
 // waitReady waits for the page's script to load.
