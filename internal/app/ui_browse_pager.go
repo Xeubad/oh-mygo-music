@@ -18,15 +18,19 @@ import (
 // pagerGlide is how a pager goes to the page it was turned to.
 var pagerGlide = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.08}}
 
+const modeRowGap = 16
+
 // pagerState is a pager's place, and the cards its pages hold beyond the first
 // batch, which is what the section came with.
 type pagerState struct {
-	cards   []any    // music.Station, music.Playlist, or music.Link in batch order
-	next    string   // the page of the next batch of cards, none at the end
-	loading bool     // the next batch is being asked for
-	err     string   // why the next batch didn't come
-	off     ui.Point // where the cards rest, dragged sideways
-	by      float32  // how far a swipe across them has gone
+	width    float32
+	capacity int
+	cards    []any    // music.Station, music.Playlist, or music.Link in batch order
+	next     string   // the page of the next batch of cards, none at the end
+	loading  bool     // the next batch is being asked for
+	err      string   // why the next batch didn't come
+	off      ui.Point // where the cards rest, dragged sideways
+	by       float32  // how far a swipe across them has gone
 }
 
 // seed takes the cards the section came with, once.
@@ -50,11 +54,9 @@ func (ps *pagerState) seed(sec *music.Section) {
 func (ps *pagerState) count() int { return len(ps.cards) }
 
 // pages is how many pages the cards make, cols across.
-func (ps *pagerState) pages(cols int) int {
-	if cols < 1 {
-		cols = 1
-	}
-	return max(1, (ps.count()+cols-1)/cols)
+func (ps *pagerState) pages(capacity int) int {
+	capacity = max(1, capacity)
+	return max(1, (ps.count()+capacity-1)/capacity)
 }
 
 // page is the page shown: the one the cards rest nearest to.
@@ -71,6 +73,19 @@ func (ps *pagerState) turn(dir int, width float32, pages int) {
 	at := min(max(ps.page(width, pages)+dir, 0), pages-1)
 	ps.off = ui.Point{X: -float32(at) * width}
 	ps.by = 0
+}
+
+// 缩放后按原页首卡重新对齐；旧像素偏移不能直接当作新宽度的整页。
+func (ps *pagerState) reflow(width float32, capacity int) {
+	if ps.width == width && ps.capacity == capacity {
+		return
+	}
+	if ps.capacity > 0 {
+		first := ps.page(ps.width, ps.pages(ps.capacity)) * ps.capacity
+		ps.off = ui.Point{X: -float32(first/capacity) * width}
+		ps.by = 0
+	}
+	ps.width, ps.capacity = width, capacity
 }
 
 // swipe turns a page once a swipe across the cards has gone far enough: to the
@@ -191,14 +206,14 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 }
 
 // cardPager shows a section's cards a page at a time.
-func (a *app) cardPager(c *ui.Context, pageID string, section, cols int, sec *music.Section) {
+func (a *app) cardPager(c *ui.Context, pageID string, section, cols, capacity int, sec *music.Section) {
 	lib := a.library
 	ps := a.pagerOf(lib, pageID, section, sec)
 	if ps == nil {
 		return
 	}
 	n, width := ps.count(), a.pageWidth(c)
-	pages := ps.pages(cols)
+	pages := ps.pages(capacity)
 	at := ps.page(width, pages)
 	// What comes after the last page is asked for as it shows, so turning to
 	// it finds the cards there. A batch that failed waits for the arrow to ask
@@ -215,6 +230,9 @@ func (a *app) cardPager(c *ui.Context, pageID string, section, cols int, sec *mu
 	c.OnWindowShortcut(0, ui.KeyRight, func() { ps.turn(1, width, pages) })
 	box.Children(func() {
 		row := ui.Row(c.Key(pagerRowKey{pageID, section})).Width(float32(pages) * width).Shrink(0)
+		if ps.capacity > 0 {
+			row.AlignItems(ui.Start) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
+		}
 		row.Draggable(&ps.off, ui.DraggableOptions{
 			Axis:      ui.Horizontal,
 			Bounds:    &ui.Rect{X: -float32(pages-1) * width, W: float32(pages-1) * width},
@@ -230,10 +248,21 @@ func (a *app) cardPager(c *ui.Context, pageID string, section, cols int, sec *mu
 			return true
 		})
 		row.Children(func() {
+			var tracks []ui.Track
+			if ps.capacity > 0 {
+				for range (min(capacity, n) + cols - 1) / cols {
+					tracks = append(tracks, ui.Fixed(modeRowHeight(width, cols)))
+				}
+			}
 			for p := range pages {
+				from, to := p*capacity, min((p+1)*capacity, n)
 				ui.Box(c).Width(width).Shrink(0).Children(func() {
-					ui.Grid(c).Columns(cols).GapX(20).Children(func() {
-						a.pagerCards(c, ps, p*cols, min((p+1)*cols, n))
+					grid := ui.Grid(c).Columns(cols).GapX(20).GapY(modeRowGap)
+					if len(tracks) != 0 {
+						grid.RowTracks(tracks[:(to-from+cols-1)/cols]...)
+					}
+					grid.Children(func() {
+						a.pagerCards(c, ps, from, to)
 					})
 				})
 			}
@@ -272,23 +301,33 @@ type pagerRowKey struct {
 
 // pagerControls are the arrows that turn a pager's pages, and the page it shows
 // of them, beside the section's title.
-func (a *app) pagerControls(c *ui.Context, pageID string, section, cols int, sec *music.Section) {
+func (a *app) pagerControls(c *ui.Context, pageID string, section, capacity int, sec *music.Section) {
 	lib := a.library
 	ps := a.pagerOf(lib, pageID, section, sec)
 	if ps == nil {
 		return
 	}
 	width := a.pageWidth(c)
-	pages := ps.pages(cols)
+	pages := ps.pages(capacity)
 	at := ps.page(width, pages)
 	// More cards may come, so the last page is still a page to turn to.
 	more := ps.next != "" || ps.loading || ps.err != ""
 	if pages < 2 && !more {
 		return
 	}
+	a.pageArrows(c, "", at, pages, ps.err, at < pages-1 || (more && !ps.loading), func(dir int) {
+		if dir > 0 && ps.err != "" {
+			a.loadPager(lib, pageID, section, ps.next)
+			return
+		}
+		ps.turn(dir, width, pages)
+	})
+}
+
+func (a *app) pageArrows(c *ui.Context, prefix string, at, pages int, problem string, next bool, turn func(int)) {
 	p := a.pal
-	arrow := func(key, label, glyph string, on bool, turn func()) {
-		b := ui.ButtonBase(c.Key(key)).Padding(2, 8).Radius(6).FocusRing(false).Label(T(label))
+	arrow := func(key, label, glyph string, on bool, dir int) {
+		b := ui.ButtonBase(c.Key(key)).Padding(2, 8).Radius(6).FocusRing(false).Label(prefix + T(label))
 		if !on {
 			b.Disabled(true)
 		} else if b.Hovered() {
@@ -302,24 +341,15 @@ func (a *app) pagerControls(c *ui.Context, pageID string, section, cols int, sec
 			ui.Text(c, glyph).FontSize(15).TextColor(color)
 		})
 		if on && b.Clicked() {
-			turn()
+			turn(dir)
 		}
 	}
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-		arrow("pager-back", "Previous page", "‹", at > 0, func() { ps.turn(-1, width, pages) })
-		if ps.err != "" {
-			// The batch that didn't come says why, and the arrow asks again.
-			ui.Text(c, ps.err).FontSize(12).TextColor(p.muted).MaxLines(1).Margin(0, 8, 0, 0)
+		arrow("pager-back", "Previous page", "‹", at > 0, -1)
+		if problem != "" {
+			ui.Text(c, problem).FontSize(12).TextColor(p.muted).MaxLines(1).Margin(0, 8, 0, 0)
 		}
 		ui.Text(c, fmt.Sprintf("%d / %d", at+1, pages)).FontSize(12).TextColor(p.muted).Margin(0, 6, 0, 6)
-		next := at < pages-1 || (more && !ps.loading)
-		arrow("pager-on", "Next page", "›", next, func() {
-			if ps.err != "" {
-				// A batch that didn't come is asked for again, in its place.
-				a.loadPager(lib, pageID, section, ps.next)
-				return
-			}
-			ps.turn(1, width, pages)
-		})
+		arrow("pager-on", "Next page", "›", next, 1)
 	})
 }

@@ -18,11 +18,13 @@ import (
 
 // browseData is what the app has of a page, kept as it loads anew.
 type browseData struct {
-	page    *music.Browse
-	at      time.Time // when page came
-	loading bool
-	err     string
-	pagers  map[int]*pagerState // where the section's pagers rest, by section
+	page          *music.Browse
+	at            time.Time // when page came
+	loading       bool
+	err           string
+	pagers        map[int]*pagerState // where the section's pagers rest, by section
+	headingHeight float32             // 实测页头、常用区和探索标题的总高度，不含滚动位移。
+	commonFirst   int                 // 常用模式记卡片位置，不跟随探索区的续批游标。
 }
 
 // loadBrowse loads a page, unless it has, or again. One loaded longer than
@@ -68,6 +70,9 @@ func (a *app) browsePage(c *ui.Context) {
 			return
 		}
 		a.trackSkeleton(c, a.pageShimmer(c), true, func(c *ui.Context) {})
+		return
+	}
+	if lib.id == "qishui-app-login" && id == "listening-modes" && a.listeningModes(c, d) {
 		return
 	}
 	a.browseRows(c, d.page, id, func(c *ui.Context) { a.browseHeader(c, d.page) })
@@ -251,7 +256,7 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 		case rowTrack:
 			a.trackRow(c, sec.Tracks, r.from, true, "")
 		case rowPager:
-			a.cardPager(c, pageID, r.section, cols, sec)
+			a.cardPager(c, pageID, r.section, cols, cols, sec)
 		case rowEmpty:
 			ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
 		default:
@@ -262,16 +267,22 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 
 // browseTitle is a section's title, with the pages of it, or a way to all of
 // it, if there's more.
-func (a *app) browseTitle(c *ui.Context, pageID string, section, cols int, sec *music.Section, first bool) {
+func (a *app) browseTitle(c *ui.Context, pageID string, section, capacity int, sec *music.Section, first bool) {
 	margin := float32(34)
 	if first {
 		margin = 0
 	}
+	a.browseHeading(c, sec, margin, func() {
+		if sec.Pager {
+			a.pagerControls(c, pageID, section, capacity, sec)
+		}
+	})
+}
+
+func (a *app) browseHeading(c *ui.Context, sec *music.Section, margin float32, controls func()) {
 	ui.Row(c).Margin(margin, 12, 14, 12).AlignItems(ui.Baseline).Children(func() {
 		ui.Text(c, sec.Title).FontSize(19).FontWeight(700).LetterSpacing(-0.3).Grow(1).Shrink(1).MinWidth(0)
-		if sec.Pager {
-			a.pagerControls(c, pageID, section, cols, sec)
-		}
+		controls()
 		if sec.MorePage != "" {
 			more := ui.ButtonBase(c.Key("more")).Padding(2, 8).Radius(6).FocusRing(false).Label(T("See All"))
 			if more.Hovered() {
