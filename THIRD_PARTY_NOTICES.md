@@ -18,6 +18,22 @@
 | `github.com/kazzmir/opus-go` | BSD-3-Clause |
 | `github.com/pion/opus` | MIT |
 
+## go-wca
+
+- 来源：https://github.com/moutend/go-wca
+- 固定版本：`v0.3.0`，`go.mod`/`go.sum` 固定
+- 许可证：MIT
+- 用途：Windows 听歌识曲的「系统声音」来源，用 WASAPI 共享模式回环读取默认播放端点的输出混音
+- 未修改该组件源码
+
+## go-ole
+
+- 来源：https://github.com/go-ole/go-ole
+- 固定版本：`v1.3.0`，`go.mod`/`go.sum` 固定
+- 许可证：MIT
+- 用途：`go-wca` 调用 Windows COM 接口的依赖；仅在 Windows 构建时参与
+- 未修改该组件源码
+
 ## 与 AGPL-3.0 的组合
 
 本项目是 AGPL-3.0。GPL-3.0 第 13 节允许把 GPL-3.0 作品与 AGPL-3.0 作品链接或组合为一件作品并分发；组合作品整体按 AGPL-3.0 分发，AGPL-3.0 第 13 节的网络条款适用于整个组合。上述宽松许可依赖与 AGPL-3.0 兼容。
