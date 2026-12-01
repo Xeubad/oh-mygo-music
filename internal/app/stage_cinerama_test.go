@@ -141,7 +141,7 @@ func TestCineramaRingFitsItsPath(t *testing.T) {
 	}
 }
 
-// 丝带淡边应透出底下已画的内容，而不是覆盖成舞台底色。
+// 丝带淡边应透出底下已画的内容，换封面主色后同一条丝带也应跟着换色。
 func TestCineramaRibbonMaskRevealsBackground(t *testing.T) {
 	const w, h = 240, 180
 	paint := cinPaint{geo: cinGeometry{w: w, h: h, unit: 1}, accent: ui.RGB(200, 80, 40), still: true}
@@ -159,6 +159,11 @@ func TestCineramaRibbonMaskRevealsBackground(t *testing.T) {
 	edge, corner := img.RGBAAt(0, h/2), img.RGBAAt(0, 0)
 	if edge.B < 170 || corner.B < edge.B || corner.R > edge.R {
 		t.Fatalf("遮罩应向四边渐隐且在角落相乘：边 %v，角 %v", edge, corner)
+	}
+	paint.accent = ui.RGB(40, 190, 80)
+	tester.Frame()
+	if got := tester.Image().RGBAAt(w/2, h/2); got != (color.RGBA{R: 40, G: 190, B: 80, A: 255}) {
+		t.Fatalf("同一句换主色后，丝带仍用了旧的带身：%v", got)
 	}
 }
 

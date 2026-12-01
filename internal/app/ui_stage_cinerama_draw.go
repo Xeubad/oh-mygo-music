@@ -123,6 +123,9 @@ type cinStripArt struct {
 	glowStops              []float32
 	dropAboveStops         []float32
 	dropBelowStops         []float32
+	surface                *ui.Canvas
+	surfaceScale           float32
+	surfaceAccent          ui.Color
 }
 
 type cinRibbonArt struct {
@@ -231,6 +234,10 @@ func cinGeometryFor(s stageFrame) cinGeometry {
 // ---------------------------------------------------------------- 屏面家具
 
 func (d cinPaint) chrome() {
+	// 记下本帧后端：丝带层在硬件路径上不套 Cache()，软件路径仍用整层缓存。
+	if d.s.accel != nil {
+		*d.s.accel = d.p.Accelerated()
+	}
 	w, h := d.geo.w, d.geo.h
 	// 舞台没有宿主背景，屏面自己铺一层压暗的主色（原版让位给宿主的模糊封面）。
 	d.p.Fill(ui.Rect{X: d.x, Y: d.y, W: w, H: h}, d.base(), 0)
@@ -752,7 +759,9 @@ func cinShadeGradient(strip cinStrip) ui.LinearGradient {
 func (d cinPaint) showRibbon(c *ui.Context, art *cinRibbonArt, plan *cinPlan, t float64, env cinEnvelope) {
 	area := art.area
 	// 先把重叠的带身、投影和文字合成，再将横纵两张渐变遮罩相乘；边缘透出原来的屏面。
-	// 用 MyGo 的原生遮罩缓存，软件渲染也不必逐帧跑全屏 shader。
+	// 逐项套同一组遮罩与整层相乘的像素结果相同（乘同一透明度与覆盖运算可交换）。
+	// 硬件路径不要 Cache()：整层会把整屏光栅化一遍再遮罩，实测 1180×780 每帧多花
+	// 约 35ms；软件路径反过来，逐项遮罩会把重叠的丝带重复算，整层缓存更省。
 	fade := func(angle, edge float32) ui.LinearGradient {
 		return ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{
 			{Color: ui.Transparent, At: 0}, {Color: white, At: edge},
@@ -762,8 +771,11 @@ func (d cinPaint) showRibbon(c *ui.Context, art *cinRibbonArt, plan *cinPlan, t 
 	x := min(32/area.W, .06)
 	y := min(24/area.H, .08)
 	scale := float32(env.scale)
-	ui.Box(c).Absolute().Top(0).Left(0).Size(area.W, area.H).PassThrough().Clip().Cache().
-		Scale(scale, scale).TransformOrigin(.5, d.geo.h/2/area.H).Opacity(float32(env.opacity)).Masks(
+	box := ui.Box(c).Absolute().Top(0).Left(0).Size(area.W, area.H).PassThrough().Clip()
+	if d.s.accel == nil || !*d.s.accel {
+		box = box.Cache()
+	}
+	box.Scale(scale, scale).TransformOrigin(.5, d.geo.h/2/area.H).Opacity(float32(env.opacity)).Masks(
 		ui.Mask{Image: fade(90, x), Composite: ui.MaskIntersect},
 		ui.Mask{Image: fade(180, y)},
 	).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -787,15 +799,8 @@ func (d cinPaint) drawRibbon(art *cinRibbonArt, plan *cinPlan, t float64) {
 		l := s.length / 2
 		cx, cy := d.x+s.cx, d.y+s.cy+drift
 		d.p.Transform(ui.Rotation(float32(s.strip.angle)), cx, cy, func() {
-			// 带下沿的一条白线让丝带有厚度；上下边用高斯尾部模拟投影和外发光。
-			d.p.Fill(ui.Rect{X: cx - l, Y: cy + half, W: s.length, H: max(1, d.geo.unit)}, white.Alpha(.3), 0)
-			d.p.FillGradient(ui.Rect{X: cx - l, Y: cy - half - s.dropExtent, W: s.length, H: s.dropExtent}, cinFalloff(black, s.dropAboveStops, 0, 1), 0)
-			d.p.FillGradient(ui.Rect{X: cx - l, Y: cy + half, W: s.length, H: s.dropExtent}, cinFalloff(black, s.dropBelowStops, 180, 1), 0)
-			d.p.FillGradient(ui.Rect{X: cx - l, Y: cy - half - s.glowExtent, W: s.length, H: s.glowExtent}, cinFalloff(d.accent, s.glowStops, 0, 1), 0)
-			d.p.FillGradient(ui.Rect{X: cx - l, Y: cy + half, W: s.length, H: s.glowExtent}, cinFalloff(d.accent, s.glowStops, 180, 1), 0)
+			d.drawStripSurface(s, cx, cy)
 			band := ui.Rect{X: cx - l, Y: cy - half, W: s.length, H: s.thickness}
-			d.p.Fill(band, d.accent, 0)
-			d.p.FillGradient(band, s.shade, 0)
 			d.p.Clip(band, 0, func() {
 				// 只从带首前至多一份处开始铺字，不画已滚出左端的重复字；原版字无阴影。
 				x := cx - l - float32(math.Mod(scroll, float64(s.textUnit)))
@@ -806,6 +811,37 @@ func (d cinPaint) drawRibbon(art *cinRibbonArt, plan *cinPlan, t float64) {
 			})
 		})
 	}
+}
+
+// 带身、投影和柔光只合成一次；位移时只旋转这一层，滚动的歌词仍用原生字形画。
+func (d cinPaint) drawStripSurface(s *cinStripArt, cx, cy float32) {
+	pad := max(1, d.geo.unit) + max(s.glowExtent, s.dropExtent)
+	w := int(math.Ceil(float64(s.length + 2)))
+	h := int(math.Ceil(float64(s.thickness + 2*pad)))
+	scale := d.p.Scale()
+	if s.surface == nil || s.surfaceScale != scale {
+		// 画布按设备像素建；缩放在换显示器时会变，尺寸不跟着重建就会被裁掉。
+		s.surface = ui.NewCanvas(int(math.Ceil(float64(w)*float64(scale))), int(math.Ceil(float64(h)*float64(scale))))
+	}
+	if s.surfaceScale != scale || s.surfaceAccent != d.accent {
+		// 用 Canvas：它每次重画都清成透明，不会像离屏快照那样带一层主题底色。
+		// 按设备像素建布，缩放屏上带身和那条白线仍保持原分辨率。
+		s.surface.Draw(d.p, func(cp *ui.Painter) {
+			cp.Transform(ui.Scaling(scale, scale), 0, 0, func() {
+				band := ui.Rect{X: 1, Y: pad, W: s.length, H: s.thickness}
+				below := pad + s.thickness
+				cp.Fill(ui.Rect{X: 1, Y: below, W: s.length, H: max(1, d.geo.unit)}, white.Alpha(.3), 0)
+				cp.FillGradient(ui.Rect{X: 1, Y: pad - s.dropExtent, W: s.length, H: s.dropExtent}, cinFalloff(black, s.dropAboveStops, 0, 1), 0)
+				cp.FillGradient(ui.Rect{X: 1, Y: below, W: s.length, H: s.dropExtent}, cinFalloff(black, s.dropBelowStops, 180, 1), 0)
+				cp.FillGradient(ui.Rect{X: 1, Y: pad - s.glowExtent, W: s.length, H: s.glowExtent}, cinFalloff(d.accent, s.glowStops, 0, 1), 0)
+				cp.FillGradient(ui.Rect{X: 1, Y: below, W: s.length, H: s.glowExtent}, cinFalloff(d.accent, s.glowStops, 180, 1), 0)
+				cp.Fill(band, d.accent, 0)
+				cp.FillGradient(band, s.shade, 0)
+			})
+		})
+		s.surfaceScale, s.surfaceAccent = scale, d.accent
+	}
+	d.p.Image(s.surface.Bitmap(), ui.Rect{X: cx - s.length/2 - 1, Y: cy - s.thickness/2 - pad, W: float32(w), H: float32(h)}, ui.FillBox)
 }
 
 // cinFalloff 的 At 0 贴近边线；180° 从上向下，0° 从下向上，水平方向同理。
