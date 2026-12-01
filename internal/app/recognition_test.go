@@ -229,3 +229,10 @@ func TestRecognitionPlaybackCancelsListening(t *testing.T) {
 		t.Fatalf("the round kept listening: %+v", a.recognition)
 	}
 }
+
+// 系统输出没有任何包时按“没听到”提示，而不是识曲服务失败。
+func TestRecognitionSilentErrorMapsToSilence(t *testing.T) {
+	if got := recognitionFailureOf(errRecognitionSilent); got != recSilence {
+		t.Fatalf("failure = %d, want recSilence", got)
+	}
+}

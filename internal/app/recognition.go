@@ -88,6 +88,10 @@ var errRecognitionSystem = errors.New("recognition: system audio unavailable")
 // captured. 权限、设备与播放器读取失败都归到这里。
 var errRecognitionDevice = errors.New("recognition: audio device unavailable")
 
+// errRecognitionSilent says the capture ran but heard nothing at all. 系统
+// 输出没有活动的播放流时不会有任何包，这一路要提前说没听到。
+var errRecognitionSilent = errors.New("recognition: nothing heard")
+
 // recSource is where a round's audio comes from. The zero value means the
 // listener did not choose: the default rule picks. 显式选择的来源失败时只报
 // 那一源的错，不会悄悄换到另一源。
@@ -373,6 +377,8 @@ func recognitionFailureOf(err error) recFailure {
 		return recSystem
 	case errors.Is(err, errRecognitionDevice):
 		return recDevice
+	case errors.Is(err, errRecognitionSilent):
+		return recSilence
 	case errors.Is(err, context.Canceled):
 		return recDevice
 	case errors.Is(err, context.DeadlineExceeded):
