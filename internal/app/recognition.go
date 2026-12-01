@@ -76,6 +76,10 @@ const (
 // errRecognitionHost says the system has no web view to run the recorder in.
 var errRecognitionHost = errors.New("recognition: no web view on this system")
 
+// errRecognitionSystem says the system's output mix could not be captured.
+// 与识曲服务失败分开，面板才能给出这一路的提示。
+var errRecognitionSystem = errors.New("recognition: system audio unavailable")
+
 // recognitionState is the panel and the round behind it. Main thread only.
 type recognitionState struct {
 	open       bool
