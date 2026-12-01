@@ -32,9 +32,23 @@ go run ./cmd/share-server
 
 ## 部署到公网
 
-1. 给分享服务单独的域名，设置 `SHARE_PUBLIC_ORIGIN` 为该 HTTPS 源地址（不要附加路径）。
-2. 在宿主机用 HTTPS 反代转发到 `127.0.0.1:8080`，转发 `/api`、`/s` 及同域资源，放行音频上传和带 `Range` 的试听请求。音频请求体上限 200 MiB，转码最长 5 分钟；按上传带宽配置反代超时，不缓存分享页或媒体响应。反代不记录管理令牌，若访问日志记录路径，应按敏感数据保护分享 ID。
-3. 用新的公网 HTTPS 地址在桌面端保存令牌，再从另一台设备核对试听和二维码；管理令牌不进入链接。当前未部署公网实例。
+在服务器上准备 Docker Compose v2.24.4 或更新版本，以及本目录的 `compose.yaml`、`compose.deploy.yaml` 和 `.env.example`。首次部署按上文生成 `.env` 中的管理令牌，然后添加 `SHARE_PUBLIC_ORIGIN=https://你的分享域名` 和 `SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z`。将 `vX.Y.Z` 换成 GHCR 上实际发布的版本，也可以使用 `@sha256:…` 固定镜像摘要。公网源地址不要附加路径。
+
+```sh
+docker compose -f compose.yaml -f compose.deploy.yaml pull
+docker compose -f compose.yaml -f compose.deploy.yaml up -d --no-build
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+1. 将分享域名解析到服务器，在宿主机配置 HTTPS 反代，转发到 `127.0.0.1:8080`。若设置了 `SHARE_PORT`，同步修改反代目标端口和健康检查地址。反代转发 `/api`、`/s` 及同域资源，放行音频上传和带 `Range` 的试听请求。音频请求体上限 200 MiB，转码最长 5 分钟，反代超时还要考虑上传时间。避免缓存分享页和媒体响应，日志中避免记录令牌或公开分享 ID。
+2. 在桌面端填写公网 HTTPS 地址和管理令牌，从另一台设备验证链接试听和二维码。
+3. 升级时保持 Compose 项目名和数据卷不变，备份数据，更新 `SHARE_IMAGE`，再执行上面的拉取和启动命令。
+
+## 发布服务镜像
+
+推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再把 Linux `amd64` 和 `arm64` 发布为 GHCR 的 `vX.Y.Z` 镜像。PR 和手动运行只做验证。服务标签独立于桌面发行版本。
+
+GHCR 首次创建包后，在包设置里将可见性设为 Public，即可在部署机匿名拉取。若包保留为 Private，请先在部署机登录 GHCR。
 
 首版用于个人单实例；管理令牌拥有全部分享管理权限。分享链接是持链接可访问，不是私人账号授权；撤销无法收回对方已保存的文件。只上传自己拥有分发权的内容；建议给数据卷设磁盘配额并纳入备份，勿把数据目录直接交给静态文件服务器。
 

@@ -1,0 +1,5 @@
+# Overlay the local Compose configuration with a published, versioned image.
+services:
+  share-server:
+    build: !reset null
+    image: ${SHARE_IMAGE:?请设置 SHARE_IMAGE 为已发布的镜像版本或摘要}
