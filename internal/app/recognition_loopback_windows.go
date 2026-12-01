@@ -89,11 +89,18 @@ func (c *loopbackCapture) Capture(ctx context.Context, seconds int, progress fun
 	pcm := make([]float32, 0, want+format.rate/10)
 	ticker := time.NewTicker(loopbackPoll)
 	defer ticker.Stop()
+	// 没有任何应用在播放时，回环不会产生包。等够一个片段还没有包，就当作
+	// 没听到，而不是拖到整轮超时。
+	started := time.Now()
+	silentAfter := time.Duration(seconds)*time.Second + loopbackPoll
 	for len(pcm) < want {
 		select {
 		case <-ctx.Done():
 			return nil, 0, ctx.Err()
 		case <-ticker.C:
+		}
+		if len(pcm) == 0 && time.Since(started) > silentAfter {
+			return nil, 0, errRecognitionSilent
 		}
 		for {
 			var size uint32
