@@ -921,8 +921,16 @@ func aiSampleCount(value int) int { return min(max(value, 0), 100) }
 // aiCandidates are the listener's own playlists for the song's source, with
 // at most samples of each. The model never sees saved or fixed playlists.
 func (a *app) aiCandidates(lib *library, tr *music.Track, samples int) []ai.Candidate {
+	lists := lib.mine
+	// 非活动源（例如当前在汽水、却播了网易云的歌）不会启动侧栏，lib.mine 一直是空的；
+	// 建议请求自己拉一次，否则候选为空，界面只会显示"没猜出来"。
+	if len(lists) == 0 && lib.can("playlists") {
+		if ps, err := lib.src.Playlists(); err == nil {
+			lists = ps
+		}
+	}
 	var out []ai.Candidate
-	for _, pl := range lib.mine {
+	for _, pl := range lists {
 		if len(out) >= 20 {
 			break
 		}

@@ -1001,3 +1001,39 @@ func TestAISampleCountsReachTheModel(t *testing.T) {
 		t.Fatalf("auto samples = %q", auto)
 	}
 }
+
+// TestAICandidatesLoadsPlaylistsWhenTheSourceNeverStarted 检查从非活动源播放的歌
+// 也能拿到候选：这类库没打开过侧栏，lib.mine 一直是空的，界面只会显示"没猜出来"。
+func TestAICandidatesLoadsPlaylistsWhenTheSourceNeverStarted(t *testing.T) {
+	a := newTestApp()
+	f := fake(a)
+	f.playlists = func() ([]music.Playlist, error) {
+		return []music.Playlist{
+			{ID: "10", Name: "通勤", Mine: true},
+			{ID: "11", Name: "收藏的", Mine: false},
+			{ID: "12", Name: "我喜欢听的音乐", Mine: true, Fixed: true},
+		}, nil
+	}
+
+	got := a.aiCandidates(a.library, &music.Track{Name: "夜曲"}, 0)
+	if len(got) != 1 || got[0].ID != "10" {
+		t.Fatalf("candidates = %+v, want only the listener's own playlist", got)
+	}
+}
+
+// TestAICandidatesKeepsTheLoadedLists 检查已加载的歌单列表不再多拉一次，
+// 建议请求不该每次都问来源要一遍歌单。
+func TestAICandidatesKeepsTheLoadedLists(t *testing.T) {
+	a := newTestApp()
+	f := fake(a)
+	a.mine = []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}
+	asked := false
+	f.playlists = func() ([]music.Playlist, error) {
+		asked = true
+		return nil, nil
+	}
+
+	if got := a.aiCandidates(a.library, &music.Track{Name: "夜曲"}, 0); len(got) != 1 || asked {
+		t.Fatalf("candidates = %+v, asked = %v", got, asked)
+	}
+}
