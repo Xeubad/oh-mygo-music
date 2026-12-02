@@ -473,6 +473,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 				a.paneTabs(c)
 				a.stageStyleButton(c, style)
 				a.stageLanguageButton(c)
+				a.lyricTimingButton(c, tr)
 			})
 			a.stage(c, tr, art, style, accent)
 			a.stageBar(c, tr, art, accent)
@@ -496,6 +497,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 			a.paneTabs(c)
 			if tr.ShowID == "" {
 				a.lyricDisplayButton(c, tr)
+				a.lyricTimingButton(c, tr)
 			}
 		})
 		ui.Row(c).Grow(1).Padding(0, padX, 44, padX).Gap(72).AlignItems(ui.Stretch).Children(func() {
@@ -926,6 +928,10 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	})
 }
 
+func lyricWordProgress(pos, start, end time.Duration) float32 {
+	return clamp01(float32((pos - start).Seconds() / max(0.05, (end-start).Seconds())))
+}
+
 func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
 	pl := a.pl
 	lines, loaded := pl.Lyrics()
@@ -947,7 +953,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
 		a.quietCard(c, dim, h*0.18)
 		return
 	}
-	pos := pl.Position()
+	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Redraw as the next line begins.
 	if pl.Playing() && cur+1 < len(lines) {
@@ -966,17 +972,18 @@ func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
 		scroll.Invisible()
 	}
 	defer a.quietCard(c, dim, h*0.18)
-	a.timedLines(c, scroll, lines, pos, cur, lag, linesStyle{size: 30, weight: 800, lineHeight: 1.25, quiet: quiet, shadow: a.mvShown(c)}, nil)
+	a.timedLines(c, scroll, lines, pos, cur, lag, linesStyle{size: 30, weight: 800, lineHeight: 1.25, quiet: quiet, shadow: a.mvShown(c), lyricTiming: true}, nil)
 }
 
 // linesStyle is how timedLines sets its lines: the size, weight and
 // leading of their type; quiet nearly hides them, under a hot comment.
 type linesStyle struct {
-	size       float32
-	weight     int
-	lineHeight float32
-	quiet      bool
-	shadow     bool
+	size        float32
+	weight      int
+	lineHeight  float32
+	quiet       bool
+	shadow      bool
+	lyricTiming bool // 播客字幕复用此视图，但不能套用歌曲歌词偏移。
 }
 
 // timedLines fills scroll with lines that follow the track playing at
@@ -1027,7 +1034,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 							// The line sung lights up word by word as it is sung.
 							ui.RichText(c.Key("words")).Lang(lang).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).Children(func() {
 								for wi, wd := range l.Words {
-									lit := clamp01(float32((pos - wd.Start).Seconds() / max(0.05, (wd.End-wd.Start).Seconds())))
+									lit := lyricWordProgress(pos, wd.Start, wd.End)
 									ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(0.38 + 0.62*lit))
 								}
 							})
@@ -1050,7 +1057,11 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					})
 				})
 				if line.Clicked() {
-					pl.Seek(l.At)
+					if st.lyricTiming {
+						a.seekLyric(l.At)
+					} else {
+						pl.Seek(l.At)
+					}
 				}
 				if on {
 					active = line

@@ -509,6 +509,7 @@ func Run() error {
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.pl.Changed = func() {
+			a.bindLyricOffsetToRecording(a.pl.Current())
 			a.mv.forceSync = true
 			// 录音期间用户重新播放或切歌，尊重用户动作，停止这一轮采集。
 			a.recognitionPlaybackChanged()

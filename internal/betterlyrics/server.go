@@ -28,6 +28,7 @@ type Status struct {
 	Playing            bool    `json:"playing"`
 	PositionMs         int64   `json:"positionMs"`
 	DurationMs         int64   `json:"durationMs"`
+	PositionLimitMs    int64   `json:"-"`
 	LyricsReady        bool    `json:"lyricsReady"`
 	LyricsOrigin       string  `json:"lyricsOrigin,omitempty"`
 	LyricsRevision     uint64  `json:"lyricsRevision"`
@@ -228,8 +229,12 @@ func (s *Server) currentStatusLocked(now time.Time) Status {
 	if status.Playing && !s.updated.IsZero() {
 		status.PositionMs += now.Sub(s.updated).Milliseconds()
 	}
-	if status.DurationMs > 0 && status.PositionMs > status.DurationMs {
-		status.PositionMs = status.DurationMs
+	limit := status.DurationMs
+	if status.PositionLimitMs > 0 {
+		limit = status.PositionLimitMs
+	}
+	if limit > 0 && status.PositionMs > limit {
+		status.PositionMs = limit
 	}
 	return status
 }

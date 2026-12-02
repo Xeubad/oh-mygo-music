@@ -1269,6 +1269,13 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 			p.record()
 		}
 	}
+	// 正常加载与交叉淡化交接一致，记住核验后的录音身份，供单曲设置和会话恢复使用。
+	if info != nil && info.PlaybackID != "" && p.track != nil && p.at >= 0 && p.at < len(p.order) {
+		if queued := p.order[p.at]; queued >= 0 && queued < len(p.queue) {
+			p.track.PlaybackID = info.PlaybackID
+			p.queue[queued].PlaybackID = info.PlaybackID
+		}
+	}
 	p.pending = 0
 	p.sync()
 	if p.transition != nil {

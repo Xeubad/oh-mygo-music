@@ -197,7 +197,7 @@ func (a *app) updateStageDirector(c *ui.Context, tr *music.Track, force bool) {
 	}
 	if d.pending {
 		lines, loaded := a.pl.Lyrics()
-		if force || (a.pl.Playing() && !a.npScrub.held && loaded && stageTempoCanSwitch(lines, pos)) {
+		if force || (a.pl.Playing() && !a.npScrub.held && loaded && stageTempoCanSwitch(lines, a.lyricPosition())) {
 			d.selected, d.switched, d.pending = d.candidate, true, false
 		}
 	}

@@ -628,7 +628,7 @@ func (a *app) showStageVinylRow(c *ui.Context, s stageFrame, deck vinylDeck, row
 			item.Background(white.Alpha(.05))
 		}
 		if item.Clicked() {
-			a.pl.Seek(s.lines[row.index].At)
+			a.seekLyric(s.lines[row.index].At)
 			c.AnimationFrame()
 		}
 	} else {

@@ -137,6 +137,9 @@ type settings struct {
 	BetterLyricsIntegration bool `json:"betterLyricsIntegration"`
 	// 独立授权默认关闭，旧版本只读联动不能在升级后自动获得写权限。
 	BetterLyricsLyricsWrite bool `json:"betterLyricsLyricsWrite"`
+	// 正值延后歌词；单曲值是完整覆盖，不与全局默认相加，显式 0 也要保留。
+	LyricsOffsetMs    int            `json:"lyricsOffsetMs,omitempty"`
+	SongLyricsOffsets map[string]int `json:"songLyricsOffsets,omitempty"`
 	// Fog fills Now Playing's backdrop with fog of the cover's color,
 	// rising and swelling with the bass: an experiment the listener turns
 	// on.
@@ -226,6 +229,13 @@ func loadSettings() settings {
 			// 旧配置缺失 stageStyle 时用 Classic；存的已下架样式由 stageStyleOrClassic 回落。
 			s.StageStyle = "classic"
 			json.Unmarshal(b, &s)
+			s.LyricsOffsetMs = min(lyricOffsetLimit, max(-lyricOffsetLimit, s.LyricsOffsetMs))
+			for key, value := range s.SongLyricsOffsets {
+				clamped := min(lyricOffsetLimit, max(-lyricOffsetLimit, value))
+				if clamped != value {
+					s.SongLyricsOffsets[key] = clamped
+				}
+			}
 			s.CoverBackdropStyle.Blur = min(100, max(0, s.CoverBackdropStyle.Blur))
 			s.CoverBackdropStyle.Shade = min(100, max(0, s.CoverBackdropStyle.Shade))
 			s.MVScale = min(220, max(100, s.MVScale))

@@ -2,9 +2,11 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -101,6 +103,57 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 		if n := framesAt(a, tt, 18*time.Second); n > 12 {
 			t.Errorf("the stage between lines, in %s: %d frames a second", s.label, n)
 		}
+	}
+}
+
+// 暂停时打开校准浮层不能为预览引入持续重绘；先在歌词句内播放、暂停并排空待触发帧。
+func TestLyricTimingPausedFrameBudget(t *testing.T) {
+	a, tt, _ := playingApp()
+	lines, loaded := a.pl.Lyrics()
+	if !loaded || len(lines) == 0 {
+		t.Fatal("lyrics must be loaded before measuring paused frames")
+	}
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	out.Play()
+	a.pl.Attach(out)
+	defer out.Close()
+	out.Seek(12 * time.Second)
+	a.nowPlaying, a.npPane = true, paneLyrics
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	if a.pl.Loading() {
+		t.Fatal("frame budget requires loaded playback")
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "一二三四五六") {
+		t.Fatal("frame budget requires a visible lyric line")
+	}
+	a.pl.PauseForPreview()
+	if a.pl.Playing() || out.Playing() || a.pl.Loading() {
+		t.Fatal("frame budget requires a loaded, paused player and audio stream")
+	}
+	settled(tt)
+	// 暂停前的逐字帧可能仍在队列中，先推进一个周期清空再测稳定预算。
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.Click("Lyric Timing"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click("Earlier 100 ms"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	frames := 0
+	for range 60 {
+		tt.Advance(time.Second / 60)
+		if tt.FramePending() {
+			frames++
+			tt.Frame()
+		}
+	}
+	if frames > 1 {
+		t.Fatalf("paused calibration asks for %d frames per second", frames)
 	}
 }
 

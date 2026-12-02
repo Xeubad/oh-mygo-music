@@ -355,7 +355,7 @@ func (a *app) showStageListRow(c *ui.Context, st *stageListState, s stageFrame, 
 		}
 		dragged := st.readDrag(c, item, i)
 		if item.Clicked() && !dragged {
-			a.pl.Seek(row.at)
+			a.seekLyric(row.at)
 			st.manual = time.Time{}
 			c.AnimationFrame()
 		}

@@ -92,6 +92,7 @@ func (a *app) mvSync(c *ui.Context, tr *music.Track) {
 		c.After(120 * time.Millisecond)
 		return
 	}
+	// MV 只跟随音频与自己的音画偏移，歌词校准不能移动视频时间轴。
 	target := a.pl.Position() + time.Duration(a.mvOffset(tr))*time.Millisecond
 	if dur := p.Duration(); dur > 0 {
 		// 视频循环，按视频时长取模定位，MV 比歌短时也有画面。

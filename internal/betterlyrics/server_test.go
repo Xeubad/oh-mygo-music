@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"mygo-music/internal/music"
 )
@@ -36,6 +37,23 @@ func TestStatusReturnsCurrentTrack(t *testing.T) {
 	// is that much on from what was published, never less.
 	if got.TrackID != 7 || got.Title != "醒" || got.PositionMs < 12000 || got.PositionMs > 12000+5000 || got.DurationMs != 240000 || !got.Playing {
 		t.Fatalf("status: %+v", got)
+	}
+}
+
+// 提前校准后的歌词时钟可以超过原始音频总长，但外推仍在校准歌词终点停止。
+func TestStatusUsesCalibratedPositionLimit(t *testing.T) {
+	server := NewServer()
+	server.Publish(Status{Playing: true, PositionMs: 10400, DurationMs: 10000, PositionLimitMs: 10400}, nil)
+	status := server.currentStatus()
+	if status.PositionMs != 10400 || status.DurationMs != 10000 || status.PositionLimitMs != 10400 {
+		t.Fatalf("status at calibrated end: %+v", status)
+	}
+	server.mu.Lock()
+	server.updated = time.Now().Add(-time.Second)
+	server.mu.Unlock()
+	status = server.currentStatus()
+	if status.PositionMs != 10400 || status.DurationMs != 10000 {
+		t.Fatalf("status past calibrated end: %+v", status)
 	}
 }
 

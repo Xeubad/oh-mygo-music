@@ -109,7 +109,8 @@ func (a *app) openShare(track music.Track) {
 		cardOnline: strings.TrimSpace(a.settings.ShareServerURL) != "",
 	}
 	if current := a.pl.Current(); current != nil && a.lyricKey(current) == a.lyricKey(&track) {
-		draft.current, draft.position = true, a.pl.Position()
+		// 只用校准位置预选正在显示的句子；导出、在线快照和裁剪仍用来源时间戳。
+		draft.current, draft.position = true, a.lyricPosition()
 		// 当前队列项已经核实的录音身份必须跟随分享，不能退回目录默认版本。
 		if current.PlaybackID != "" {
 			draft.track.PlaybackID = current.PlaybackID

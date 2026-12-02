@@ -511,6 +511,12 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 			a.coverBackdropSlider(c, "backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade, coverStyleDisabled)
 		})
 		settingsHeading(c, block, T("Playback Display"), iconLyrics)
+		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, lyricOffsetLabel(s.LyricsOffsetMs)).FontSize(12)
+				a.lyricTimingControls(c, nil, true)
+			})
+		})
 		row(T("Chinese Lyrics"), T("Use the same text in lyrics, visualizers and share cards"), func() {
 			labels, selected := make([]string, len(lyricScripts)), 0
 			for index, option := range lyricScripts {

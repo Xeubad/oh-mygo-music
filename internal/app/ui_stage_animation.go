@@ -39,12 +39,14 @@ func (a *app) animationStyle(tr *music.Track) string {
 func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art *artwork, style string, accent ui.Color) {
 	w, h := c.Size()
 	windowH := h
-	pos := a.pl.Position()
+	pos := a.lyricPosition()
+	// 频谱、年轮能量仍按声音采样时间读取，不能因调歌词而预读或回放音频特征。
+	audioPos := a.pl.Position()
 	current := lyrics.Index(lines, pos)
 	var levels [player.Bands]float32
 	var hasLevels bool
 	if style == "rush" || style == "classic" {
-		levels, hasLevels = a.pl.StageLevelsAt(pos)
+		levels, hasLevels = a.pl.StageLevelsAt(audioPos)
 	} else {
 		levels, hasLevels = a.pl.Levels()
 	}
@@ -65,7 +67,7 @@ func (a *app) newStage(c *ui.Context, tr *music.Track, lines []lyrics.Line, art 
 		frame.spectrum = a.settings.StageAnimation.Spectrum
 	}
 	if style == "52hz" && frame.motion != 0 {
-		if energy, ok := a.pl.StageRingEnergy(pos); ok {
+		if energy, ok := a.pl.StageRingEnergy(audioPos); ok {
 			frame.ringEnergy = energy
 		}
 	}
