@@ -5,6 +5,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/share-server ./cmd/share-server
 
 FROM alpine:3.23
+LABEL org.opencontainers.image.description="Self-hosted share server for MyGo Music by XEU. Publish full tracks or clips as revocable listening links."
 RUN apk add --no-cache ca-certificates ffmpeg \
     && addgroup -S -g 10001 share \
     && adduser -S -D -H -u 10001 -G share share \
