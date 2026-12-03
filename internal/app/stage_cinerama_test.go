@@ -308,3 +308,42 @@ func TestStardriftMeteorSchedule(t *testing.T) {
 		t.Fatal("穿屏之后、下一轮之前不该有流星")
 	}
 }
+
+// 软件路径只贴旋转画布上的切片，切片必须盖住整条带身，不能留缝。
+func TestCineramaRotateSpansCoverBand(t *testing.T) {
+	// 与 drawStripSurface 一致：带身矩形以原点为中心，旋转后才贴着画布中心。
+	w, h := 1700.0, 60.0
+	x, y := -w/2, -h/2
+	for _, angle := range cinRibbonAnglesPool {
+		for _, scale := range []float64{1, 1.5, 2} {
+			px, py, spans := cinRotateSpans(x, y, w, h, angle, scale)
+			if px <= 0 || py <= 0 {
+				t.Fatalf("角度 %.0f、缩放 %.1f 的画布是 %.0fx%.0f", angle, scale, px, py)
+			}
+			for _, s := range spans {
+				if s.X < 0 || s.Y < 0 || s.X+s.W > 2*px || s.Y+s.H > 2*py {
+					t.Fatalf("角度 %.0f、缩放 %.1f 的切片 %v 超出画布 %.0fx%.0f", angle, scale, s, 2*px, 2*py)
+				}
+			}
+			sin, cos := math.Sincos(angle * math.Pi / 180)
+			// 在带身内部取网格点，旋到画布坐标后都应落在某个切片里。
+			for u := 0.0; u <= w; u += w / 40 {
+				for v := 0.0; v <= h; v += h / 4 {
+					lx, ly := x+u, y+v
+					cx := float64(px) + (lx*cos-ly*sin)*scale
+					cy := float64(py) + (lx*sin+ly*cos)*scale
+					covered := false
+					for _, s := range spans {
+						if cx >= float64(s.X) && cx <= float64(s.X)+float64(s.W) && cy >= float64(s.Y) && cy <= float64(s.Y)+float64(s.H) {
+							covered = true
+							break
+						}
+					}
+					if !covered {
+						t.Fatalf("角度 %.0f、缩放 %.1f 时带身内的 (%.0f,%.0f) 没有切片覆盖", angle, scale, cx, cy)
+					}
+				}
+			}
+		}
+	}
+}

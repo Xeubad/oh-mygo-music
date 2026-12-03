@@ -126,6 +126,9 @@ type cinStripArt struct {
 	surface                *ui.Canvas
 	surfaceScale           float32
 	surfaceAccent          ui.Color
+	// 软件路径提前旋转好的带身，以及它在旋转画布上占到的横向切片。
+	rotated      *ui.Canvas
+	rotatedSpans []ui.Rect
 }
 
 type cinRibbonArt struct {
@@ -798,8 +801,8 @@ func (d cinPaint) drawRibbon(art *cinRibbonArt, plan *cinPlan, t float64) {
 		half := s.thickness / 2
 		l := s.length / 2
 		cx, cy := d.x+s.cx, d.y+s.cy+drift
+		d.drawStripSurface(s, cx, cy)
 		d.p.Transform(ui.Rotation(float32(s.strip.angle)), cx, cy, func() {
-			d.drawStripSurface(s, cx, cy)
 			band := ui.Rect{X: cx - l, Y: cy - half, W: s.length, H: s.thickness}
 			d.p.Clip(band, 0, func() {
 				// 只从带首前至多一份处开始铺字，不画已滚出左端的重复字；原版字无阴影。
@@ -840,8 +843,69 @@ func (d cinPaint) drawStripSurface(s *cinStripArt, cx, cy float32) {
 			})
 		})
 		s.surfaceScale, s.surfaceAccent = scale, d.accent
+		s.rotated, s.rotatedSpans = nil, nil
 	}
-	d.p.Image(s.surface.Bitmap(), ui.Rect{X: cx - s.length/2 - 1, Y: cy - s.thickness/2 - pad, W: float32(w), H: float32(h)}, ui.FillBox)
+	angle := float32(s.strip.angle)
+	x, y := -s.length/2-1, -s.thickness/2-pad
+	if d.p.Accelerated() || angle == 0 {
+		d.p.Transform(ui.Rotation(angle), cx, cy, func() {
+			d.p.Image(s.surface.Bitmap(), ui.Rect{X: cx + x, Y: cy + y, W: float32(w), H: float32(h)}, ui.FillBox)
+		})
+		return
+	}
+	// 软件路径逐像素旋转整块带身太贵：带身外接矩形里大半是透明角，每帧都要采样再混合。
+	// 角度在一句内不变，所以先旋转一次存进画布，之后每帧只按横向切片平移贴图；
+	// 切片只覆盖倾斜带身本身，透明四角不再参与混合。滚动文字仍在外面按原坐标画。
+	px, py, spans := cinRotateSpans(float64(x), float64(y), float64(w), float64(h), float64(angle), float64(scale))
+	if s.rotated == nil {
+		s.rotated = ui.NewCanvas(int(2*px), int(2*py))
+		s.rotated.Draw(d.p, func(cp *ui.Painter) {
+			cp.Transform(ui.Rotation(angle), px, py, func() {
+				cp.Image(s.surface.Bitmap(), ui.Rect{X: px + x*scale, Y: py + y*scale, W: float32(w) * scale, H: float32(h) * scale}, ui.FillBox)
+			})
+		})
+		s.rotatedSpans = spans
+	}
+	for _, span := range s.rotatedSpans {
+		d.p.ImageRegion(s.rotated.Bitmap(), span, ui.Rect{X: cx + (span.X-px)/scale, Y: cy + (span.Y-py)/scale, W: span.W / scale, H: span.H / scale}, ui.ImageOptions{})
+	}
+}
+
+// cinRotateSpans 给出带身旋转后的画布中心，以及每 32 行一段的横向范围。
+// 只贴这些段，透明四角就不必每帧参与混合；角度和缩放不变时结果可以一直复用。
+// 带身矩形须以原点为中心（调用方传 -w/2、-h/2），外接矩形才对称地套得住四角。
+func cinRotateSpans(x, y, w, h, angle, scale float64) (px, py float32, spans []ui.Rect) {
+	sin, cos := math.Sincos(angle * math.Pi / 180)
+	halfW := math.Abs(cos)*w*.5 + math.Abs(sin)*h*.5 + 2
+	halfH := math.Abs(sin)*w*.5 + math.Abs(cos)*h*.5 + 2
+	px, py = float32(math.Ceil(halfW*scale)), float32(math.Ceil(halfH*scale))
+	// 先求带身四角，再按 32 行一段取这段里的横向范围；切片内缩 2px 留出抗锯齿边。
+	var corners [4][2]float64
+	for i, pt := range [4][2]float64{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}} {
+		corners[i] = [2]float64{float64(px) + (pt[0]*cos-pt[1]*sin)*scale, float64(py) + (pt[0]*sin+pt[1]*cos)*scale}
+	}
+	for row := float64(0); row < float64(2*py); row += 32 {
+		end := min(row+32, float64(2*py))
+		left, right := math.Inf(1), math.Inf(-1)
+		for i, a := range corners {
+			b := corners[(i+1)%4]
+			if a[1] >= row-2 && a[1] <= end+2 {
+				left, right = min(left, a[0]), max(right, a[0])
+			}
+			// 边线穿过切片上下沿时，交点也要算进来。
+			for _, cross := range []float64{row - 2, end + 2} {
+				if cross > min(a[1], b[1]) && cross < max(a[1], b[1]) {
+					crossX := a[0] + (b[0]-a[0])*(cross-a[1])/(b[1]-a[1])
+					left, right = min(left, crossX), max(right, crossX)
+				}
+			}
+		}
+		left, right = max(0, math.Floor(left)-2), min(float64(2*px), math.Ceil(right)+2)
+		if right > left {
+			spans = append(spans, ui.Rect{X: float32(left), Y: float32(row), W: float32(right - left), H: float32(end - row)})
+		}
+	}
+	return px, py, spans
 }
 
 // cinFalloff 的 At 0 贴近边线；180° 从上向下，0° 从下向上，水平方向同理。
