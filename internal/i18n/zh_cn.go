@@ -2,6 +2,8 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
+	"%s cover": "%s 的封面",
+
 	"MV Background":          "MV 背景",
 	"MV":                     "MV",
 	"Choose an MV for %s":    "为 %s 选择 MV",

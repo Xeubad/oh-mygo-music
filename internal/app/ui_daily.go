@@ -415,7 +415,8 @@ func (a *app) dailyStack(c *ui.Context, songs []music.Track, fanned bool, out fl
 				pose = ui.Pose{Rotate: -9 * float32(i), X: -10 * float32(i), Y: -2}
 			}
 			cov := ui.Box(c.Key(i)).Absolute().Left(sleeveLeft-30*float32(i)).Top((sleeveSize-size)/2).Size(size, size).Radius(10).
-				Opacity(1-0.12*float32(i)).Shadow(0, 10, 22, -6, ui.RGBA(0, 0, 0, 0.45))
+				Opacity(1-0.12*float32(i)).Shadow(0, 10, 22, -6, ui.RGBA(0, 0, 0, 0.45)).
+				Label(Tf("%s cover", songs[i].Name)).ContextMenu(a.songItems(&songs[i], ""))
 			cov.AnimatePose(pose, spring)
 			cov.Children(func() { a.coverFill(c, songs[i].Album.ImageURL, 240, 10) })
 		}
@@ -426,9 +427,10 @@ func (a *app) dailyStack(c *ui.Context, songs []music.Track, fanned bool, out fl
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				drawRecord(p, r, bitmap(a.art.get(sized(songs[0].Album.ImageURL, 240), false)), float32(a.dailySpin.angle))
 			})
-		// The sleeve.
+		// 窄窗口隐藏歌曲预览行，封面仍须提供对应单曲菜单，不能把整批推荐替换入队。
 		sleeve := ui.Box(c.Key("sleeve")).Absolute().Left(sleeveLeft).Top(0).Size(sleeveSize, sleeveSize).Radius(12).
-			Shadow(0, 16, 30, -8, ui.RGBA(0, 0, 0, 0.5))
+			Shadow(0, 16, 30, -8, ui.RGBA(0, 0, 0, 0.5)).
+			Label(Tf("%s cover", songs[0].Name)).ContextMenu(a.songItems(&songs[0], ""))
 		sleeve.AnimatePose(ui.Pose{Rotate: -2 * b2f(fanned), Y: -3 * b2f(fanned)}, spring)
 		sleeve.Children(func() {
 			a.coverFill(c, songs[0].Album.ImageURL, 400, 12)

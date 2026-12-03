@@ -269,7 +269,8 @@ func (a *app) radioCard(c *ui.Context, lib *library) {
 					})
 					return
 				}
-				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+				// 菜单绑定展示的单曲，沿用重复入队约定，不重新请求或替换整批漫游。
+				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).ContextMenu(a.songItems(tr, ""))
 				if sub, isErr := a.playbackStatusText(pl.Feedback()); sub != "" {
 					color := white.Alpha(0.7)
 					if isErr {
