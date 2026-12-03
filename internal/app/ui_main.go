@@ -119,6 +119,7 @@ func (a *app) view(c *ui.Context) {
 	a.stagePanelView(c)
 	a.recognitionDialog(c)
 	a.songMoreView(c)
+	a.playlistPickView(c)
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil

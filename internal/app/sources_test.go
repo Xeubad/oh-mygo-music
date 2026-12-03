@@ -406,7 +406,7 @@ func TestSongMenuGoesWithoutCapability(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []string{"Add to Playlist", "Remove from Playlist", "Move Up", "Move Down"} {
+	for _, item := range []string{"Add to Playlist…", "Remove from Playlist", "Move Up", "Move Down"} {
 		for _, label := range tt.Menu() {
 			if label == item {
 				t.Errorf("offered %q without being able to", item)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -71,7 +72,8 @@ func TestTrackSelectionBatchPlaylist(t *testing.T) {
 					clickDownloadUI(t, tt, "Remove from Playlist")
 				} else {
 					clickDownloadUI(t, tt, "Add to Playlist")
-					if err := tt.ChooseMenuItem("睡前"); err != nil {
+					tt.Frame()
+					if err := tt.Click("睡前"); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -103,8 +105,8 @@ func TestTrackSelectionBatchPlaylist(t *testing.T) {
 	}
 }
 
-// Choosing one of the listener's playlists from a song's menu adds the
-// song to it, and the menu doesn't offer the playlist the song is listed in.
+// The song's menu opens a searchable picker that marks the playlist the song
+// is already in, and choosing another playlist adds the song to it.
 func TestAddSongToPlaylist(t *testing.T) {
 	type add struct{ pid, song string }
 	calls := make(chan add, 1)
@@ -115,15 +117,65 @@ func TestAddSongToPlaylist(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "通勤"); err == nil {
-		t.Error("offered to add the song to the playlist it is in")
-	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "睡前"); err != nil {
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if entry, ok := tt.AccessByRole(ui.RoleButton, "通勤"); !ok || !entry.Disabled {
+		t.Errorf("the playlist the song is in isn't marked as added: %+v", entry)
+	}
+	if err := tt.Click("睡前"); err != nil {
+		t.Fatalf("%v; the dialog shows %q", err, tt.Texts())
 	}
 	tt.Frame()
 	if got := wait(t, calls, "the adding"); got != (add{"11", "2"}) {
 		t.Errorf("added %+v, want song 2 to playlist 11", got)
+	}
+}
+
+// 歌单选择面板在长列表和深色主题下的布局由帧图验收。
+func TestPlaylistPickFrame(t *testing.T) {
+	directory := framesDir(t)
+	defer i18n.SetLanguage(i18n.English)
+	i18n.SetLanguage(i18n.Chinese)
+	a := editTestApp()
+	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
+		song("2", "宝船", "DOUDOU"),
+	}}
+	for i := 0; i < 20; i++ {
+		id := "30" + string(rune('a'+i))
+		a.mine = append(a.mine, music.Playlist{ID: id, Name: "歌单 " + string(rune('A'+i)), Mine: true, TrackCount: i * 7})
+	}
+	a.openPlaylistPick(a.library, "10", a.playlists["10"].Tracks[1])
+	for _, dark := range []bool{false, true} {
+		tt := ui.NewTester(a.view, 900, 700)
+		tt.SetDark(dark)
+		settled(tt)
+		name := "playlist-pick.png"
+		if dark {
+			name = "playlist-pick-dark.png"
+		}
+		saveFrame(t, directory, name, tt.Image())
+	}
+}
+
+// 已加载的歌单若已包含这首歌，选择面板里标为已添加，不能再加入一遍。
+func TestAddToPlaylistMarksLoadedPlaylists(t *testing.T) {
+	a := editTestApp()
+	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
+		song("2", "宝船", "DOUDOU"),
+	}}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.RightClick("宝船"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if entry, ok := tt.AccessByRole(ui.RoleButton, "睡前"); !ok || !entry.Disabled {
+		t.Errorf("a playlist holding the song isn't marked as added: %+v", entry)
 	}
 }
 
@@ -209,8 +261,12 @@ func TestCreatePlaylistForSong(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "New Playlist…"); err != nil {
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if err := tt.Click("New Playlist…"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -497,9 +553,17 @@ func TestFixedPlaylist(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "我喜欢的音乐"); err == nil {
-		t.Error("offered to add the song to the fixed playlist")
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
+	tt.Frame()
+	for _, pl := range playlistPickChoices(a.playlistPick.lib) {
+		if pl.ID == "5" {
+			t.Error("offered to add the song to the fixed playlist")
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	tt.Frame()
 	if err := tt.RightClick("我喜欢的音乐"); err != nil {
 		t.Fatal(err)

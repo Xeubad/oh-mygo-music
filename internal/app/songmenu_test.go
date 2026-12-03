@@ -127,11 +127,19 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 	}
 	open()
 	clickDownloadUI(t, tt, "Add to Playlist")
-	if err := tt.ChooseMenuItem("通勤"); err == nil {
-		t.Fatal("the current playlist was offered as a target")
-	}
-	tt.CloseMenu()
 	tt.Frame()
+	if !a.playlistPick.open {
+		t.Fatal("the add dialog did not open")
+	}
+	if entry, ok := tt.AccessByRole(ui.RoleButton, "通勤"); !ok || !entry.Disabled {
+		t.Errorf("the current playlist isn't marked as added: %+v", entry)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.playlistPick.open {
+		t.Fatal("Escape did not close the add dialog")
+	}
+	open() // 选择目标歌单前先收起了面板，继续测移除
 	clickDownloadUI(t, tt, "Remove from Playlist")
 	if got := wait(t, removed, "the sheet removal"); got != "10:2" || a.songMore.open || len(a.playlists["10"].Tracks) != 1 {
 		t.Fatalf("removal %q, sheet open %t, tracks %v", got, a.songMore.open, a.playlists["10"].Tracks)

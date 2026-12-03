@@ -345,16 +345,8 @@ func (a *app) batchAddButton(c *ui.Context, tracks []music.Track) {
 	}
 	hasTarget := slices.ContainsFunc(lib.mine, func(pl music.Playlist) bool { return !pl.Fixed && pl.ID != pid })
 	ui.Button(c, T("Add to Playlist")).FontSize(12).Padding(5, 10).
-		Disabled(len(tracks) == 0 || !hasTarget || a.playlistBatchBusy || !lib.can("addToPlaylist") || lib.signedOut()).Menu(func(m *ui.Menu) {
-		for _, pl := range lib.mine {
-			if pl.Fixed || pl.ID == pid {
-				continue
-			}
-			if m.Item(pl.Name).Chosen() {
-				a.batchPlaylistTracks(lib, pl.ID, tracks, false)
-			}
-		}
-	})
+		Disabled(len(tracks) == 0 || !hasTarget || a.playlistBatchBusy || !lib.can("addToPlaylist") || lib.signedOut()).
+		OnClick(func() { a.openPlaylistPick(lib, pid, tracks...) })
 }
 
 // 插件只返回整次调用的错误，逐首提交才能准确报告部分成功，且避免无限并发请求。
@@ -476,9 +468,9 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	editing := pid != "" && lib == a.library && a.editable(pid) != nil
 	if lib.can("addToPlaylist") {
 		m.Separator()
-		m.Submenu(T("Add to Playlist"), func(m *ui.Menu) {
-			a.addToPlaylistItems(m, tr, lib, pid, func(action func()) { action() })
-		})
+		if m.Item(T("Add to Playlist…")).Chosen() {
+			a.openPlaylistPick(lib, pid, *tr)
+		}
 	}
 	if !editing {
 		return
@@ -505,25 +497,7 @@ func playlistTrackMoves(pl *music.Playlist, id string) (up, down bool) {
 	return at > 0, at >= 0 && at+1 < len(pl.Tracks)
 }
 
-// 右键子菜单和更多面板共用目标与权限过滤；面板选中后还需关闭自身。
-func (a *app) addToPlaylistItems(m *ui.Menu, tr *music.Track, lib *library, pid string, run func(func())) {
-	if lib.can("createPlaylist") && lib == a.library && m.Item(T("New Playlist…")).Chosen() {
-		run(func() { a.newPlaylist(tr) })
-	}
-	separator := false
-	for _, pl := range lib.mine {
-		if pl.ID == pid || pl.Fixed {
-			continue
-		}
-		if !separator {
-			m.Separator()
-			separator = true
-		}
-		if m.Item(pl.Name).Chosen() {
-			run(func() { a.addTo(lib, pl.ID, tr) })
-		}
-	}
-}
+// addToPlaylistItems 已由可搜索的歌单选择面板取代：子菜单在歌单多时会超出屏幕。
 
 // playlistNameDialog asks for the name of a playlist to make, or a new
 // name for one.

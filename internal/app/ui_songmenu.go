@@ -101,9 +101,7 @@ func (a *app) songMoreActions(c *ui.Context, tr *music.Track, pid string) {
 		if lib.can("addToPlaylist") || editing && (lib.can("removeFromPlaylist") || lib.can("movePlaylistTrack")) {
 			group(T("Playlists"), func() {
 				if lib.can("addToPlaylist") {
-					a.shareAction(c.Key("add"), T("Add to Playlist"), iconPlaylist, false, false).Justify(ui.Start).Menu(func(m *ui.Menu) {
-						a.addToPlaylistItems(m, tr, lib, pid, run)
-					})
+					action(T("Add to Playlist"), iconPlaylist, false, func() { a.openPlaylistPick(lib, pid, *tr) })
 				}
 				if editing && lib.can("removeFromPlaylist") {
 					action(T("Remove from Playlist"), iconTrash, false, func() { a.removeFrom(lib, pid, tr) })
