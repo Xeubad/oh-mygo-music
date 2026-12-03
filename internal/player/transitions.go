@@ -13,13 +13,15 @@ import (
 type TransitionSettings struct {
 	Crossfade         bool          `json:"crossfadeEnabled"`
 	CrossfadeDuration time.Duration `json:"-"`
-	PlaybackFade      bool          `json:"playbackFadeEnabled"`
-	PauseFadeOut      time.Duration `json:"-"`
-	PlayFadeIn        time.Duration `json:"-"`
+	// AutoMix 用两首歌的节拍决定淡化长度；节奏不清楚时退回 CrossfadeDuration。
+	AutoMix      bool          `json:"autoMixEnabled"`
+	PlaybackFade bool          `json:"playbackFadeEnabled"`
+	PauseFadeOut time.Duration `json:"-"`
+	PlayFadeIn   time.Duration `json:"-"`
 }
 
 func DefaultTransitionSettings() TransitionSettings {
-	return TransitionSettings{Crossfade: true, CrossfadeDuration: 5 * time.Second, PlaybackFade: true, PauseFadeOut: fadeOut, PlayFadeIn: fadeIn}
+	return TransitionSettings{Crossfade: true, CrossfadeDuration: 5 * time.Second, AutoMix: true, PlaybackFade: true, PauseFadeOut: fadeOut, PlayFadeIn: fadeIn}
 }
 
 type transitionEvent struct {
@@ -94,6 +96,10 @@ type transitionOutput struct {
 	segments            []transitionEvent
 	voices              map[uint64]*transitionVoice
 	terminal            *transitionEvent
+	// 自动混音对下一首只决定一次；等待其预读分析时每半秒重试一次。
+	autoID      uint64
+	autoFrames  int64
+	autoChecked int64
 }
 
 func newTransitionOutput(first audio.Decoder) *transitionOutput {
@@ -111,6 +117,8 @@ func (output *transitionOutput) queue(next audio.Decoder, settings TransitionSet
 
 func (output *transitionOutput) queueConfigured(next audio.Decoder, settings TransitionSettings, id uint64, gain float64, admit func() error, reject func(error)) {
 	if buffered, ok := next.(*transitionBuffer); ok {
+		// 自动混音要在预读阶段就分析 B 的节拍，必须先开关再启动解码。
+		buffered.setTempoEnabled(settings.Crossfade && settings.AutoMix)
 		buffered.ready()
 	}
 	output.mu.Lock()
@@ -128,6 +136,8 @@ func (output *transitionOutput) queueConfigured(next audio.Decoder, settings Tra
 	output.next = &transitionVoice{decoder: next, length: next.Len(), gain: gain, id: id, admit: admit, reject: reject}
 	output.voices[id] = output.next
 	output.settings = settings
+	// 换了下一位候选就重新决定自动混音时长。
+	output.autoID, output.autoFrames, output.autoChecked = 0, 0, -1
 }
 
 func (output *transitionOutput) eventsAt(frame int64) []transitionEvent {
@@ -250,6 +260,9 @@ func (output *transitionOutput) Read(dst []float32) (int, error) {
 			end := fadeEnd
 			remaining := end - (current.pos - 1)
 			duration := int64(output.settings.CrossfadeDuration) * 48000 / int64(time.Second)
+			if output.settings.AutoMix {
+				duration = output.automixDuration(current, duration)
+			}
 			start := end - duration
 			if output.next.length >= 0 {
 				duration = min(duration, output.next.length)
@@ -376,6 +389,72 @@ func (output *transitionOutput) begin(overlap int64) error {
 	})
 	output.segments = append(output.segments, transitionEvent{id: next.id, frame: output.frame})
 	return nil
+}
+
+// BeatCrossfade 选择整拍淡化长度：两首 BPM 相差不超过 8% 时取平均，
+// 否则只跟随 A；置信度不足时返回 false，调用方保留用户设置的时长。
+// 播放器没有变速，拍点对齐只能落在淡化长度和起淡位置这两个自由度上。
+func BeatCrossfade(bpmA, bpmB, confidenceA, confidenceB float64) (time.Duration, bool) {
+	if confidenceA < 0.55 || confidenceB < 0.55 || bpmA < 40 || bpmB < 40 {
+		return 0, false
+	}
+	bpm := bpmA
+	if math.Abs(bpmA-bpmB)/bpmA <= 0.08 {
+		bpm = (bpmA + bpmB) / 2
+	}
+	// 两小节，常见的 DJ 混音长度；低于 40 BPM 或过长的结果不采用。
+	duration := time.Duration(8 * 60 / bpm * float64(time.Second))
+	if duration < 2*time.Second || duration > 12*time.Second {
+		return 0, false
+	}
+	return duration, true
+}
+
+// automixDuration 返回本次淡化使用多少帧。对同一首下一曲只决定一次；
+// 下一首的预读分析还没就绪时每半秒重试，不能用空结果锁死回退值。
+func (output *transitionOutput) automixDuration(current *transitionVoice, configured int64) int64 {
+	next := output.next
+	if next == nil {
+		return configured
+	}
+	if output.autoID != next.id {
+		output.autoID, output.autoFrames, output.autoChecked = next.id, 0, -1
+	}
+	if output.autoFrames > 0 {
+		return output.autoFrames
+	}
+	// 只有进入最后十二秒才查，避免整曲反复读分析结果。
+	if current.length-(current.pos-1) > 12*48000 {
+		return configured
+	}
+	if output.autoChecked >= 0 && current.pos-output.autoChecked < 24000 {
+		return configured
+	}
+	output.autoChecked = current.pos
+	outgoing, okOutgoing := current.decoder.(*transitionBuffer)
+	incoming, okIncoming := next.decoder.(*transitionBuffer)
+	if !okOutgoing || !okIncoming {
+		return configured
+	}
+	bpmA, confidenceA := outgoing.tempoAt(current.pos - 1)
+	bpmB, confidenceB := incoming.tempoLatest()
+	if duration, ok := BeatCrossfade(bpmA, bpmB, confidenceA, confidenceB); ok {
+		output.autoFrames = int64(duration) * 48000 / int64(time.Second)
+		return output.autoFrames
+	}
+	return configured
+}
+
+// mixing 报告正在听见的交叉淡化：进度 0..1，以及剩余多少时间。
+func (output *transitionOutput) mixing() (float64, time.Duration, bool) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	if output.tail == nil || output.overlap <= 0 {
+		return 0, 0, false
+	}
+	progress := float64(output.progress) / float64(output.overlap)
+	remaining := time.Duration(output.overlap-output.progress) * time.Second / 48000
+	return min(max(progress, 0), 1), max(remaining, 0), true
 }
 
 func (output *transitionOutput) mix(tail, incoming [2]float32) [2]float32 {
@@ -593,4 +672,12 @@ func (output *transitionOutput) failureAudible(id uint64, position time.Duration
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	return output.terminal != nil && output.terminal.id == id && output.terminal.failed != nil && int64(math.Round(position.Seconds()*48000)) >= output.terminal.frame
+}
+
+// Mixing 报告听众此刻听到的交叉淡化，供进度条显示；没有淡化时 ok 为 false。
+func (p *Player) Mixing() (progress float64, remaining time.Duration, ok bool) {
+	if p.transition == nil || p.out == nil {
+		return 0, 0, false
+	}
+	return p.transition.mixing()
 }

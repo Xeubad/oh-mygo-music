@@ -128,6 +128,8 @@ type settings struct {
 	Normalize           bool `json:"normalize"`
 	CrossfadeEnabled    bool `json:"crossfadeEnabled"`
 	CrossfadeDurationMs int  `json:"crossfadeDurationMs"`
+	// AutoMixEnabled 按节拍决定淡化长度；节奏不清楚时仍用 CrossfadeDurationMs。
+	AutoMixEnabled bool `json:"autoMixEnabled"`
 	// 开启默认项不能省略 false，否则重启会丢失用户关闭的选择。
 	PlaybackFadeEnabled bool `json:"playbackFadeEnabled"`
 	PauseFadeOutMs      int  `json:"pauseFadeOutMs"`
@@ -184,7 +186,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true}
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true}
 }
 
 type coverBackdropStyle struct {
@@ -212,7 +214,7 @@ func (s settings) playbackTransitions() player.TransitionSettings {
 	if play < 50 || play > 1000 {
 		play = 260
 	}
-	return player.TransitionSettings{Crossfade: s.CrossfadeEnabled, CrossfadeDuration: time.Duration(crossfade) * time.Millisecond, PlaybackFade: s.PlaybackFadeEnabled, PauseFadeOut: time.Duration(pause) * time.Millisecond, PlayFadeIn: time.Duration(play) * time.Millisecond}
+	return player.TransitionSettings{Crossfade: s.CrossfadeEnabled, CrossfadeDuration: time.Duration(crossfade) * time.Millisecond, AutoMix: s.AutoMixEnabled, PlaybackFade: s.PlaybackFadeEnabled, PauseFadeOut: time.Duration(pause) * time.Millisecond, PlayFadeIn: time.Duration(play) * time.Millisecond}
 }
 
 func settingsPath() (string, error) {

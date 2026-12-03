@@ -1161,6 +1161,10 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 			positioned.origin = frame
 		}
 		buffer := newTransitionBuffer(positioned)
+		// 第一首也要分析节拍，否则第一次交叉淡化没有 A 尾的节奏可用。
+		if settings := p.transitionSettings(); settings.Crossfade && settings.AutoMix {
+			buffer.setTempoEnabled(true)
+		}
 		p.transition = newTransitionOutput(buffer)
 		p.transitionID, p.transitionStart = 0, 0
 		p.transitionOffset = max(from, trimOffset)

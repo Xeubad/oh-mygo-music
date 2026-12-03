@@ -174,6 +174,22 @@ func (t *tempoState) at(frame int64) (float64, float64) {
 	return best.bpm, best.confidence
 }
 
+// latest 返回最近一次分析结果，供尚未播放的下一首使用；不按播放位置截断。
+func (t *tempoState) latest() (float64, float64) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.blocked || !t.enabled {
+		return 0, 0
+	}
+	var best tempoSnapshot
+	for _, snapshot := range t.snapshots {
+		if snapshot.frame > best.frame {
+			best = snapshot
+		}
+	}
+	return best.bpm, best.confidence
+}
+
 // SetStageTempoEnabled 控制本地节奏分析，关闭时清除已有结果。
 func (p *Player) SetStageTempoEnabled(enabled bool) {
 	if p.stageTempoEnabled == enabled {
