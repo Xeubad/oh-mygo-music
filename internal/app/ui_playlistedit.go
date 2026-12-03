@@ -337,6 +337,102 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 	}()
 }
 
+func (a *app) batchAddButton(c *ui.Context, tracks []music.Track) {
+	lib := a.library
+	pid := ""
+	if a.route.page == pagePlaylist {
+		pid = a.route.id
+	}
+	hasTarget := slices.ContainsFunc(lib.mine, func(pl music.Playlist) bool { return !pl.Fixed && pl.ID != pid })
+	ui.Button(c, T("Add to Playlist")).FontSize(12).Padding(5, 10).
+		Disabled(len(tracks) == 0 || !hasTarget || a.playlistBatchBusy || !lib.can("addToPlaylist") || lib.signedOut()).Menu(func(m *ui.Menu) {
+		for _, pl := range lib.mine {
+			if pl.Fixed || pl.ID == pid {
+				continue
+			}
+			if m.Item(pl.Name).Chosen() {
+				a.batchPlaylistTracks(lib, pl.ID, tracks, false)
+			}
+		}
+	})
+}
+
+// 插件只返回整次调用的错误，逐首提交才能准确报告部分成功，且避免无限并发请求。
+func (a *app) batchPlaylistTracks(lib *library, pid string, tracks []music.Track, remove bool) {
+	capability := "addToPlaylist"
+	if remove {
+		capability = "removeFromPlaylist"
+	}
+	if len(tracks) == 0 || a.playlistBatchBusy || !lib.can(capability) || lib.signedOut() || lib != a.library || a.editable(pid) == nil {
+		return
+	}
+	a.playlistBatchBusy = true
+	a.exitTrackSelect()
+	tracks = slices.Clone(tracks)
+	epoch, listener := lib.pageEpoch, lib.listener()
+	at, succeeded, failed := 0, 0, 0
+	removed := map[string]bool{}
+	var firstErr error
+	var next func()
+	next = func() {
+		current := a.libraryCurrent(lib, epoch) && lib.listener() == listener
+		if !current {
+			// 退出账号或停用来源后，不把剩余曲目写入新的账号。
+			failed += len(tracks) - at
+			at = len(tracks)
+		}
+		if at == len(tracks) {
+			a.playlistBatchBusy = false
+			if succeeded > 0 && current {
+				if remove {
+					// 只删除服务端确认成功的项，失败项保持原位，不用旧快照覆盖后来编辑。
+					if pl := lib.playlists[pid]; pl != nil {
+						pl.Tracks = slices.DeleteFunc(slices.Clone(pl.Tracks), func(tr music.Track) bool { return removed[tr.ID] })
+					}
+					a.loadMine(lib)
+				} else {
+					a.playlistChanged(lib, pid)
+				}
+			}
+			message := Tf("Added to playlist: %d succeeded, %d failed", succeeded, failed)
+			if remove {
+				message = Tf("Removed from playlist: %d succeeded, %d failed", succeeded, failed)
+			}
+			if firstErr != nil && current {
+				a.problem(lib, firstErr, message)
+			}
+			a.toast = message
+			return
+		}
+		tr := tracks[at]
+		go func() {
+			var err error
+			// 曲目 ID 只在各自来源内有效，跨来源曲目不能直接写入目标歌单。
+			if tr.Source != "" && tr.Source != lib.id {
+				err = music.ErrUnsupported
+			} else if remove {
+				err = lib.src.RemoveFromPlaylist(pid, []string{tr.ID})
+			} else {
+				err = lib.src.AddToPlaylist(pid, []string{tr.ID})
+			}
+			a.post(func() {
+				at++
+				if err != nil {
+					failed++
+					if firstErr == nil {
+						firstErr = err
+					}
+				} else {
+					succeeded++
+					removed[tr.ID] = true
+				}
+				next()
+			})
+		}()
+	}
+	next()
+}
+
 // moveTrack moves tr up or down the listener's playlist pid, at once in the
 // app and then with its source, which may refuse: it goes back then.
 func (a *app) moveTrack(lib *library, pid string, tr *music.Track, by int) {
@@ -381,23 +477,7 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	if lib.can("addToPlaylist") {
 		m.Separator()
 		m.Submenu(T("Add to Playlist"), func(m *ui.Menu) {
-			if lib.can("createPlaylist") && lib == a.library && m.Item(T("New Playlist…")).Chosen() {
-				a.newPlaylist(tr)
-			}
-			var to []*music.Playlist
-			for i := range lib.mine {
-				if pl := &lib.mine[i]; pl.ID != pid && !pl.Fixed {
-					to = append(to, pl)
-				}
-			}
-			if len(to) > 0 {
-				m.Separator()
-			}
-			for _, pl := range to {
-				if m.Item(pl.Name).Chosen() {
-					a.addTo(lib, pl.ID, tr)
-				}
-			}
+			a.addToPlaylistItems(m, tr, lib, pid, func(action func()) { action() })
 		})
 	}
 	if !editing {
@@ -406,13 +486,41 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	if lib.can("removeFromPlaylist") && m.Item(T("Remove from Playlist")).Chosen() {
 		a.removeFrom(lib, pid, tr)
 	}
-	if lib.can("movePlaylistTrack") && mine != nil {
-		at := slices.IndexFunc(mine.Tracks, func(t music.Track) bool { return t.ID == tr.ID })
-		if at > 0 && m.Item(T("Move Up")).Chosen() {
+	if lib.can("movePlaylistTrack") {
+		up, down := playlistTrackMoves(mine, tr.ID)
+		if up && m.Item(T("Move Up")).Chosen() {
 			a.moveTrack(lib, pid, tr, -1)
 		}
-		if at >= 0 && at+1 < len(mine.Tracks) && m.Item(T("Move Down")).Chosen() {
+		if down && m.Item(T("Move Down")).Chosen() {
 			a.moveTrack(lib, pid, tr, 1)
+		}
+	}
+}
+
+func playlistTrackMoves(pl *music.Playlist, id string) (up, down bool) {
+	if pl == nil {
+		return false, false
+	}
+	at := slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.ID == id })
+	return at > 0, at >= 0 && at+1 < len(pl.Tracks)
+}
+
+// 右键子菜单和更多面板共用目标与权限过滤；面板选中后还需关闭自身。
+func (a *app) addToPlaylistItems(m *ui.Menu, tr *music.Track, lib *library, pid string, run func(func())) {
+	if lib.can("createPlaylist") && lib == a.library && m.Item(T("New Playlist…")).Chosen() {
+		run(func() { a.newPlaylist(tr) })
+	}
+	separator := false
+	for _, pl := range lib.mine {
+		if pl.ID == pid || pl.Fixed {
+			continue
+		}
+		if !separator {
+			m.Separator()
+			separator = true
+		}
+		if m.Item(pl.Name).Chosen() {
+			run(func() { a.addTo(lib, pl.ID, tr) })
 		}
 	}
 }

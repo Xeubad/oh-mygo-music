@@ -29,6 +29,80 @@ func editTestApp() *app {
 	return a
 }
 
+// 批量增删逐首结算，部分失败时只更新成功项并报告数量，播放队列保持独立。
+func TestTrackSelectionBatchPlaylist(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			name := "add"
+			if remove {
+				name = "remove"
+			}
+			if fail {
+				name += "-partial-failure"
+			}
+			t.Run(name, func(t *testing.T) {
+				a := editTestApp()
+				ch := posts(a)
+				// 刷新歌单列表时仍保留测试账号拥有的两个目标。
+				mine := append([]music.Playlist(nil), a.mine...)
+				fake(a).playlists = func() ([]music.Playlist, error) { return mine, nil }
+				var calls []string
+				write := func(pid string, ids []string) error {
+					want := "11"
+					if remove {
+						want = "10"
+					}
+					if pid != want || len(ids) != 1 {
+						t.Errorf("write %s %v, want %s and one ID", pid, ids, want)
+					}
+					calls = append(calls, ids[0])
+					if fail && ids[0] == "2" {
+						return errors.New("offline")
+					}
+					return nil
+				}
+				fake(a).addTo, fake(a).removeFrom = write, write
+				a.pl.Cue(a.playlists["10"].Tracks)
+				tt := ui.NewTester(a.view, 1200, 800)
+				settled(tt)
+				clickDownloadUI(t, tt, "Select")
+				clickDownloadUI(t, tt, "Select All")
+				if remove {
+					clickDownloadUI(t, tt, "Remove from Playlist")
+				} else {
+					clickDownloadUI(t, tt, "Add to Playlist")
+					if err := tt.ChooseMenuItem("睡前"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				until(t, ch, func() bool { return !a.playlistBatchBusy })
+				if len(calls) != 2 || calls[0] != "1" || calls[1] != "2" {
+					t.Fatalf("calls %v", calls)
+				}
+				message := "Added to playlist: 2 succeeded, 0 failed"
+				if fail {
+					message = "Added to playlist: 1 succeeded, 1 failed"
+				}
+				if remove {
+					message = "Removed from playlist: 2 succeeded, 0 failed"
+					want := 0
+					if fail {
+						message = "Removed from playlist: 1 succeeded, 1 failed"
+						want = 1
+					}
+					remaining := a.playlists["10"].Tracks
+					if len(remaining) != want || (fail && remaining[0].ID != "2") {
+						t.Fatalf("remaining tracks %+v", remaining)
+					}
+				}
+				if a.toast != message || a.trackSelectActive() || len(a.pl.Queue()) != 2 {
+					t.Fatalf("toast %q, selection %v, queue %v", a.toast, a.trackSelectActive(), a.pl.Queue())
+				}
+			})
+		}
+	}
+}
+
 // Choosing one of the listener's playlists from a song's menu adds the
 // song to it, and the menu doesn't offer the playlist the song is listed in.
 func TestAddSongToPlaylist(t *testing.T) {
