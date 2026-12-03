@@ -51,7 +51,7 @@ func TestTransitionBufferAnalyzesTempoOnItsOwn(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for {
-		bpm, confidence := buffer.tempoLatest()
+		bpm, confidence := buffer.tempoHead()
 		if bpm > 0 {
 			if bpm < 117 || bpm > 123 {
 				t.Fatalf("节拍识别为 %.1f BPM", bpm)

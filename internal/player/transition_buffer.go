@@ -187,9 +187,9 @@ func (buffer *transitionBuffer) tempoAt(pos int64) (float64, float64) {
 	return buffer.tempo.at(pos + skip)
 }
 
-// tempoLatest 用于还没开始播放的下一首：取已分析到的最新结果，而不是位置 0。
-func (buffer *transitionBuffer) tempoLatest() (float64, float64) {
-	return buffer.tempo.latest()
+// tempoHead 用于还没开始播放的下一首：取开头附近的第一段可用节奏。
+func (buffer *transitionBuffer) tempoHead() (float64, float64) {
+	return buffer.tempo.head()
 }
 
 func (buffer *transitionBuffer) lengths() (int64, int64) {

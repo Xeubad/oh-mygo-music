@@ -437,7 +437,7 @@ func (output *transitionOutput) automixDuration(current *transitionVoice, config
 		return configured
 	}
 	bpmA, confidenceA := outgoing.tempoAt(current.pos - 1)
-	bpmB, confidenceB := incoming.tempoLatest()
+	bpmB, confidenceB := incoming.tempoHead()
 	if duration, ok := BeatCrossfade(bpmA, bpmB, confidenceA, confidenceB); ok {
 		output.autoFrames = int64(duration) * 48000 / int64(time.Second)
 		return output.autoFrames

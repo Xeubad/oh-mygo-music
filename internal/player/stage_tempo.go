@@ -174,8 +174,9 @@ func (t *tempoState) at(frame int64) (float64, float64) {
 	return best.bpm, best.confidence
 }
 
-// latest 返回最近一次分析结果，供尚未播放的下一首使用；不按播放位置截断。
-func (t *tempoState) latest() (float64, float64) {
+// head 返回首个可用的分析结果，供尚未播放的下一首使用：混音要对齐 B 的开头，
+// 不能拿预读到十几秒后的节奏代表开头。
+func (t *tempoState) head() (float64, float64) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	if t.blocked || !t.enabled {
@@ -183,7 +184,7 @@ func (t *tempoState) latest() (float64, float64) {
 	}
 	var best tempoSnapshot
 	for _, snapshot := range t.snapshots {
-		if snapshot.frame > best.frame {
+		if snapshot.bpm > 0 && (best.frame == 0 || snapshot.frame < best.frame) {
 			best = snapshot
 		}
 	}
