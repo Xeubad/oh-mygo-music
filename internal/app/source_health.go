@@ -50,6 +50,14 @@ func (a *app) sourceResult(lib *library, operation string, err error) {
 	lib.health.record(operation, err, a.currentTime())
 }
 
+// sourceOperation 让旧的三参数调用仍能编译，诊断里统一显示为一次请求。
+func sourceOperation(operations []string) string {
+	if len(operations) > 0 && operations[0] != "" {
+		return operations[0]
+	}
+	return "Request"
+}
+
 func (a *app) sourcePlaybackSucceeded() {
 	if !a.pl.Ready() || a.pl.Loading() || a.pl.Err() != "" {
 		return

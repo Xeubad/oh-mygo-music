@@ -273,8 +273,9 @@ func answered[T any](v *T, err error) (*T, error) {
 // problem makes out what went wrong with what a source was asked, for a page's
 // error state or a toast: msg, with what the source said. ErrSignIn and
 // ErrSetup take the listener where they can fix it, the first time only if
-// nobody asked for this in particular.
-func (a *app) problem(lib *library, err error, msg string, operation string) string {
+// nobody asked for this in particular. operation 可省略：旧调用点归为一次通用请求。
+func (a *app) problem(lib *library, err error, msg string, operations ...string) string {
+	operation := sourceOperation(operations)
 	a.sourceResult(lib, operation, err)
 	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
@@ -303,7 +304,8 @@ func (a *app) problem(lib *library, err error, msg string, operation string) str
 
 // actionFailed says that something the listener did didn't work, taking them
 // where they can fix it if that's the reason.
-func (a *app) actionFailed(lib *library, err error, msg string, operation string) {
+func (a *app) actionFailed(lib *library, err error, msg string, operations ...string) {
+	operation := sourceOperation(operations)
 	a.sourceResult(lib, operation, err)
 	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
