@@ -73,6 +73,9 @@ func (a *app) askLiked(lib *library, ids []string) {
 			if lib.liked == nil || lib.listener() != who || lib.likeEpoch != epoch {
 				return
 			}
+			if a.libOf(lib.id) == lib {
+				a.sourceResult(lib, "Check likes", err)
+			}
 			for _, id := range ask {
 				if lib.likeVersions[id] != versions[id] {
 					continue
@@ -190,10 +193,11 @@ func (a *app) sendLike(lib *library, id string, write *likeWrite) {
 			if err != nil {
 				lib.liked[id] = write.confirmed
 				if !quiet {
-					a.actionFailed(lib, err, T("That didn't work. Try again later."))
+					a.actionFailed(lib, err, T("That didn't work. Try again later."), "Like")
+					return
 				}
-				return
 			}
+			a.sourceResult(lib, "Like", err)
 		})
 	}()
 }

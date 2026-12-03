@@ -427,9 +427,10 @@ func (a *app) loadLikedPage(lib *library) {
 			}
 			lib.likedPaged.loading = false
 			if err != nil {
-				lib.likedPaged.err = a.problem(lib, err, T("Couldn't load your liked songs"))
+				lib.likedPaged.err = a.problem(lib, err, T("Couldn't load your liked songs"), "Liked Songs")
 				return
 			}
+			a.sourceResult(lib, "Liked Songs", nil)
 			lib.likedList = append(lib.likedList, page.Tracks...)
 			lib.likedPaged.loaded, lib.likedPaged.more = true, page.More && len(page.Tracks) > 0
 			if lib.liked == nil {

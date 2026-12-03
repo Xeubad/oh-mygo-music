@@ -329,9 +329,11 @@ func (a *app) pluginCard(c *ui.Context, lib *library, p palette) {
 			notice(c, p, setupNotice(lib, info))
 		}
 		a.sourceStatusSummary(c, lib, enabled, p)
+		a.sourceHealthSummary(c, lib, p)
 		a.pluginUpdateError(c, lib, p)
 	}, func() {
 		a.pluginUpdateButton(c, lib)
+		a.sourceDiagnosisButton(c, lib, p)
 		switch {
 		case !enabled:
 		case lib.account == nil && lib.accountUnknown():

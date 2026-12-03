@@ -49,9 +49,10 @@ func (a *app) loadEpisodes(lib *library, id string) {
 			}
 			d.page.loading = false
 			if err != nil {
-				d.page.err, d.thenPlay = a.problem(lib, err, T("Couldn't load this podcast")), false
+				d.page.err, d.thenPlay = a.problem(lib, err, T("Couldn't load this podcast"), "Podcast"), false
 				return
 			}
+			a.sourceResult(lib, "Podcast", nil)
 			show := page.Show
 			d.show = &show
 			d.episodes = append(d.episodes, page.Episodes...)
@@ -104,15 +105,17 @@ func (a *app) toggleSubscribe(lib *library, d *showData) {
 		err := lib.src.SubscribeShow(id, sub)
 		a.post(func() {
 			d.subscribing = false
-			switch {
-			case err != nil:
+			if err != nil {
 				show.Subscribed = !sub
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
-			case sub:
-				lib.subscribed = append([]music.Show{*show}, slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })...)
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Subscribe Podcast")
+				return
+			}
+			a.sourceResult(lib, "Subscribe Podcast", nil)
+			lib.subscribed = slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })
+			if sub {
+				lib.subscribed = append([]music.Show{*show}, lib.subscribed...)
 				a.toast = T("Subscribed")
-			default:
-				lib.subscribed = slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })
+			} else {
 				a.toast = T("Unsubscribed")
 			}
 		})
@@ -302,9 +305,10 @@ func (a *app) loadSubscribed(lib *library) {
 			}
 			lib.subscribedBusy = false
 			if err != nil {
-				lib.subscribedErr = a.problem(lib, err, T("Couldn't load your podcasts"))
+				lib.subscribedErr = a.problem(lib, err, T("Couldn't load your podcasts"), "Podcasts")
 				return
 			}
+			a.sourceResult(lib, "Podcasts", nil)
 			lib.subscribed, lib.subscribedOnce = shows, true
 		})
 	}()

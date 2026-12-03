@@ -225,6 +225,8 @@ type app struct {
 	trackSelect           trackSelectState
 	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
+	sourceDiagnosis        *library
+	sourcePlaybackID       uint64
 	playbackDetailsOpen    bool
 	playbackDetailsAnchor  string
 	playbackDetailsTrackID string
@@ -517,6 +519,7 @@ func Run() error {
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.pl.Changed = func() {
+			a.sourcePlaybackSucceeded()
 			a.bindLyricOffsetToRecording(a.pl.Current())
 			a.mv.forceSync = true
 			// 录音期间用户重新播放或切歌，尊重用户动作，停止这一轮采集。

@@ -109,6 +109,7 @@ func (a *app) view(c *ui.Context) {
 	a.playlistNameDialog(c)
 	a.aiSuggestionDialog(c)
 	a.aiRefineDialog(c)
+	a.sourceDiagnosisView(c)
 	a.mvDialogView(c)
 	a.playbackSwitchView(c)
 	a.mvLoginDialog(c)
@@ -563,9 +564,13 @@ func (a *app) loadHome(lib *library) {
 			lib.homeAt = at
 			switch {
 			case homeErr != nil:
-				lib.homeErr = a.problem(lib, homeErr, T("Couldn't load this page"))
+				lib.homeErr = a.problem(lib, homeErr, T("Couldn't load this page"), "Home")
 			case recentErr != nil:
-				lib.homeErr = a.problem(lib, recentErr, T("Couldn't load this page"))
+				lib.homeErr = a.problem(lib, recentErr, T("Couldn't load this page"), "Home")
+			default:
+				if lib.can("home") || lib.can("recent") {
+					a.sourceResult(lib, "Home", nil)
+				}
 			}
 		})
 	}()
@@ -613,9 +618,10 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 			}
 			delete(lib.loadingPl, id)
 			if err != nil {
-				lib.plErr[id] = a.problem(lib, err, T("Couldn't load this playlist"))
+				lib.plErr[id] = a.problem(lib, err, T("Couldn't load this playlist"), "Playlist")
 				return
 			}
+			a.sourceResult(lib, "Playlist", err)
 			lib.playlists[id], lib.plAt[id] = pl, at
 			if thenPlay {
 				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
@@ -639,6 +645,7 @@ func (a *app) freshenPlaylist(lib *library, id string) {
 				return
 			}
 			delete(lib.freshPl, id)
+			a.sourceResult(lib, "Playlist", err)
 			// Changed in the app meanwhile, its songs or name, or forgotten:
 			// what's there is newer than what was asked for.
 			if err != nil || lib.playlists[id] != was || !sameList(was.Tracks, before.Tracks) ||
