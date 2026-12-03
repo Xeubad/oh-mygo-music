@@ -74,6 +74,9 @@ type app struct {
 	art   *artCache
 	pl    *player.Player
 	pal   palette
+	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
+	failure *appFailure
+	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
 
 	// libs are the sources, the built-in one first, and what the app has of
 	// each. The active one's is embedded: a.mine is what the active source
@@ -454,6 +457,9 @@ func (a *app) closeSources() {
 
 // Run runs the app until it quits.
 func Run() error {
+	// 日志先于一切：后面任何一步崩了，现场都还在日志里。
+	logPath, closeLogs := setupLogs()
+	defer closeLogs()
 	preserveLegacyAppData()
 	// Opening the app again shows the running one's window: Linux and
 	// Windows would start another, with a second tray icon. Asked before
@@ -467,6 +473,7 @@ func Run() error {
 		lyricAt:     -1,
 		queueAt:     -1,
 		cacheUsed:   -1,
+		logPath:     logPath,
 	}
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
 	mygo.App.WhenReady(func() {
@@ -552,7 +559,7 @@ func Run() error {
 			// macOS 保留侧栏玻璃。
 			Vibrancy:        vibrancyForPlatform(),
 			BackgroundColor: "light-dark(#ffffff, #141416)",
-			Content:         ui.View(a.view),
+			Content:         ui.View(a.safeView),
 		})
 		a.pl.StartSystemMedia()
 		a.setMenu()

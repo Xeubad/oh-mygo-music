@@ -1174,4 +1174,12 @@ var zhCN = map[string]string{
 	"Automatic mixing": "自动混音",
 	"Fit the crossfade to the beat; falls back to the duration above when the beat is unclear": "让淡化跟着节拍走；节拍不清楚时仍使用上面的时长",
 	"Mixing into the next song": "正在混入下一首",
+
+	"Something went wrong":   "出了点问题",
+	"Reload":                 "重新加载",
+	"Copy Details":           "复制详情",
+	"Could not copy details": "复制详情失败",
+	"Copied details":         "已复制详情",
+	"Open Logs":              "打开日志",
+	"The log has the full details. Reloading starts from here; the music keeps playing.": "完整信息在日志里。重新加载会从当前页面继续，音乐不会停。",
 }
