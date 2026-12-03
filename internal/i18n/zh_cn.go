@@ -2,6 +2,15 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
+	"More: %s":                  "更多：%s",
+	"Share and Copy":            "分享与复制",
+	"Go to":                     "前往",
+	"Copy Track List":           "复制曲目清单",
+	"Could not copy track list": "复制曲目清单失败",
+	"Copied %d tracks":          "已复制 %d 首曲目",
+	"Added to playlist: %d succeeded, %d failed":     "加入歌单完成：成功 %d 首，失败 %d 首",
+	"Removed from playlist: %d succeeded, %d failed": "移出歌单完成：成功 %d 首，失败 %d 首",
+
 	"%s cover": "%s 的封面",
 
 	"MV Background":          "MV 背景",

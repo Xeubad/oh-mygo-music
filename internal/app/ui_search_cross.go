@@ -130,6 +130,13 @@ func (a *app) crossSearchPage(c *ui.Context) {
 	}
 	a.scrollPage(c, func() {
 		a.crossHeader(c, cs)
+		var tracks []music.Track
+		for _, g := range cs.groups {
+			if cs.filter == "" || g.lib.id == cs.filter {
+				tracks = append(tracks, g.res.Tracks...)
+			}
+		}
+		a.trackListSelection(c, tracks)
 		for _, g := range cs.groups {
 			if cs.filter != "" && g.lib.id != cs.filter {
 				continue

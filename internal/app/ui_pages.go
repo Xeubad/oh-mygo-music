@@ -78,6 +78,7 @@ func (a *app) homePage(c *ui.Context) {
 		if len(lib.recent) > 0 {
 			ui.Box(c).PaddingX(12).Children(func() { a.section(c, T("Recently Played")).Margin(0, 0, 8, 0) })
 			recent := lib.recent[:min(len(lib.recent), 8)]
+			a.trackListSelection(c, recent)
 			for i := range recent {
 				a.trackRow(c, recent, i, true, "")
 			}
@@ -328,13 +329,29 @@ func (a *app) playButtons(c *ui.Context, tracks []music.Track) {
 }
 
 func (a *app) batchDownloadButtons(c *ui.Context, tracks []music.Track) {
-	if a.countDownloadable(tracks) == 0 {
+	if len(tracks) == 0 {
 		return
 	}
 	p := a.pal
-	if pillButton(c.Key("batch-download"), iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Clicked() {
+	if a.countDownloadable(tracks) > 0 && pillButton(c.Key("batch-download"), iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Clicked() {
 		a.downloadBatch(tracks)
 	}
+	a.trackSelectButton(c)
+}
+
+// 没有播放工具栏的曲目列表也需要同一套选择入口和操作栏。
+func (a *app) trackListSelection(c *ui.Context, tracks []music.Track) {
+	if len(tracks) == 0 {
+		return
+	}
+	ui.Row(c).PaddingX(12).Margin(0, 0, 8, 0).Children(func() { a.trackSelectButton(c) })
+	if a.trackSelectActive() {
+		a.trackSelectionBar(c, tracks)
+	}
+}
+
+func (a *app) trackSelectButton(c *ui.Context) {
+	p := a.pal
 	label, icon := T("Select"), iconCheck
 	if a.trackSelectActive() {
 		label, icon = T("Done"), iconX
@@ -350,23 +367,35 @@ func (a *app) batchDownloadButtons(c *ui.Context, tracks []music.Track) {
 
 func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 	p := a.pal
-	selected := a.selectedDownloadableTracks(tracks)
-	totalDownloadable := a.countDownloadable(tracks)
+	selected := a.selectedTracks(tracks)
+	downloadable := a.selectedDownloadableTracks(tracks)
+	allSelected := true
+	for i := range tracks {
+		allSelected = allSelected && a.isTrackSelected(&tracks[i])
+	}
 	ui.Row(c.Key("track-selection-bar")).Wrap().Gap(8).AlignItems(ui.Center).
 		Padding(10, 12).Margin(0, 12, 10, 12).Radius(10).Background(p.hover).Children(func() {
 		ui.Text(c, Tf("%d selected", len(selected))).FontSize(12.5).FontWeight(600).TextColor(p.text)
 		ui.Spacer(c)
-		if len(selected) < totalDownloadable {
+		if !allSelected {
 			ui.Button(c.Key("select-all"), T("Select All")).FontSize(12).Padding(5, 10).OnClick(func() {
-				a.selectAllDownloadable(tracks)
+				a.selectAllTracks(tracks)
 			})
 		} else if len(selected) > 0 {
 			ui.Button(c.Key("clear-selection"), T("Clear Selection")).FontSize(12).Padding(5, 10).OnClick(a.clearTrackSelection)
 		}
 		ui.PrimaryButton(c.Key("download-selected"), T("Download Selected")).
-			FontSize(12).Padding(5, 12).Disabled(len(selected) == 0).OnClick(func() {
-			a.downloadBatch(selected)
+			FontSize(12).Padding(5, 12).Disabled(len(downloadable) == 0).OnClick(func() {
+			a.downloadBatch(downloadable)
 		})
+		a.batchAddButton(c.Key("add-selected"), selected)
+		if a.route.page == pagePlaylist {
+			ui.Button(c.Key("remove-selected"), T("Remove from Playlist")).FontSize(12).Padding(5, 10).
+				Disabled(len(selected) == 0 || a.playlistBatchBusy || !a.can("removeFromPlaylist") || a.signedOut() || a.editable(a.route.id) == nil).
+				OnClick(func() { a.batchPlaylistTracks(a.library, a.route.id, selected, true) })
+		}
+		ui.Button(c.Key("copy-selected"), T("Copy Track List")).FontSize(12).Padding(5, 10).
+			Disabled(len(selected) == 0).OnClick(func() { a.copyTrackList(selected) })
 		ui.Button(c.Key("cancel-selection"), T("Cancel Selection")).FontSize(12).Padding(5, 10).OnClick(a.exitTrackSelect)
 	})
 }
@@ -582,7 +611,6 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 	wide := w-sidebarWidth > 820 && a.route.page != pageAlbum
 	playing := sameTrack(a.pl.Current(), tr)
 	selecting := a.trackSelectActive()
-	canSelect := a.canDownload(tr)
 	selected := selecting && a.isTrackSelected(tr)
 	// 歌曲行内有独立入口，以组合控件暴露子项，避免专辑和收藏被父按钮折叠。
 	row := ui.ButtonBase(c.Key(trackKey{tr.Source, tr.ID})).Role(ui.RoleGroup).Height(54).PaddingX(12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
@@ -595,7 +623,7 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 	selectedLayer := selected
 	playingLayer := playing && !selected
 	hoverLayer := (hovered || row.Focused()) && !selected && !playing
-	if tr.Unavailable || (selecting && !canSelect) {
+	if tr.Unavailable && !selecting {
 		row.Opacity(0.42)
 	}
 	a.wantLike(tr)
@@ -605,14 +633,8 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 		fadeLayer(c, p.hover, hoverLayer, 10)
 		ui.Box(c).Width(26).Center().Children(func() {
 			switch {
-			case selecting && selected:
-				ui.Box(c).Size(18, 18).Radius(5).Background(p.accent).Center().Children(func() {
-					ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.onAccent)
-				})
-			case selecting && canSelect:
-				ui.Box(c).Size(18, 18).Radius(5).Border(1.5, p.muted)
 			case selecting:
-				ui.Textf(c, "%d", i+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint)
+				a.trackSelectionMark(c, selected)
 			case playing:
 				a.nowPlayingBars(c)
 			case hovered && !tr.Unavailable:
@@ -658,6 +680,11 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 		})
 		ui.Text(c, clock(tr.Length())).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint).Width(52).TextAlign(ui.End)
+		if selecting {
+			ui.Box(c).Width(30).Shrink(0)
+		} else {
+			a.songMoreButton(c.Key("more"), tr, pid, 16, p.muted, Tf("More: %s", tr.Name)).Size(30, 32).Shrink(0)
+		}
 	})
 	if row.Clicked() {
 		if selecting {
@@ -665,6 +692,18 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 		} else if !tr.Unavailable {
 			play()
 		}
+	}
+}
+
+func (a *app) trackSelectionMark(c *ui.Context, selected bool) {
+	p := a.pal
+	box := ui.Box(c).Size(18, 18).Radius(5).Shrink(0)
+	if selected {
+		box.Background(p.accent).Center().Children(func() {
+			ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.onAccent)
+		})
+	} else {
+		box.Border(1.5, p.muted)
 	}
 }
 

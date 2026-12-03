@@ -1341,7 +1341,7 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	}
 }
 
-// 多选模式只勾选并下载可下载曲目，切页时自动退出选择状态。
+// 多选可勾选全部曲目，下载只处理可下载项，切页时自动退出选择状态。
 func TestTrackSelectionModeBatchDownload(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "selected:"+strings.TrimPrefix(r.URL.Path, "/"))
@@ -1366,24 +1366,25 @@ func TestTrackSelectionModeBatchDownload(t *testing.T) {
 	settled(tt)
 	clickDownloadUI(t, tt, "Select")
 	settled(tt)
-	// 不可用曲目点击后不会被选中。
+	// 不可播放项仍可用于复制、加入歌单等批量操作。
 	clickDownloadUI(t, tt, "Song Three")
-	if _, ok := tt.Find("0 selected"); !ok {
-		t.Fatal("unavailable song should not be selectable")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 1 {
+		t.Fatal("unavailable song should be selectable")
 	}
 	clickDownloadUI(t, tt, "Song One")
-	if _, ok := tt.Find("1 selected"); !ok {
-		t.Fatal("selecting Song One did not update selection count")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 2 {
+		t.Fatal("selecting Song One did not update selection")
 	}
 	clickDownloadUI(t, tt, "Select All")
-	if _, ok := tt.Find("2 selected"); !ok {
-		t.Fatal("Select All should select only the 2 downloadable tracks")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 3 {
+		t.Fatal("Select All should select all 3 tracks")
 	}
 	clickDownloadUI(t, tt, "Clear Selection")
 	if _, ok := tt.Find("0 selected"); !ok {
 		t.Fatal("Clear Selection did not reset selection")
 	}
 	clickDownloadUI(t, tt, "Song Two")
+	clickDownloadUI(t, tt, "Song Three")
 	clickDownloadUI(t, tt, "Download Selected")
 	tt.Frame()
 	clickDownloadUI(t, tt, "Download")

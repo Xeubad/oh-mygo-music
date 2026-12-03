@@ -73,9 +73,6 @@ func (a *app) isTrackSelected(tr *music.Track) bool {
 }
 
 func (a *app) toggleTrackSelected(tr *music.Track) {
-	if !a.canDownload(tr) {
-		return
-	}
 	if !a.trackSelectActive() {
 		a.enterTrackSelect()
 	}
@@ -87,14 +84,12 @@ func (a *app) toggleTrackSelected(tr *music.Track) {
 	}
 }
 
-func (a *app) selectAllDownloadable(tracks []music.Track) {
+func (a *app) selectAllTracks(tracks []music.Track) {
 	if !a.trackSelectActive() {
 		a.enterTrackSelect()
 	}
 	for i := range tracks {
-		if a.canDownload(&tracks[i]) {
-			a.trackSelect.selected[a.trackSelectionKey(&tracks[i])] = true
-		}
+		a.trackSelect.selected[a.trackSelectionKey(&tracks[i])] = true
 	}
 }
 
@@ -104,7 +99,8 @@ func (a *app) clearTrackSelection() {
 	}
 }
 
-func (a *app) selectedDownloadableTracks(tracks []music.Track) []music.Track {
+// 按列表顺序收集并去重，复制清单和批量写入不能依赖 map 的遍历顺序。
+func (a *app) selectedTracks(tracks []music.Track) []music.Track {
 	if !a.trackSelectActive() {
 		return nil
 	}
@@ -113,9 +109,19 @@ func (a *app) selectedDownloadableTracks(tracks []music.Track) []music.Track {
 	for i := range tracks {
 		tr := &tracks[i]
 		key := a.trackSelectionKey(tr)
-		if a.trackSelect.selected[key] && !seen[key] && a.canDownload(tr) {
+		if a.trackSelect.selected[key] && !seen[key] {
 			seen[key] = true
 			out = append(out, *tr)
+		}
+	}
+	return out
+}
+
+func (a *app) selectedDownloadableTracks(tracks []music.Track) []music.Track {
+	var out []music.Track
+	for _, tr := range a.selectedTracks(tracks) {
+		if a.canDownload(&tr) {
+			out = append(out, tr)
 		}
 	}
 	return out

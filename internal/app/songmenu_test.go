@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,54 @@ import (
 
 	"mygo-music/internal/music"
 )
+
+// 无下载能力的列表仍可选择、取消和复制，复制按列表顺序去重并保留不同来源。
+func TestTrackSelectionWithoutDownloads(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no-stream", true: "remote"}[remote], func(t *testing.T) {
+			a := editTestApp()
+			if remote {
+				fake(a).info.Playback = music.PlaybackRemote
+			} else {
+				without(a, "stream")
+			}
+			first := song("1", "First", "Artist")
+			first.Unavailable = true
+			second := song("2", "Second")
+			other := first
+			other.Source, other.Name = "other", "Other"
+			a.playlists["10"].Tracks = []music.Track{first, second, first, other}
+			var copied string
+			real := copyText
+			copyText = func(s string) error { copied = s; return nil }
+			defer func() { copyText = real }()
+			tt := ui.NewTester(a.view, 1200, 800)
+			settled(tt)
+			clickDownloadUI(t, tt, "Select")
+			clickDownloadUI(t, tt, "Select All")
+			if len(a.selectedTracks(a.playlists["10"].Tracks)) != 3 {
+				t.Fatal("selection should distinguish source IDs and deduplicate repeated rows")
+			}
+			clickDownloadUI(t, tt, "Download Selected")
+			if a.downloadPrompt.open {
+				t.Fatal("download opened without downloadable tracks")
+			}
+			clickDownloadUI(t, tt, "Copy Track List")
+			if copied != "First - Artist\nSecond\nOther - Artist" {
+				t.Fatalf("copied %q", copied)
+			}
+			copyText = func(string) error { return errors.New("clipboard unavailable") }
+			clickDownloadUI(t, tt, "Copy Track List")
+			if !tt.HasText("Could not copy track list") {
+				t.Fatalf("clipboard failure missing: %v", tt.Texts())
+			}
+			clickDownloadUI(t, tt, "Cancel Selection")
+			if a.trackSelectActive() || len(a.trackSelect.selected) != 0 || len(a.pl.Queue()) != 0 {
+				t.Fatal("cancel should clear selection without starting playback")
+			}
+		})
+	}
+}
 
 // The menu behind a song's dots in Now Playing copies its title, with its
 // artists, and the link its source gave it.
@@ -40,13 +89,52 @@ func TestSongMenuCopies(t *testing.T) {
 		if err := tt.Click("More"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem(c.item); err != nil {
-			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+		if err := tt.Click(c.item); err != nil {
+			t.Fatal(err)
 		}
 		tt.Frame()
 		if copied != c.want {
 			t.Errorf("%s copied %q, want %q", c.item, copied, c.want)
 		}
+	}
+}
+
+// 曲目行的更多面板可独立关闭，歌单动作使用打开面板的那一首曲目。
+func TestSongMoreFromPlaylist(t *testing.T) {
+	a := editTestApp()
+	removed := make(chan string, 1)
+	fake(a).removeFrom = func(pid string, ids []string) error {
+		removed <- pid + ":" + ids[0]
+		return nil
+	}
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	open := func() { clickDownloadUI(t, tt, "More: 宝船") }
+	open()
+	if !a.songMore.open || a.pl.Current() != nil {
+		t.Fatal("more button should open the sheet without playing the track")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.songMore.open {
+		t.Fatal("Escape did not close the sheet")
+	}
+	open()
+	tt.ClickAt(20, 400)
+	tt.Frame()
+	if a.songMore.open {
+		t.Fatal("backdrop did not close the sheet")
+	}
+	open()
+	clickDownloadUI(t, tt, "Add to Playlist")
+	if err := tt.ChooseMenuItem("通勤"); err == nil {
+		t.Fatal("the current playlist was offered as a target")
+	}
+	tt.CloseMenu()
+	tt.Frame()
+	clickDownloadUI(t, tt, "Remove from Playlist")
+	if got := wait(t, removed, "the sheet removal"); got != "10:2" || a.songMore.open || len(a.playlists["10"].Tracks) != 1 {
+		t.Fatalf("removal %q, sheet open %t, tracks %v", got, a.songMore.open, a.playlists["10"].Tracks)
 	}
 }
 

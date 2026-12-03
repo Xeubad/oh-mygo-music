@@ -234,6 +234,14 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			ui.Column(c).PaddingX(12).Children(func() {
 				a.startMark(c)
 				header(c)
+				// 批量操作只包含实际渲染成行的曲目，不把推荐卡片里的隐藏曲目加入全选。
+				var tracks []music.Track
+				for _, row := range layout {
+					if row.kind == rowTrack {
+						tracks = append(tracks, page.Sections[row.section].Tracks[row.from])
+					}
+				}
+				a.trackListSelection(c, tracks)
 			})
 			return
 		}

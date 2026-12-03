@@ -220,6 +220,8 @@ type app struct {
 	downloads             downloadCenter
 	downloadPrompt        downloadPromptState
 	trackSelect           trackSelectState
+	playlistBatchBusy     bool
+	songMore              songMoreState
 	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
 	playbackDetailsOpen    bool

@@ -183,6 +183,7 @@ func (a *app) showPage(c *ui.Context) {
 			})
 		})
 		a.section(c, T("Episodes"))
+		a.trackListSelection(c, d.episodes)
 		for i := range d.episodes {
 			a.episodeRow(c.Key(d.episodes[i].ID), d, i, cur)
 		}
@@ -206,9 +207,13 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 	p := a.pal
 	tr := &d.episodes[i]
 	playing := sameTrack(cur, tr)
+	selecting := a.trackSelectActive()
+	selected := selecting && a.isTrackSelected(tr)
 	row := ui.ButtonBase(c).Height(60).PaddingX(12).Gap(14).Radius(8).AlignItems(ui.Center).FocusRing(false).
-		Label(tr.Name).Disabled(tr.Unavailable).ContextMenu(a.songItems(tr, ""))
+		Label(tr.Name).Disabled(tr.Unavailable && !selecting).ContextMenu(a.songItems(tr, ""))
 	switch {
+	case selected:
+		row.Background(p.accent.Alpha(0.12))
 	case playing:
 		row.Background(p.accent.Alpha(0.08))
 	case row.Hovered():
@@ -219,6 +224,9 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 		cover := tr.Album.ImageURL
 		if cover == "" {
 			cover = d.show.ImageURL
+		}
+		if selecting {
+			a.trackSelectionMark(c, selected)
 		}
 		a.cover(c, cover, 96, 40, 6)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
@@ -242,7 +250,11 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 		ui.Text(c, clock(time.Duration(tr.Duration)*time.Millisecond)).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
 	})
 	if row.Clicked() {
-		a.pl.PlayTrack(d.episodes, i)
+		if selecting {
+			a.toggleTrackSelected(tr)
+		} else {
+			a.pl.PlayTrack(d.episodes, i)
+		}
 	}
 }
 
