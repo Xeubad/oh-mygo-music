@@ -146,7 +146,7 @@ func TestCineramaRibbonMaskRevealsBackground(t *testing.T) {
 	const w, h = 240, 180
 	paint := cinPaint{geo: cinGeometry{w: w, h: h, unit: 1}, accent: ui.RGB(200, 80, 40), still: true}
 	bg := ui.RGB(10, 90, 180)
-	art := &cinRibbonArt{area: ui.Rect{W: w, H: h}, strips: []cinStripArt{{cx: w / 2, cy: h / 2, length: w, thickness: h, textUnit: w}}}
+	art := &cinRibbonArt{area: ui.Rect{W: w, H: h}, strips: []cinStripArt{{cx: w / 2, cy: h / 2, length: w, thickness: h, textUnit: w, strip: cinStrip{angle: -13}}}}
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Size(w, h).Background(bg).Children(func() {
 			paint.showRibbon(c, art, &cinPlan{}, 0, cinEnvelope{opacity: 1, scale: 1})
@@ -163,7 +163,16 @@ func TestCineramaRibbonMaskRevealsBackground(t *testing.T) {
 	paint.accent = ui.RGB(40, 190, 80)
 	tester.Frame()
 	if got := tester.Image().RGBAAt(w/2, h/2); got != (color.RGBA{R: 40, G: 190, B: 80, A: 255}) {
-		t.Fatalf("同一句换主色后，丝带仍用了旧的带身：%v", got)
+		t.Fatalf("同一句换主色后，旋转切片仍用了旧的带身：%v", got)
+	}
+
+	// 缩放时复用同一句，检查跨越多处切片边界的带身内部没有透出背景。
+	tester.SetScale(1.5)
+	img = tester.Image()
+	for y := 90; y <= 180; y++ {
+		if got := img.RGBAAt(180, y); got != (color.RGBA{R: 40, G: 190, B: 80, A: 255}) {
+			t.Fatalf("缩放后带身内部第 %d 行出现接缝或颜色异常：%v", y, got)
+		}
 	}
 }
 
@@ -311,9 +320,9 @@ func TestStardriftMeteorSchedule(t *testing.T) {
 
 // 软件路径只贴旋转画布上的切片，切片必须盖住整条带身，不能留缝。
 func TestCineramaRotateSpansCoverBand(t *testing.T) {
-	// 与 drawStripSurface 一致：带身矩形以原点为中心，旋转后才贴着画布中心。
+	// 带身实际尺寸有小数，分配画布时只对宽高向上取整。
 	w, h := 1700.0, 60.0
-	x, y := -w/2, -h/2
+	x, y := -(w-.9)/2, -(h-.9)/2
 	for _, angle := range cinRibbonAnglesPool {
 		for _, scale := range []float64{1, 1.5, 2} {
 			px, py, spans := cinRotateSpans(x, y, w, h, angle, scale)

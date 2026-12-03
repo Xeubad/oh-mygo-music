@@ -126,8 +126,8 @@ type cinStripArt struct {
 	surface                *ui.Canvas
 	surfaceScale           float32
 	surfaceAccent          ui.Color
-	// 软件路径提前旋转好的带身，以及它在旋转画布上占到的横向切片。
-	rotated      *ui.Canvas
+	// 仅缓存带身占用的切片，避免为旋转后的透明四角分配整张画布。
+	rotated      []*ui.Canvas
 	rotatedSpans []ui.Rect
 }
 
@@ -853,33 +853,38 @@ func (d cinPaint) drawStripSurface(s *cinStripArt, cx, cy float32) {
 		})
 		return
 	}
-	// 软件路径逐像素旋转整块带身太贵：带身外接矩形里大半是透明角，每帧都要采样再混合。
-	// 角度在一句内不变，所以先旋转一次存进画布，之后每帧只按横向切片平移贴图；
-	// 切片只覆盖倾斜带身本身，透明四角不再参与混合。滚动文字仍在外面按原坐标画。
-	px, py, spans := cinRotateSpans(float64(x), float64(y), float64(w), float64(h), float64(angle), float64(scale))
+	// 角度在一句内固定：只在缓存失效时旋转各段，平时不再重复求交点和分配切片。
+	// 每段直接画进紧凑画布，连初始化也不需要分配那张大半透明的旋转外接画布。
 	if s.rotated == nil {
-		s.rotated = ui.NewCanvas(int(2*px), int(2*py))
-		s.rotated.Draw(d.p, func(cp *ui.Painter) {
-			cp.Transform(ui.Rotation(angle), px, py, func() {
-				cp.Image(s.surface.Bitmap(), ui.Rect{X: px + x*scale, Y: py + y*scale, W: float32(w) * scale, H: float32(h) * scale}, ui.FillBox)
-			})
-		})
+		px, py, spans := cinRotateSpans(float64(x), float64(y), float64(w), float64(h), float64(angle), float64(scale))
+		s.rotated = make([]*ui.Canvas, len(spans))
 		s.rotatedSpans = spans
+		for i, span := range spans {
+			cv := ui.NewCanvas(int(span.W), int(span.H))
+			cv.Draw(d.p, func(cp *ui.Painter) {
+				// 保留原画布的设备像素坐标，只平移整数像素，避免切片边缘改变采样位置。
+				cp.Transform(ui.Rotation(angle), px-span.X, py-span.Y, func() {
+					cp.Image(s.surface.Bitmap(), ui.Rect{X: px - span.X + x*scale, Y: py - span.Y + y*scale, W: float32(w) * scale, H: float32(h) * scale}, ui.FillBox)
+				})
+			})
+			s.rotated[i] = cv
+			s.rotatedSpans[i].X -= px
+			s.rotatedSpans[i].Y -= py
+		}
 	}
-	for _, span := range s.rotatedSpans {
-		d.p.ImageRegion(s.rotated.Bitmap(), span, ui.Rect{X: cx + (span.X-px)/scale, Y: cy + (span.Y-py)/scale, W: span.W / scale, H: span.H / scale}, ui.ImageOptions{})
+	for i, span := range s.rotatedSpans {
+		d.p.ImageRegion(s.rotated[i].Bitmap(), ui.Rect{W: span.W, H: span.H}, ui.Rect{X: cx + span.X/scale, Y: cy + span.Y/scale, W: span.W / scale, H: span.H / scale}, ui.ImageOptions{})
 	}
 }
 
-// cinRotateSpans 给出带身旋转后的画布中心，以及每 32 行一段的横向范围。
-// 只贴这些段，透明四角就不必每帧参与混合；角度和缩放不变时结果可以一直复用。
-// 带身矩形须以原点为中心（调用方传 -w/2、-h/2），外接矩形才对称地套得住四角。
+// cinRotateSpans 返回旋转中心和每 32 行的横向覆盖范围，坐标均为设备像素。
+// 带身原本以原点居中，向上取整宽高后各轴最多偏半个逻辑像素，留出的边距也覆盖这点偏差。
 func cinRotateSpans(x, y, w, h, angle, scale float64) (px, py float32, spans []ui.Rect) {
 	sin, cos := math.Sincos(angle * math.Pi / 180)
 	halfW := math.Abs(cos)*w*.5 + math.Abs(sin)*h*.5 + 2
 	halfH := math.Abs(sin)*w*.5 + math.Abs(cos)*h*.5 + 2
 	px, py = float32(math.Ceil(halfW*scale)), float32(math.Ceil(halfH*scale))
-	// 先求带身四角，再按 32 行一段取这段里的横向范围；切片内缩 2px 留出抗锯齿边。
+	// 将切片覆盖范围外扩 2px，给旋转后的边缘采样留余量。
 	var corners [4][2]float64
 	for i, pt := range [4][2]float64{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}} {
 		corners[i] = [2]float64{float64(px) + (pt[0]*cos-pt[1]*sin)*scale, float64(py) + (pt[0]*sin+pt[1]*cos)*scale}
