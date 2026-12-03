@@ -96,6 +96,7 @@ type Player struct {
 	liveTried          int
 	gen                int // counts loads, to drop the results of stale ones
 	loadCancel         context.CancelFunc
+	coverCancel        context.CancelFunc
 	sourceSwitch       *sourceSwitch
 	playback           *playbackAttempt
 	monitorCancel      context.CancelFunc

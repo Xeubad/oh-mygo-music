@@ -2,6 +2,8 @@ package player
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -315,5 +317,47 @@ func TestSystemMediaStaleCoverAndClose(t *testing.T) {
 	p.sync()
 	if m.receive != nil || m.showing || p.Playing() {
 		t.Fatal("退出未解除订阅或延迟回调重新激活了会话")
+	}
+}
+
+// 切歌和关闭系统媒体会话都会取消正在等待的在线封面请求。
+func TestSystemMediaCancelsStaleCover(t *testing.T) {
+	started := make(chan struct{}, 2)
+	canceled := make(chan struct{}, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		canceled <- struct{}{}
+	}))
+	defer srv.Close()
+
+	p := New(func(func()) {})
+	p.Cue([]music.Track{{Name: "Old", Album: music.Album{ImageURL: srv.URL}}})
+	p.startSystemMedia(new(mediaRecorder))
+	p.loadCover(p.gen, p.track)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("旧封面请求未开始")
+	}
+
+	p.Cue([]music.Track{{Name: "New", Album: music.Album{ImageURL: srv.URL}}})
+	p.loadCover(p.gen, p.track)
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("切歌后旧封面请求仍未取消")
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("新封面请求未开始")
+	}
+
+	p.StopSystemMedia()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("关闭媒体会话后封面请求仍未取消")
 	}
 }

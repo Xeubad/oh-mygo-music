@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -70,6 +71,10 @@ func (p *Player) startSystemMedia(controls mediaControls) {
 func (p *Player) StopSystemMedia() {
 	if m := p.media; m != nil {
 		p.media = nil
+		if p.coverCancel != nil {
+			p.coverCancel()
+			p.coverCancel = nil
+		}
 		m.off()
 		m.controls.Clear()
 	}
@@ -135,12 +140,18 @@ func (p *Player) publishSystemMedia(artworkChanged bool) {
 
 // loadCover 沿用音源封面的请求规则，只把仍属于当前会话的结果交给系统。
 func (p *Player) loadCover(gen int, t *music.Track) {
+	if p.coverCancel != nil {
+		p.coverCancel()
+		p.coverCancel = nil
+	}
 	m, coverURL := p.media, t.Album.ImageURL
 	if m == nil || coverURL == "" {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.coverCancel = cancel
 	go func() {
-		cover, err := music.Fetch(music.SizedImage(coverURL, 600))
+		cover, err := music.FetchContext(ctx, music.SizedImage(coverURL, 600))
 		if err == nil {
 			p.post(func() {
 				if p.media == m && p.track == t && p.gen == gen {

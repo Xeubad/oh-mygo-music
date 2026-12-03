@@ -59,6 +59,14 @@ func Fetch(u string) ([]byte, error) {
 	return fetchImage(context.Background(), u, maxFetch)
 }
 
+// FetchContext fetches an image with cancellation for network requests.
+func FetchContext(ctx context.Context, u string) ([]byte, error) {
+	if path, ok := PathOf(u); ok {
+		return os.ReadFile(path)
+	}
+	return fetchImage(ctx, u, maxFetch)
+}
+
 // FetchImageContext 复用封面请求头，并拒绝超限的在线图片，避免把截断的封面写入文件。
 func FetchImageContext(ctx context.Context, u string, limit int64) ([]byte, error) {
 	if limit <= 0 || limit > maxFetch {
