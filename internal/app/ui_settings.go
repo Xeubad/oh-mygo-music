@@ -240,11 +240,12 @@ func (a *app) settingsView(c *ui.Context) {
 		}
 	}
 	query := strings.ToLower(strings.TrimSpace(a.settingsQuery))
-	// 页内章节作为侧栏第三级；只有一段的页面不需要目录。
+	// 页内章节作为侧栏第三级；只有长到需要导航的页面才列出来，
+	// 三节以内的页面一屏就看全了，列出来只会挤占导航。
 	var toc []string
 	if query == "" {
 		toc = a.settingsHeadings(current)
-		if len(toc) < 2 {
+		if len(toc) < 4 {
 			toc = nil
 		}
 	}

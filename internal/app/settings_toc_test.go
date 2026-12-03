@@ -26,3 +26,14 @@ func TestSettingsTableOfContentsJumps(t *testing.T) {
 		t.Fatalf("点击目录没有滚到 MV: %q", a.settingsTOCAt)
 	}
 }
+
+// 章节不多的页面不列目录：一屏就能看全，列出来只会挤占侧栏导航。
+func TestSettingsTableOfContentsSkipsShortPages(t *testing.T) {
+	a := newTestApp()
+	a.settingsPage = "general"
+	tester := ui.NewTester(a.settingsView, 900, 700)
+	settled(tester)
+	if _, ok := tester.AccessByRole(ui.RoleButton, "语言与外观"); ok {
+		t.Fatal("三节页面不该显示侧栏目录")
+	}
+}
