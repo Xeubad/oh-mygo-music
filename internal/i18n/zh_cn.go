@@ -1102,6 +1102,13 @@ var zhCN = map[string]string{
 	"Copy playback diagnostics":   "复制诊断信息",
 	"Copied playback diagnostics": "已复制脱敏诊断信息",
 
+	"Switch source":         "换源",
+	"The selected version will play from the beginning.": "所选版本将从头播放。",
+	"No playable alternatives found.":                    "没有找到可播放的其他版本。",
+	"Switching source…":                                  "正在换源…",
+	"Couldn't play the selected source.":                 "所选来源无法播放。",
+	"Couldn't confirm the original source stopped. Pause it and try switching again.": "无法确认原来源已停播。请在原播放器中暂停后重试换源。",
+
 	"Programs allowed":          "已允许启动程序",
 	"Program permission needed": "需要允许启动程序",
 	"Last load failed":          "上次加载失败",

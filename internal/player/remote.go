@@ -96,7 +96,7 @@ func (p *Player) commandWithFailure(src music.Source, fn func() error, onFail fu
 		if err := fn(); err != nil {
 			p.post(func() {
 				if gen == p.gen {
-					p.remoteFailed(src, err)
+					p.remoteFailed(src, err, failureTarget{})
 					if onFail != nil {
 						onFail(err)
 					}
@@ -107,9 +107,10 @@ func (p *Player) commandWithFailure(src music.Source, fn func() error, onFail fu
 }
 
 // remoteFailed says why a remote source didn't do what it was told.
-func (p *Player) remoteFailed(src music.Source, err error) {
+func (p *Player) remoteFailed(src music.Source, err error, target failureTarget) {
 	p.feedback = PlaybackFeedback{Stage: "remote"}
-	p.setFailure(src.Info().ID, err)
+	// 控制命令出错不代表音频播放失败，只有状态查询停止播放时才带入失败目标。
+	p.setFailure(src.Info().ID, err, target)
 	if errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) {
 		p.playing = false
 		if p.remote != nil {
@@ -202,6 +203,12 @@ func (p *Player) remoteToggle() {
 		p.remotePause(nil)
 		return
 	}
+	// 主动恢复已结束这次失败，迟到的换源候选不能接管恢复中的播放。
+	if p.sourceSwitch != nil {
+		p.sourceSwitch.cancel()
+		p.sourceSwitch = nil
+	}
+	p.feedback, p.err = PlaybackFeedback{}, ""
 	p.playing = true
 	r.running, r.at, r.command = true, p.now(), p.now()
 	p.command(r.src, r.src.RemoteResume)
@@ -283,7 +290,7 @@ func (p *Player) remoteAnswered(r *remote, st *music.RemoteState, err error) {
 		if errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) || r.fails >= remoteFailures {
 			p.playing, r.running = false, false
 			r.pos, r.at = p.remotePositionStopped(r), p.now()
-			p.remoteFailed(r.src, err)
+			p.remoteFailed(r.src, err, p.currentFailureTarget())
 			p.post(func() {})
 			return
 		}

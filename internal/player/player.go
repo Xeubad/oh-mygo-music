@@ -96,6 +96,7 @@ type Player struct {
 	liveTried          int
 	gen                int // counts loads, to drop the results of stale ones
 	loadCancel         context.CancelFunc
+	sourceSwitch       *sourceSwitch
 	playback           *playbackAttempt
 	monitorCancel      context.CancelFunc
 
@@ -233,7 +234,8 @@ func (p *Player) ended() {
 		source := preparation.track.Source
 		p.cancelTransitionPreparation()
 		p.feedback = PlaybackFeedback{Stage: "resolving"}
-		p.setFailure(source, failure)
+		// 失败的是尚未交接的下一首，提示不能作为当前曲的换源依据。
+		p.setFailure(source, failure, failureTarget{entry: p.QueueEntryID(preparation.index)})
 		p.playing = false
 		if p.Failed != nil && (errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup)) {
 			p.Failed(source, failure)
@@ -956,6 +958,10 @@ func (p *Player) StageLevelsAt(pos time.Duration) ([Bands]float32, bool) {
 }
 
 func (p *Player) stop() {
+	if p.sourceSwitch != nil {
+		p.sourceSwitch.cancel()
+		p.sourceSwitch = nil
+	}
 	// 停止不需要重建未听到的缓冲，直接关闭输出先唤醒任何等待网络的解码。
 	if p.transition != nil {
 		p.transition.Close()
@@ -1058,19 +1064,14 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.loadPlayback(at, skipped, dir, play, from, nil)
 }
 
-func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duration, playback *playbackAttempt) {
+func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *playbackAttempt, t music.Track, src music.Source) int {
 	// 切歌那一帧的位置先算给上一首，结算时不会漏掉最后不到一秒。
 	p.report.tick(p.Position(), p.playing)
-	if playback == nil || playback != p.playback {
+	if playback != p.playback {
 		p.stagePlaybackID++
 	}
 	// 重建音频流只清除待应用的节奏，不重开本次播放的自动换样式额度。
 	p.stageTempoRevision++
-	if playback == nil {
-		playback = &playbackAttempt{dir: dir, skipped: skipped}
-	}
-	t := p.queue[p.order[at]]
-	src := p.sourceOf(&t)
 	if was := p.remote; was != nil && was.started && p.playing && (src == nil || src.Info().ID != was.src.Info().ID) {
 		// Whatever plays next isn't its to play.
 		p.command(was.src, was.src.RemotePause)
@@ -1094,11 +1095,25 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	if !playback.recorded {
 		p.recorded = ""
 	}
-	p.announce(&t, nil)
-	p.refill()
+	return gen
+}
 
-	p.loadCover(gen, &t)
-	p.loadLyrics(gen, src, t)
+func (p *Player) publishTrack(gen int, src music.Source, t *music.Track) {
+	p.announce(t, nil)
+	p.refill()
+	p.loadCover(gen, t)
+	p.loadLyrics(gen, src, *t)
+}
+
+func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duration, playback *playbackAttempt) {
+	if playback == nil {
+		playback = &playbackAttempt{dir: dir, skipped: skipped}
+	}
+	t := p.queue[p.order[at]]
+	src := p.sourceOf(&t)
+	gen := p.beginPlayback(at, play, from, playback, t, src)
+	p.publishTrack(gen, src, p.track)
+
 	if src != nil && src.Info().Playback == music.PlaybackRemote {
 		p.feedback.Stage = "remote"
 		p.loadRemote(gen, src, at, skipped, dir, play, from)
@@ -1113,7 +1128,7 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 		var info *music.Stream
 		var s stream
 		var err error
-		info, s, err = p.openWithFeedback(src, t, quality, pre, func() {
+		info, s, err = p.openWithFeedback(context.Background(), src, t, quality, pre, func() {
 			p.setLiveStage(gen, "buffering")
 		})
 		settings := p.transitionSettings()
@@ -1344,7 +1359,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 // dir goes, unless it stays, nothing in the queue can play, or the listener has
 // to do something first, which would stop the next track too.
 func (p *Player) loadFailed(source string, err error, skipped, dir int) {
-	p.setFailure(source, err)
+	p.setFailure(source, err, p.currentFailureTarget())
 	if errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) {
 		p.playing = false
 		if p.Failed != nil {
@@ -1403,10 +1418,10 @@ var errNoSource = errors.New("player: no such source")
 // there, or else streamed into the cache, and kept once it has all come in.
 // What failed ahead is asked for again: it may have been a moment's.
 func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahead) (*music.Stream, stream, error) {
-	return p.openWithFeedback(src, t, quality, pre, nil)
+	return p.openWithFeedback(context.Background(), src, t, quality, pre, nil)
 }
 
-func (p *Player) openWithFeedback(src music.Source, t music.Track, quality string, pre *ahead, buffering func()) (*music.Stream, stream, error) {
+func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music.Track, quality string, pre *ahead, buffering func()) (*music.Stream, stream, error) {
 	if src == nil {
 		if pre != nil {
 			pre.close()
@@ -1441,6 +1456,9 @@ func (p *Player) openWithFeedback(src music.Source, t music.Track, quality strin
 		if info == nil {
 			return nil, nil, music.ErrUnavailable
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if path, isFile := music.PathOf(info.URL); isFile {
 			dl, err = openFile(path)
 			if err != nil {
@@ -1453,7 +1471,17 @@ func (p *Player) openWithFeedback(src music.Source, t music.Track, quality strin
 	if buffering != nil {
 		buffering()
 	}
+	// 解码器读格式头也可能等网络，取消候选时要一并唤醒。
+	stop := context.AfterFunc(ctx, dl.Close)
 	s, err := openStream(dl, t.Duration)
+	stop()
+	if ctx.Err() != nil {
+		if s != nil {
+			s.Close()
+		}
+		dl.Close()
+		return nil, nil, ctx.Err()
+	}
 	if err != nil {
 		dl.Close()
 		return nil, nil, err

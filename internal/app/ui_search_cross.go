@@ -19,9 +19,10 @@ type crossSearch struct {
 
 // crossGroup 是一个来源在这次搜索里的结果和分页状态。
 type crossGroup struct {
-	lib  *library
-	res  music.SearchResult
-	page paged
+	lib   *library
+	epoch uint64
+	res   music.SearchResult
+	page  paged
 }
 
 // settled says every group has answered, one way or another.
@@ -63,19 +64,25 @@ func (a *app) startCrossSearch(r route) *crossSearch {
 	return cs
 }
 
-// askCrossGroup loads one group from offset, off the main thread. 首屏（offset
-// 为 0）替换整组；重试或续页只追加，已经显示的结果不会闪掉。
 func (a *app) askCrossGroup(cs *crossSearch, g *crossGroup, offset int) {
+	a.loadCrossGroup(cs, g, offset, func() bool {
+		return a.cross == cs && cs.epoch == a.crossEpoch
+	}, func(err error) string {
+		return a.problem(g.lib, err, T("The search failed"))
+	})
+}
+
+// loadCrossGroup 共用联搜的取数和来源补齐。错误如何呈现由入口决定。
+func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current func() bool, describeError func(error) string) {
 	lib := g.lib
 	res, err := answered(lib.src.Search(cs.query, cs.kind, offset))
 	a.post(func() {
-		// 换过关键词或离开页面后，这份结果属于旧的一轮，不能再改写。
-		if a.cross != cs || cs.epoch != a.crossEpoch {
+		if !current() {
 			return
 		}
 		g.page.loading = false
 		if err != nil {
-			g.page.err = a.problem(lib, err, T("The search failed"))
+			g.page.err = describeError(err)
 			return
 		}
 		if offset == 0 {

@@ -433,6 +433,7 @@ func (a *app) playerBar(c *ui.Context) {
 					fg, bg = p.accent, p.accent.Alpha(0.14)
 				}
 				a.playbackDetailsTrigger(c, "bar", tr, fb, fg, bg, "", true, a.pal.dark, false)
+				a.playbackSwitchButton(c, tr, fb, fg, bg)
 			}
 			a.likeButton(c.Key("like"), tr, 16, p.muted).Margin(0, 0, 0, 4).Shrink(0)
 		})
