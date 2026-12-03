@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
 
 	"mygo-music/internal/i18n"
@@ -51,6 +50,7 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+	media   *systemMedia
 	// SleepEnded 在“播完再暂停”到达曲尾并暂停时触发。
 	SleepEnded func()
 	// Record 报告某个源是否要被通知播放，听众的设置说了算；nil 表示都通知。
@@ -150,22 +150,6 @@ func New(post func(func())) *Player {
 	// Music, mixed far enough ahead to play on while macOS keeps the app
 	// waiting, as it does while its appearance changes.
 	audio.SetLatency(audio.LatencyPlayback)
-	// The media keys, and the controls of Control Center.
-	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
-		switch cmd {
-		case mygo.MediaPlay, mygo.MediaPause:
-			if (cmd == mygo.MediaPlay) != p.playing {
-				p.TogglePlay()
-			}
-		case mygo.MediaNext:
-			p.Next()
-		case mygo.MediaPrevious:
-			p.Prev()
-		case mygo.MediaSeek:
-			p.Seek(pos)
-		}
-		p.post(func() {})
-	})
 	return p
 }
 
@@ -174,35 +158,11 @@ func (p *Player) sync() {
 	if p.Changed != nil {
 		defer p.Changed()
 	}
-	if p.track == nil {
-		mygo.NowPlaying.Clear()
-		return
+	if p.track != nil {
+		// 暂停后采样链会停，恢复播放从这里重新接上。
+		p.sampleReport()
 	}
-	// 暂停后采样链会停，恢复播放从这里重新接上。
-	p.sampleReport()
-	state := mygo.PlaybackPaused
-	if p.playing {
-		state = mygo.PlaybackPlaying
-	}
-	mygo.NowPlaying.SetPlayback(state, p.Position())
-}
-
-// announce shows the system the track, and its cover once loaded.
-func (p *Player) announce(t *music.Track, artwork []byte) {
-	state := mygo.PlaybackPaused
-	if p.playing {
-		state = mygo.PlaybackPlaying
-	}
-	mygo.NowPlaying.Set(mygo.NowPlayingInfo{
-		Title:    t.Name,
-		Artist:   t.ArtistNames(),
-		Album:    t.Album.Name,
-		Artwork:  artwork,
-		Duration: t.Length(),
-		Position: p.Position(),
-		State:    state,
-		Commands: mygo.MediaPlay | mygo.MediaPause | mygo.MediaNext | mygo.MediaPrevious | mygo.MediaSeek,
-	})
+	p.syncSystemMedia()
 }
 
 func (p *Player) ended() {
@@ -266,6 +226,7 @@ func (p *Player) ended() {
 		p.stagePlaybackID++
 		p.out.Seek(0)
 		p.out.Play()
+		p.syncSystemMedia()
 		if p.playback != nil && p.playback.policy.candidate > 0 {
 			p.monitorDownload(p.gen, p.out, p.stream)
 		}
@@ -347,6 +308,7 @@ func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
 	p.refill()
+	p.syncSystemMedia()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -385,6 +347,8 @@ func (p *Player) EndRadio() {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
 		p.sync()
+	} else {
+		p.syncSystemMedia()
 	}
 }
 
@@ -411,6 +375,7 @@ func (p *Player) refill() {
 		p.appendTracks(more)
 		switch {
 		case !p.awaiting:
+			p.syncSystemMedia()
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
@@ -430,6 +395,7 @@ func (p *Player) refill() {
 // awaitFeed waits at the end of a radio's queue for what its feed gives.
 func (p *Player) awaitFeed() {
 	p.awaiting = true
+	p.syncSystemMedia()
 	p.refill()
 }
 
@@ -1099,7 +1065,6 @@ func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *
 }
 
 func (p *Player) publishTrack(gen int, src music.Source, t *music.Track) {
-	p.announce(t, nil)
 	p.refill()
 	p.loadCover(gen, t)
 	p.loadLyrics(gen, src, *t)
@@ -1112,6 +1077,7 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	t := p.queue[p.order[at]]
 	src := p.sourceOf(&t)
 	gen := p.beginPlayback(at, play, from, playback, t, src)
+	p.syncSystemMedia()
 	p.publishTrack(gen, src, p.track)
 
 	if src != nil && src.Info().Playback == music.PlaybackRemote {
@@ -1299,26 +1265,6 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 	p.getAhead(quality)
 	p.prepareTransition()
 	return nil
-}
-
-// loadCover shows the system the cover of t, once it has it.
-func (p *Player) loadCover(gen int, t *music.Track) {
-	expected := p.playback
-	url := t.Album.ImageURL
-	if url == "" {
-		return
-	}
-	go func() {
-		// The system shows it small, as Now Playing does.
-		cover, err := music.Fetch(music.SizedImage(url, 600))
-		if err == nil {
-			p.post(func() {
-				if gen == p.gen && p.playback == expected {
-					p.announce(t, cover)
-				}
-			})
-		}
-	}()
 }
 
 // loadLyrics asks the source of t for its lyrics, if it has any.

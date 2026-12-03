@@ -554,6 +554,7 @@ func Run() error {
 			BackgroundColor: "light-dark(#ffffff, #141416)",
 			Content:         ui.View(a.view),
 		})
+		a.pl.StartSystemMedia()
 		a.setMenu()
 		a.initGlobalShortcuts()
 		a.recognitionClient = recognition.NewClient()
@@ -632,6 +633,9 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if a.pl != nil {
+			a.pl.StopSystemMedia()
+		}
 		a.stopBetterLyricsIntegration()
 		if a.tray != nil {
 			a.tray.Destroy()

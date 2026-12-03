@@ -390,7 +390,6 @@ func (p *Player) commitTransitions() {
 			p.track.PlaybackID = p.info.PlaybackID
 			p.queue[preparation.index].PlaybackID = p.info.PlaybackID
 		}
-		p.announce(p.track, nil)
 		wanted := p.playing
 		p.playing = true
 		p.record()

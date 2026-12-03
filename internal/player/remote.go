@@ -454,9 +454,8 @@ func (p *Player) follow(r *remote, at int, st *music.RemoteState) {
 	r.pos, r.at, r.running = time.Duration(st.Position)*time.Millisecond, p.now(), st.Playing
 	r.duration = time.Duration(st.Duration) * time.Millisecond
 	p.playing = st.Playing
-	p.announce(&t, nil)
 	p.refill()
-	p.loadCover(gen, &t)
+	p.loadCover(gen, p.track)
 	p.loadLyrics(gen, r.src, t)
 	p.recorded = ""
 	p.record()
