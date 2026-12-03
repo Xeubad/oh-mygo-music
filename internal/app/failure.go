@@ -66,7 +66,9 @@ func (a *app) guardedView(c *ui.Context, build func(*ui.Context)) {
 }
 
 func (a *app) failureView(c *ui.Context) {
-	p := a.pal
+	// 崩溃可能发生在 a.view 设置调色板之前，兜底页自带一份可读的颜色。
+	theme := *c.Theme()
+	p := paletteFor(&theme)
 	f := a.failure
 	ui.Column(c.Key("failure")).Grow(1).Center().Padding(40).Gap(12).Children(func() {
 		ui.Box(c).Size(64, 64).Radius(18).Center().Background(p.hover).Children(func() {
