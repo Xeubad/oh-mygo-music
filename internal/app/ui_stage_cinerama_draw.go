@@ -126,9 +126,6 @@ type cinStripArt struct {
 	surface                *ui.Canvas
 	surfaceScale           float32
 	surfaceAccent          ui.Color
-	// 仅缓存带身占用的切片，避免为旋转后的透明四角分配整张画布。
-	rotated      []*ui.Canvas
-	rotatedSpans []ui.Rect
 }
 
 type cinRibbonArt struct {
@@ -801,8 +798,8 @@ func (d cinPaint) drawRibbon(art *cinRibbonArt, plan *cinPlan, t float64) {
 		half := s.thickness / 2
 		l := s.length / 2
 		cx, cy := d.x+s.cx, d.y+s.cy+drift
-		d.drawStripSurface(s, cx, cy)
 		d.p.Transform(ui.Rotation(float32(s.strip.angle)), cx, cy, func() {
+			d.drawStripSurface(s, cx, cy)
 			band := ui.Rect{X: cx - l, Y: cy - half, W: s.length, H: s.thickness}
 			d.p.Clip(band, 0, func() {
 				// 只从带首前至多一份处开始铺字，不画已滚出左端的重复字；原版字无阴影。
@@ -843,74 +840,8 @@ func (d cinPaint) drawStripSurface(s *cinStripArt, cx, cy float32) {
 			})
 		})
 		s.surfaceScale, s.surfaceAccent = scale, d.accent
-		s.rotated, s.rotatedSpans = nil, nil
 	}
-	angle := float32(s.strip.angle)
-	x, y := -s.length/2-1, -s.thickness/2-pad
-	if d.p.Accelerated() || angle == 0 {
-		d.p.Transform(ui.Rotation(angle), cx, cy, func() {
-			d.p.Image(s.surface.Bitmap(), ui.Rect{X: cx + x, Y: cy + y, W: float32(w), H: float32(h)}, ui.FillBox)
-		})
-		return
-	}
-	// 角度在一句内固定：只在缓存失效时旋转各段，平时不再重复求交点和分配切片。
-	// 每段直接画进紧凑画布，连初始化也不需要分配那张大半透明的旋转外接画布。
-	if s.rotated == nil {
-		px, py, spans := cinRotateSpans(float64(x), float64(y), float64(w), float64(h), float64(angle), float64(scale))
-		s.rotated = make([]*ui.Canvas, len(spans))
-		s.rotatedSpans = spans
-		for i, span := range spans {
-			cv := ui.NewCanvas(int(span.W), int(span.H))
-			cv.Draw(d.p, func(cp *ui.Painter) {
-				// 保留原画布的设备像素坐标，只平移整数像素，避免切片边缘改变采样位置。
-				cp.Transform(ui.Rotation(angle), px-span.X, py-span.Y, func() {
-					cp.Image(s.surface.Bitmap(), ui.Rect{X: px - span.X + x*scale, Y: py - span.Y + y*scale, W: float32(w) * scale, H: float32(h) * scale}, ui.FillBox)
-				})
-			})
-			s.rotated[i] = cv
-			s.rotatedSpans[i].X -= px
-			s.rotatedSpans[i].Y -= py
-		}
-	}
-	for i, span := range s.rotatedSpans {
-		d.p.ImageRegion(s.rotated[i].Bitmap(), ui.Rect{W: span.W, H: span.H}, ui.Rect{X: cx + span.X/scale, Y: cy + span.Y/scale, W: span.W / scale, H: span.H / scale}, ui.ImageOptions{})
-	}
-}
-
-// cinRotateSpans 返回旋转中心和每 32 行的横向覆盖范围，坐标均为设备像素。
-// 带身原本以原点居中，向上取整宽高后各轴最多偏半个逻辑像素，留出的边距也覆盖这点偏差。
-func cinRotateSpans(x, y, w, h, angle, scale float64) (px, py float32, spans []ui.Rect) {
-	sin, cos := math.Sincos(angle * math.Pi / 180)
-	halfW := math.Abs(cos)*w*.5 + math.Abs(sin)*h*.5 + 2
-	halfH := math.Abs(sin)*w*.5 + math.Abs(cos)*h*.5 + 2
-	px, py = float32(math.Ceil(halfW*scale)), float32(math.Ceil(halfH*scale))
-	// 将切片覆盖范围外扩 2px，给旋转后的边缘采样留余量。
-	var corners [4][2]float64
-	for i, pt := range [4][2]float64{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}} {
-		corners[i] = [2]float64{float64(px) + (pt[0]*cos-pt[1]*sin)*scale, float64(py) + (pt[0]*sin+pt[1]*cos)*scale}
-	}
-	for row := float64(0); row < float64(2*py); row += 32 {
-		end := min(row+32, float64(2*py))
-		left, right := math.Inf(1), math.Inf(-1)
-		for i, a := range corners {
-			b := corners[(i+1)%4]
-			if a[1] >= row-2 && a[1] <= end+2 {
-				left, right = min(left, a[0]), max(right, a[0])
-			}
-			// 边线穿过切片上下沿时，交点也要算进来。
-			for _, cross := range []float64{row - 2, end + 2} {
-				if cross > min(a[1], b[1]) && cross < max(a[1], b[1]) {
-					crossX := a[0] + (b[0]-a[0])*(cross-a[1])/(b[1]-a[1])
-					left, right = min(left, crossX), max(right, crossX)
-				}
-			}
-		}
-		left, right = max(0, math.Floor(left)-2), min(float64(2*px), math.Ceil(right)+2)
-		if right > left {
-			spans = append(spans, ui.Rect{X: float32(left), Y: float32(row), W: float32(right - left), H: float32(end - row)})
-		}
-	}
-	return px, py, spans
+	d.p.Image(s.surface.Bitmap(), ui.Rect{X: cx - s.length/2 - 1, Y: cy - s.thickness/2 - pad, W: float32(w), H: float32(h)}, ui.FillBox)
 }
 
 // cinFalloff 的 At 0 贴近边线；180° 从上向下，0° 从下向上，水平方向同理。
