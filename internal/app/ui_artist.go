@@ -104,9 +104,10 @@ func (a *app) loadArtist(lib *library, id string) {
 			}
 			d.loading = false
 			if err != nil {
-				d.err = a.problem(lib, err, T("Couldn't load this artist"))
+				d.err = a.problem(lib, err, T("Couldn't load this artist"), "Artist")
 				return
 			}
+			a.sourceResult(lib, "Artist", nil)
 			d.page = ar
 		})
 	}()
@@ -130,13 +131,15 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 		err := lib.src.FollowArtist(id, follow)
 		a.post(func() {
 			d.following = false
-			switch {
-			case err != nil:
+			if err != nil {
 				ar.Following = !follow
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
-			case follow:
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Follow Artist")
+				return
+			}
+			a.sourceResult(lib, "Follow Artist", nil)
+			if follow {
 				a.toast = T("Following")
-			default:
+			} else {
 				a.toast = T("Unfollowed")
 			}
 		})

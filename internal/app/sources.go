@@ -67,6 +67,7 @@ type library struct {
 	askedSignIn, askedSetup bool
 	// setupReason is what the source said it needs setting up for, if it did.
 	setupReason string
+	health      sourceHealth
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
@@ -273,8 +274,9 @@ func answered[T any](v *T, err error) (*T, error) {
 // error state or a toast: msg, with what the source said. ErrSignIn and
 // ErrSetup take the listener where they can fix it, the first time only if
 // nobody asked for this in particular.
-func (a *app) problem(lib *library, err error, msg string) string {
-	log.Printf("source %s: %s: %v", lib.id, msg, err)
+func (a *app) problem(lib *library, err error, msg string, operation string) string {
+	a.sourceResult(lib, operation, err)
+	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		lib.needsSignIn = true
@@ -301,8 +303,9 @@ func (a *app) problem(lib *library, err error, msg string) string {
 
 // actionFailed says that something the listener did didn't work, taking them
 // where they can fix it if that's the reason.
-func (a *app) actionFailed(lib *library, err error, msg string) {
-	log.Printf("source %s: %s: %v", lib.id, msg, err)
+func (a *app) actionFailed(lib *library, err error, msg string, operation string) {
+	a.sourceResult(lib, operation, err)
+	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		a.promptSignIn(lib)
@@ -318,7 +321,7 @@ func (a *app) actionFailed(lib *library, err error, msg string) {
 // listener before it plays.
 func (a *app) sourceFailed(source string, err error) {
 	if lib := a.libOf(source); lib != nil {
-		a.problem(lib, err, T("Couldn't play this song"))
+		a.problem(lib, err, T("Couldn't play this song"), "Play")
 	}
 }
 

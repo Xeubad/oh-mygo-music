@@ -178,9 +178,10 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 			}
 			ps.loading = false
 			if err != nil {
-				ps.err = a.problem(lib, err, T("Couldn't load more of these cards"))
+				ps.err = a.problem(lib, err, T("Couldn't load more of these cards"), "Browse")
 				return
 			}
+			a.sourceResult(lib, "Browse", nil)
 			ps.err = ""
 			if b != nil {
 				for _, sec := range b.Sections {

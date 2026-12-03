@@ -37,7 +37,10 @@ func (a *app) playbackSwitchButton(c *ui.Context, tr *music.Track, fb player.Pla
 			d.search.groups = append(d.search.groups, g)
 			go a.loadCrossGroup(&d.search, g, 0, func() bool {
 				return a.playbackSwitch == d && a.libraryCurrent(lib, g.epoch) && a.playbackSwitchCurrent(d)
-			}, func(error) string { return T("The search failed") })
+			}, func(err error) string {
+				a.sourceResult(lib, "Search", err)
+				return T("The search failed")
+			})
 		}
 	}
 }

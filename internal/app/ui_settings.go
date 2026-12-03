@@ -1053,9 +1053,10 @@ func (a *app) grantPrograms(lib *library, g guarded, on bool) {
 		err := g.Grant(on)
 		a.post(func() {
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't change that"))
+				a.actionFailed(lib, err, T("Couldn't change that"), "Permissions")
 				return
 			}
+			a.sourceResult(lib, "Permissions", err)
 			// Starting programs may be what it needed setting up for.
 			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
 			if a.pl != nil {

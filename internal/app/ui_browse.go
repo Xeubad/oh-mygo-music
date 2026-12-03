@@ -52,9 +52,10 @@ func (a *app) loadBrowse(lib *library, page string, again bool) {
 			}
 			d.loading = false
 			if err != nil {
-				d.err = a.problem(lib, err, T("Couldn't load this page"))
+				d.err = a.problem(lib, err, T("Couldn't load this page"), "Browse")
 				return
 			}
+			a.sourceResult(lib, "Browse", nil)
 			d.page, d.at = b, time.Now()
 		})
 	}()

@@ -36,9 +36,10 @@ func (a *app) loadAlbum(lib *library, id string) {
 			}
 			d.loading = false
 			if err != nil {
-				d.err = a.problem(lib, err, T("Couldn't load this album"))
+				d.err = a.problem(lib, err, T("Couldn't load this album"), "Album")
 				return
 			}
+			a.sourceResult(lib, "Album", nil)
 			d.album = al
 		})
 	}()
@@ -132,9 +133,10 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 			d.saving = false
 			if err != nil {
 				al.Saved = !save
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Save Album")
 				return
 			}
+			a.sourceResult(lib, "Save Album", nil)
 			// Their page lists it, or doesn't, once it loads anew.
 			lib.savedAlbums, lib.savedAlbumsPaged = nil, paged{}
 			if a.route.page == pageSavedAlbums && a.route.src == lib.id {
@@ -160,9 +162,10 @@ func (a *app) loadSavedAlbums(lib *library) {
 			}
 			lib.savedAlbumsPaged.loading = false
 			if err != nil {
-				lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"))
+				lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"), "Saved Albums")
 				return
 			}
+			a.sourceResult(lib, "Saved Albums", nil)
 			lib.savedAlbums = append(lib.savedAlbums, page.Albums...)
 			lib.savedAlbumsPaged.loaded, lib.savedAlbumsPaged.more = true, page.More && len(page.Albums) > 0
 		})

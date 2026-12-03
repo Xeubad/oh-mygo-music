@@ -68,7 +68,7 @@ func (a *app) askCrossGroup(cs *crossSearch, g *crossGroup, offset int) {
 	a.loadCrossGroup(cs, g, offset, func() bool {
 		return a.cross == cs && cs.epoch == a.crossEpoch
 	}, func(err error) string {
-		return a.problem(g.lib, err, T("The search failed"))
+		return a.problem(g.lib, err, T("The search failed"), "Search")
 	})
 }
 
@@ -85,6 +85,7 @@ func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current
 			g.page.err = describeError(err)
 			return
 		}
+		a.sourceResult(lib, "Search", nil)
 		if offset == 0 {
 			g.res = *res
 		} else {

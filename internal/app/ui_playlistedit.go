@@ -76,13 +76,15 @@ func (a *app) toggleSaved(pl music.Playlist) {
 		err := lib.src.SavePlaylist(id, save)
 		a.post(func() {
 			delete(lib.savingPl, id)
-			switch {
-			case err != nil:
+			if err != nil {
 				lib.setSaved(pl, !save, max(at, 0))
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
-			case save:
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Save Playlist")
+				return
+			}
+			a.sourceResult(lib, "Save Playlist", nil)
+			if save {
 				a.toast = T("Saved")
-			default:
+			} else {
 				a.toast = T("Removed from Saved")
 			}
 		})
@@ -125,9 +127,10 @@ func (a *app) loadMine(lib *library) {
 				return
 			}
 			if err != nil {
-				a.problem(lib, err, T("Couldn't load your playlists"))
+				a.problem(lib, err, T("Couldn't load your playlists"), "Playlists")
 				return
 			}
+			a.sourceResult(lib, "Playlists", err)
 			lib.mine, lib.saved = nil, nil
 			for _, pl := range lists {
 				if pl.Mine {
@@ -191,7 +194,9 @@ func (a *app) submitName() {
 			a.post(func() {
 				if err != nil {
 					lib.setPlaylistName(id, old)
-					a.actionFailed(lib, err, T("Couldn't rename the playlist. Try again later."))
+					a.actionFailed(lib, err, T("Couldn't rename the playlist. Try again later."), "Rename Playlist")
+				} else {
+					a.sourceResult(lib, "Rename Playlist", nil)
 				}
 			})
 		}()
@@ -204,9 +209,10 @@ func (a *app) submitName() {
 		a.post(func() {
 			a.naming.busy = false
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't create the playlist. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't create the playlist. Try again later."), "Create Playlist")
 				return
 			}
+			a.sourceResult(lib, "Create Playlist", err)
 			a.naming.open = false
 			pl.Mine = true
 			lib.mine = slices.Insert(slices.Clone(lib.mine), 0, *pl)
@@ -254,9 +260,10 @@ func (a *app) deleteChosen() {
 		a.post(func() {
 			if err != nil {
 				lib.mine = slices.Insert(slices.Clone(lib.mine), min(i, len(lib.mine)), pl)
-				a.actionFailed(lib, err, T("Couldn't delete the playlist. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't delete the playlist. Try again later."), "Delete Playlist")
 				return
 			}
+			a.sourceResult(lib, "Delete Playlist", err)
 			delete(lib.playlists, id)
 			a.toast = T("Playlist deleted")
 		})
@@ -289,9 +296,10 @@ func (a *app) addToThen(lib *library, pid string, tr *music.Track, done func(err
 				done(err)
 			}
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't add it to the playlist. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't add it to the playlist. Try again later."), "Add to Playlist")
 				return
 			}
+			a.sourceResult(lib, "Add to Playlist", err)
 			if done == nil {
 				a.toast = T("Added to the playlist")
 			}
@@ -318,9 +326,10 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 				if pl != nil && lib.playlists[pid] == pl {
 					pl.Tracks = before
 				}
-				a.actionFailed(lib, err, T("Couldn't remove it from the playlist. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't remove it from the playlist. Try again later."), "Remove from Playlist")
 				return
 			}
+			a.sourceResult(lib, "Remove from Playlist", err)
 			// The songs listed are right: only the sidebar's covers may
 			// have changed.
 			a.loadMine(lib)
@@ -351,7 +360,9 @@ func (a *app) moveTrack(lib *library, pid string, tr *music.Track, by int) {
 				if lib.playlists[pid] == pl {
 					pl.Tracks = before
 				}
-				a.actionFailed(lib, err, T("Couldn't move the song. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't move the song. Try again later."), "Move Playlist Track")
+			} else {
+				a.sourceResult(lib, "Move Playlist Track", nil)
 			}
 		})
 	}()

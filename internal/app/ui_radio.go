@@ -69,7 +69,9 @@ func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 			}
 			a.post(func() {
 				if err != nil {
-					a.problem(lib, err, T("The station didn't answer"))
+					a.problem(lib, err, T("The station didn't answer"), "Radio")
+				} else {
+					a.sourceResult(lib, "Radio", nil)
 				}
 				got(tracks)
 			})
@@ -130,9 +132,10 @@ func (a *app) loadStations(lib *library) {
 			}
 			lib.stationsBusy = false
 			if err != nil {
-				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"))
+				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"), "Stations")
 				return
 			}
+			a.sourceResult(lib, "Stations", nil)
 			lib.stations, lib.stationsOnce = stations, true
 		})
 	}()

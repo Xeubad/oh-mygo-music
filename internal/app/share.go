@@ -137,6 +137,7 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 	draft.loading, draft.loadError = true, nil
 	draft.loadSerial++
 	serial, id := draft.loadSerial, draft.track.ID
+	fromSource := answer == nil
 	go func() {
 		// 分享列表项不经过播放器加载流程，必须在这里复用 BetterLyrics 覆盖。
 		var err error
@@ -148,6 +149,9 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 			// 同一来源同 ID 的重试也必须匹配代次，关闭的草稿不接收旧结果。
 			if a.sharing != draft || !draft.open || draft.loadSerial != serial {
 				return
+			}
+			if fromSource && a.libOf(lib.id) == lib {
+				a.sourceResult(lib, "Lyrics", err)
 			}
 			draft.loading, draft.loadError = false, err
 			if err == nil {

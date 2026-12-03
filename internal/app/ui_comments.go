@@ -58,9 +58,10 @@ func (a *app) loadComments() {
 			}
 			cs.loading = false
 			if err != nil {
-				cs.err = a.problem(lib, err, T("Couldn't load the comments"))
+				cs.err = a.problem(lib, err, T("Couldn't load the comments"), "Comments")
 				return
 			}
+			a.sourceResult(lib, "Comments", nil)
 			cs.loaded = true
 			// New comments shift the pages: those already shown come again.
 			seen := make(map[string]bool, len(cs.list))
@@ -259,9 +260,10 @@ func (a *app) postComment(cs *commentState) {
 			}
 			cs.posting = false
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't post your comment. Try again later."))
+				a.actionFailed(lib, err, T("Couldn't post your comment. Try again later."), "Post Comment")
 				return
 			}
+			a.sourceResult(lib, "Post Comment", nil)
 			cs.draft = ""
 			if cm != nil {
 				cs.list = append([]music.Comment{*cm}, cs.list...)
@@ -339,9 +341,14 @@ func (a *app) toggleCommentLike(id string) {
 	go func() {
 		err := lib.src.LikeComment(trackID, id, like)
 		a.post(func() {
-			if err != nil && cs.track == track {
+			if cs.track != track {
+				return
+			}
+			if err != nil {
 				cs.setLiked(id, !like)
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Like Comment")
+			} else {
+				a.sourceResult(lib, "Like Comment", nil)
 			}
 		})
 	}()
