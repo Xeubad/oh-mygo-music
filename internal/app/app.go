@@ -147,7 +147,11 @@ type app struct {
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
 	settingsSearchBox     ui.Handle
-	settingsUnderTop      bool // the settings' page has scrolled under its top edge
+	settingsUnderTop      bool    // the settings' page has scrolled under its top edge
+	settingsTop           float32 // where the settings' content starts under its header
+	settingsTOCAt         string  // the section the page's table of contents marks
+	settingsJump          string  // the section a table of contents click asked to show
+	settingsScroll        ui.ScrollState
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
 	betterLyricsOverrides *betterlyrics.OverrideStore

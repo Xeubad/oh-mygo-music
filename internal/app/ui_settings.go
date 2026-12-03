@@ -192,7 +192,8 @@ func choice(c *ui.Context, key, label string, labels []string, at int) (int, boo
 type settingsRow func(label, desc string, control func())
 
 // settingsBlock is anything else in the settings, which a search finds by text.
-type settingsBlock func(text string, draw func())
+// A heading says so with the flag, for the page's table of contents.
+type settingsBlock func(text string, draw func(), heading ...bool)
 
 // settingsSection is a page of the settings. Its build only says what it has
 // through row and block, for a search to go through them without drawing.
@@ -239,6 +240,14 @@ func (a *app) settingsView(c *ui.Context) {
 		}
 	}
 	query := strings.ToLower(strings.TrimSpace(a.settingsQuery))
+	// 页内章节作为侧栏第三级；只有一段的页面不需要目录。
+	var toc []string
+	if query == "" {
+		toc = a.settingsHeadings(current)
+		if len(toc) < 2 {
+			toc = nil
+		}
+	}
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		// Under the window buttons where they sit over the sidebar. Where nothing
@@ -262,6 +271,9 @@ func (a *app) settingsView(c *ui.Context) {
 						previous = sec.group
 					}
 					a.settingsNavItem(c, p, sec, query == "" && sec.id == current.id)
+					if query == "" && sec.id == current.id {
+						a.settingsTOC(c, p, toc)
+					}
 				}
 			})
 		})
@@ -269,13 +281,17 @@ func (a *app) settingsView(c *ui.Context) {
 		// The page's title is in the header, the strip the window buttons leave. What
 		// scrolls goes under a hard edge there, showing only once there's something under it.
 		pad := max(24, topBar(c)+6)
+		a.settingsTop = pad
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Scroll(c.Key(current.id+"\x00"+query)).Fill().Padding(pad, 28, 32, 28).Gap(8).Children(func() {
+			// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确：
+			// 后者会把标题顶到窗口最上沿，被悬浮标题栏盖住。
+			ui.Scroll(c.Key(current.id+"\x00"+query)).TrackScroll(&a.settingsScroll).Fill().Padding(pad, 28, 32, 28).Gap(8).Children(func() {
 				mark := ui.Box(c.Key("start-mark")).Height(0).Bounds()
 				if mark.W > 0 {
 					a.settingsUnderTop = mark.Y < pad-0.5
 				}
 				if query == "" {
+					a.settingsTOCAt = "" // 本帧重新判定，滚过标题时再填
 					a.settingsGroup(c, p, current, "", "")
 					return
 				}
@@ -328,8 +344,11 @@ func (a *app) settingsSearch(c *ui.Context, p palette) {
 	field.Children(func() {
 		// The input fills the field, under its icon, so a click anywhere on
 		// the field focuses it.
-		ui.TextInputBase(c.Key("search"), &a.settingsQuery).Bind(&a.settingsSearchBox).Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(9).
+		input := ui.TextInputBase(c.Key("search"), &a.settingsQuery).Bind(&a.settingsSearchBox).Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(9).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search Settings"))
+		if input.Changed() {
+			a.settingsScroll.Y = 0 // 新结果从顶部看起
+		}
 		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted).Absolute().Left(9).Top(7.5).IgnoreInput(true)
 	})
 }
@@ -356,6 +375,8 @@ func (a *app) settingsNavItem(c *ui.Context, p palette, sec settingsSection, sel
 		a.endShortcutRecording()
 		a.shortcutEdit.confirm = false
 		a.settingsPage, a.settingsQuery = sec.id, ""
+		a.settingsScroll.Y = 0
+		a.settingsTOCAt = ""
 	}
 }
 
@@ -368,7 +389,7 @@ func (a *app) settingsFinds(sec settingsSection, query string) bool {
 	found := false
 	sec.build(func(label, desc string, _ func()) {
 		found = found || settingsMatch(query, label, desc)
-	}, func(text string, _ func()) {
+	}, func(text string, _ func(), _ ...bool) {
 		found = found || settingsMatch(query, text)
 	})
 	return found
@@ -389,12 +410,69 @@ func (a *app) settingsGroup(c *ui.Context, p palette, sec settingsSection, title
 			if all || settingsMatch(query, label, desc) {
 				settingsRowView(c, p, label, desc, control)
 			}
-		}, func(text string, draw func()) {
-			if all || settingsMatch(query, text) {
+		}, func(text string, draw func(), heading ...bool) {
+			if !(all || settingsMatch(query, text)) {
+				return
+			}
+			if len(heading) == 0 || !heading[0] || query != "" {
 				draw()
+				return
+			}
+			// 包一层容器，记下标题位置：滚过分页顶部的最后一个标题就是当前章节；
+			// 目录点击后在这里把标题对齐到内容顶部一次，避免每帧都拉回用户。
+			el := ui.Column(c).Children(draw)
+			if el.Bounds().W <= 0 {
+				return
+			}
+			if a.settingsJump == text {
+				a.settingsJump = ""
+				a.settingsScroll.Y = max(0, a.settingsScroll.Y+el.Bounds().Y-a.settingsTop)
+			}
+			if el.Bounds().Y <= a.settingsTop {
+				a.settingsTOCAt = text
 			}
 		})
 	})
+}
+
+// settingsHeadings are the sections a page is split into, without drawing them:
+// the page's table of contents. The build is the one a search goes through.
+func (a *app) settingsHeadings(sec settingsSection) []string {
+	var titles []string
+	sec.build(func(string, string, func()) {}, func(text string, _ func(), heading ...bool) {
+		if len(heading) > 0 && heading[0] {
+			titles = append(titles, text)
+		}
+	})
+	return titles
+}
+
+// settingsTOC lists the sections of the page under it in the sidebar, marking
+// the one showing.
+func (a *app) settingsTOC(c *ui.Context, p palette, titles []string) {
+	for _, title := range titles {
+		active := title == a.settingsTOCAt
+		if a.settingsTOCAt == "" {
+			active = title == titles[0] // 还没滚过任何标题时，第一段就是当前章节
+		}
+		b := ui.ButtonBase(c.Key("toc-" + title)).Height(26).PaddingStart(30).PaddingEnd(9).Radius(7).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(title)
+		if b.Hovered() {
+			b.Background(p.hover)
+		} else if active {
+			b.Background(p.press)
+		}
+		color := p.muted
+		if active {
+			color = p.accent
+		}
+		b.Children(func() {
+			ui.Text(c, title).FontSize(12).TextColor(color).SingleLine().Shrink(1).MinWidth(0)
+		})
+		if b.Clicked() {
+			a.settingsJump = title
+		}
+	}
 }
 
 func settingsHeading(c *ui.Context, block settingsBlock, title string, glyph *ui.SVG) {
@@ -405,7 +483,7 @@ func settingsHeading(c *ui.Context, block settingsBlock, title string, glyph *ui
 			ui.Icon(c, glyph).Size(16, 16).TextColor(colors.muted).IgnoreInput(true)
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(colors.muted)
 		})
-	})
+	}, true)
 }
 
 // settingsRowView is a row of the settings: what it is, said under it, and its

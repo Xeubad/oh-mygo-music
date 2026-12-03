@@ -26,6 +26,7 @@ var zhCN = map[string]string{
 	"No requests yet":                    "尚无请求",
 	"Unresolved failure":                 "未恢复的失败",
 	"Request time":                       "请求时间",
+	"Request":                            "请求",
 	"Failure time":                       "失败时间",
 	"Succeeded":                          "成功",
 	"Unsupported operation":              "不支持此操作",
