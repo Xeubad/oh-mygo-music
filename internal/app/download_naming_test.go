@@ -108,6 +108,17 @@ func TestDownloadConcurrentSingleAndBatchKeepExistingPair(t *testing.T) {
 	single.downloadPrompt.fileName = "X.flac"
 	single.confirmDownloadPrompt()
 	batch.downloadBatch([]music.Track{song("batch", "X")})
+	defer func() {
+		// 断言提前失败也要结束等待歌词的协程，避免干扰后续测试。
+		for _, a := range []*app{single, batch} {
+			if attempt := a.downloads.attempt; attempt != nil {
+				attempt.cancel()
+			}
+		}
+	}()
+	if s, b := single.downloads.active, batch.downloads.active; s == nil || b == nil || s.tempPart == "" || s.tempPart == b.tempPart {
+		t.Fatal("concurrent downloads did not reserve distinct temporary names")
+	}
 	wait(t, ready, "the first concurrent download's lyrics")
 	wait(t, ready, "the second concurrent download's lyrics")
 	close(release)

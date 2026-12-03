@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -823,7 +824,8 @@ func (a *app) startNextDownload() {
 		card.cancelLabel = Tf("Cancel download: %s", d.track.Name)
 		a.downloads.active = d
 		a.downloads.attempt = attempt
-		tempPart := fmt.Sprintf(".mygo-download-%d-%d-%d-extra.part", os.Getpid(), d.card.id, time.Now().UnixNano())
+		// 不同下载中心的任务编号可相同，系统时钟也可能返回同一值；用独立随机名再排他创建。
+		tempPart := ".mygo-download-" + rand.Text() + "-extra.part"
 		d.tempPart = tempPart
 		a.saveDownloads()
 		card.cancel = func() {
