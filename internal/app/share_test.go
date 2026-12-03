@@ -120,7 +120,7 @@ func TestShareMenuKeepsPlaybackAndCopiesSelection(t *testing.T) {
 	if err := tester.RightClick("Shared"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Share Card…"); err != nil {
+	if err := tester.ChooseMenuItem("Share Card…"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { tester.Frame(); return tester.HasText("Third") })
