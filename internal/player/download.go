@@ -63,6 +63,9 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 // songTypes are the types of song the app knows, which name their files.
 var songTypes = []string{"mp3", "flac", "ogg", "wav", "m4a", "aac"}
 
+// IsSongType reports whether ext is one of the supported lowercase audio extensions.
+func IsSongType(ext string) bool { return slices.Contains(songTypes, ext) }
+
 // songType is the type a stream says it is, to name its file by: one the app
 // knows, or else mp3, as the cache takes it. What a source sent may hold
 // anything.

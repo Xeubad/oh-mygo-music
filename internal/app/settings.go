@@ -76,6 +76,9 @@ type settings struct {
 	DownloadQuality string `json:"downloadQuality,omitempty"`
 	// DownloadDirectory 为默认下载文件夹；空值表示使用系统默认下载目录。
 	DownloadDirectory string `json:"downloadDirectory,omitempty"`
+	// 空值沿用「歌手 - 歌名」，兼容还没有命名偏好的旧配置。
+	DownloadName   string `json:"downloadName,omitempty"`
+	DownloadLyrics bool   `json:"downloadLyrics,omitempty"`
 	// PromptDownload 控制下载前是否弹出确认窗口；正值不省略以兼容缺省配置默认开启。
 	PromptDownload bool `json:"promptDownload"`
 	// Appearance is light, dark, or system to follow the system.

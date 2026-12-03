@@ -278,12 +278,8 @@ func (a *app) downloadPromptDialog(c *ui.Context) {
 		if !d.batch {
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, T("File Name")).FontSize(12.5).FontWeight(600).TextColor(p.text)
-				placeholder := ""
-				if len(d.items) == 1 {
-					placeholder = songFileBaseName(&d.items[0].track)
-				}
 				in := ui.TextInput(c.Key("download-filename"), &d.fileName).
-					Placeholder(placeholder).Label(T("File Name")).FontSize(13.5).AutoFocus()
+					Placeholder(d.defaultName).Label(T("File Name")).FontSize(13.5).AutoFocus()
 				if in.Submitted() {
 					a.confirmDownloadPrompt()
 				}

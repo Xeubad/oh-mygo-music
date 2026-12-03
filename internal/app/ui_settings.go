@@ -711,6 +711,26 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				a.changed()
 			}
 		})
+		row(T("Download File Name"), T("Naming used for new single and batch downloads"), func() {
+			labels := []string{"Artist - Title", "Title - Artist", "Title Only"}
+			values := []string{"", downloadNameTitleArtist, downloadNameTitleOnly}
+			at := 0
+			for i, value := range values {
+				if s.DownloadName == value {
+					at = i
+				}
+			}
+			if i, ok := choice(c, "download-name", T("Download File Name"), labels, at); ok {
+				s.DownloadName = values[i]
+				a.changed()
+			}
+		})
+		row(T("Save Lyrics With Downloads"), T("Save a matching LRC when available, using the source's timestamps"), func() {
+			if ui.Switch(c.Key("download-lyrics"), &s.DownloadLyrics).Label(T("Save Lyrics With Downloads")).Changed() {
+				a.changed()
+			}
+		})
+		row(T("Download Tags"), T("MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags."), func() {})
 		row(T("Even Out Loudness"), T("Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other"), func() {
 			if ui.Switch(c.Key("normalize"), &s.Normalize).Label(T("Even Out Loudness")).Changed() {
 				a.setPlayerVolume(a.volume)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"image"
 	"image/png"
 	"os"
@@ -104,6 +105,7 @@ type fakeSource struct {
 	likeComment func(track, comment string, on bool) error
 	postComment func(track, text string) (*music.Comment, error)
 	lyrics      func(id string) (*music.Lyrics, error)
+	lyricsCtx   func(context.Context, string) (*music.Lyrics, error)
 	stream      func(id, quality string) (*music.Stream, error)
 	setSetting  func(key, value string) error
 	stopped     func(track music.Track, heard, duration time.Duration, finished bool)
@@ -339,6 +341,13 @@ func (s *fakeSource) Lyrics(id string) (*music.Lyrics, error) {
 		return &music.Lyrics{}, nil
 	}
 	return s.lyrics(id)
+}
+
+func (s *fakeSource) LyricsContext(ctx context.Context, id string) (*music.Lyrics, error) {
+	if s.lyricsCtx != nil {
+		return s.lyricsCtx(ctx, id)
+	}
+	return s.Lyrics(id)
 }
 func (s *fakeSource) Stream(id, quality string) (*music.Stream, error) {
 	if s.stream == nil {

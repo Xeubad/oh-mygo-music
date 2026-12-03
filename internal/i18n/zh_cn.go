@@ -1142,6 +1142,15 @@ var zhCN = map[string]string{
 	"Show in Folder: %s":                   "在文件夹中显示：%s",
 	"Folder: %s":                           "文件夹：%s",
 	"Download Quality":                     "默认下载音质",
+	"Download File Name": "下载文件名",
+	"Naming used for new single and batch downloads": "应用于新建的单曲与批量下载",
+	"Artist - Title": "歌手 - 歌名",
+	"Title - Artist": "歌名 - 歌手",
+	"Title Only":     "仅歌名",
+	"Save Lyrics With Downloads": "同时下载歌词",
+	"Save a matching LRC when available, using the source's timestamps": "有歌词时保存同名 LRC，保留来源时间轴",
+	"Download Tags": "下载标签",
+	"MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags.": "MP3 和 FLAC 可写入歌名、歌手、专辑和封面，其他格式保留原标签。",
 	"Default quality requested from plugins when downloading songs": "下载歌曲时默认向插件请求的音质",
 	"Follow Playback":         "跟随播放音质",
 	"Download Folder":         "默认下载文件夹",
@@ -1158,4 +1167,7 @@ var zhCN = map[string]string{
 	"File Name":                          "文件名",
 	"Save folder and quality as default": "将本次文件夹和音质设为默认",
 	"Don't ask again before downloading": "下次不再弹窗（可在设置中重新开启）",
+
+	"Audio saved, lyrics not saved":   "已保存音频，歌词未保存",
+	"Downloaded %s, lyrics not saved": "已下载《%s》，歌词未保存",
 }

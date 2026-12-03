@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/url"
@@ -313,6 +314,15 @@ func (p *Plugin) Stopped(t music.Track, heard, duration time.Duration, finished 
 func (p *Plugin) Lyrics(id string) (*music.Lyrics, error) {
 	var l music.Lyrics
 	if err := p.call("lyrics", map[string]string{"id": id}, &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// LyricsContext 让下载取消与可选歌词超时直接中止插件请求。
+func (p *Plugin) LyricsContext(ctx context.Context, id string) (*music.Lyrics, error) {
+	var l music.Lyrics
+	if err := p.callContext(ctx, "lyrics", map[string]string{"id": id}, &l); err != nil {
 		return nil, err
 	}
 	return &l, nil

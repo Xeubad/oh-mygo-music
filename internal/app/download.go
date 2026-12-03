@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -10,6 +11,7 @@ import (
 
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
+	"mygo-music/internal/player"
 )
 
 // pickDownloadFolder 询问目标目录，测试可替换该函数以跳过原生对话框。
@@ -154,6 +156,8 @@ type downloadPromptState struct {
 	skipped       int
 	folder        string
 	fileName      string
+	defaultName   string
+	naming        string
 	quality       string
 	saveAsDefault bool
 	dontAskAgain  bool
@@ -198,19 +202,22 @@ func (a *app) resolveAndEnsureDownloadDir(rawDir string, allowCreateDefault bool
 }
 
 func (a *app) openDownloadPrompt(items []downloadPromptItem, skipped int, batch bool) {
+	naming := a.settings.DownloadName
 	fileName := ""
 	if !batch && len(items) == 1 {
-		fileName = songFileBaseName(&items[0].track)
+		fileName = downloadBaseName(items[0].track.Name, items[0].track.ArtistNames(), naming)
 	}
 	a.downloadPrompt = downloadPromptState{
-		open:       true,
-		generation: a.downloadPrompt.generation + 1,
-		batch:      batch,
-		items:      items,
-		skipped:    skipped,
-		folder:     a.downloadFolder(),
-		fileName:   fileName,
-		quality:    a.downloadQualitySelection(),
+		open:        true,
+		generation:  a.downloadPrompt.generation + 1,
+		batch:       batch,
+		items:       items,
+		skipped:     skipped,
+		folder:      a.downloadFolder(),
+		fileName:    fileName,
+		defaultName: fileName,
+		naming:      naming,
+		quality:     a.downloadQualitySelection(),
 	}
 }
 
@@ -269,14 +276,14 @@ func (a *app) confirmDownloadPrompt() {
 		a.changed()
 	}
 	customName := ""
-	if !p.batch && strings.TrimSpace(p.fileName) != "" {
-		customName = sanitizeDownloadBaseName(p.fileName)
+	if !p.batch && p.fileName != p.defaultName {
+		customName = customDownloadName(p.fileName)
 	}
 	a.downloadPrompt.open = false
-	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, customName)
+	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, p.naming, customName)
 }
 
-func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, customName string) {
+func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, naming, customName string) {
 	added := 0
 	changed := false
 	duplicate := false
@@ -290,7 +297,7 @@ func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch 
 		if !batch {
 			name = customName
 		}
-		switch a.addDirDownload(item.track, item.lib, quality, dir, name, item.accountID) {
+		switch a.addDirDownload(item.track, item.lib, quality, dir, naming, name, item.accountID) {
 		case batchAddQueued:
 			added++
 		case batchAddDuplicate:
@@ -330,7 +337,7 @@ func (a *app) download(tr music.Track) {
 		a.toast = T("Check the download location")
 		return
 	}
-	a.enqueuePromptItems(items, 0, false, dir, a.downloadQuality(), "")
+	a.enqueuePromptItems(items, 0, false, dir, a.downloadQuality(), a.settings.DownloadName, "")
 }
 
 // downloadBatch 过滤可下载曲目，按设置弹出确认框或直接使用默认目录与音质批量入队。
@@ -352,7 +359,7 @@ func (a *app) downloadBatch(tracks []music.Track) {
 		a.toast = T("Check the download location")
 		return
 	}
-	a.enqueuePromptItems(items, skipped, true, dir, a.downloadQuality(), "")
+	a.enqueuePromptItems(items, skipped, true, dir, a.downloadQuality(), a.settings.DownloadName, "")
 }
 
 // sanitizeDownloadBaseName 清洗用户或元数据提供的基础文件名，移除路径分隔符与非法字符。
@@ -373,15 +380,55 @@ func sanitizeDownloadBaseName(name string) string {
 	if name == "" {
 		name = T("Song")
 	}
+	// Windows 设备名即使带扩展名也不可用，COM/LPT 还保留了上标数字。
+	prefix, _, _ := strings.Cut(name, ".")
+	switch strings.ToUpper(strings.TrimRight(prefix, " ")) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³":
+		name = "_" + name
+	}
+	if len(name) > 200 {
+		name = strings.TrimRight(strings.ToValidUTF8(name[:200], ""), ". ")
+	}
 	return name
 }
 
-func songFileBaseName(tr *music.Track) string {
-	name := tr.Name
-	if artists := tr.ArtistNames(); artists != "" {
-		name = artists + " - " + name
+const (
+	downloadNameTitleArtist = "title-artist"
+	downloadNameTitleOnly   = "title"
+)
+
+func downloadBaseName(title, artist, naming string) string {
+	title = strings.TrimSpace(title)
+	artist = strings.TrimSpace(artist)
+	switch {
+	case artist == "" || naming == downloadNameTitleOnly:
+		return sanitizeDownloadBaseName(title)
+	case title == "":
+		return sanitizeDownloadBaseName(artist)
+	case naming == downloadNameTitleArtist:
+		return sanitizeDownloadBaseName(title + " - " + artist)
+	default:
+		return sanitizeDownloadBaseName(artist + " - " + title)
+	}
+}
+
+func customDownloadName(name string) string {
+	name = strings.Trim(strings.TrimSpace(name), ". ")
+	if name == "" {
+		return ""
+	}
+	// 手填的常见音频后缀不是格式请求；最终扩展名由音源实际返回的格式决定。
+	ext := filepath.Ext(name)
+	if player.IsSongType(strings.ToLower(strings.TrimPrefix(ext, "."))) {
+		name = strings.TrimSuffix(name, ext)
 	}
 	return sanitizeDownloadBaseName(name)
+}
+
+func songFileBaseName(tr *music.Track) string {
+	return downloadBaseName(tr.Name, tr.ArtistNames(), "")
 }
 
 // songFileName names the file of a song of type ext as its credits read,
