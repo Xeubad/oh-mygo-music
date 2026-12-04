@@ -394,3 +394,25 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 		t.Fatalf("card choices did not persist: %+v", stored)
 	}
 }
+
+// 同一首歌重新打开分享面板时接回原草稿，已生成的收听链接和后台任务都还在。
+func TestReopenShareKeepsListenLink(t *testing.T) {
+	a := newTestApp()
+	track := music.Track{ID: "again", Source: "fake", Name: "Again", Duration: 12000}
+	a.openShare(track)
+	draft := a.sharing
+	if draft == nil {
+		t.Fatal("opening the share panel made no draft")
+	}
+	draft.onlineURL = "https://share.example/s/again"
+	draft.status = T("Online link ready")
+	draft.backgroundTask = a.newBackgroundTask("Again", T("Online Sharing"))
+
+	a.openShare(track)
+	if a.sharing != draft || a.sharing.onlineURL != "https://share.example/s/again" || !a.sharing.open {
+		t.Fatalf("reopening lost the draft or its link: %+v", a.sharing)
+	}
+	if task := a.sharing.backgroundTask; task == nil || task.removed {
+		t.Fatal("reopening lost the background task")
+	}
+}

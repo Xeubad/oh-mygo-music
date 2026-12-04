@@ -113,6 +113,18 @@ func (a *app) openShare(track music.Track) {
 		track.Source = a.library.id
 	}
 	track.Artists = slices.Clone(track.Artists)
+	// 同一首歌再次打开时接回上次的草稿：已生成的链接、后台任务和编辑选择都还在，
+	// 不必重新点「生成收听链接」，任务列表也不会堆出重复条目。
+	if old := a.sharing; old != nil && old.track.ID == track.ID && old.track.Source == track.Source {
+		a.stopSharePreview(old)
+		old.open = true
+		if task := old.backgroundTask; task != nil && !task.removed {
+			task.open = func() { a.openBackgroundShare(old) }
+		}
+		a.sharing = old
+		a.requestShareRender()
+		return
+	}
 	if a.sharing != nil {
 		a.stopSharePreview(a.sharing)
 		a.sharing.open = false
