@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -139,12 +140,15 @@ func TestPlaylistPickFrame(t *testing.T) {
 	defer i18n.SetLanguage(i18n.English)
 	i18n.SetLanguage(i18n.Chinese)
 	a := editTestApp()
+	giveCover(a, "cover:0", coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, "cover:1", coverImage(ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)))
+	a.mine[0].ImageURL, a.mine[1].ImageURL = "cover:0", "cover:1"
 	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
 		song("2", "宝船", "DOUDOU"),
 	}}
 	for i := 0; i < 20; i++ {
 		id := "30" + string(rune('a'+i))
-		a.mine = append(a.mine, music.Playlist{ID: id, Name: "歌单 " + string(rune('A'+i)), Mine: true, TrackCount: i * 7})
+		a.mine = append(a.mine, music.Playlist{ID: id, Name: "歌单 " + string(rune('A'+i)), Mine: true, TrackCount: i * 7, ImageURL: fmt.Sprintf("cover:%d", i%2)})
 	}
 	a.openPlaylistPick(a.library, "10", a.playlists["10"].Tracks[1])
 	for _, dark := range []bool{false, true} {
@@ -557,7 +561,7 @@ func TestFixedPlaylist(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	for _, pl := range playlistPickChoices(a.playlistPick.lib) {
+	for _, pl := range playlistPickChoices(a.playlistPick.lib, "") {
 		if pl.ID == "5" {
 			t.Error("offered to add the song to the fixed playlist")
 		}
@@ -579,5 +583,37 @@ func TestFixedPlaylist(t *testing.T) {
 	}
 	if err := tt.ChooseMenuItem("Remove from Playlist"); err == nil {
 		t.Error("offered to take a song out of the fixed playlist")
+	}
+}
+
+// 歌单搜索接受全拼和首字母，中文歌单不用切换输入法也能找到。
+func TestPlaylistPickSearchesPinyin(t *testing.T) {
+	a := editTestApp()
+	a.mine = append(a.mine, music.Playlist{ID: "12", Name: "红尘客栈", Mine: true})
+	for _, c := range []struct{ query, want string }{
+		{"shuiqian", "睡前"},
+		{"sq", "睡前"},
+		{"hongchen", "红尘客栈"},
+		{"hc", "红尘客栈"},
+	} {
+		choices := playlistPickChoices(a.library, c.query)
+		if len(choices) != 1 || choices[0].Name != c.want {
+			t.Fatalf("%q chose %v, want only %q", c.query, choices, c.want)
+		}
+	}
+	// 面板的搜索框把输入交给同一个过滤，用拼音也能过滤出目标歌单。
+	a.openPlaylistPick(a.library, "10", a.playlists["10"].Tracks[1])
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click("Search Playlists"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("hc")
+	tt.Frame()
+	if a.playlistPick.query != "hc" {
+		t.Fatalf("typed %q", a.playlistPick.query)
+	}
+	if choices := playlistPickChoices(a.library, a.playlistPick.query); len(choices) != 1 || choices[0].Name != "红尘客栈" {
+		t.Fatalf("the panel's query chose %v", choices)
 	}
 }

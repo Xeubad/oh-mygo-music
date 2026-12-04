@@ -15,7 +15,9 @@ require (
 	github.com/jfreymuth/oggvorbis v1.0.5
 	github.com/longbridgeapp/opencc v0.3.13
 	github.com/makiuchi-d/gozxing v0.1.1
+	github.com/mewkiz/flac v1.0.14
 	github.com/moutend/go-wca v0.3.0
+	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/tphakala/go-aac v0.7.1
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.48.0
@@ -36,7 +38,6 @@ require (
 	github.com/klauspost/compress v1.18.6 // indirect
 	github.com/liuzl/cedar-go v0.0.0-20170805034717-80a9c64b256d // indirect
 	github.com/liuzl/da v0.0.0-20180704015230-14771aad5b1d // indirect
-	github.com/mewkiz/flac v1.0.14 // indirect
 	github.com/mewkiz/pkg v0.0.0-20250417130911-3f050ff8c56d // indirect
 	github.com/mewpkg/term v0.0.0-20241026122259-37a80af23985 // indirect
 	github.com/pion/opus v0.1.0 // indirect
