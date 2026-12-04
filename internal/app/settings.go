@@ -57,6 +57,11 @@ type settings struct {
 	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时
 	// 保持默认开启，听众明确关闭后才跨重启保留。
 	PluginAutoUpdateOff bool `json:"pluginAutoUpdateOff,omitempty"`
+	// RoamPicks 是聚合漫游每个来源选中的站点，RoamWeights 是每轮取几首，
+	// RoamClosed 是听众主动关掉的来源；三者都跨重启保留。
+	RoamPicks   map[string]string `json:"roamPicks,omitempty"`
+	RoamWeights map[string]int    `json:"roamWeights,omitempty"`
+	RoamClosed  map[string]bool   `json:"roamClosed,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`

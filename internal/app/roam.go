@@ -228,6 +228,8 @@ func (a *app) roamFeed(got func([]music.Track)) {
 		got(nil)
 		return
 	}
+	// 恢复会话时列表页可能还没打开过，这里从设置里读回来源选择。
+	a.ensureRoam()
 	libs := a.roamSelected()
 	if len(libs) == 0 {
 		got(nil)

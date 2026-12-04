@@ -35,29 +35,52 @@ func (a *app) roamSources() []*library {
 }
 
 // ensureRoam 给还没选过的来源选第一个站点、权重 1；站点异步加载完后也能自动补上。
-// 用户主动关掉的来源记在 closed 里，不再补默认值。
+// 用户主动关掉的来源记在 closed 里，不再补默认值。选择跨重启保留。
 func (a *app) ensureRoam() {
 	st := &a.roam
 	if st.picks == nil {
 		st.picks = map[string]string{}
+		for id, pick := range a.settings.RoamPicks {
+			st.picks[id] = pick
+		}
 	}
 	if st.weights == nil {
 		st.weights = map[string]int{}
+		for id, weight := range a.settings.RoamWeights {
+			st.weights[id] = weight
+		}
 	}
 	if st.closed == nil {
 		st.closed = map[string]bool{}
+		for id, closed := range a.settings.RoamClosed {
+			st.closed[id] = closed
+		}
 	}
+	changed := false
 	for _, lib := range a.roamSources() {
 		if st.closed[lib.id] {
 			continue
 		}
 		if _, ok := st.weights[lib.id]; !ok {
 			st.weights[lib.id] = 1
+			changed = true
 		}
 		if _, ok := st.picks[lib.id]; !ok && len(lib.stations) > 0 {
 			st.picks[lib.id] = lib.stations[0].ID
+			changed = true
 		}
 	}
+	if changed {
+		a.saveRoamConfig()
+	}
+}
+
+// saveRoamConfig 把来源选择写回设置，重启后接着用同一套来源。
+func (a *app) saveRoamConfig() {
+	a.settings.RoamPicks = a.roam.picks
+	a.settings.RoamWeights = a.roam.weights
+	a.settings.RoamClosed = a.roam.closed
+	a.settings.save()
 }
 
 // roamSelected 是参与漫游的来源，按侧栏顺序。
@@ -357,12 +380,14 @@ func (a *app) roamSourceCard(c *ui.Context, lib *library) {
 			if a.sourceChip(c, "roam-off-"+lib.id, T("Off"), selected == "") {
 				delete(a.roam.picks, lib.id)
 				a.roam.closed[lib.id] = true
+				a.saveRoamConfig()
 			}
 			for _, st := range lib.stations {
 				st := st
 				if a.sourceChip(c, "roam-st-"+lib.id+"-"+st.ID, st.Name, selected == st.ID) {
 					a.roam.picks[lib.id] = st.ID
 					delete(a.roam.closed, lib.id)
+					a.saveRoamConfig()
 				}
 			}
 		})
@@ -377,6 +402,7 @@ func (a *app) roamSourceCard(c *ui.Context, lib *library) {
 				for _, weight := range []int{1, 2, 3} {
 					if a.sourceChip(c, "roam-weight-"+lib.id+"-"+string(rune('0'+weight)), roamWeightLabel(weight), a.roam.weights[lib.id] == weight) {
 						a.roam.weights[lib.id] = weight
+						a.saveRoamConfig()
 					}
 				}
 			})
