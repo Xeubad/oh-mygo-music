@@ -160,9 +160,6 @@ func (a *app) roamPage(c *ui.Context) {
 	a.scrollPage(c, func() {
 		a.heading(c, T("Mixed Radio"), T("Blend your sources into one endless station"))
 		a.roamCard(c)
-		if a.roamLive() {
-			a.roamNowPlaying(c)
-		}
 		a.roamPlatforms(c)
 	})
 }
@@ -251,33 +248,6 @@ func (a *app) roamErrorNote() string {
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// roamNowPlaying 是漫游中的当前歌曲条：封面、歌名、歌手和播放控制。
-func (a *app) roamNowPlaying(c *ui.Context) {
-	tr := a.pl.Current()
-	if tr == nil {
-		return
-	}
-	p := a.pal
-	ui.Row(c.Key("roam-now")).Height(64).Margin(0, 12, 0, 0).PaddingX(12).Gap(12).Radius(14).
-		AlignItems(ui.Center).Background(p.hover).Children(func() {
-		cover := ui.Box(c.Key("roam-now-cover")).Size(44, 44).Shrink(0).Radius(8).Background(p.press)
-		cover.Children(func() { a.coverFill(c, tr.Album.ImageURL, 160, 8) })
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, tr.Name).FontSize(13.5).FontWeight(600).SingleLine()
-			ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(p.muted).SingleLine()
-		})
-		play := ui.ButtonBase(c.Key("roam-now-play")).Size(36, 36).Center().Radius(999).
-			Background(p.accent).Label(T("Play/Pause"))
-		play.Children(func() { playPause(c, play, a.pl.Playing(), 16) })
-		if play.Clicked() {
-			a.pl.TogglePlay()
-		}
-		if iconButton(c.Key("roam-now-next"), iconNext, 18, p.muted, T("Next")).Clicked() {
-			a.pl.Next()
-		}
-	})
 }
 
 // roamPlatforms 是各平台自己的漫游入口：每个来源一组站点卡，点了播单源电台。
