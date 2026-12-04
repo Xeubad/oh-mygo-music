@@ -104,7 +104,7 @@ func (a *app) shareDialog(c *ui.Context) {
 			ui.Column(c.Key("preview")).Grow(1).Basis(0).MinWidth(0).Center().Gap(10).Background(palette.hover).Radius(12).Padding(16).Children(func() {
 				switch {
 				case draft.preview != nil:
-					ui.Image(c, draft.preview).Grow(1).FillWidth().Fit(ui.Contain).Label(T("Card Preview"))
+					a.shareCardPreview(c, draft)
 				case errors.Is(draft.renderError, sharecard.ErrCapacity):
 					ui.Text(c, T("Too much text. Select fewer lines or change the template or size.")).FontSize(14).TextColor(palette.muted)
 				case draft.renderError != nil:
@@ -129,6 +129,15 @@ func (a *app) shareDialog(c *ui.Context) {
 					ui.Text(c, T("QR code uses the online listening link")).FontSize(11).TextColor(palette.muted)
 				} else if draft.cardOnline && draft.onlineURL != "" {
 					ui.Text(c, T("Online link is for a previous snapshot")).FontSize(11).TextColor(palette.muted)
+				}
+				if draft.qrRectOK {
+					ui.Text(c, T("Drag the QR code to move it.")).FontSize(11).TextColor(palette.muted)
+					if draft.qr != nil && ui.Button(c, T("Reset QR Position")).Clicked() {
+						draft.qr = nil
+						// 换一个拖动节点，复位后从默认角落直接开始，不继承旧偏移。
+						draft.qrDrag, draft.qrGeneration = ui.Point{}, draft.qrGeneration+1
+						a.requestShareRender()
+					}
 				}
 			})
 		})
@@ -171,6 +180,55 @@ func (a *app) shareDialog(c *ui.Context) {
 			a.sharing = nil
 		}
 	}
+}
+
+// shareCardPreview 显示成品 PNG，并在二维码上盖一个可拖动的定位框。
+// 图片按 Fit(Contain) 居中留白，必须用实际绘制矩形换算，窗口坐标不能当卡片像素。
+func (a *app) shareCardPreview(c *ui.Context, draft *shareDraft) {
+	bitmapW, bitmapH := draft.preview.Size()
+	stage := ui.Column(c.Key("card-preview-stage")).Grow(1).FillWidth().Clip()
+	stage.Children(func() {
+		picture := ui.Image(c, draft.preview).Grow(1).FillWidth().Fit(ui.Contain).Label(T("Card Preview"))
+		if !draft.qrRectOK || draft.onlinePublishing || draft.exporting {
+			return
+		}
+		b, s := picture.LayoutBounds(), stage.LayoutBounds()
+		scale := min(b.W/float32(bitmapW), b.H/float32(bitmapH))
+		if b.W <= 0 || b.H <= 0 || scale <= 0 {
+			return // 第一帧还没有上一帧的布局，下一帧再放定位框
+		}
+		contentW, contentH := float32(bitmapW)*scale, float32(bitmapH)*scale
+		baseX, baseY := b.X-s.X+(b.W-contentW)/2, b.Y-s.Y+(b.H-contentH)/2
+		block := draft.qrRect
+		left, top := baseX+float32(block.Min.X)*scale, baseY+float32(block.Min.Y)*scale
+		size := float32(block.Dx()) * scale
+		// 拖动范围与渲染时的安全边距一致，松手后成品不会跳到另一个位置。
+		minLeft := baseX + sharecard.QRMargin*scale
+		maxLeft := baseX + float32(bitmapW-sharecard.QRMargin-block.Dx())*scale
+		minTop := baseY + sharecard.QRMargin*scale
+		maxTop := baseY + float32(bitmapH-sharecard.QRMargin-block.Dy())*scale
+		bounds := ui.Rect{X: minLeft - left, Y: minTop - top, W: maxLeft - minLeft, H: maxTop - minTop}
+		handle := ui.Box(c.Key(fmt.Sprintf("qr-move-%d", draft.qrGeneration))).
+			Absolute().Left(left).Top(top).Size(size, size).
+			Border(1.5, a.pal.accent.Alpha(0.9)).Radius(6).
+			Cursor(ui.CursorMove).Label(T("Move QR Code")).Tooltip(T("Drag the QR code to move it."))
+		handle.Draggable(&draft.qrDrag, ui.DraggableOptions{Bounds: &bounds, Rigid: true})
+		if _, _, ended := handle.DragEnded(); ended {
+			a.moveShareQR(draft, left+draft.qrDrag.X, top+draft.qrDrag.Y, baseX, baseY, scale, bitmapW, bitmapH)
+		}
+	})
+}
+
+// moveShareQR 把预览里的落点换算成卡片比例，松手后重新渲染成品。
+func (a *app) moveShareQR(draft *shareDraft, left, top, baseX, baseY, scale float32, bitmapW, bitmapH int) {
+	draft.qr = &sharecard.QRPlacement{
+		X: (left - baseX) / scale / float32(bitmapW),
+		Y: (top - baseY) / scale / float32(bitmapH),
+		Set: true,
+	}
+	// 换一个拖动节点，新位置从零偏移开始，松手后不会回弹一下。
+	draft.qrDrag, draft.qrGeneration = ui.Point{}, draft.qrGeneration+1
+	a.requestShareRender()
 }
 
 func (a *app) shareClipControls(c *ui.Context, draft *shareDraft, start, end time.Duration) {

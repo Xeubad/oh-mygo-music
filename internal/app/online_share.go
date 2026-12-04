@@ -113,7 +113,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		presentation := a.sharePresentation(draft)
 		card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(),
 			Template: presentation.template, Square: presentation.square,
-			Cover: draft.cover, Lines: a.shareFragment(draft)}
+			Cover: draft.cover, Lines: a.shareFragment(draft), QR: draft.qrPlacement()}
 		draft.cardSnapshot = &card
 	}
 	generation := task.generation

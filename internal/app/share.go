@@ -67,6 +67,12 @@ type shareDraft struct {
 	clipPreviewLoading      bool
 	clipPreviewActive       bool
 	clipPreviewSerial       int
+	// qr 是拖动后二维码在卡片上的比例位置；nil 表示沿用模板原位。
+	qr           *sharecard.QRPlacement
+	qrGeneration int // 松开拖动后换一个拖动节点，避免旧偏移回弹
+	qrDrag       ui.Point
+	qrRect       image.Rectangle // 当前预览 PNG 里二维码块的像素位置
+	qrRectOK     bool
 }
 
 type sharePresentation struct {
@@ -85,6 +91,14 @@ func (a *app) sharePresentation(draft *shareDraft) *sharePresentation {
 		}
 	}
 	return draft.presentation
+}
+
+// qrPlacement 把草稿里的二维码位置交给渲染；nil 时各模板使用原来的角落。
+func (draft *shareDraft) qrPlacement() sharecard.QRPlacement {
+	if draft.qr == nil {
+		return sharecard.QRPlacement{}
+	}
+	return *draft.qr
 }
 
 func (draft *shareDraft) clipRange() (time.Duration, time.Duration, bool) {
@@ -252,6 +266,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 	}
 	draft.renderSerial++
 	draft.png, draft.preview, draft.renderError, draft.pngURL = nil, nil, nil, ""
+	draft.qrRect, draft.qrRectOK = image.Rectangle{}, false
 	if draft.loading || draft.coverLoading || draft.rendering {
 		return
 	}
@@ -261,13 +276,16 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 	cardURL := a.shareCardURL(draft)
 	presentation := a.sharePresentation(draft)
 	card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(), URL: cardURL,
-		Template: presentation.template, Square: presentation.square, Cover: draft.cover, Lines: a.shareFragment(draft)}
+		Template: presentation.template, Square: presentation.square, Cover: draft.cover, Lines: a.shareFragment(draft),
+		QR: draft.qrPlacement()}
 	if draft.cardSnapshot != nil {
 		card = *draft.cardSnapshot
 		card.URL = cardURL
 	}
 	go func() {
 		data, err := sharecard.Render(card)
+		// 二维码矩形要与这张 PNG 一起生效，预览拖动区域才能对准图片。
+		rect, rectOK := card.QRRect()
 		a.post(func() {
 			if a.sharing != draft && draft.backgroundTask == nil {
 				return
@@ -284,6 +302,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 				if draft.renderError == nil {
 					draft.png = data
 					draft.pngURL = cardURL
+					draft.qrRect, draft.qrRectOK = rect, rectOK
 				}
 			}
 			if draft.renderError != nil && draft.backgroundTask != nil {
@@ -305,6 +324,11 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 		if draft.presentation != nil {
 			presentation := *draft.presentation
 			editor.presentation = &presentation
+		}
+		// 位置按值复制，编辑草稿不能反过来改掉已发布快照的二维码。
+		if draft.qr != nil {
+			qr := *draft.qr
+			editor.qr = &qr
 		}
 		editor.backgroundTask, editor.metadata, editor.shareClient, editor.cardSnapshot = nil, nil, nil, nil
 		editor.shareCover = nil

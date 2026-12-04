@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +94,71 @@ func TestShareClipTimelineDrag(t *testing.T) {
 	if err != nil || metadata.ClipStartMs != draft.clipStart.Milliseconds() || metadata.ClipEndMs != draft.clipEnd.Milliseconds() {
 		t.Fatalf("published range %d–%d differs from preview %v–%v: %v", metadata.ClipStartMs, metadata.ClipEndMs, draft.clipStart, draft.clipEnd, err)
 	}
+}
+
+// 拖动预览里的二维码会改写卡片位置，复位后成品回到模板默认角落。
+func TestShareQRCodeDragAndReset(t *testing.T) {
+	a := newTestApp()
+	posted := posts(a)
+	fake(a).lyrics = func(string) (*music.Lyrics, error) {
+		return &music.Lyrics{LRC: "[00:01]First\n[00:05]Second"}, nil
+	}
+	track := song("shared", "Shared")
+	track.URL = "https://example.com/song/shared"
+	a.openShare(track)
+	tester := ui.NewTester(func(c *ui.Context) {
+		a.pal = paletteFor(c.Theme())
+		a.shareDialog(c)
+	}, 1200, 800)
+	// 定位框用上一帧的图片布局换算，预览出现后再多画一帧才可拖动。
+	until(t, posted, func() bool {
+		tester.Frame()
+		tester.Frame()
+		_, ok := tester.Find("Move QR Code")
+		return ok
+	})
+	draft := a.sharing
+	before := draft.qrRect
+	box, _ := tester.Find("Move QR Code")
+	x, y := box.X+box.W/2, box.Y+box.H/2
+	tester.Press(x, y)
+	tester.Move(x-40, y-40)
+	tester.Release(x-40, y-40)
+	tester.Frame()
+	if draft.qr == nil || !draft.qr.Set {
+		t.Fatalf("dragging did not record a QR position: %+v", draft.qr)
+	}
+	until(t, posted, func() bool {
+		tester.Frame()
+		return draft.qrRectOK && draft.qrRect.Min.X < before.Min.X && draft.qrRect.Min.Y < before.Min.Y
+	})
+	tester.Frame()
+	tester.Frame()
+	// 预览里的定位框和导出 PNG 要在同一位置；Contain 的左右留白也必须算进去。
+	imageBox, ok := tester.Find("Card Preview")
+	if !ok {
+		t.Fatal("missing preview image")
+	}
+	handle, ok := tester.Find("Move QR Code")
+	if !ok {
+		t.Fatal("missing QR handle after the drag")
+	}
+	scale := min(imageBox.W/1200, imageBox.H/1600)
+	wantX := imageBox.X + (imageBox.W-1200*scale)/2 + float32(draft.qrRect.Min.X)*scale
+	wantY := imageBox.Y + (imageBox.H-1600*scale)/2 + float32(draft.qrRect.Min.Y)*scale
+	if math.Abs(float64(handle.X-wantX)) > 1.5 || math.Abs(float64(handle.Y-wantY)) > 1.5 {
+		t.Fatalf("handle at %v,%v, exported QR maps to %v,%v", handle.X, handle.Y, wantX, wantY)
+	}
+	if got := decodeCardQR(t, draft.png); got != draft.track.URL {
+		t.Fatalf("exported QR = %q, want %q", got, draft.track.URL)
+	}
+	if err := tester.Click("Reset QR Position"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool {
+		tester.Frame()
+		return draft.qr == nil && draft.qrRectOK && draft.qrRect == before
+	})
 }
 
 // 列表分享另一首歌只操作分享草稿，所选文字不借用正在播放的歌词。

@@ -86,6 +86,69 @@ func TestRenderLayoutsKeepScannableQRCode(t *testing.T) {
 	}
 }
 
+// 自定义位置把二维码整体移进画幅并夹在安全边距内，任何角落都仍能扫出链接。
+func TestRenderQRCodeAtCustomPosition(t *testing.T) {
+	link := "https://example.com/song/northern-lights?from=share"
+	for _, test := range []struct {
+		name    string
+		square  bool
+		qr      sharecard.QRPlacement
+		wantMin image.Point
+	}{
+		{"top left", false, sharecard.QRPlacement{X: 0, Y: 0, Set: true}, image.Pt(sharecard.QRMargin, sharecard.QRMargin)},
+		{"bottom right clamp", false, sharecard.QRPlacement{X: 2, Y: 2, Set: true}, image.Pt(sharecard.CardWidth-sharecard.QRMargin, 1600-sharecard.QRMargin)},
+		{"square middle", true, sharecard.QRPlacement{X: .5, Y: .5, Set: true}, image.Pt(600, 600)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			card := frameCard("", test.square)
+			card.QR = test.qr
+			box, ok := card.QRRect()
+			if !ok {
+				t.Fatal("no QR box")
+			}
+			if test.name == "bottom right clamp" {
+				if box.Max.X != sharecard.CardWidth-sharecard.QRMargin || box.Max.Y != 1600-sharecard.QRMargin {
+					t.Fatalf("clamped box = %v", box)
+				}
+			} else if box.Min != test.wantMin {
+				t.Fatalf("QR box starts at %v, want %v", box.Min, test.wantMin)
+			}
+			data, err := sharecard.Render(card)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decoded.Bounds().Dx() != sharecard.CardWidth {
+				t.Fatalf("image size: %v", decoded.Bounds())
+			}
+			// 只裁出预期位置再读码，确认二维码确实移动了而不是残留在原位。
+			crop := image.NewRGBA(image.Rect(0, 0, box.Dx()+16, box.Dy()+16))
+			draw.Draw(crop, image.Rect(8, 8, 8+box.Dx(), 8+box.Dy()), decoded, box.Min, draw.Src)
+			assertQR(t, crop, link)
+		})
+	}
+}
+
+// 未拖动时二维码保持在模板原来的右下角，老卡片的构图不因新功能改变。
+func TestRenderQRCodeKeepsDefaultCorner(t *testing.T) {
+	for _, test := range []struct {
+		template string
+		right    int
+	}{{"", 1112}, {"cinema", 1112}, {"vinyl", 1112}, {"polaroid", 1088}, {"ticket", 1088}} {
+		card := frameCard(test.template, false)
+		box, ok := card.QRRect()
+		if !ok {
+			t.Fatalf("%q: no QR box", test.template)
+		}
+		if box.Max.X != test.right || box.Max.Y != 1600-64 {
+			t.Fatalf("%q: QR box = %v, want right %d and bottom %d", test.template, box, test.right, 1600-64)
+		}
+	}
+}
+
 func assertQR(t *testing.T, img image.Image, want string) {
 	t.Helper()
 	binary, err := gozxing.NewBinaryBitmapFromImage(img)
