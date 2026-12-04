@@ -50,8 +50,8 @@ type settings struct {
 	PlayReportOff bool `json:"playReportOff,omitempty"`
 	// PlayReportOffSources 是单独关掉播放上报的源，其余源照常回传。
 	PlayReportOffSources []string `json:"playReportOffSources,omitempty"`
-	// PluginsChecked is when plugins were last checked for new versions, once a
-	// day, and PluginUpdates the versions found, by plugin.
+	// PluginsChecked is when plugins were last checked for new versions, at each
+	// start, and PluginUpdates the versions found, by plugin.
 	PluginsChecked time.Time         `json:"pluginsChecked,omitzero"`
 	PluginUpdates  map[string]string `json:"pluginUpdates,omitempty"`
 	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时

@@ -349,12 +349,9 @@ func (a *app) keepCheckingPlugins() {
 }
 
 // checkPluginUpdates asks where the plugins came from what versions are there now,
-// unless it's been done in the last day, what it found then being kept. What can't
-// be reached just shows nothing new.
+// every time the app starts and once a day after that. What can't be reached just
+// shows nothing new.
 func (a *app) checkPluginUpdates() {
-	if !a.settings.PluginsChecked.IsZero() && time.Since(a.settings.PluginsChecked) < pluginCheckEvery {
-		return
-	}
 	origins := map[string]plugin.Origin{}
 	for _, lib := range a.allLibs {
 		if p := pluginOf(lib); p != nil {
