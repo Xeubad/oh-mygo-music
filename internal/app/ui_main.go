@@ -106,6 +106,7 @@ func (a *app) view(c *ui.Context) {
 	a.recognitionDialog(c)
 	a.songMoreView(c)
 	a.playlistPickView(c)
+	a.roamConfigView(c)
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -276,6 +277,10 @@ func (a *app) sidebar(c *ui.Context) {
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
 			for _, n := range a.sidebarItems() {
 				a.navItem(c, n.icon, n.label, n.route)
+			}
+			// 聚合漫游横跨所有来源，不随当前来源的导航变化；没有可漫游的来源时不出入口。
+			if len(a.roamSources()) > 0 {
+				a.navItem(c, iconRadio, T("Mixed Radio"), route{page: pageRoam})
 			}
 			if a.searched.query != "" && a.searched.src == a.id {
 				a.navItem(c, iconSearch, T("Search Results"), a.searched)
@@ -460,6 +465,8 @@ func (a *app) content(c *ui.Context) {
 		a.searchPage(c)
 	case pageStations:
 		a.stationsPage(c)
+	case pageRoam:
+		a.roamPage(c)
 	case pageArtist:
 		a.artistPage(c)
 	case pageAlbum:

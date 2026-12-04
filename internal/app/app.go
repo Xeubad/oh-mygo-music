@@ -39,6 +39,7 @@ const (
 	pagePlaylist
 	pageSearch
 	pageStations
+	pageRoam // 跨来源的聚合漫游，不属于某一个来源
 	pageArtist
 	pageAlbum
 	pageShow
@@ -237,6 +238,7 @@ type app struct {
 
 	radioStarting string // the radio asked for its first songs, or ""
 	stationAt     int    // which of a few stations their switch has chosen
+	roam          roamState
 
 	volume              float64
 	volumeOpen          bool // the volume popover of the player bar shows

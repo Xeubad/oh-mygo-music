@@ -49,6 +49,11 @@ func playable(tracks []music.Track) []music.Track {
 func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 	return func(got func([]music.Track)) {
 		src, id, _ := radioParts(name)
+		// 聚合漫游是跨来源的合成电台，按当前的来源配置续取。
+		if src == roamSourceID {
+			a.roamFeed(got)
+			return
+		}
 		lib := a.libOf(src)
 		if lib == nil {
 			got(nil)
@@ -211,7 +216,11 @@ func (a *app) stationSwitch(c *ui.Context, lib *library) {
 
 // stationCard is a station's cover over its name: a click plays it.
 func (a *app) stationCard(c *ui.Context, st *music.Station) {
-	lib := a.library
+	a.stationCardFor(c, a.library, st)
+}
+
+// stationCardFor is a station card of lib, for pages that mix sources.
+func (a *app) stationCardFor(c *ui.Context, lib *library, st *music.Station) {
 	if a.coverCardWith(c, st.Name, st.ImageURL, iconRadio, st.Description, func() { a.playStation(lib, st) }) {
 		a.playStation(lib, st)
 	}
