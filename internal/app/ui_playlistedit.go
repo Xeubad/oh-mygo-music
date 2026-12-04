@@ -468,22 +468,22 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	editing := pid != "" && lib == a.library && a.editable(pid) != nil
 	if lib.can("addToPlaylist") {
 		m.Separator()
-		if m.Item(T("Add to Playlist…")).Chosen() {
+		if m.Item(T("Add to Playlist…")).Icon(menuIcon(iconPlaylist)).Chosen() {
 			a.openPlaylistPick(lib, pid, *tr)
 		}
 	}
 	if !editing {
 		return
 	}
-	if lib.can("removeFromPlaylist") && m.Item(T("Remove from Playlist")).Chosen() {
+	if lib.can("removeFromPlaylist") && m.Item(T("Remove from Playlist")).Icon(menuIcon(iconTrash)).Chosen() {
 		a.removeFrom(lib, pid, tr)
 	}
 	if lib.can("movePlaylistTrack") {
 		up, down := playlistTrackMoves(mine, tr.ID)
-		if up && m.Item(T("Move Up")).Chosen() {
+		if up && m.Item(T("Move Up")).Icon(menuIcon(iconUpDown)).Chosen() {
 			a.moveTrack(lib, pid, tr, -1)
 		}
-		if down && m.Item(T("Move Down")).Chosen() {
+		if down && m.Item(T("Move Down")).Icon(menuIcon(iconUpDown)).Chosen() {
 			a.moveTrack(lib, pid, tr, 1)
 		}
 	}

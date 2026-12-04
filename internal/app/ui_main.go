@@ -38,7 +38,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil && !a.songMore.open {
+	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -104,7 +104,6 @@ func (a *app) view(c *ui.Context) {
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
 	a.recognitionDialog(c)
-	a.songMoreView(c)
 	a.playlistPickView(c)
 	a.roamConfigView(c)
 	if a.aiToast != nil {
@@ -120,7 +119,7 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.songMore.open {
+	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them

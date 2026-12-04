@@ -42,13 +42,12 @@ func TestShareQRCodeFrames(t *testing.T) {
 		a.pal = paletteFor(c.Theme())
 		a.songMenu(c, &track, 22, a.pal.text)
 		a.shareDialog(c)
-		a.songMoreView(c)
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click(T("More")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click(T("Share Card…")); err != nil {
+	if err := tester.ChooseMenuItem(T("Share Card…")); err != nil {
 		t.Fatal(err)
 	}
 	frameSharePreview(t, posted, tester)

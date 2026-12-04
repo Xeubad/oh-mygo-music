@@ -89,8 +89,8 @@ func TestSongMenuCopies(t *testing.T) {
 		if err := tt.Click("More"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.Click(c.item); err != nil {
-			t.Fatal(err)
+		if err := tt.ChooseMenuItem(c.item); err != nil {
+			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
 		tt.Frame()
 		if copied != c.want {
@@ -99,7 +99,7 @@ func TestSongMenuCopies(t *testing.T) {
 	}
 }
 
-// 曲目行的更多面板可独立关闭，歌单动作使用打开面板的那一首曲目。
+// 曲目行的三点入口弹和右键一致的菜单，歌单动作作用于那一首曲目。
 func TestSongMoreFromPlaylist(t *testing.T) {
 	a := editTestApp()
 	removed := make(chan string, 1)
@@ -109,24 +109,13 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	open := func() { clickDownloadUI(t, tt, "More: 宝船") }
-	open()
-	if !a.songMore.open || a.pl.Current() != nil {
-		t.Fatal("more button should open the sheet without playing the track")
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if a.songMore.open {
-		t.Fatal("Escape did not close the sheet")
+	open := func() {
+		clickDownloadUI(t, tt, "More: 宝船")
 	}
 	open()
-	tt.ClickAt(20, 400)
-	tt.Frame()
-	if a.songMore.open {
-		t.Fatal("backdrop did not close the sheet")
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
-	open()
-	clickDownloadUI(t, tt, "Add to Playlist")
 	tt.Frame()
 	if !a.playlistPick.open {
 		t.Fatal("the add dialog did not open")
@@ -139,10 +128,12 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 	if a.playlistPick.open {
 		t.Fatal("Escape did not close the add dialog")
 	}
-	open() // 选择目标歌单前先收起了面板，继续测移除
-	clickDownloadUI(t, tt, "Remove from Playlist")
-	if got := wait(t, removed, "the sheet removal"); got != "10:2" || a.songMore.open || len(a.playlists["10"].Tracks) != 1 {
-		t.Fatalf("removal %q, sheet open %t, tracks %v", got, a.songMore.open, a.playlists["10"].Tracks)
+	open()
+	if err := tt.ChooseMenuItem("Remove from Playlist"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	if got := wait(t, removed, "the menu removal"); got != "10:2" {
+		t.Fatalf("removal %q, want song 2 from playlist 10", got)
 	}
 }
 

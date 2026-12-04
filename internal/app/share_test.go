@@ -270,13 +270,12 @@ func TestShareSaveRemembersOnlySuccessfulDirectory(t *testing.T) {
 		a.pal = paletteFor(c.Theme())
 		a.songMenu(c, &track, 22, a.pal.text)
 		a.shareDialog(c)
-		a.songMoreView(c)
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("More"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Share Card…"); err != nil {
+	if err := tester.ChooseMenuItem("Share Card…"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
@@ -332,13 +331,12 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 		a.pal = paletteFor(c.Theme())
 		a.songMenu(c, &track, 22, a.pal.text)
 		a.shareDialog(c)
-		a.songMoreView(c)
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("More"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Share Card…"); err != nil {
+	if err := tester.ChooseMenuItem("Share Card…"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
