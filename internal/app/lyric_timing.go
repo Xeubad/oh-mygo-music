@@ -115,7 +115,6 @@ func (a *app) setLyricOffset(track *music.Track, value int, global, reset bool) 
 		return
 	}
 	a.lyricAt = -2
-	a.stageList.manual = time.Time{}
 	a.publishBetterLyrics()
 	a.redraw()
 }

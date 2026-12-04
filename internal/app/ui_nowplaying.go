@@ -285,10 +285,6 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		}
 		// Its colors bloom out of the bar's cover as it opens.
 		bloom := ui.Box(c.Key("bloom")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
-		// 年轮是透明的，不能删掉底下的封面模糊；封面不动时缓存合成结果，让歌词刷新不再触发整屏模糊。
-		if a.npPane == paneStage && a.animationStyle(tr) == "52hz" && a.settings.CoverBackdrop && !a.settings.Fog && !a.mvShown(c) {
-			bloom.Cache()
-		}
 		if t := a.npT; t < 1 && !a.npStill {
 			from := a.npFromRect(w, h)
 			s := 1 + 0.3*(1-clamp01(t))
@@ -313,27 +309,13 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				// 律动舞台无左侧卡片，轻柔模糊底层封面并压低亮度，避免封面细节与大字歌词争夺视线。
 				shade := ui.Box(c.Key("np-stage-blur")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
 					Background(ui.RGBA(8, 9, 13, 0.24*style.shadeScale()))
-				// 动感波光自己铺一层不透明的满屏底色，这层模糊看不见却每帧都要重算，省掉。
-				if blur && a.animationStyle(tr) != "ripple" {
+				if blur {
 					shade.Material(glass.Blur{Radius: radius * 0.65})
 				}
 			case blur && !(a.mvShown(c) && a.mv.hasPicture(tr)):
 				// blur.go 只读取 Mask.From/To 端点透明度；从窗口 26% 处向右侧歌词区渐进模糊，保留左侧清晰封面光影。
 				ui.Box(c.Key("np-pane-blur")).Absolute().Top(0).Left(w * 0.26).Right(0).Bottom(0).PassThrough().
 					Material(glass.Blur{Radius: radius, Mask: &ui.LinearGradient{From: ui.Transparent, To: ui.RGB(0, 0, 0), Angle: 90}})
-			}
-			if a.npPane == paneStage && a.animationStyle(tr) == "rush" {
-				// 背景铺到控件背后，歌词仍在舞台安全区内滚动。
-				pos, motion := pl.Position(), a.stageMotion(c)
-				bg, rhythm := a.settings.StageAnimation.RushBackground, a.settings.StageAnimation.RushRhythm
-				frame := stageFrame{accent: accent, pos: pos, motion: motion, rushBackground: bg, rushRhythm: rhythm}
-				if bg == "rhythm" && motion > 0 {
-					frame.levels, frame.hasLevels = pl.StageLevelsAt(pos)
-				}
-				drawStageListRushBackground(c, frame)
-				if pl.Playing() && motion > 0 && (bg == "flow" || bg == "rhythm" && frame.hasLevels) {
-					c.After(time.Second / 30)
-				}
 			}
 		})
 		// Over the backdrop, which is positioned too: positioned elements
@@ -468,14 +450,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		if a.npPane == paneStage {
 			// The stage takes the whole view: the lyrics are the show, the
 			// controls a slim bar at the foot.
-			style := a.animationStyle(tr)
-			a.npRise(reveal(npTabsRow(c, w), pointerIn || a.stagePanel.open), 0).Children(func() {
+			a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() {
 				a.paneTabs(c)
-				a.stageStyleButton(c, style)
+				a.stageStyleButton(c)
 				a.stageLanguageButton(c)
 				a.lyricTimingButton(c, tr)
 			})
-			a.stage(c, tr, art, style, accent)
+			a.stage(c, tr, accent)
 			a.stageBar(c, tr, art, accent)
 			return
 		}

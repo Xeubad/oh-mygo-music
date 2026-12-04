@@ -184,18 +184,12 @@ type app struct {
 	npFrom        ui.Rect // the player bar's cover, which it grows out of
 	npPane        int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
 	npPrevPane    int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	stageAccel    bool    // 舞台上一帧是否走硬件渲染器，波光据此决定请求 30 还是 20 帧
 	lyricScroll   ui.ScrollState
 	lyricGlide    lyricGlide
 	lyricAt       int
 	lyricTrack    string
 	lyricDisplay  lyricDisplayCache
 	stageDisplay  stageLyricCache
-	stageDirector stageDirector
-	stagePanel    stagePanelState
-	stageList     stageListState
-	stageVinyl    stageVinylCache
-	stageJump     jumpCache
 	sharing       *shareDraft
 	queueOpen     bool
 	queueButton   ui.Handle

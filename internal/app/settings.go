@@ -106,10 +106,10 @@ type settings struct {
 	CardDirectory           string          `json:"cardDirectory,omitempty"`
 	// ShareServerURL is the user's own HTTPS service; its token is stored in the OS credential store.
 	ShareServerURL string `json:"shareServerUrl,omitempty"`
-	// StageStyle 是固定样式，也是测速不可用时的指定样式；已下架的旧样式加载时回落 Classic。
-	StageStyle     string                 `json:"stageStyle,omitempty"`
-	StageAnimation stageAnimationSettings `json:"stageAnimation,omitzero"`
-	StageIntensity string                 `json:"stageIntensity,omitempty"`
+	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
+	// Folia's classic, or the id of another of its visualizers.
+	StageStyle     string `json:"stageStyle,omitempty"`
+	StageIntensity string `json:"stageIntensity,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing

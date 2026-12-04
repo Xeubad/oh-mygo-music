@@ -21,6 +21,13 @@ import (
 	"mygo-music/internal/player"
 )
 
+// stagePreviewLyricsZH 是歌词校准截图与舞台验收共用的三句样例。
+var stagePreviewLyricsZH = []lyrics.Line{
+	{At: 0, Text: "让晚风慢慢经过"},
+	{At: 2 * time.Second, Text: "星光落在路上"},
+	{At: 4 * time.Second, Text: "我们一起出发"},
+}
+
 // 单曲偏移覆盖默认，显式零、录音版本和恢复默认都不能串曲。
 func TestLyricTimingOverridesPersistByVersion(t *testing.T) {
 	a := newTestApp()
@@ -173,7 +180,6 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			tester := ui.NewTester(a.view, 1200, 800)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
-			stageScrollBefore := a.stageList.scroll.Y
 			if err := tester.Click("Lyric Timing"); err != nil {
 				t.Fatal(err)
 			}
@@ -192,9 +198,6 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			if pane == paneLyrics && a.lyricAt != 1 {
 				t.Fatalf("paused list still at %d", a.lyricAt)
 			}
-			if pane == paneStage && a.stageList.scroll.Y <= stageScrollBefore {
-				t.Fatalf("paused stage did not follow the next line: %v → %v", stageScrollBefore, a.stageList.scroll.Y)
-			}
 			if err := tester.Click("Later 100 ms"); err != nil {
 				t.Fatal(err)
 			}
@@ -209,17 +212,20 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			if len(a.settings.SongLyricsOffsets) != 0 {
 				t.Fatal("reset left an override")
 			}
-			a.setLyricOffset(a.pl.Current(), 500, false, false)
-			if err := tester.Click("Lyric Timing"); err != nil {
-				t.Fatal(err)
-			}
-			settled(tester)
-			if err := tester.Click("second line"); err != nil {
-				t.Fatal(err)
-			}
-			tester.Frame()
-			if a.pl.Position() != 2500*time.Millisecond {
-				t.Fatalf("lyric click sought to %v", a.pl.Position())
+			// 旧版舞台的歌词不接点击跳转，只有歌词页验证点句定位。
+			if pane == paneLyrics {
+				a.setLyricOffset(a.pl.Current(), 500, false, false)
+				if err := tester.Click("Lyric Timing"); err != nil {
+					t.Fatal(err)
+				}
+				settled(tester)
+				if err := tester.Click("second line"); err != nil {
+					t.Fatal(err)
+				}
+				tester.Frame()
+				if a.pl.Position() != 2500*time.Millisecond {
+					t.Fatalf("lyric click sought to %v", a.pl.Position())
+				}
 			}
 		})
 	}
