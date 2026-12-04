@@ -980,16 +980,40 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
 	// their translations in the app's language.
 	lang := lyrics.Lang(lines)
+	// The list fades out at its top and bottom, so lines pass out of view
+	// rather than being cut by the edge of the pane.
+	black := ui.RGB(0, 0, 0)
+	scroll.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{Color: ui.Transparent, At: 0},
+		{Color: black, At: 0.14},
+		{Color: black, At: 0.8},
+		{Color: ui.Transparent, At: 1},
+	}})
 	scroll.Children(func() {
 		ui.Column(c).Gap(6).Translate(0, -lag).Children(func() {
 			for i, l := range lines {
 				line := ui.ButtonBase(c.Key(i)).Column().AlignItems(ui.Start).Padding(10, 12).Radius(12).Gap(6).FocusRing(false).Label(l.Text)
 				on := i == cur
+				// The lines nearest the one sung stay readable, the rest
+				// recede: 1, 0.6, 0.38, then a faint 0.28. Before the first
+				// line, none is lit.
 				alpha := float32(0.28)
-				if on {
-					alpha = 1
-				} else if line.Hovered() {
-					alpha = 0.55
+				if cur >= 0 {
+					d := i - cur
+					if d < 0 {
+						d = -d
+					}
+					switch {
+					case d == 0:
+						alpha = 1
+					case d == 1:
+						alpha = 0.6
+					case d == 2:
+						alpha = 0.38
+					}
+				}
+				if line.Hovered() {
+					alpha = max(alpha, 0.55)
 				}
 				if st.quiet {
 					// Nearly gone under a hot comment.
@@ -998,7 +1022,10 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				if line.Hovered() {
 					line.Background(white.Alpha(0.06))
 				}
-				scale := float32(0.94)
+				// The lines are set at the size of the one sung and only
+				// scaled down when they are not, so the list never reflows
+				// as the line changes.
+				scale := float32(0.9)
 				if on {
 					scale = 1
 				}
@@ -1015,10 +1042,15 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					text.Children(func() {
 						if on && len(l.Words) > 0 {
 							// The line sung lights up word by word as it is sung.
+							// It comes in lit and settles over its first moments,
+							// so it never starts out darker than the line it
+							// replaced.
+							floor := float32(0.38)
+							floor += (1 - floor) * (1 - clamp01(float32((pos-l.At).Seconds())/0.35))
 							ui.RichText(c.Key("words")).Lang(lang).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).Children(func() {
 								for wi, wd := range l.Words {
 									lit := lyricWordProgress(pos, wd.Start, wd.End)
-									ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(0.38 + 0.62*lit))
+									ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(floor + (1-floor)*lit))
 								}
 							})
 							if pl.Playing() {
