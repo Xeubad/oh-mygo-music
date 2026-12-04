@@ -225,6 +225,11 @@ export function stationNext() {
   return tracks;
 }
 
+// Songs like one of these: the app leaves the song itself and repeats out.
+export function similar({ id }) {
+  return tracks.filter((t) => t.id !== id);
+}
+
 // Comments.
 export function comments({ offset }) {
   return {

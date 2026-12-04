@@ -268,6 +268,16 @@ func (p *Plugin) StationNext(id string) ([]music.Track, error) {
 	return tracks, nil
 }
 
+// Similar answers songs like the one with id, if the plugin exports similar.
+func (p *Plugin) Similar(id string) ([]music.Track, error) {
+	var tracks []music.Track
+	if err := p.call("similar", map[string]string{"id": id}, &tracks); err != nil {
+		return nil, err
+	}
+	p.stamp(tracks)
+	return tracks, nil
+}
+
 func (p *Plugin) Comments(trackID string, offset int) (*music.CommentPage, error) {
 	var page music.CommentPage
 	if err := p.call("comments", map[string]any{"trackId": trackID, "offset": offset}, &page); err != nil {

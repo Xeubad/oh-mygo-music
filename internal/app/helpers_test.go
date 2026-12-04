@@ -101,6 +101,7 @@ type fakeSource struct {
 	subscribe   func(id string, on bool) error
 	stations    func() ([]music.Station, error)
 	stationNext func(id string) ([]music.Track, error)
+	similar     func(id string) ([]music.Track, error)
 	comments    func(track string, offset int) (*music.CommentPage, error)
 	likeComment func(track, comment string, on bool) error
 	postComment func(track, text string) (*music.Comment, error)
@@ -317,6 +318,12 @@ func (s *fakeSource) StationNext(id string) ([]music.Track, error) {
 		return nil, music.ErrUnsupported
 	}
 	return s.stationNext(id)
+}
+func (s *fakeSource) Similar(id string) ([]music.Track, error) {
+	if s.similar == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.similar(id)
 }
 func (s *fakeSource) Comments(track string, offset int) (*music.CommentPage, error) {
 	if s.comments == nil {

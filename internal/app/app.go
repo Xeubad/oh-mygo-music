@@ -44,6 +44,7 @@ const (
 	pageAlbum
 	pageShow
 	pageShows
+	pageSimilar // songs like one song, of that song's source
 	pageLiked
 	pageSavedAlbums
 	pageBrowse

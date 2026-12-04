@@ -34,7 +34,7 @@ var capabilities = []string{
 	"createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist", "movePlaylistTrack", "savePlaylist",
 	"followArtist", "saveAlbum", "savedAlbums",
 	"shows", "show", "subscribeShow",
-	"stations", "stationNext",
+	"stations", "stationNext", "similar",
 	"comments", "likeComment", "postComment",
 	"lyrics", "stream",
 }
@@ -100,6 +100,7 @@ type library struct {
 	artists   map[string]*artistData
 	albums    map[string]*albumData
 	shows     map[string]*showData
+	similar   map[string]*similarData // 相似歌曲，按作为种子的那首歌分开保存
 	browses   map[string]*browseData
 	searches  map[route]*searchData
 	searched  route  // the search last shown, which the sidebar goes back to
@@ -147,6 +148,7 @@ func (l *library) forgetPages() {
 	l.artists = map[string]*artistData{}
 	l.albums = map[string]*albumData{}
 	l.shows = map[string]*showData{}
+	l.similar = map[string]*similarData{}
 	l.browses = map[string]*browseData{}
 	l.homePagers = map[int]*pagerState{}
 	l.searches = map[route]*searchData{}
@@ -335,6 +337,13 @@ func (a *app) libraryChanged(lib *library) {
 	was := *lib
 	lib.forget()
 	lib.home, lib.browses, lib.liked = was.home, was.browses, was.liked
+	// 相似歌曲只是缓存，来源刷新后仍可沿用；正在路上的旧请求不能带着
+	// loading 一起保留，否则重新加载后永远等不到当前代的回执。
+	for id, d := range was.similar {
+		next := *d
+		next.loading = false
+		lib.similar[id] = &next
+	}
 	if r := a.route; r.src == lib.id {
 		switch r.page {
 		case pagePlaylist:

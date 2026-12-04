@@ -203,6 +203,8 @@ func (a *app) load(r route) {
 		a.loadShow(lib, r.id)
 	case pageShows:
 		a.loadSubscribed(lib)
+	case pageSimilar:
+		a.loadSimilar(lib, r.id)
 	case pageStations:
 		a.loadStations(lib)
 	case pageLiked:
@@ -475,6 +477,8 @@ func (a *app) content(c *ui.Context) {
 		a.showPage(c)
 	case pageShows:
 		a.showsPage(c)
+	case pageSimilar:
+		a.similarPage(c)
 	case pageLiked:
 		a.likedPage(c)
 	case pageSavedAlbums:

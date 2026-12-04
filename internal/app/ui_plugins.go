@@ -579,6 +579,9 @@ func sourceCapabilityLabels(lib *library) []string {
 	if lib.can("stations") || lib.can("stationNext") {
 		add(T("Radio"))
 	}
+	if lib.can("similar") {
+		add(T("Similar Songs"))
+	}
 	if lib.can("lyrics") {
 		add(T("Lyrics"))
 	}

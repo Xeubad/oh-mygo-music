@@ -96,6 +96,11 @@ func (a *app) songMoreActions(c *ui.Context, tr *music.Track, pid string) {
 	group(T("Playback"), func() {
 		action(T("Play Next"), iconNext, tr.Unavailable || lib == nil, func() { a.playSongNext(tr, lib) })
 	})
+	if lib != nil && lib.can("similar") && tr.ShowID == "" {
+		group(T("Discover"), func() {
+			action(T("Similar Songs"), iconRadio, false, func() { a.openSimilar(lib, *tr) })
+		})
+	}
 	if lib != nil && !lib.signedOut() {
 		editing := pid != "" && lib == a.library && a.editable(pid) != nil
 		if lib.can("addToPlaylist") || editing && (lib.can("removeFromPlaylist") || lib.can("movePlaylistTrack")) {
@@ -194,6 +199,11 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 				next.Source = lib.id
 			}
 			a.pl.PlayNext(next)
+			return
+		}
+		// 相似歌曲属于歌曲自己，不属于播客单集；来源没有这个能力时不显示入口。
+		if lib.can("similar") && tr.ShowID == "" && m.Item(T("Similar Songs")).Chosen() {
+			a.openSimilar(lib, *tr)
 			return
 		}
 		if tr.ShowID == "" && m.Item(T("Share Card…")).Chosen() {

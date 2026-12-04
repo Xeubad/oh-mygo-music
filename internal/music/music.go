@@ -485,6 +485,9 @@ type Source interface {
 	Stations() ([]Station, error)
 	// StationNext answers the next tracks of a station.
 	StationNext(id string) ([]Track, error)
+	// Similar answers songs like the one with id, in the source's own order.
+	// The app leaves the song itself and any it has twice out.
+	Similar(id string) ([]Track, error)
 
 	Comments(trackID string, offset int) (*CommentPage, error)
 	LikeComment(trackID, commentID string, on bool) error

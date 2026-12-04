@@ -47,6 +47,7 @@ func (nothing) Show(string, int) (*music.ShowPage, error)        { return nil, m
 func (nothing) SubscribeShow(string, bool) error                 { return music.ErrUnsupported }
 func (nothing) Stations() ([]music.Station, error)               { return nil, music.ErrUnsupported }
 func (nothing) StationNext(string) ([]music.Track, error)        { return nil, music.ErrUnsupported }
+func (nothing) Similar(string) ([]music.Track, error)            { return nil, music.ErrUnsupported }
 func (nothing) Comments(string, int) (*music.CommentPage, error) { return nil, music.ErrUnsupported }
 func (nothing) LikeComment(string, string, bool) error           { return music.ErrUnsupported }
 func (nothing) PostComment(string, string) (*music.Comment, error) {
