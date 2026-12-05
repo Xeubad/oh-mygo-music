@@ -6,7 +6,10 @@ import "context"
 // 展示名可以改，这个不能改，否则旧绑定会认不出自己属于哪个源。
 type SourceID string
 
-const SourceBilibili SourceID = "bilibili"
+const (
+	SourceBilibili SourceID = "bilibili"
+	SourceNetease  SourceID = "netease"
+)
 
 // Source 是一个 MV 源：按关键词搜候选，也把一条候选解析成可播放流。
 // 不同源的视频 ID 可能相同，调用方存候选时必须同时带上 ID()。
