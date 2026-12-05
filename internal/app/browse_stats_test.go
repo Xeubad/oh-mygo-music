@@ -67,7 +67,7 @@ func TestBrowseStatsAndBars(t *testing.T) {
 	label, ok4 := tt.Find(bars[0].Label)
 	text, ok5 := tt.Find(bars[0].Text)
 	// 同一行的两个字号按基线对齐，不同平台的字体会让 Y 有几个像素以内的浮点差异。
-	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || first.Y != last.Y || last.X <= first.X || hint.Y <= first.Y || label.Y <= hint.Y || math.Abs(float64(label.Y-text.Y)) > 1 || text.X <= label.X {
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || math.Abs(float64(first.Y-last.Y)) > 1 || last.X <= first.X || hint.Y <= first.Y || label.Y <= hint.Y || math.Abs(float64(label.Y-text.Y)) > 1 || text.X <= label.X {
 		t.Fatalf("宽窗口数字卡 %v / %v，备注 %v，条形标签与值 %v / %v", first, last, hint, label, text)
 	}
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
