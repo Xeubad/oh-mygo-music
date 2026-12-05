@@ -35,7 +35,9 @@ func TestBrowseInputOpensPageWithText(t *testing.T) {
 	}
 	tt.Type("Song One - Artist")
 	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
+	if err := tt.Click("Import now"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if page := wait(t, asked, "the page the text led to"); page != "import:input:Song+One+-+Artist" {
 		t.Fatalf("opened %q", page)

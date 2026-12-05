@@ -312,13 +312,11 @@ func (a *app) inputRow(c *ui.Context, pageID string, section int, in *music.Inpu
 		a.open(r)
 	}
 	ui.Row(c).Margin(0, 12, cardRowGap, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		field := ui.TextInput(c.Key("browse-input-"+strconv.Itoa(section)), &s.text).
-			Placeholder(T(in.Placeholder)).FontSize(14).Grow(1).MinWidth(0)
+		// 多行粘贴是常见输入（一行一首歌），用文本域而不是单行输入框。
+		field := ui.TextArea(c.Key("browse-input-"+strconv.Itoa(section)), &s.text).
+			Placeholder(T(in.Placeholder)).FontSize(14).Grow(1).MinWidth(0).MinHeight(76)
 		if in.Label != "" {
 			field.Label(T(in.Label))
-		}
-		if field.Submitted() {
-			submit()
 		}
 		if in.Submit != "" {
 			button := ui.ButtonBase(c.Key("browse-input-submit-"+strconv.Itoa(section))).

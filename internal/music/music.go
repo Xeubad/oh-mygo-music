@@ -198,9 +198,9 @@ type Browse struct {
 	Sections    []Section `json:"sections,omitempty"`
 }
 
-// Input is a field a page shows for text, such as songs to import. Submitting
-// it opens Page with each "{value}" replaced by the text, escaped as a URL
-// query value, and asks that page for anew.
+// Input is a field a page shows for text, such as songs to import. It takes
+// several lines. Submitting it opens Page with each "{value}" replaced by the
+// text, escaped as a URL query value, and asks that page for anew.
 type Input struct {
 	Label       string `json:"label,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
