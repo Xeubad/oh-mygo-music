@@ -1,9 +1,10 @@
 {
-  "id": "netease",
+  "id": "netease-mv",
   "name": "NetEase Cloud Music",
   "version": "1.0.0",
   "main": "index.js",
   "playback": "stream",
+  "mvSource": "netease",
   "permissions": {
     "network": ["music.163.com"]
   }

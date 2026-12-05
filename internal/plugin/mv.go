@@ -18,7 +18,14 @@ type MVSource struct{ p *Plugin }
 // NewMVSource 包装一个插件；只有两个导出都有时调用方才该创建。
 func NewMVSource(p *Plugin) *MVSource { return &MVSource{p: p} }
 
-func (s *MVSource) ID() mv.SourceID { return mv.SourceID(s.p.manifest.ID) }
+// ID 优先用 plugin.json 的 mvSource：独立 MV 插件可能与音乐源插件不同 ID，
+// 但绑定和设置里仍认同一个源。
+func (s *MVSource) ID() mv.SourceID {
+	if id := s.p.manifest.MVSource; id != "" {
+		return mv.SourceID(id)
+	}
+	return mv.SourceID(s.p.manifest.ID)
+}
 
 // Label 用插件名，随语言变化。
 func (s *MVSource) Label() string { return s.p.Info().Name }

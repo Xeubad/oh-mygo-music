@@ -965,7 +965,7 @@ func TestMVCapablePluginStaysOutOfSidebar(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"netease","name":"NetEase"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"netease-mv","name":"NetEase","mvSource":"netease"}`), 0o644)
 	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`
 export function mvSearch() { return []; }
 export function mvResolve() { return {}; }
@@ -980,10 +980,10 @@ export function mvResolve() { return {}; }
 	a.plugins = append(a.plugins, p)
 	a.allLibs = append(a.allLibs, newLibrary(p))
 	a.enabledChanged()
-	if slices.ContainsFunc(a.libs, func(l *library) bool { return l.id == "netease" }) {
+	if slices.ContainsFunc(a.libs, func(l *library) bool { return l.id == "netease-mv" }) {
 		t.Fatal("MV-only plugin shows in the sidebar")
 	}
-	if !slices.ContainsFunc(a.allLibs, func(l *library) bool { return l.id == "netease" }) {
+	if !slices.ContainsFunc(a.allLibs, func(l *library) bool { return l.id == "netease-mv" }) {
 		t.Fatal("MV-only plugin missing from the Plugins page")
 	}
 	sources := a.mvSources()

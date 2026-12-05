@@ -72,6 +72,17 @@ export function mvResolve() { return {}; }
 	}
 }
 
+// plugin.json 的 mvSource 让独立 MV 插件沿用音乐源的 ID，绑定和设置都不用改。
+func TestMVSourceUsesDeclaredID(t *testing.T) {
+	p := load(t, `{"id": "netease-mv", "name": "MV", "main": "index.js", "mvSource": "netease"}`, `
+export function mvSearch() { return []; }
+export function mvResolve() { return {}; }
+`)
+	if got := NewMVSource(p).ID(); got != mv.SourceNetease {
+		t.Fatalf("id %q, want netease", got)
+	}
+}
+
 // 联网验收：真实 weapi 加密、搜索与取流，需要能访问 music.163.com。
 //
 //	MV_LIVE=1 go test ./internal/plugin -run TestLiveNeteaseMVPlugin -v
