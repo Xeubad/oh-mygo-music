@@ -22,7 +22,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
@@ -39,20 +38,12 @@ const (
 	showRecent = 100
 	// homeRows is the most Home shows of what has a page of its own.
 	homeRows = 12
-	// frequentWindow 是「最近常听」回看的天数；每首最多保留 frequentPerTrack 次，
-	// 防止长期使用后 library.json 无限增长。showFrequent 限制这一页最多多少首。
-	frequentWindow   = 30 * 24 * time.Hour
-	frequentPerTrack = 100
-	showFrequent     = 100
 )
-
-// clock 是播放时间与常听窗口用的时钟，测试可以替换。
-var clock = time.Now
 
 // can is what Can says yes to, by the name of the plugin function.
 var can = map[string]bool{
 	"search": true, "playlists": true, "playlist": true, "album": true, "artist": true,
-	"liked": true, "recent": true, "frequent": true, "isLiked": true, "like": true,
+	"liked": true, "recent": true, "isLiked": true, "like": true,
 	"createPlaylist": true, "renamePlaylist": true, "deletePlaylist": true,
 	"addToPlaylist": true, "removeFromPlaylist": true, "movePlaylistTrack": true,
 	"lyrics": true, "stream": true, "home": true, "browse": true,
@@ -183,7 +174,6 @@ func (s *Source) Info() music.Info {
 			{Title: i18n.T("Albums"), Page: "albums", Icon: "album"},
 			{Title: i18n.T("Artists"), Page: "artists", Icon: "artist"},
 			{Builtin: "liked"},
-			{Builtin: "frequent"},
 		},
 	}
 }
@@ -365,106 +355,20 @@ func (s *Source) Recent() ([]music.Track, error) {
 	return tracks[:min(len(tracks), showRecent)], nil
 }
 
-// Played puts the track first in Recent, and counts the play for Frequent.
+// Played puts the track first in Recent.
 func (s *Source) Played(track music.Track) {
 	if track.ID == "" {
 		return
 	}
-	at := clock().Unix()
 	err := s.change(func() error {
 		recent := slices.DeleteFunc(s.lib.Recent, func(id string) bool { return id == track.ID })
 		recent = slices.Insert(recent, 0, track.ID)
 		s.lib.Recent = recent[:min(len(recent), keepRecent)]
-		// Recent 只记每首最后一次，无法说明播放次数；常听单独记下每次的播放时刻。
-		s.recordPlay(track.ID, at)
 		return nil
 	}, true)
 	if err != nil {
 		log.Printf("local: saving library: %v", err)
 	}
-}
-
-// recordPlay keeps a play of id at at, dropping plays outside the window and
-// all but the latest few of it. Call it with mu held.
-func (s *Source) recordPlay(id string, at int64) {
-	cutoff := at - int64(frequentWindow/time.Second)
-	if s.lib.Plays == nil {
-		s.lib.Plays = map[string][]int64{}
-	}
-	// 原地过滤窗口外的记录，再只留最近的 frequentPerTrack 次。
-	kept := s.lib.Plays[id][:0]
-	for _, t := range s.lib.Plays[id] {
-		if t > cutoff {
-			kept = append(kept, t)
-		}
-	}
-	kept = append(kept, at)
-	if len(kept) > frequentPerTrack {
-		kept = kept[len(kept)-frequentPerTrack:]
-	}
-	s.lib.Plays[id] = kept
-	// 别的歌也顺手清掉窗口外的记录，旧数据不留在文件里。
-	// 逐条过滤而不只看最后一条：系统时钟回拨时记录未必按时间排。
-	for other, times := range s.lib.Plays {
-		if other == id {
-			continue
-		}
-		kept := times[:0]
-		for _, t := range times {
-			if t > cutoff {
-				kept = append(kept, t)
-			}
-		}
-		if len(kept) == 0 {
-			delete(s.lib.Plays, other)
-		} else {
-			s.lib.Plays[other] = kept
-		}
-	}
-}
-
-// Frequent answers the tracks played most in the last frequentWindow days,
-// those no longer on disk left out: most played first, and those played as
-// often by the one played more lately. It starts empty for a library from
-// before plays were counted: the last play alone doesn't say how often, so
-// Recent is never shown as Frequent.
-func (s *Source) Frequent() ([]music.Track, error) {
-	cutoff := clock().Unix() - int64(frequentWindow/time.Second)
-	type tally struct {
-		id   string
-		n    int
-		last int64
-	}
-	s.mu.RLock()
-	tallies := make([]tally, 0, len(s.lib.Plays))
-	for id, times := range s.lib.Plays {
-		n, last := 0, int64(0)
-		for _, at := range times {
-			if at > cutoff {
-				n++
-				last = max(last, at)
-			}
-		}
-		if n > 0 {
-			tallies = append(tallies, tally{id, n, last})
-		}
-	}
-	s.mu.RUnlock()
-	slices.SortStableFunc(tallies, func(a, b tally) int {
-		if a.n != b.n {
-			return cmp.Compare(b.n, a.n)
-		}
-		if a.last != b.last {
-			return cmp.Compare(b.last, a.last)
-		}
-		return cmp.Compare(a.id, b.id)
-	})
-	ids := make([]string, len(tallies))
-	for i := range tallies {
-		ids[i] = tallies[i].id
-	}
-	tracks := s.cat.Load().resolve(ids)
-	return tracks[:min(len(tracks), showFrequent)], nil
 }
 
 func (s *Source) Home() (*music.Browse, error) {
@@ -717,9 +621,6 @@ type library struct {
 	Likes     []string   `json:"likes,omitempty"` // newest first
 	Playlists []playlist `json:"playlists,omitempty"`
 	Recent    []string   `json:"recent,omitempty"` // last played first
-	// Plays 记录每首在常听窗口内的播放时刻（Unix 秒），用来按次数排序；
-	// 没有这一项的是旧书库，常听从升级后开始积累，不拿 Recent 冒充。
-	Plays map[string][]int64 `json:"plays,omitempty"`
 }
 
 type playlist struct {
@@ -802,5 +703,4 @@ func writeAtomic(path string, data []byte) error {
 var (
 	_ music.Source   = (*Source)(nil)
 	_ music.Recorder = (*Source)(nil)
-	_ music.Frequent = (*Source)(nil)
 )

@@ -81,7 +81,6 @@ type fakeSource struct {
 	artist      func(id string) (*music.ArtistPage, error)
 	liked       func(offset int) (*music.Page, error)
 	recent      func() ([]music.Track, error)
-	frequent    func() ([]music.Track, error)
 	home        func() (*music.Browse, error)
 	browse      func(page string) (*music.Browse, error)
 	isLiked     func(ids []string) (map[string]bool, error)
@@ -208,12 +207,6 @@ func (s *fakeSource) Recent() ([]music.Track, error) {
 		return nil, nil
 	}
 	return s.recent()
-}
-func (s *fakeSource) Frequent() ([]music.Track, error) {
-	if s.frequent == nil {
-		return nil, nil
-	}
-	return s.frequent()
 }
 func (s *fakeSource) Home() (*music.Browse, error) {
 	if s.home == nil {

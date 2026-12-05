@@ -46,7 +46,6 @@ const (
 	pageShows
 	pageSimilar // songs like one song, of that song's source
 	pageLiked
-	pageFrequent // 本地音乐里最近常听的歌，不属于某个歌单
 	pageSavedAlbums
 	pageBrowse
 	pageSection

@@ -28,7 +28,7 @@ func N(text string) string { return i18n.N(text) }
 var capabilities = []string{
 	"signIn", "signOut", "account",
 	"search", "suggest",
-	"playlists", "playlist", "playlistTracks", "album", "artist", "liked", "recent", "frequent",
+	"playlists", "playlist", "playlistTracks", "album", "artist", "liked", "recent",
 	"home", "browse",
 	"isLiked", "like", "likeEpisode",
 	"createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist", "movePlaylistTrack", "savePlaylist",
@@ -85,15 +85,12 @@ type library struct {
 	likedAt      time.Time // when the liked songs' first page was asked for
 	likedFresh   bool      // it's being asked for anew
 
-	recent        []music.Track
-	frequent      []music.Track // 最近常听，按播放次数排好的本地曲目
-	frequentPaged paged
-	frequentAt    time.Time     // when frequent was asked for
-	home          *music.Browse // the source's own Home
-	homeErr       string
-	homeLoading   bool
-	homeAt        time.Time           // when what the home page shows was asked for
-	homePagers    map[int]*pagerState // where Home's pagers rest, by section
+	recent      []music.Track
+	home        *music.Browse // the source's own Home
+	homeErr     string
+	homeLoading bool
+	homeAt      time.Time           // when what the home page shows was asked for
+	homePagers  map[int]*pagerState // where Home's pagers rest, by section
 
 	playlists map[string]*music.Playlist
 	loadingPl map[string]bool
@@ -157,7 +154,6 @@ func (l *library) forgetPages() {
 	l.searches = map[route]*searchData{}
 	l.likedList, l.likedPaged, l.likedAt = nil, paged{}, time.Time{}
 	l.likedFresh = false
-	l.frequent, l.frequentPaged, l.frequentAt = nil, paged{}, time.Time{}
 	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
 	l.subscribed, l.subscribedOnce, l.subscribedBusy = nil, false, false
 	l.stations, l.stationsOnce, l.stationsBusy = nil, false, false

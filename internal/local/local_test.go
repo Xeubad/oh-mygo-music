@@ -1158,62 +1158,6 @@ func TestRecent(t *testing.T) {
 	}
 }
 
-// Frequent counts plays in the last 30 days, most played first and the more
-// lately played breaking ties; a library that only kept Recent has no counts,
-// so Recent never passes for Frequent.
-func TestFrequent(t *testing.T) {
-	dir, data := t.TempDir(), t.TempDir()
-	for _, name := range []string{"A", "B", "C", "D"} {
-		write(t, filepath.Join(dir, name+".mp3"), mp3With(t, [2]string{"TIT2", name}))
-	}
-	base := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	clock = func() time.Time { return base }
-	defer func() { clock = time.Now }()
-
-	s := New(data)
-	s.AddFolders(dir)
-	wait(t, s)
-
-	// 旧书库只留下 Recent 时，常听不能把最近播放冒充播放次数。
-	s.mu.Lock()
-	s.lib.Recent, s.lib.Plays = []string{songNamed(t, s, "A").ID}, nil
-	s.mu.Unlock()
-	if frequent, err := s.Frequent(); err != nil || len(frequent) != 0 {
-		t.Fatalf("a library without counts answered %q, %v", names(frequent), err)
-	}
-
-	play := func(name string, at time.Time) {
-		clock = func() time.Time { return at }
-		s.Played(songNamed(t, s, name))
-	}
-	// 按时间顺序播放：D 只在窗口外播过；A 和 C 各两次，A 更近；B 一次。
-	for range 5 {
-		play("D", base.Add(-40*24*time.Hour))
-	}
-	play("A", base.Add(-20*24*time.Hour))
-	play("C", base.Add(-10*24*time.Hour))
-	play("B", base.Add(-3*time.Hour))
-	play("C", base.Add(-2*time.Hour))
-	play("A", base.Add(-time.Hour))
-
-	clock = func() time.Time { return base }
-	got, err := s.Frequent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := names(got); !slices.Equal(got, []string{"A", "C", "B"}) {
-		t.Fatalf("frequent: %q", got)
-	}
-	// 重启后从 library.json 读回同样的计数和顺序。
-	again, err := New(data).Frequent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := names(again); !slices.Equal(got, []string{"A", "C", "B"}) {
-		t.Errorf("after restart: %q", got)
-	}
-}
-
 // Recent answers at most its limit, of the tracks on disk.
 func TestRecentLimit(t *testing.T) {
 	dir := t.TempDir()
