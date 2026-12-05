@@ -21,8 +21,8 @@ func listenSectionsOf(page *music.Browse) (s listenSections, ok bool) {
 	for i := range page.Sections {
 		sec := &page.Sections[i]
 		var dest **music.Section
-		// 按音源给的稳定 kind 认分区；标题会随语言和文案变，不能当契约。
-		switch sec.Kind {
+		// 新音源按稳定 kind 认分区；旧音源没有 kind 时回退到本地化标题。
+		switch listenSectionKind(sec) {
 		case "listen.total":
 			dest = &s.total
 		case "listen.week":
@@ -266,10 +266,18 @@ func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 	// 周报先说这一周听得怎样，再把歌曲、歌手和风格排在一起，不让普通数字拆散偏好卡。
 	var facts, favorites []music.Stat
 	for _, stat := range sec.Stats {
-		switch stat.Kind {
-		case "song", "artist", "style":
+		if stat.Kind != "" {
+			switch stat.Kind {
+			case "song", "artist", "style":
+				favorites = append(favorites, stat)
+			default:
+				facts = append(facts, stat)
+			}
+			continue
+		}
+		if isFavoriteStat(stat.Label) {
 			favorites = append(favorites, stat)
-		default:
+		} else {
 			facts = append(facts, stat)
 		}
 	}
@@ -292,7 +300,7 @@ func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 		ui.Grid(c).Columns(cols).Gap(10).Margin(14, 0, 0, 0).Children(func() {
 			for i, stat := range favorites {
 				icon := iconCharts
-				switch stat.Kind {
+				switch statKind(&stat) {
 				case "artist":
 					icon = iconUser
 				case "song":
