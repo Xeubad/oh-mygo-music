@@ -190,7 +190,19 @@ func (a *app) artistPage(c *ui.Context) {
 			if len(d.page.Albums) == 0 {
 				a.empty(c, T("No albums"))
 			}
+			if rows := a.resourceSectionRows(c, d.page.Sections); len(rows) != 0 {
+				ui.Column(c.Key("artist-sections")).Margin(28, 0, 0, 0).Children(func() {
+					for _, row := range rows {
+						row(c)
+					}
+				})
+			}
 		})
+		return
+	}
+	// 没有专辑时只显示歌曲列表，推荐仍需有可达的入口。
+	if len(d.page.Albums) == 0 {
+		a.trackRows(c, d.page.Tracks, true, header, a.resourceSectionRows(c, d.page.Sections)...)
 		return
 	}
 	a.trackRows(c, d.page.Tracks, true, header)

@@ -290,24 +290,55 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 				below = cardRowGap
 			}
 			ui.Box(c).Padding(0, 12, below, 12).Children(func() { a.featureCard(c, sec, pageID, r.section, now) })
-		case rowTitle:
-			a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
-		case rowFilters:
-			a.browseChips(c, sec.Filters)
-		case rowTextLinks:
-			a.browseChips(c, sec.Links[r.from:r.to])
-		case rowInput:
-			a.inputRow(c, pageID, r.section, sec.Input)
-		case rowTrack:
-			a.trackRow(c, sec.Tracks, r.from, true, "")
-		case rowPager:
-			a.cardPager(c, pageID, r.section, cols, cols, sec)
-		case rowEmpty:
-			ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
 		default:
-			a.cardRow(c, sec, r, cols)
+			a.browseSectionRow(c, pageID, sec, r, cols)
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
+}
+
+// browseSectionRow 让详情页追加区块沿用浏览页的卡片、链接和交互。
+func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section, r browseRow, cols int) {
+	switch r.kind {
+	case rowTitle:
+		a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
+	case rowFilters:
+		a.browseChips(c, sec.Filters)
+	case rowTextLinks:
+		a.browseChips(c, sec.Links[r.from:r.to])
+	case rowInput:
+		a.inputRow(c, pageID, r.section, sec.Input)
+	case rowTrack:
+		a.trackRow(c, sec.Tracks, r.from, true, "")
+	case rowPager:
+		a.cardPager(c, pageID, r.section, cols, cols, sec)
+	case rowEmpty:
+		ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
+	default:
+		a.cardRow(c, sec, r, cols)
+	}
+}
+
+// resourceSectionRows 返回独立列表行，长歌单仍只构建可见曲目和区块。
+func (a *app) resourceSectionRows(c *ui.Context, sections []music.Section) []func(*ui.Context) {
+	if len(sections) == 0 {
+		return nil
+	}
+	// 与插件浏览页分开命名，分页器的游标不会串到首页或其他资源。
+	pageID := "\x00resource/" + strconv.Itoa(int(a.route.page)) + "/" + a.route.id
+	page := &music.Browse{Sections: sections}
+	if a.browses[pageID] == nil {
+		a.browses[pageID] = &browseData{}
+	}
+	a.browses[pageID].page = page
+	cols := a.columns(c, 156)
+	layout := browseLayout(page, pageID, cols)
+	rows := make([]func(*ui.Context), 0, len(layout))
+	for _, row := range layout {
+		rows = append(rows, func(c *ui.Context) {
+			a.browseSectionRow(c.Key(row), pageID, &sections[row.section], row, cols)
+		})
+	}
+	return rows
 }
 
 func (a *app) browseChips(c *ui.Context, links []music.Link) {

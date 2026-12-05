@@ -278,7 +278,8 @@ func (a *app) playlistPage(c *ui.Context) {
 	header := func(c *ui.Context) { a.playlistHeader(c, pl, tracks, a.toggleLocalSearch) }
 	if !s.open {
 		tracks = pl.Tracks
-		a.trackRows(c, tracks, true, header)
+		// 推荐只追加到普通列表；搜索结果与继续搜索操作保留自己的页尾。
+		a.trackRows(c, tracks, true, header, a.resourceSectionRows(c, pl.Sections)...)
 		return
 	}
 	ui.Column(c).Grow(1).Children(func() {
