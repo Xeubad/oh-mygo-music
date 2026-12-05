@@ -70,11 +70,13 @@ type fakeSource struct {
 	caps map[string]bool
 	vals map[string]string
 
-	signIn      func() (*music.Account, error)
-	signOut     func() error
-	account     func() (*music.Account, error)
-	search      func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error)
-	suggest     func(query string) ([]string, error)
+	signIn  func() (*music.Account, error)
+	signOut func() error
+	account func() (*music.Account, error)
+	search  func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error)
+	suggest func(query string) ([]string, error)
+	// 由可选接口包装读取，基础 fake 不会因此获得热搜能力。
+	hotSearches func() ([]string, error)
 	playlists   func() ([]music.Playlist, error)
 	playlist    func(id string) (*music.Playlist, error)
 	album       func(id string) (*music.AlbumPage, error)

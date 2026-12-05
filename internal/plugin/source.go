@@ -95,6 +95,15 @@ func (p *Plugin) Suggest(query string) ([]string, error) {
 	return out, nil
 }
 
+// HotSearches is what people are searching for now, for the empty search field.
+func (p *Plugin) HotSearches() ([]string, error) {
+	var out []string
+	if err := p.call("hotSearches", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (p *Plugin) Home() (*music.Browse, error) {
 	var b music.Browse
 	if err := p.call("home", nil, &b); err != nil {

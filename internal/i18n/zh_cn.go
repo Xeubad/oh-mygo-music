@@ -608,6 +608,7 @@ var zhCN = map[string]string{
 	"Hide Others":                                    "隐藏其他",
 	"High":                                           "高",
 	"Home":                                           "首页",
+	"Hot Searches":                                   "热搜",
 	"In intros, breaks and outros, a song's top comments show in place of the lyrics": "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论",
 	"Keep It Showing Without a Notch":                                                 "在无刘海的屏幕上常驻显示",
 	"Language":                                                                        "语言",

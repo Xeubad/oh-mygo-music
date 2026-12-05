@@ -553,3 +553,9 @@ type ResourceCommenter interface {
 type AlternativeFinder interface {
 	Alternatives(id string) ([]Track, error)
 }
+
+// A HotSearcher is a source that says what people are searching for now, for
+// the search field to offer while its query is empty.
+type HotSearcher interface {
+	HotSearches() ([]string, error)
+}

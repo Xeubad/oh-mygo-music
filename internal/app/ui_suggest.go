@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/music"
 )
 
 // suggestDelay is how long typing pauses before suggestions are asked for.
@@ -52,6 +54,44 @@ func (a *app) dismissSuggestions() {
 		s.timer.Stop()
 	}
 	*s = suggestState{}
+}
+
+// hotSearchState is what a source says people search for now, asked once the
+// search field opens empty.
+type hotSearchState struct {
+	src     string   // which source the words came from
+	items   []string // what people are searching for
+	loading bool
+	done    bool // asked, whether or not it answered
+}
+
+// loadHotSearches asks the source what people search for now, once per source,
+// so opening the field again doesn't ask again.
+func (a *app) loadHotSearches() {
+	h := &a.hot
+	lib := a.library
+	if lib == nil || !lib.can("hotSearches") || h.loading || (h.done && h.src == lib.id) {
+		return
+	}
+	searcher, ok := lib.src.(music.HotSearcher)
+	if !ok {
+		return
+	}
+	// Switching sources clears the last source's words before asking.
+	h.src, h.items, h.loading = lib.id, nil, true
+	epoch := lib.pageEpoch
+	go func() {
+		items, err := searcher.HotSearches()
+		a.post(func() {
+			if !a.libraryCurrent(lib, epoch) {
+				return
+			}
+			h.loading, h.done = false, true
+			if err == nil {
+				h.items = items
+			}
+		})
+	}()
 }
 
 // searchField is the search field atop the sidebar, which suggests what
@@ -107,9 +147,15 @@ func (a *app) searchField(c *ui.Context) {
 		case s.query != "":
 			a.dismissSuggestions()
 		}
-		// Empty, it lists the searches before, if any.
-		if q == "" && len(a.settings.SearchHistory) == 0 {
-			cb.SetOpen(false)
+		// Empty, it lists what people search for now, and the searches before.
+		if q == "" {
+			if in.Focused() {
+				a.loadHotSearches()
+			}
+			// 没有历史也没有热搜时不开空面板；加载中先保持打开等结果。
+			if len(a.settings.SearchHistory) == 0 && !a.hot.loading && len(a.hot.items) == 0 {
+				cb.SetOpen(false)
+			}
 		}
 		// It drops down as NSSearchField's menu does, in the colors of the
 		// sidebar's other dropdowns: a header, the options, and clearing
@@ -136,13 +182,24 @@ func (a *app) searchField(c *ui.Context) {
 				})
 			}
 			if q == "" {
-				panel.Label(T("Recent Searches"))
-				header(T("Recent Searches"))
-				for _, h := range a.settings.SearchHistory {
-					option("history:"+h, h, 400)
+				panel.Label(T("Search"))
+				if len(a.hot.items) > 0 {
+					header(T("Hot Searches"))
+					for _, item := range a.hot.items {
+						option("hot:"+item, item, 400)
+					}
 				}
-				ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-				option("clear", T("Clear Recent Searches"), 400)
+				if len(a.settings.SearchHistory) > 0 {
+					if len(a.hot.items) > 0 {
+						ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
+					}
+					header(T("Recent Searches"))
+					for _, h := range a.settings.SearchHistory {
+						option("history:"+h, h, 400)
+					}
+					ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
+					option("clear", T("Clear Recent Searches"), 400)
+				}
 				return
 			}
 			panel.Label(T("Suggestions"))
@@ -179,6 +236,11 @@ func (a *app) choose(key, q string) {
 	}
 	if key == "query" {
 		a.search(q)
+		return
+	}
+	if item, ok := strings.CutPrefix(key, "hot:"); ok {
+		a.query = item
+		a.search(item)
 		return
 	}
 	if item, ok := strings.CutPrefix(key, "suggest:"); ok {
