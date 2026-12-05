@@ -156,6 +156,8 @@ const (
 	rowShows
 	rowStations
 	rowLinks
+	rowFilters
+	rowTextLinks
 	rowInput
 	rowPager
 	rowEmpty
@@ -175,13 +177,14 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 	}
 	for s := range page.Sections {
 		sec := &page.Sections[s]
-		if s == 0 && pageID == "" && len(sec.Tracks) > 0 {
+		featured := s == 0 && pageID == "" && len(sec.Tracks) > 0
+		if featured {
 			rows = append(rows, browseRow{rowFeature, s, 0, 0})
-			if len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 && sec.Input == nil {
-				continue
-			}
 		} else if sec.Title != "" || sec.MorePage != "" || sec.Pager {
 			rows = append(rows, browseRow{rowTitle, s, 0, 0})
+		}
+		if len(sec.Filters) > 0 {
+			rows = append(rows, browseRow{rowFilters, s, 0, len(sec.Filters)})
 		}
 		// 输入行放在标题之后、内容之前：页面打开就能看到入口。
 		if sec.Input != nil {
@@ -194,7 +197,7 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 			}
 			continue
 		}
-		if s != 0 || pageID != "" {
+		if !featured {
 			for i := range sec.Tracks {
 				rows = append(rows, browseRow{rowTrack, s, i, i})
 			}
@@ -204,8 +207,29 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 		cards(rowPlaylists, sec, s, len(sec.Playlists))
 		cards(rowShows, sec, s, len(sec.Shows))
 		cards(rowStations, sec, s, len(sec.Stations))
-		cards(rowLinks, sec, s, len(sec.Links))
-		if sec.Empty != "" && len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
+		links := sec.Links
+		if sec.OneRow {
+			links = links[:min(len(links), cols)]
+		}
+		// 有图入口仍按列数分行，无图入口汇成紧凑胶囊行。
+		for from := 0; from < len(links); {
+			if links[from].ImageURL == "" {
+				to := from + 1
+				for to < len(links) && links[to].ImageURL == "" {
+					to++
+				}
+				rows = append(rows, browseRow{rowTextLinks, s, from, to})
+				from = to
+				continue
+			}
+			to := from + 1
+			for to < min(from+cols, len(links)) && links[to].ImageURL != "" {
+				to++
+			}
+			rows = append(rows, browseRow{rowLinks, s, from, to})
+			from = to
+		}
+		if sec.Empty != "" && len(sec.Filters)+len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
 			rows = append(rows, browseRow{rowEmpty, s, 0, 0})
 		}
 	}
@@ -268,6 +292,10 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			ui.Box(c).Padding(0, 12, below, 12).Children(func() { a.featureCard(c, sec, pageID, r.section, now) })
 		case rowTitle:
 			a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
+		case rowFilters:
+			a.browseChips(c, sec.Filters)
+		case rowTextLinks:
+			a.browseChips(c, sec.Links[r.from:r.to])
 		case rowInput:
 			a.inputRow(c, pageID, r.section, sec.Input)
 		case rowTrack:
@@ -280,6 +308,25 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			a.cardRow(c, sec, r, cols)
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
+}
+
+func (a *app) browseChips(c *ui.Context, links []music.Link) {
+	ui.Row(c).Wrap().Gap(6).Margin(0, 12, 8, 12).Children(func() {
+		for _, link := range links {
+			bg, fg := a.pal.hover, a.pal.text
+			if link.Active {
+				bg, fg = a.pal.accent, a.pal.onAccent
+			}
+			chip := pillButton(c.Key(link.Page), nil, link.Title, bg, fg).
+				Height(28).PaddingX(12).Label(link.Title)
+			if link.Subtitle != "" {
+				chip.Tooltip(link.Subtitle)
+			}
+			if chip.Clicked() {
+				a.open(route{page: pageBrowse, id: link.Page})
+			}
+		}
+	})
 }
 
 // browseInputState is the text a page's input row holds, and which row it is:

@@ -211,7 +211,9 @@ type Input struct {
 // Section is a heading over what it lists. A section may hold several kinds,
 // shown in the order of the fields.
 type Section struct {
-	Title     string     `json:"title,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Filters 是排在内容之前的紧凑筛选栏，选中状态由音源提供。
+	Filters   []Link     `json:"filters,omitempty"`
 	Tracks    []Track    `json:"tracks,omitempty"`
 	Albums    []Album    `json:"albums,omitempty"`
 	Artists   []Artist   `json:"artists,omitempty"`
@@ -252,6 +254,7 @@ type Link struct {
 	Subtitle string `json:"subtitle,omitempty"`
 	ImageURL string `json:"imageUrl,omitempty"`
 	Page     string `json:"page"`
+	Active   bool   `json:"active,omitempty"`
 }
 
 // NavItem is an entry of the sidebar: a Browse page of the source's own, by
