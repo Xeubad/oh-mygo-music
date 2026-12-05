@@ -146,6 +146,9 @@ type browseTrackKey struct {
 
 type rowKind int
 
+// 歌手卡片需要更大的圆形封面和完整的名称显示，单独使用更宽的最小列宽。
+const artistCardMinWidth = 200
+
 const (
 	rowFeature rowKind = iota
 	rowTitle
@@ -165,14 +168,14 @@ const (
 
 // browseLayout lays out page in rows. The first section of Home, if tracks, is
 // the card that leads it.
-func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
+func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []browseRow {
 	var rows []browseRow
-	cards := func(kind rowKind, sec *music.Section, s, n int) {
+	cards := func(kind rowKind, sec *music.Section, s, n, rowCols int) {
 		if sec.OneRow {
-			n = min(n, cols)
+			n = min(n, rowCols)
 		}
-		for from := 0; from < n; from += cols {
-			rows = append(rows, browseRow{kind, s, from, min(from+cols, n)})
+		for from := 0; from < n; from += rowCols {
+			rows = append(rows, browseRow{kind, s, from, min(from+rowCols, n)})
 		}
 	}
 	for s := range page.Sections {
@@ -202,11 +205,11 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 				rows = append(rows, browseRow{rowTrack, s, i, i})
 			}
 		}
-		cards(rowAlbums, sec, s, len(sec.Albums))
-		cards(rowArtists, sec, s, len(sec.Artists))
-		cards(rowPlaylists, sec, s, len(sec.Playlists))
-		cards(rowShows, sec, s, len(sec.Shows))
-		cards(rowStations, sec, s, len(sec.Stations))
+		cards(rowAlbums, sec, s, len(sec.Albums), cols)
+		cards(rowArtists, sec, s, len(sec.Artists), artistCols)
+		cards(rowPlaylists, sec, s, len(sec.Playlists), cols)
+		cards(rowShows, sec, s, len(sec.Shows), cols)
+		cards(rowStations, sec, s, len(sec.Stations), cols)
 		links := sec.Links
 		if sec.OneRow {
 			links = links[:min(len(links), cols)]
@@ -239,7 +242,8 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 // browseRows shows a page under a header, which scrolls with it.
 func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, header func(c *ui.Context)) {
 	cols := a.columns(c, 156)
-	layout := browseLayout(page, pageID, cols)
+	artistCols := a.columns(c, artistCardMinWidth)
+	layout := browseLayout(page, pageID, cols, artistCols)
 	top, bottom := a.insets(c)
 	a.underTop, a.underBottom = true, true
 	rows := len(layout) + 1
@@ -291,13 +295,13 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			}
 			ui.Box(c).Padding(0, 12, below, 12).Children(func() { a.featureCard(c, sec, pageID, r.section, now) })
 		default:
-			a.browseSectionRow(c, pageID, sec, r, cols)
+			a.browseSectionRow(c, pageID, sec, r, cols, artistCols)
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 }
 
 // browseSectionRow 让详情页追加区块沿用浏览页的卡片、链接和交互。
-func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section, r browseRow, cols int) {
+func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section, r browseRow, cols, artistCols int) {
 	switch r.kind {
 	case rowTitle:
 		a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
@@ -313,6 +317,9 @@ func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section,
 		a.cardPager(c, pageID, r.section, cols, cols, sec)
 	case rowEmpty:
 		ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
+	case rowArtists:
+		// 末行不足一行时也沿用分行列数，避免把剩余歌手拉伸。
+		a.cardRow(c, sec, r, artistCols)
 	default:
 		a.cardRow(c, sec, r, cols)
 	}
@@ -331,11 +338,12 @@ func (a *app) resourceSectionRows(c *ui.Context, sections []music.Section) []fun
 	}
 	a.browses[pageID].page = page
 	cols := a.columns(c, 156)
-	layout := browseLayout(page, pageID, cols)
+	artistCols := a.columns(c, artistCardMinWidth)
+	layout := browseLayout(page, pageID, cols, artistCols)
 	rows := make([]func(*ui.Context), 0, len(layout))
 	for _, row := range layout {
 		rows = append(rows, func(c *ui.Context) {
-			a.browseSectionRow(c.Key(row), pageID, &sections[row.section], row, cols)
+			a.browseSectionRow(c.Key(row), pageID, &sections[row.section], row, cols, artistCols)
 		})
 	}
 	return rows

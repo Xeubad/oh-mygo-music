@@ -154,7 +154,7 @@ func (a *app) searchPage(c *ui.Context) {
 		res := &d.res
 		switch r.kind {
 		case music.SearchArtists:
-			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
+			ui.Grid(c).Columns(a.columns(c, artistCardMinWidth)).GapX(20).GapY(28).Children(func() {
 				for i := range res.Artists {
 					a.artistCard(c.Key(res.Artists[i].ID), &res.Artists[i])
 				}
