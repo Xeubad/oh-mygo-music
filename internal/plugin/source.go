@@ -20,9 +20,12 @@ func (p *Plugin) stamp(tracks []music.Track) {
 	}
 }
 
-func (p *Plugin) stampBrowse(b *music.Browse) {
-	for i := range b.Sections {
-		s := &b.Sections[i]
+func (p *Plugin) stampBrowse(b *music.Browse) { p.stampSections(b.Sections) }
+
+// 追加区块中的歌曲同样属于插件，避免点播时误用当前选中的其他来源。
+func (p *Plugin) stampSections(sections []music.Section) {
+	for i := range sections {
+		s := &sections[i]
 		p.stamp(s.Tracks)
 		for k := range s.Playlists {
 			p.stamp(s.Playlists[k].Tracks)
@@ -127,6 +130,7 @@ func (p *Plugin) Playlist(id string) (*music.Playlist, error) {
 		return nil, err
 	}
 	p.stamp(pl.Tracks)
+	p.stampSections(pl.Sections)
 	return &pl, nil
 }
 
@@ -157,6 +161,7 @@ func (p *Plugin) Artist(id string) (*music.ArtistPage, error) {
 		return nil, err
 	}
 	p.stamp(a.Tracks)
+	p.stampSections(a.Sections)
 	return &a, nil
 }
 
@@ -308,6 +313,35 @@ func (p *Plugin) PostComment(trackID, text string) (*music.Comment, error) {
 		return nil, err
 	}
 	return &cm, nil
+}
+
+func (p *Plugin) CommentsOf(kind, id string, offset int) (*music.CommentPage, error) {
+	var page music.CommentPage
+	if err := p.call("commentsOf", map[string]any{"kind": kind, "id": id, "offset": offset}, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+func (p *Plugin) LikeCommentOf(kind, id, commentID string, on bool) error {
+	return p.call("likeCommentOf", map[string]any{"kind": kind, "id": id, "commentId": commentID, "on": on}, nil)
+}
+
+func (p *Plugin) PostCommentOf(kind, id, text string) (*music.Comment, error) {
+	var cm music.Comment
+	if err := p.call("postCommentOf", map[string]string{"kind": kind, "id": id, "text": text}, &cm); err != nil {
+		return nil, err
+	}
+	return &cm, nil
+}
+
+func (p *Plugin) Alternatives(id string) ([]music.Track, error) {
+	var tracks []music.Track
+	if err := p.call("alternatives", map[string]string{"id": id}, &tracks); err != nil {
+		return nil, err
+	}
+	p.stamp(tracks)
+	return tracks, nil
 }
 
 // Played tells the plugin a track plays, if it has "played": for its recent
