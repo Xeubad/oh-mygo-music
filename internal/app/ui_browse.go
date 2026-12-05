@@ -283,14 +283,17 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			ui.Column(c).PaddingX(12).Children(func() {
 				a.startMark(c)
 				header(c)
-				// 批量操作只包含实际渲染成行的曲目，不把推荐卡片里的隐藏曲目加入全选。
-				var tracks []music.Track
-				for _, row := range layout {
-					if row.kind == rowTrack {
-						tracks = append(tracks, page.Sections[row.section].Tracks[row.from])
+				// 首页是推荐流，选择按钮没有明确对象；批量操作留给有曲目列表的页面。
+				if pageID != "" {
+					// 批量操作只包含实际渲染成行的曲目，不把推荐卡片里的隐藏曲目加入全选。
+					var tracks []music.Track
+					for _, row := range layout {
+						if row.kind == rowTrack {
+							tracks = append(tracks, page.Sections[row.section].Tracks[row.from])
+						}
 					}
+					a.trackListSelection(c, tracks)
 				}
-				a.trackListSelection(c, tracks)
 			})
 			return
 		}
