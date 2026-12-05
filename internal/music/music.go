@@ -429,6 +429,12 @@ type Recorder interface {
 	Played(track Track)
 }
 
+// A Frequent is a source that can say what's played often lately, for a page
+// of it. A source that only knows what played last needn't be one.
+type Frequent interface {
+	Frequent() ([]Track, error)
+}
+
 // A PlayReporter is a source that wants to know how a play ended, to report
 // it to its service: how much of the track was heard, and whether it ran out.
 type PlayReporter interface {

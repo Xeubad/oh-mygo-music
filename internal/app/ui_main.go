@@ -212,6 +212,11 @@ func (a *app) load(r route) {
 		} else {
 			a.freshenLiked(lib)
 		}
+	case pageFrequent:
+		// 常听会随播放变化，隔一会儿再进就重新问一次，旧列表先留着。
+		if !lib.frequentPaged.loaded || time.Since(lib.frequentAt) > listsFresh {
+			a.loadFrequent(lib)
+		}
 	case pageSavedAlbums:
 		if !lib.savedAlbumsPaged.loaded {
 			a.loadSavedAlbums(lib)
@@ -480,6 +485,8 @@ func (a *app) content(c *ui.Context) {
 		a.similarPage(c)
 	case pageLiked:
 		a.likedPage(c)
+	case pageFrequent:
+		a.frequentPage(c)
 	case pageSavedAlbums:
 		a.savedAlbumsPage(c)
 	case pageBrowse:
@@ -672,7 +679,7 @@ func (a *app) freshen() {
 	if time.Since(lib.mineAt) > listsFresh {
 		a.loadMine(lib)
 	}
-	if r := a.route; r.src == lib.id && (r.page == pagePlaylist || r.page == pageLiked) {
+	if r := a.route; r.src == lib.id && (r.page == pagePlaylist || r.page == pageLiked || r.page == pageFrequent) {
 		a.load(r)
 	}
 }
@@ -703,6 +710,7 @@ var builtinPages = map[string]struct {
 }{
 	"home":        {pageHome, "", "Home", func() *ui.SVG { return iconHome }},
 	"liked":       {pageLiked, "liked", "Liked Songs", func() *ui.SVG { return iconHeart }},
+	"frequent":    {pageFrequent, "frequent", "On Repeat", func() *ui.SVG { return iconRepeat }},
 	"savedAlbums": {pageSavedAlbums, "savedAlbums", "Saved Albums", func() *ui.SVG { return iconAlbum }},
 	"stations":    {pageStations, "stations", "Radio", func() *ui.SVG { return iconRadio }},
 	"shows":       {pageShows, "shows", "Podcasts", func() *ui.SVG { return iconPodcast }},
