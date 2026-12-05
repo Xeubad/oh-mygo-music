@@ -188,8 +188,9 @@ func (a *app) stationsPage(c *ui.Context) {
 	})
 }
 
-// maxSwitchedStations is how many stations fit a switch.
-const maxSwitchedStations = 4
+// maxSwitchedStations is how many stations fit a switch. The NetEase source
+// offers five (four roam modes and Private DJ) and they still fit one row.
+const maxSwitchedStations = 5
 
 // stationSwitch chooses among a few stations. It shows the one playing, and
 // playing one, choosing another changes to it at once.
