@@ -526,6 +526,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 							}
 							a.playbackDetailsTrigger(c, "np", tr, fb, fg, bg, sub, false, true, true)
 							a.playbackSwitchButton(c, tr, fb, fg, bg)
+							a.alternativeButton(c, tr, fb, fg, bg)
 						} else if st := pl.Stream(); st != nil {
 							if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
 								fg, bg := white.Alpha(0.75), white.Alpha(0.1)
@@ -894,6 +895,7 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 					}
 					a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, sub, false, true, true)
 					a.playbackSwitchButton(c, tr, fb, fg, bg)
+					a.alternativeButton(c, tr, fb, fg, bg)
 				} else if st := pl.Stream(); st != nil {
 					if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
 						fg, bg := white.Alpha(0.75), white.Alpha(0.1)

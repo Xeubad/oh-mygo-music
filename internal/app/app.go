@@ -239,6 +239,7 @@ type app struct {
 	playbackDetailsSource  string
 	playbackDetailsFailure string
 	playbackSwitch         *playbackSwitchDialog
+	alternatives           *alternativeState
 
 	radioStarting string // the radio asked for its first songs, or ""
 	stationAt     int    // which of a few stations their switch has chosen

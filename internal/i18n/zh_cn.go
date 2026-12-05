@@ -1219,6 +1219,10 @@ var zhCN = map[string]string{
 	"Copy playback diagnostics":     "复制诊断信息",
 	"Copied playback diagnostics":   "已复制脱敏诊断信息",
 
+	"Other versions":               "其他版本",
+	"Couldn't load other versions": "无法加载其他版本",
+	"Choosing a version replaces Up Next and starts from the beginning.": "选择版本后会替换当前播放队列，并从头播放。",
+
 	"Switch source": "换源",
 	"The selected version will play from the beginning.":                              "所选版本将从头播放。",
 	"No playable alternatives found.":                                                 "没有找到可播放的其他版本。",

@@ -111,9 +111,11 @@ type fakeSource struct {
 	postCommentOf func(kind, id, text string) (*music.Comment, error)
 	lyrics        func(id string) (*music.Lyrics, error)
 	lyricsCtx     func(context.Context, string) (*music.Lyrics, error)
-	stream        func(id, quality string) (*music.Stream, error)
-	setSetting    func(key, value string) error
-	stopped       func(track music.Track, heard, duration time.Duration, finished bool)
+	// 由可选接口包装转发，普通 fake 不会因此获得其他版本能力。
+	alternativesFn func(id string) ([]music.Track, error)
+	stream         func(id, quality string) (*music.Stream, error)
+	setSetting     func(key, value string) error
+	stopped        func(track music.Track, heard, duration time.Duration, finished bool)
 
 	// 歌单只载入一部分时，继续取下一页；nil 表示不支持。
 	playlistTracks func(id string, offset int) (*music.Page, error)

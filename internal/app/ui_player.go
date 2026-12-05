@@ -446,8 +446,17 @@ func (a *app) playerBar(c *ui.Context) {
 				if fb.Failure != "" {
 					fg, bg = p.accent, p.accent.Alpha(0.14)
 				}
-				a.playbackDetailsTrigger(c, "bar", tr, fb, fg, bg, "", true, a.pal.dark, false)
-				a.playbackSwitchButton(c, tr, fb, fg, bg)
+				// 两种候选入口同时出现时分两行排列，为曲名保留横向空间。
+				ui.Column(c.Key("playback-actions")).Gap(3).Shrink(0).Children(func() {
+					ui.Row(c).Gap(3).Children(func() {
+						a.playbackDetailsTrigger(c, "bar", tr, fb, fg, bg, "", true, a.pal.dark, false)
+						a.playbackSwitchButton(c, tr, fb, fg, bg)
+					})
+					a.alternativeButton(c, tr, fb, fg, bg)
+				})
+			} else {
+				// 恢复队列时可能已知曲目不可用，此时尚无取流失败详情。
+				a.alternativeButton(c, tr, fb, p.muted, p.hover)
 			}
 			a.likeButton(c.Key("like"), tr, 16, p.muted).Margin(0, 0, 0, 4).Shrink(0)
 		})

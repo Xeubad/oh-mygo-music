@@ -72,6 +72,13 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 			a.pl.PlayNext(next)
 			return
 		}
+		// 灰显曲目不能直接点播，仍可从菜单选择来源提供的其他版本。
+		if tr.Unavailable {
+			if _, finder := a.alternativeSource(tr); finder != nil && m.Item(T("Other versions")).Chosen() {
+				a.openAlternatives(tr)
+				return
+			}
+		}
 		// 相似歌曲属于歌曲自己，不属于播客单集；来源没有这个能力时不显示入口。
 		if lib.can("similar") && tr.ShowID == "" && m.Item(T("Similar Songs")).Icon(menuIcon(iconRadio)).Chosen() {
 			a.openSimilar(lib, *tr)
