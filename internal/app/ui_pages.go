@@ -420,6 +420,8 @@ func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 		} else if len(selected) > 0 {
 			ui.Button(c.Key("clear-selection"), T("Clear Selection")).FontSize(12).Padding(5, 10).OnClick(a.clearTrackSelection)
 		}
+		ui.Button(c.Key("play-next-selected"), T("Play Next")).FontSize(12).Padding(5, 10).
+			Disabled(len(selected) == 0).OnClick(func() { a.pl.PlayNextAll(selected) })
 		ui.PrimaryButton(c.Key("download-selected"), T("Download Selected")).
 			FontSize(12).Padding(5, 12).Disabled(len(downloadable) == 0).OnClick(func() {
 			a.downloadBatch(downloadable)

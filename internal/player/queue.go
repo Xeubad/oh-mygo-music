@@ -166,3 +166,25 @@ func (p *Player) PlayNext(track music.Track) {
 	p.sync()
 	p.prepareTransition()
 }
+
+// PlayNextAll inserts several tracks after the current one, keeping their own
+// order. Without a current track it starts them as a queue instead.
+func (p *Player) PlayNextAll(tracks []music.Track) {
+	var playable []music.Track
+	for _, tr := range tracks {
+		if !tr.Unavailable {
+			playable = append(playable, tr)
+		}
+	}
+	if len(playable) == 0 {
+		return
+	}
+	if p.track == nil || p.at < 0 || p.at >= len(p.order) {
+		p.PlayQueue(playable, 0)
+		return
+	}
+	// 倒着插，每次都会落在当前歌之后，最终顺序与列表一致。
+	for i := len(playable) - 1; i >= 0; i-- {
+		p.PlayNext(playable[i])
+	}
+}
