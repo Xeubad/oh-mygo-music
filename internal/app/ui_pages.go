@@ -271,24 +271,30 @@ func (a *app) playlistPage(c *ui.Context) {
 		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
-	// 搜索栏固定在页头之上，tracks 是这一帧过滤后的列表；页头的播放按钮
-	// 也作用于它。
+	// 查找栏从页头的放大镜展开，默认不占页面顶部；展开后列表是这一帧
+	// 过滤后的结果，页头的播放按钮也作用于它。
+	s := a.localSearchFor()
 	var tracks []music.Track
-	header := func(c *ui.Context) { a.playlistHeader(c, pl, tracks) }
+	header := func(c *ui.Context) { a.playlistHeader(c, pl, tracks, a.toggleLocalSearch) }
+	if !s.open {
+		tracks = pl.Tracks
+		a.trackRows(c, tracks, true, header)
+		return
+	}
 	ui.Column(c).Grow(1).Children(func() {
 		top, _ := a.insets(c)
 		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
 			a.pageSearchRow(c, pl.Tracks, &tracks, false, T("Search in This Playlist"))
 		})
 		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
-			if len(tracks) == 0 && strings.TrimSpace(a.localSearch.query) != "" {
+			if len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
 				a.noMatchNote(c)
 			}
 		})
 	})
 }
 
-func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.Track) {
+func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.Track, onSearch func()) {
 	p := a.pal
 	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
 		ui.Box(c).Size(212, 212).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
@@ -315,6 +321,15 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.T
 					}
 					if pillButton(c.Key("save"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
 						a.toggleSaved(*pl)
+					}
+				}
+				if len(tracks) > 0 {
+					color := p.muted
+					if a.localSearch.open {
+						color = p.accent
+					}
+					if iconButton(c.Key("search-songs"), iconSearch, 16, color, T("Search Songs")).Clicked() {
+						onSearch()
 					}
 				}
 				if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
@@ -417,7 +432,8 @@ func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 // likedPage lists the songs the listener likes, loaded a page at a time.
 func (a *app) likedPage(c *ui.Context) {
 	lib := a.library
-	// 搜索栏固定在页头之上；播放按钮作用于这一帧过滤后的列表。
+	// 查找栏从页头的放大镜展开；播放按钮作用于这一帧过滤后的列表。
+	s := a.localSearchFor()
 	var tracks []music.Track
 	header := func(c *ui.Context) {
 		p := a.pal
@@ -432,7 +448,16 @@ func (a *app) likedPage(c *ui.Context) {
 					ui.Text(c, i18n.Songs(len(lib.likedList))).FontSize(13).TextColor(p.muted)
 				}
 				if len(tracks) > 0 {
-					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() { a.playButtons(c, tracks) })
+					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
+						a.playButtons(c, tracks)
+						color := p.muted
+						if s.open {
+							color = p.accent
+						}
+						if iconButton(c.Key("search-songs"), iconSearch, 16, color, T("Search Songs")).Clicked() {
+							a.toggleLocalSearch()
+						}
+					})
 				}
 			})
 		})
@@ -445,24 +470,30 @@ func (a *app) likedPage(c *ui.Context) {
 		a.trackSkeleton(c, a.pageShimmer(c), true, header)
 		return
 	}
+	footer := func(c *ui.Context) {
+		a.pageFoot(c, &lib.likedPaged, func() { a.loadLikedPage(lib) })
+		if len(lib.likedList) == 0 {
+			a.empty(c, T("Songs you like will show here"))
+		} else if s.open && len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
+			a.noMatchNote(c)
+		}
+	}
+	if !s.open {
+		tracks = lib.likedList
+		a.trackRows(c, tracks, true, header, footer)
+		return
+	}
 	ui.Column(c).Grow(1).Children(func() {
 		top, _ := a.insets(c)
 		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
 			a.pageSearchRow(c, lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more, T("Search in Liked Songs"))
 		})
 		// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
-		if strings.TrimSpace(a.localSearch.query) != "" && lib.likedPaged.more &&
+		if strings.TrimSpace(s.query) != "" && lib.likedPaged.more &&
 			!lib.likedPaged.loading && lib.likedPaged.err == "" {
 			a.loadLikedPage(lib)
 		}
-		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
-			a.pageFoot(c, &lib.likedPaged, func() { a.loadLikedPage(lib) })
-			if len(lib.likedList) == 0 {
-				a.empty(c, T("Songs you like will show here"))
-			} else if len(tracks) == 0 && strings.TrimSpace(a.localSearch.query) != "" {
-				a.noMatchNote(c)
-			}
-		})
+		a.trackRowsFixed(c, tracks, true, header, footer)
 	})
 }
 

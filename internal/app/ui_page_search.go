@@ -11,10 +11,12 @@ import (
 // 歌单内搜索只过滤本页已经取到的歌曲，不请求音源；拼音索引与歌单选择面板
 // 共用，歌名、艺人、专辑三个字段都参与匹配。
 
-// localSearchState 是歌单页或喜欢页顶部搜索栏的状态。key 记录这批关键词
-// 属于哪个页面：离开同一页面再回来仍保留，切到另一个歌单就清空。
+// localSearchState 是歌单页或喜欢页顶部的查找栏。key 记录这批关键词属于
+// 哪个页面：离开同一页面再回来仍保留，切到另一个歌单就清空。open 是查找栏
+// 是否展开，默认收起，页面顶部不占位置。
 type localSearchState struct {
 	key     string
+	open    bool
 	query   string
 	applied string // 上一次用于过滤的关键词，变化时列表回到顶部
 	box     ui.Handle
@@ -29,6 +31,31 @@ func (a *app) localSearchKey() string {
 		return "liked:" + a.route.src
 	}
 	return ""
+}
+
+// localSearchFor returns the search of the page showing, forgetting another
+// page's.
+func (a *app) localSearchFor() *localSearchState {
+	s := &a.localSearch
+	if key := a.localSearchKey(); s.key != key {
+		*s = localSearchState{key: key}
+	}
+	return s
+}
+
+// toggleLocalSearch shows or puts away the page's find bar.
+func (a *app) toggleLocalSearch() {
+	s := a.localSearchFor()
+	if s.open {
+		a.closeLocalSearch()
+		return
+	}
+	s.open = true
+}
+
+func (a *app) closeLocalSearch() {
+	s := &a.localSearch
+	s.open, s.query, s.applied = false, "", ""
 }
 
 // filterTracks 返回 tracks 里与 query 匹配的歌；空查询返回原列表。
@@ -70,13 +97,9 @@ func textMatches(word, text string) bool {
 // pageSearchRow 画出固定的搜索栏，并把这一帧的过滤结果写进 shown。outer
 // 负责留出页边距与标题栏高度。
 func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.Track, loading bool, placeholder string) {
-	key := a.localSearchKey()
 	s := &a.localSearch
-	if s.key != key {
-		*s = localSearchState{key: key}
-	}
 	p := a.pal
-	// 一条窄搜索控件，不横贯整页；结果计数在它右侧，不挤进输入框。
+	// 一条窄查找控件，不横贯整页；结果计数和收起的按钮在它右侧。
 	ui.Row(c).Height(30).AlignItems(ui.Center).Children(func() {
 		// 与插件页的搜索框同尺寸，页面之间保持一套控件。
 		field := ui.Row(c).Width(240).Height(30).Shrink(1).MinWidth(160).Radius(8).AlignItems(ui.Stretch)
@@ -89,13 +112,18 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 			field.Background(p.hover).Border(1, p.hairline)
 		}
 		field.Children(func() {
-			// 输入框让出左侧图标和右侧清除按钮的位置。
+			// 输入框让出左侧图标和右侧清除按钮的位置；展开时直接接收键盘。
 			in := ui.TextInput(c.Key("page-search"), &s.query).Bind(&s.box).Grow(1).MinWidth(0).
 				PaddingStart(29).PaddingEnd(28).Placeholder(placeholder).FontSize(13).
-				Label(T("Search Songs"))
+				Label(placeholder).AutoFocus()
 			ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted).Absolute().Left(9).Top(8.5).IgnoreInput(true)
 			if in.Shortcut(0, ui.KeyEscape) {
-				s.query = ""
+				// 先清空关键词，再按一次收起查找栏。
+				if strings.TrimSpace(s.query) != "" {
+					s.query = ""
+				} else {
+					a.closeLocalSearch()
+				}
 			}
 			if s.query != "" {
 				x := ui.ButtonBase(c.Key("clear-page-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
@@ -127,6 +155,15 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 				count += " · " + T("Loading…")
 			}
 			ui.Text(c, count).FontSize(12).TextColor(p.muted).MarginStart(10).SingleLine()
+		}
+		done := ui.ButtonBase(c.Key("done-page-search")).Height(26).PaddingX(9).Radius(7).Center().
+			FocusRing(false).Label(T("Done"))
+		if done.Hovered() {
+			done.Background(p.hover)
+		}
+		done.Children(func() { ui.Text(c, T("Done")).FontSize(12).TextColor(p.muted) })
+		if done.Clicked() {
+			a.closeLocalSearch()
 		}
 	})
 }

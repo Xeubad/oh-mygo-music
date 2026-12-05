@@ -42,6 +42,7 @@ func TestPlaylistSearchFiltersAndPlaysFiltered(t *testing.T) {
 	if err := tt.Click(T("Search Songs")); err != nil {
 		t.Fatal(err)
 	}
+	settled(tt)
 	tt.Type("qingtian")
 	settled(tt)
 	if !tt.HasText("晴天") || !tt.HasText("晴天娃娃") {
@@ -70,6 +71,7 @@ func TestPlaylistSearchEscapeClears(t *testing.T) {
 	if err := tt.Click(T("Search Songs")); err != nil {
 		t.Fatal(err)
 	}
+	settled(tt)
 	tt.Type("雨天")
 	settled(tt)
 	if tt.HasText("晴天") {
@@ -100,6 +102,7 @@ func TestPlaylistSearchKeepsAndClearsByPage(t *testing.T) {
 	if err := tt.Click(T("Search Songs")); err != nil {
 		t.Fatal(err)
 	}
+	settled(tt)
 	tt.Type("qingtian")
 	settled(tt)
 
@@ -139,9 +142,13 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	if err := tt.Click(T("Search Songs")); err != nil {
 		t.Fatal(err)
 	}
+	settled(tt)
 	tt.Type("qingtian")
 	settled(tt)
 	saveFrame(t, dir, "playlist-search.png", tt.Image())
+	tt.SetDark(true)
+	settled(tt)
+	saveFrame(t, dir, "playlist-search-dark.png", tt.Image())
 }
 
 // 喜欢页搜索时把剩下的页也加载完，未加载页里的歌也能搜到。
@@ -168,6 +175,7 @@ func TestLikedSearchLoadsRemainingPages(t *testing.T) {
 	if err := tt.Click(T("Search Songs")); err != nil {
 		t.Fatal(err)
 	}
+	settled(tt)
 	tt.Type("晴天娃娃")
 	settled(tt)
 	until(t, ch, func() bool { return len(lib.likedList) == 3 })
