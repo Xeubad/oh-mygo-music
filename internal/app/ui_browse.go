@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -155,6 +156,7 @@ const (
 	rowShows
 	rowStations
 	rowLinks
+	rowInput
 	rowPager
 	rowEmpty
 )
@@ -175,11 +177,15 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 		sec := &page.Sections[s]
 		if s == 0 && pageID == "" && len(sec.Tracks) > 0 {
 			rows = append(rows, browseRow{rowFeature, s, 0, 0})
-			if len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
+			if len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 && sec.Input == nil {
 				continue
 			}
 		} else if sec.Title != "" || sec.MorePage != "" || sec.Pager {
 			rows = append(rows, browseRow{rowTitle, s, 0, 0})
+		}
+		// 输入行放在标题之后、内容之前：页面打开就能看到入口。
+		if sec.Input != nil {
+			rows = append(rows, browseRow{rowInput, s, 0, 0})
 		}
 		// A pager's cards make its own rows, a page at a time.
 		if sec.Pager {
@@ -262,6 +268,8 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			ui.Box(c).Padding(0, 12, below, 12).Children(func() { a.featureCard(c, sec, pageID, r.section, now) })
 		case rowTitle:
 			a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
+		case rowInput:
+			a.inputRow(c, pageID, r.section, sec.Input)
 		case rowTrack:
 			a.trackRow(c, sec.Tracks, r.from, true, "")
 		case rowPager:
@@ -272,6 +280,55 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			a.cardRow(c, sec, r, cols)
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
+}
+
+// browseInputState is the text a page's input row holds, and which row it is:
+// a page shows one at a time, by page and section.
+type browseInputState struct {
+	key, text string
+}
+
+// inputRow is a page's field for text, such as songs to import. Submitting it
+// opens the page it names, with the text in place of "{value}".
+func (a *app) inputRow(c *ui.Context, pageID string, section int, in *music.Input) {
+	key := pageID + "|" + strconv.Itoa(section)
+	s := &a.browseInput
+	if s.key != key {
+		s.key, s.text = key, ""
+	}
+	submit := func() {
+		text := strings.TrimSpace(s.text)
+		if text == "" || in.Page == "" {
+			return
+		}
+		page := strings.ReplaceAll(in.Page, "{value}", url.QueryEscape(text))
+		s.text = ""
+		r := route{page: pageBrowse, src: a.route.src, id: page}
+		if r == a.route {
+			// 同一页再次提交是动作：绕过页面缓存重新请求。
+			a.loadBrowse(a.libOf(r.src), page, true)
+			return
+		}
+		a.open(r)
+	}
+	ui.Row(c).Margin(0, 12, cardRowGap, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+		field := ui.TextInput(c.Key("browse-input-"+strconv.Itoa(section)), &s.text).
+			Placeholder(T(in.Placeholder)).FontSize(14).Grow(1).MinWidth(0)
+		if in.Label != "" {
+			field.Label(T(in.Label))
+		}
+		if field.Submitted() {
+			submit()
+		}
+		if in.Submit != "" {
+			button := ui.ButtonBase(c.Key("browse-input-submit-"+strconv.Itoa(section))).
+				Padding(7, 16).Radius(8).FocusRing(false).Background(a.pal.accent)
+			button.Children(func() { ui.Text(c, in.Submit).FontSize(13).TextColor(a.pal.onAccent) })
+			if button.Clicked() {
+				submit()
+			}
+		}
+	})
 }
 
 // browseTitle is a section's title, with the pages of it, or a way to all of

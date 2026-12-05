@@ -198,6 +198,16 @@ type Browse struct {
 	Sections    []Section `json:"sections,omitempty"`
 }
 
+// Input is a field a page shows for text, such as songs to import. Submitting
+// it opens Page with each "{value}" replaced by the text, escaped as a URL
+// query value, and asks that page for anew.
+type Input struct {
+	Label       string `json:"label,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Submit      string `json:"submit,omitempty"`
+	Page        string `json:"page"`
+}
+
 // Section is a heading over what it lists. A section may hold several kinds,
 // shown in the order of the fields.
 type Section struct {
@@ -209,6 +219,8 @@ type Section struct {
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
+	// Input asks for text on this page, above what the section lists.
+	Input *Input `json:"input,omitempty"`
 	// MorePage is the Browse page with the rest of it, if there is one.
 	MorePage string `json:"morePage,omitempty"`
 	// Empty is what the section says while it holds nothing, such as "No
