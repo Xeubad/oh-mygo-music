@@ -99,7 +99,7 @@ func textMatches(word, text string) bool {
 func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.Track, loading bool, placeholder string) {
 	s := &a.localSearch
 	p := a.pal
-	// 一条窄查找控件，不横贯整页；结果计数和收起的按钮在它右侧。
+	// 一条窄查找控件，不横贯整页；框尾的 × 清空关键词，空时收起查找栏。
 	ui.Row(c).Height(30).AlignItems(ui.Center).Children(func() {
 		// 与插件页的搜索框同尺寸，页面之间保持一套控件。
 		field := ui.Row(c).Width(240).Height(30).Shrink(1).MinWidth(160).Radius(8).AlignItems(ui.Stretch)
@@ -125,20 +125,26 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 					a.closeLocalSearch()
 				}
 			}
-			if s.query != "" {
-				x := ui.ButtonBase(c.Key("clear-page-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
-					KeepFocus().FocusRing(false).Label(T("Clear Search"))
-				fill := p.faint
-				if x.Hovered() {
-					fill = p.muted
-				}
-				x.Children(func() {
-					ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
-						ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
-					})
+			label := T("Clear Search")
+			if s.query == "" {
+				label = T("Close Search")
+			}
+			x := ui.ButtonBase(c.Key("clear-page-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
+				KeepFocus().FocusRing(false).Label(label)
+			fill := p.faint
+			if x.Hovered() {
+				fill = p.muted
+			}
+			x.Children(func() {
+				ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
+					ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
 				})
-				if x.Clicked() {
+			})
+			if x.Clicked() {
+				if s.query != "" {
 					s.query = ""
+				} else {
+					a.closeLocalSearch()
 				}
 			}
 		})
@@ -149,21 +155,8 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 			a.trackList.ScrollTo(0, ui.Start)
 		}
 		*shown = filterTracks(q, tracks)
-		if q != "" {
-			count := Tf("%d / %d", len(*shown), len(tracks))
-			if loading {
-				count += " · " + T("Loading…")
-			}
-			ui.Text(c, count).FontSize(12).TextColor(p.muted).MarginStart(10).SingleLine()
-		}
-		done := ui.ButtonBase(c.Key("done-page-search")).Height(26).PaddingX(9).Radius(7).Center().
-			FocusRing(false).Label(T("Done"))
-		if done.Hovered() {
-			done.Background(p.hover)
-		}
-		done.Children(func() { ui.Text(c, T("Done")).FontSize(12).TextColor(p.muted) })
-		if done.Clicked() {
-			a.closeLocalSearch()
+		if loading {
+			ui.Text(c, T("Loading…")).FontSize(12).TextColor(p.muted).MarginStart(12)
 		}
 	})
 }

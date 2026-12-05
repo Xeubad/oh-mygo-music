@@ -477,6 +477,7 @@ var zhCN = map[string]string{
 	"Clear the Cache":                 "清除缓存",
 	"Close":                           "关闭",
 	"Clear Search":                    "清除搜索",
+	"Close Search":                    "关闭搜索",
 	"Comments":                        "评论",
 	"Control playback from the notch": "刘海里也能控制播放",
 	"Control playback from the top of the screen": "屏幕顶部也能控制播放",
