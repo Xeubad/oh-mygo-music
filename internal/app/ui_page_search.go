@@ -20,6 +20,12 @@ type localSearchState struct {
 	query   string
 	applied string // 上一次用于过滤的关键词，变化时列表回到顶部
 	box     ui.Handle
+
+	// 歌单只载入了第一页时，可以按需再拉一页继续搜；noMore 由音源的
+	// 回答或空页确定，避免按钮点了却不再前进。
+	loadingMore bool
+	moreErr     string
+	noMore      bool
 }
 
 // localSearchKey 是当前页面在搜索状态里的身份；不在可搜索页面时为空。
@@ -164,4 +170,77 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 // noMatchNote 是过滤后没有结果时的提示。
 func (a *app) noMatchNote(c *ui.Context) {
 	ui.Text(c, T("No songs match")).FontSize(13).TextColor(a.pal.muted).Padding(8, 12)
+}
+
+// playlistNoMatch 在过滤后没有结果时，说明歌单还有没载入的歌；音源支持
+// 分页时再给一个按钮，让用户主动拉一页继续搜。
+func (a *app) playlistNoMatch(c *ui.Context, pl *music.Playlist, s *localSearchState) {
+	a.noMatchNote(c)
+	if s.noMore || pl.TrackCount <= len(pl.Tracks) {
+		return
+	}
+	p := a.pal
+	ui.Row(c).Padding(0, 12, 6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, Tf("%d of %d songs loaded", len(pl.Tracks), pl.TrackCount)).FontSize(12).TextColor(p.muted)
+		if !a.library.can("playlistTracks") {
+			return
+		}
+		label := T("Search More")
+		if s.loadingMore {
+			label = T("Searching…")
+		}
+		if pillButton(c.Key("search-more"), iconSearch, label, p.hover.Over(p.bg), p.text).Clicked() && !s.loadingMore {
+			a.loadMorePlaylistTracks(pl, s)
+		}
+	})
+	if s.moreErr != "" {
+		ui.Text(c, s.moreErr).FontSize(12).TextColor(p.muted).Padding(0, 12, 6, 12)
+	}
+}
+
+// loadMorePlaylistTracks 拉歌单的下一批歌，追加进歌单缓存，查找栏这一帧
+// 的过滤会自然带上它们。重复的 ID 丢掉，防音源 offset 不准时反复追加。
+func (a *app) loadMorePlaylistTracks(pl *music.Playlist, s *localSearchState) {
+	if s.loadingMore {
+		return
+	}
+	lib := a.library
+	pager, ok := lib.src.(music.PlaylistPager)
+	if !ok || !lib.can("playlistTracks") {
+		return
+	}
+	key := s.key
+	offset := len(pl.Tracks)
+	s.loadingMore, s.moreErr = true, ""
+	epoch := lib.pageEpoch
+	go func() {
+		page, err := answered(pager.PlaylistTracks(pl.ID, offset))
+		a.post(func() {
+			// 换了页面或账号后，旧的一页不能写进新的歌单缓存。
+			if !a.libraryCurrent(lib, epoch) || a.localSearch.key != key {
+				return
+			}
+			s.loadingMore = false
+			if err != nil {
+				s.moreErr = a.problem(lib, err, T("Couldn't load more songs"), "Playlist")
+				return
+			}
+			a.sourceResult(lib, "Playlist", nil)
+			// 歌单可能刚被刷新换了指针，追加到当前缓存里的那一份。
+			if cur := lib.playlists[pl.ID]; cur != nil {
+				pl = cur
+			}
+			seen := make(map[string]bool, len(pl.Tracks)+len(page.Tracks))
+			for _, tr := range pl.Tracks {
+				seen[tr.ID] = true
+			}
+			for _, tr := range page.Tracks {
+				if !seen[tr.ID] {
+					seen[tr.ID] = true
+					pl.Tracks = append(pl.Tracks, tr)
+				}
+			}
+			s.noMore = !page.More || len(page.Tracks) == 0
+		})
+	}()
 }

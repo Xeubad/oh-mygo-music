@@ -288,7 +288,7 @@ func (a *app) playlistPage(c *ui.Context) {
 		})
 		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
 			if len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
-				a.noMatchNote(c)
+				a.playlistNoMatch(c, pl, s)
 			}
 		})
 	})
@@ -307,7 +307,12 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.T
 			if pl.Owner != "" {
 				meta = append(meta, pl.Owner)
 			}
-			meta = append(meta, i18n.Songs(len(pl.Tracks)))
+			// 长歌单首屏只载入一部分，头部仍报歌单的真实总数。
+			count := len(pl.Tracks)
+			if pl.TrackCount > count {
+				count = pl.TrackCount
+			}
+			meta = append(meta, i18n.Songs(count))
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(13).TextColor(p.muted)
 			if d := strings.TrimSpace(pl.Description); d != "" {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)

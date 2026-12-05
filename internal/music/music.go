@@ -508,3 +508,10 @@ type Source interface {
 	RemoteDevices() ([]Device, error)
 	RemoteUse(deviceID string) error
 }
+
+// PlaylistPager is a source that can load a long playlist's songs a page at a
+// time after Playlist answered its first page. The page's More says whether
+// another follows. A source without it gives every song it has in Playlist.
+type PlaylistPager interface {
+	PlaylistTracks(id string, offset int) (*Page, error)
+}

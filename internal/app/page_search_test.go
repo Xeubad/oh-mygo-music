@@ -124,6 +124,84 @@ func TestPlaylistSearchKeepsAndClearsByPage(t *testing.T) {
 	}
 }
 
+// 歌单只载入第一页时，搜不到可以先加下一页继续搜，到底后按钮收起。
+func TestPlaylistSearchLoadsMorePages(t *testing.T) {
+	a := editTestApp()
+	pl := a.playlists["10"]
+	pl.Name, pl.TrackCount = "大歌单", 4
+	pl.Tracks = []music.Track{
+		song("1", "晴天", "周杰伦"),
+		song("2", "雨天", "孙燕姿"),
+	}
+	var offsets []int
+	fake(a).playlistTracks = func(id string, offset int) (*music.Page, error) {
+		offsets = append(offsets, offset)
+		if offset == 2 {
+			// 这一页也没有，More 说还能继续。
+			return &music.Page{Tracks: []music.Track{song("3", "七里香", "周杰伦")}, More: true}, nil
+		}
+		return &music.Page{Tracks: []music.Track{song("4", "夜曲", "周杰伦")}}, nil
+	}
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("Search Songs")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	tt.Type("yequ")
+	settled(tt)
+	if !tt.HasText(T("Search More")) {
+		t.Fatal("no way to search the songs not loaded yet")
+	}
+	if err := tt.Click(T("Search More")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	until(t, ch, func() bool { return len(pl.Tracks) == 3 })
+	settled(tt)
+	if tt.HasText("夜曲") {
+		t.Fatal("a song on the page not loaded showed")
+	}
+	if err := tt.Click(T("Search More")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	until(t, ch, func() bool { return len(pl.Tracks) == 4 })
+	settled(tt)
+	if !tt.HasText("夜曲") {
+		t.Error("the song on the next page did not show")
+	}
+	if len(offsets) != 2 || offsets[0] != 2 || offsets[1] != 3 {
+		t.Errorf("asked for offsets %v, want 2 then 3", offsets)
+	}
+	if tt.HasText(T("Search More")) {
+		t.Error("the button stays after the last page")
+	}
+}
+
+// 音源不支持歌单分页时，只说明还有歌没载入，不给点不动的按钮。
+func TestPlaylistSearchMoreNeedsPagedSource(t *testing.T) {
+	a := editTestApp()
+	a.playlists["10"].TrackCount = 4
+	a.playlists["10"].Tracks = []music.Track{song("1", "晴天", "周杰伦")}
+	a.library.caps["playlistTracks"] = false
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("Search Songs")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	tt.Type("yequ")
+	settled(tt)
+	if !tt.HasText(Tf("%d of %d songs loaded", 1, 4)) {
+		t.Error("it does not say only some songs are loaded")
+	}
+	if tt.HasText(T("Search More")) {
+		t.Error("a button shows for a source that cannot load more")
+	}
+}
+
 // 设置 MM_FRAMES 后保存歌单内搜索的过滤结果，供目视验收。
 func TestPlaylistSearchFrame(t *testing.T) {
 	dir := framesDir(t)
@@ -131,6 +209,7 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	i18n.SetLanguage(i18n.Chinese)
 	t.Cleanup(func() { i18n.SetLanguage(language) })
 	a := editTestApp()
+	a.playlists["10"].TrackCount = 5 // 还有两首没载入，搜索无结果时才有继续按钮
 	a.playlists["10"].Tracks = []music.Track{
 		song("1", "晴天", "周杰伦"),
 		song("2", "雨天", "孙燕姿"),
@@ -149,6 +228,13 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "playlist-search-dark.png", tt.Image())
+	// 没搜到且歌单还有未载入的歌：底部给出继续搜索的按钮。
+	tt.SetDark(false)
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	tt.Type("yequ")
+	settled(tt)
+	saveFrame(t, dir, "playlist-search-more.png", tt.Image())
 }
 
 // 喜欢页搜索时把剩下的页也加载完，未加载页里的歌也能搜到。

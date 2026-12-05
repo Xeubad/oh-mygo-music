@@ -130,6 +130,18 @@ func (p *Plugin) Playlist(id string) (*music.Playlist, error) {
 	return &pl, nil
 }
 
+// PlaylistTracks asks for the songs after offset, for a playlist too long to
+// come whole. A plugin without the action fails the call; the app only asks
+// sources that Can("playlistTracks").
+func (p *Plugin) PlaylistTracks(id string, offset int) (*music.Page, error) {
+	var page music.Page
+	if err := p.call("playlistTracks", map[string]any{"id": id, "offset": offset}, &page); err != nil {
+		return nil, err
+	}
+	p.stamp(page.Tracks)
+	return &page, nil
+}
+
 func (p *Plugin) Album(id string) (*music.AlbumPage, error) {
 	var a music.AlbumPage
 	if err := p.call("album", map[string]string{"id": id}, &a); err != nil {

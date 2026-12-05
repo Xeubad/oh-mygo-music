@@ -28,7 +28,7 @@ func N(text string) string { return i18n.N(text) }
 var capabilities = []string{
 	"signIn", "signOut", "account",
 	"search", "suggest",
-	"playlists", "playlist", "album", "artist", "liked", "recent",
+	"playlists", "playlist", "playlistTracks", "album", "artist", "liked", "recent",
 	"home", "browse",
 	"isLiked", "like", "likeEpisode",
 	"createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist", "movePlaylistTrack", "savePlaylist",

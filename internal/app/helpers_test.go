@@ -110,6 +110,9 @@ type fakeSource struct {
 	stream      func(id, quality string) (*music.Stream, error)
 	setSetting  func(key, value string) error
 	stopped     func(track music.Track, heard, duration time.Duration, finished bool)
+
+	// 歌单只载入一部分时，继续取下一页；nil 表示不支持。
+	playlistTracks func(id string, offset int) (*music.Page, error)
 }
 
 func newFakeSource(id string) *fakeSource {
@@ -174,6 +177,12 @@ func (s *fakeSource) Playlist(id string) (*music.Playlist, error) {
 		return nil, music.ErrUnsupported
 	}
 	return s.playlist(id)
+}
+func (s *fakeSource) PlaylistTracks(id string, offset int) (*music.Page, error) {
+	if s.playlistTracks == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.playlistTracks(id, offset)
 }
 func (s *fakeSource) Album(id string) (*music.AlbumPage, error) {
 	if s.album == nil {
