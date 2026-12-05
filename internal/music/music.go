@@ -74,6 +74,8 @@ type Playlist struct {
 	Saved       bool    `json:"saved,omitempty"` // saved from someone else
 	Fixed       bool    `json:"fixed,omitempty"` // the listener's, but kept by the source: liked songs, say
 	Tracks      []Track `json:"tracks,omitempty"`
+	// Sections 是歌单详情页在曲目之后追加的区块，例如相关歌单。
+	Sections []Section `json:"sections,omitempty"`
 }
 
 // ArtistPage is what an artist's page shows.
@@ -81,6 +83,8 @@ type ArtistPage struct {
 	Artist Artist  `json:"artist"`
 	Tracks []Track `json:"tracks,omitempty"`
 	Albums []Album `json:"albums,omitempty"`
+	// Sections 是歌手页在专辑之后追加的区块，例如相似歌手。
+	Sections []Section `json:"sections,omitempty"`
 }
 
 // AlbumPage is what an album's page shows.
@@ -529,4 +533,16 @@ type Source interface {
 // another follows. A source without it gives every song it has in Playlist.
 type PlaylistPager interface {
 	PlaylistTracks(id string, offset int) (*Page, error)
+}
+
+// A ResourceCommenter is a source whose albums, playlists and shows have
+// comments of their own, of the kind named: album, playlist or show.
+type ResourceCommenter interface {
+	CommentsOf(kind, id string, offset int) (*CommentPage, error)
+}
+
+// An AlternativeFinder is a source that can point at other versions of a
+// track it can't play, such as a live or cover version.
+type AlternativeFinder interface {
+	Alternatives(id string) ([]Track, error)
 }
