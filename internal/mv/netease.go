@@ -98,6 +98,10 @@ func (n *Netease) get(ctx context.Context, path string, params url.Values) (map[
 		return nil, fmt.Errorf("netease %s: response is not JSON", path)
 	}
 	if code, ok := number(payload["code"]); ok && code != 0 && code != 200 {
+		// 301 需要登录：这和网络失败不同，换源解决不了。
+		if code == 301 || code == 401 {
+			return nil, ErrUnauthorized
+		}
 		return nil, fmt.Errorf("netease %s: code %d", path, int(code))
 	}
 	return payload, nil

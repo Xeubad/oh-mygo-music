@@ -689,3 +689,99 @@ func newTestMVStore(t *testing.T, source, trackID string) *mv.Store {
 	}
 	return store
 }
+
+// 两个源各有一条绑定时，当前源取流失败会按顺序换到另一个源。
+func TestMVFallsBackToNextSource(t *testing.T) {
+	a := newTestApp()
+	old := mvResolve
+	defer func() { mvResolve = old }()
+	var tried []mv.SourceID
+	mvResolve = func(_ context.Context, source mv.SourceID, _ string, _ mv.QualityOptions, _ string) (*mv.Resolved, error) {
+		tried = append(tried, source)
+		return nil, errors.New("offline in tests")
+	}
+	store, err := mv.Open(t.TempDir() + "/mv.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []mv.Binding{
+		{Source: "fake", TrackID: "fallback", MVSource: mv.SourceNetease, VideoID: "1001"},
+		{Source: "fake", TrackID: "fallback", MVSource: mv.SourceBilibili, VideoID: "BV1"},
+	} {
+		if err := store.PutBinding(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SelectSource("fake", "fallback", mv.SourceNetease); err != nil {
+		t.Fatal(err)
+	}
+	a.mvStore = store
+	tr := song("fallback", "晴天", "周杰伦")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	ch := posts(a)
+	a.nowPlaying, a.npPane = true, paneMV
+	a.openMV()
+	runPost(t, ch) // 首选源失败，换到下一个源
+	runPost(t, ch) // 下一个源也失败，停在这里
+	if len(tried) != 2 || tried[0] != mv.SourceNetease || tried[1] != mv.SourceBilibili {
+		t.Fatalf("tried sources %v, want netease then bilibili", tried)
+	}
+	if got, _ := store.CurrentBinding("fake", "fallback"); got.MVSource != mv.SourceBilibili {
+		t.Fatalf("current source = %q, want bilibili after fallback", got.MVSource)
+	}
+	if a.mv.err == "" {
+		t.Fatal("both sources failed but no failure state was recorded")
+	}
+}
+
+// 清晰度不兼容和登录失效不触发换源，避免无谓地切走听众的选择。
+func TestMVKeepsSourceOnUnsupportedOrAuthFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"unsupported stream", mv.ErrNoCompatibleStream},
+		{"sign-in required", mv.ErrUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			old := mvResolve
+			defer func() { mvResolve = old }()
+			tried := 0
+			mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
+				tried++
+				return nil, tc.err
+			}
+			store, err := mv.Open(t.TempDir() + "/mv.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range []mv.Binding{
+				{Source: "fake", TrackID: "keep", MVSource: mv.SourceNetease, VideoID: "1001"},
+				{Source: "fake", TrackID: "keep", MVSource: mv.SourceBilibili, VideoID: "BV1"},
+			} {
+				if err := store.PutBinding(b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.SelectSource("fake", "keep", mv.SourceNetease); err != nil {
+				t.Fatal(err)
+			}
+			a.mvStore = store
+			tr := song("keep", "晴天", "周杰伦")
+			tr.Source = "fake"
+			a.pl.Cue([]music.Track{tr})
+			ch := posts(a)
+			a.nowPlaying, a.npPane = true, paneMV
+			a.openMV()
+			runPost(t, ch)
+			if tried != 1 {
+				t.Fatalf("tried %d sources, want no fallback", tried)
+			}
+			if got, _ := store.CurrentBinding("fake", "keep"); got.MVSource != mv.SourceNetease {
+				t.Fatalf("current source = %q, want the original netease binding", got.MVSource)
+			}
+		})
+	}
+}

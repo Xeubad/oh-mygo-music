@@ -79,6 +79,7 @@ func TestNeteaseResolveRejectsIncompleteStream(t *testing.T) {
 	}{
 		{"trial", `{"code":200,"data":{"url":"https://cdn.example/a.mp4","freeTrialInfo":{"start":0,"end":30}}}`, ErrTrialOnly},
 		{"no url", `{"code":200,"data":{"url":"","freeTrialInfo":null}}`, nil},
+		{"sign in", `{"code":301,"msg":"need login"}`, ErrUnauthorized},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

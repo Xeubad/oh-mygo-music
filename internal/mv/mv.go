@@ -5,7 +5,13 @@
 // 视频只是画面，声音仍由播放器负责，所以这里不关心音轨。
 package mv
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrUnauthorized 表示登录态失效。换源修不好，应该让听众重新登录。
+var ErrUnauthorized = errors.New("mv: sign-in required or expired")
 
 // Candidate 是一次搜索里的一条待确认结果。它不是绑定，听众确认前不生效。
 type Candidate struct {

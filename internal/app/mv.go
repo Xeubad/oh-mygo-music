@@ -227,10 +227,17 @@ func (a *app) openMV() {
 			if err != nil {
 				kind := "network-or-service"
 				switch {
+				case errors.Is(err, mv.ErrUnauthorized):
+					kind = "sign-in-required"
 				case errors.Is(err, mv.ErrNoCompatibleStream):
 					kind = "unsupported-stream"
 				case errors.Is(err, context.DeadlineExceeded):
 					kind = "timeout"
+				}
+				// 只有取流/加载失败才换源；清晰度不足和登录失效换源也修不好。
+				if kind != "unsupported-stream" && kind != "sign-in-required" &&
+					a.retryWithFallback(tr, binding.MVSource) {
+					return
 				}
 				a.mvFailed("resolve", kind)
 				return
@@ -238,6 +245,47 @@ func (a *app) openMV() {
 			a.mvReady(resolved, resolve, cookie)
 		})
 	}()
+}
+
+// mvSourceOrder 是取流失败时的尝试顺序；接入首选源设置后由它决定。
+func mvSourceOrder() []mv.SourceID {
+	return []mv.SourceID{mv.SourceNetease, mv.SourceBilibili}
+}
+
+// fallbackMVBinding 按源顺序取当前源之后的第一条已存在绑定。
+func (a *app) fallbackMVBinding(tr *music.Track, after mv.SourceID) (mv.Binding, bool) {
+	if a.mvStore == nil || tr == nil {
+		return mv.Binding{}, false
+	}
+	order := mvSourceOrder()
+	for i, id := range order {
+		if id != after {
+			continue
+		}
+		for _, next := range order[i+1:] {
+			if b, ok := a.mvStore.Binding(tr.Source, tr.ID, next); ok {
+				return b, true
+			}
+		}
+		return mv.Binding{}, false
+	}
+	return mv.Binding{}, false
+}
+
+// retryWithFallback 在当前源取流失败时，切到下一个已有绑定的源并重新加载。
+// 只换当前源标记，不新增绑定；两个源都失败时保持原失败提示。
+func (a *app) retryWithFallback(tr *music.Track, current mv.SourceID) bool {
+	fallback, ok := a.fallbackMVBinding(tr, current)
+	if !ok {
+		return false
+	}
+	if err := a.mvStore.SelectSource(tr.Source, tr.ID, fallback.MVSource); err != nil {
+		return false
+	}
+	// 清掉当前键再走 openMV，同一首歌会按新绑定的源重新解析。
+	a.mv.key, a.mv.loading = "", false
+	a.openMV()
+	return true
 }
 
 // mvReady 在主线程上接住解析结果，打开播放器。
@@ -297,7 +345,7 @@ func (a *app) mvDiagnostics() string {
 	}
 	failure := ""
 	switch a.mv.err {
-	case "unsupported-stream", "timeout", "network-or-service", "local-proxy-unavailable", "decoder-open-failed", "video-playback-failed":
+	case "unsupported-stream", "timeout", "network-or-service", "sign-in-required", "local-proxy-unavailable", "decoder-open-failed", "video-playback-failed":
 		failure = a.mv.err
 	case "":
 	default:

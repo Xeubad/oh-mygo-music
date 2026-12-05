@@ -145,6 +145,19 @@ func (s *Store) HasOtherSourceBinding(source, name, artist string) bool {
 	return false
 }
 
+// SelectSource 把这首歌的当前源改成另一条已存在的绑定。
+// 取流失败自动回退时用它，不新增绑定也不改动绑定内容。
+func (s *Store) SelectSource(source, trackID string, mvSource SourceID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := bindingKey(source, trackID, mvSource)
+	if _, ok := s.data.Bindings[key]; !ok {
+		return nil
+	}
+	s.data.Selected[songKey(source, trackID)] = normalizeSource(mvSource)
+	return s.saveLocked()
+}
+
 // DeleteBinding 只解除指定 MV 源的那条；其他源的绑定保留，方便切回去。
 func (s *Store) DeleteBinding(source, trackID string, mvSource SourceID) error {
 	s.mu.Lock()
