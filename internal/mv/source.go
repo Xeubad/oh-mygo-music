@@ -34,7 +34,17 @@ func NewBilibili(cookie string, quality QualityOptions) *Bilibili {
 
 func (b *Bilibili) ID() SourceID { return SourceBilibili }
 
-func (b *Bilibili) Label() string { return "Bilibili" }
+func (b *Bilibili) Label() string { return SourceLabel(b.ID()) }
+
+// SourceLabel 是源在界面上的展示名；品牌名保持原文，中文由 i18n 覆盖。
+func SourceLabel(id SourceID) string {
+	switch normalizeSource(id) {
+	case SourceNetease:
+		return "NetEase Cloud Music"
+	default:
+		return "Bilibili"
+	}
+}
 
 // Search 在原始结果上补源标识，界面据此把候选按源分组。
 func (b *Bilibili) Search(ctx context.Context, query string) ([]Candidate, error) {

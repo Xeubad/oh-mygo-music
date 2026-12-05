@@ -30,6 +30,61 @@ var mvSearchCandidates = func(ctx context.Context, query, cookie string) ([]mv.C
 	return mvSource(cookie, mv.QualityOptions{}).Search(ctx, query)
 }
 
+// mvSearchAllSources 同时搜两个源。一个源失败不影响另一个；都失败才报错，
+// 这样网易云服务没开时仍能看到 B 站结果。
+var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
+	sources := []mv.Source{
+		mv.NewNetease("", "", mv.QualityOptions{}),
+		mv.NewBilibili(cookie, mv.QualityOptions{}),
+	}
+	type answer struct {
+		candidates []mv.Candidate
+		err        error
+	}
+	answers := make(chan answer, len(sources))
+	for _, source := range sources {
+		go func(s mv.Source) {
+			found, err := s.Search(ctx, query)
+			answers <- answer{found, err}
+		}(source)
+	}
+	var found []mv.Candidate
+	var firstErr error
+	successes := 0
+	for range sources {
+		got := <-answers
+		if got.err != nil {
+			if firstErr == nil {
+				firstErr = got.err
+			}
+			continue
+		}
+		successes++
+		found = append(found, got.candidates...)
+	}
+	if successes == 0 {
+		return nil, firstErr
+	}
+	return found, nil
+}
+
+// rankCandidates 按源分组、组内按匹配分排序。两个源的评分口径不同，
+// 不能混在一起排；界面也按这个顺序插入组标题。
+func rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidate {
+	duration := time.Duration(tr.Duration) * time.Millisecond
+	out := make([]mv.Candidate, 0, len(found))
+	for _, id := range mvSourceOrder() {
+		group := make([]mv.Candidate, 0, len(found))
+		for _, candidate := range found {
+			if candidateSource(candidate) == id {
+				group = append(group, candidate)
+			}
+		}
+		out = append(out, mv.Rank(group, tr.Name, tr.ArtistNames(), duration, 8)...)
+	}
+	return out
+}
+
 // mvButton 在 MV 页提供一个入口，已有绑定时把操作收在同一菜单里。
 func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 	if tr == nil || tr.ShowID != "" {
@@ -147,12 +202,12 @@ func (a *app) searchMV() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		found, err := mvSearchCandidates(ctx, query, cookie)
+		found, err := mvSearchAllSources(ctx, query, cookie)
 		if err != nil {
 			a.post(func() { a.mvSearchDone(epoch, nil, err) })
 			return
 		}
-		ranked := mv.Rank(found, tr.Name, tr.ArtistNames(), time.Duration(tr.Duration)*time.Millisecond, 8)
+		ranked := rankCandidates(found, tr)
 		a.post(func() { a.mvSearchDone(epoch, ranked, nil) })
 	}()
 }
@@ -164,7 +219,7 @@ func (a *app) mvSearchDone(epoch uint64, candidates []mv.Candidate, err error) {
 	}
 	d.busy = false
 	if err != nil {
-		d.searchErr = T("Couldn't search Bilibili.")
+		d.searchErr = T("Couldn't search for MVs.")
 		return
 	}
 	d.candidates = candidates
@@ -251,8 +306,15 @@ func (a *app) mvDialogView(c *ui.Context) {
 						ui.Text(c, T("Searching…")).FontSize(13).TextColor(p.muted)
 						return
 					}
+					lastSource := mv.SourceID("")
 					for i, candidate := range d.candidates {
 						row := candidate
+						source := candidateSource(row)
+						if source != lastSource {
+							// 分组标题：两个源的分数不能直接比较，分开显示避免混排误导。
+							ui.Text(c, T(mv.SourceLabel(source))).FontSize(11).FontWeight(600).TextColor(p.muted).Padding(6, 0)
+							lastSource = source
+						}
 						item := ui.ButtonBase(c.Key(i)).Fill().Column().AlignItems(ui.Start).
 							Padding(10, 12).Radius(10).Gap(3).FocusRing(false).Label(row.Title)
 						if item.Hovered() {

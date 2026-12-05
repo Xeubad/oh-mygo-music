@@ -57,7 +57,7 @@ func NewNetease(baseURL, cookie string, quality QualityOptions) *Netease {
 
 func (n *Netease) ID() SourceID { return SourceNetease }
 
-func (n *Netease) Label() string { return "NetEase Cloud Music" }
+func (n *Netease) Label() string { return SourceLabel(n.ID()) }
 
 func (n *Netease) PageURL(videoID string) string {
 	return "https://music.163.com/mv?id=" + url.QueryEscape(videoID)

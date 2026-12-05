@@ -248,12 +248,12 @@ func TestMVBindingUsesSourceAndTrack(t *testing.T) {
 // 打开面板时默认用「歌名 歌手」搜索，候选只截前 8 条。
 func TestMVSearchDefaultsToSongAndArtist(t *testing.T) {
 	a := newTestApp()
-	old := mvSearchCandidates
-	defer func() { mvSearchCandidates = old }()
+	old := mvSearchAllSources
+	defer func() { mvSearchAllSources = old }()
 	var asked string
-	mvSearchCandidates = func(_ context.Context, query, _ string) ([]mv.Candidate, error) {
+	mvSearchAllSources = func(_ context.Context, query, _ string) ([]mv.Candidate, error) {
 		asked = query
-		return []mv.Candidate{{VideoID: "BV1", Title: "晴天 MV"}}, nil
+		return []mv.Candidate{{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天 MV"}}, nil
 	}
 	ch := posts(a)
 	tr := song("t1", "晴天", "周杰伦")
@@ -281,9 +281,9 @@ func TestMVCrossSourceHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.mvStore = store
-	old := mvSearchCandidates
-	defer func() { mvSearchCandidates = old }()
-	mvSearchCandidates = func(context.Context, string, string) ([]mv.Candidate, error) { return nil, nil }
+	old := mvSearchAllSources
+	defer func() { mvSearchAllSources = old }()
+	mvSearchAllSources = func(context.Context, string, string) ([]mv.Candidate, error) { return nil, nil }
 	ch := posts(a)
 	tr := song("t1", "晴天", "周杰伦")
 	tr.Source = "net"
@@ -675,6 +675,54 @@ func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 	settled(tester)
 	if a.mv.watching {
 		t.Fatal("escape did not leave watch mode")
+	}
+}
+
+// 两个源都有结果时按源分组，网易在前，组内各自排序。
+func TestMVSearchGroupsBothSources(t *testing.T) {
+	a := newTestApp()
+	old := mvSearchAllSources
+	defer func() { mvSearchAllSources = old }()
+	mvSearchAllSources = func(context.Context, string, string) ([]mv.Candidate, error) {
+		return []mv.Candidate{
+			{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天"},
+			{Source: mv.SourceNetease, VideoID: "1001", Title: "晴天"},
+		}, nil
+	}
+	ch := posts(a)
+	tr := song("grouped", "晴天", "周杰伦")
+	tr.Duration, tr.Source = 269000, "net"
+	a.openMVDialog(&tr)
+	runPost(t, ch)
+	got := a.mvDialog.candidates
+	if len(got) != 2 || got[0].Source != mv.SourceNetease || got[1].Source != mv.SourceBilibili {
+		t.Fatalf("candidates %+v, want the netease group first", got)
+	}
+}
+
+// 手动挑另一个源的候选后当前源跟着换，原有那条绑定仍然保留。
+func TestMVBindSwitchesSources(t *testing.T) {
+	a := newTestApp()
+	store, err := mv.Open(t.TempDir() + "/mv.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mvStore = store
+	tr := song("switch", "晴天", "周杰伦")
+	tr.Source = "net"
+	a.mvDialog = mvDialogState{open: true, track: &tr}
+	a.bindMV(mv.Candidate{Source: mv.SourceNetease, VideoID: "1001", Title: "晴天"})
+	if got, ok := store.CurrentBinding("net", "switch"); !ok || got.MVSource != mv.SourceNetease || got.VideoID != "1001" {
+		t.Fatalf("binding after netease pick: %+v ok=%v", got, ok)
+	}
+
+	a.mvDialog = mvDialogState{open: true, track: &tr}
+	a.bindMV(mv.Candidate{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天"})
+	if got, ok := store.CurrentBinding("net", "switch"); !ok || got.MVSource != mv.SourceBilibili || got.VideoID != "BV1" {
+		t.Fatalf("binding after bilibili pick: %+v ok=%v", got, ok)
+	}
+	if kept, ok := store.Binding("net", "switch", mv.SourceNetease); !ok || kept.VideoID != "1001" {
+		t.Fatalf("netease binding lost after switching: %+v ok=%v", kept, ok)
 	}
 }
 
