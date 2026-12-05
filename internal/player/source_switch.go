@@ -47,7 +47,7 @@ func (p *Player) SwitchSource(fb PlaybackFeedback, track music.Track, failed fun
 	}
 	track.PlaybackID = "" // 只有实际开播的录音身份才写入队列。
 	go func() {
-		info, s, err := p.openWithFeedback(ctx, src, track, quality, nil, nil)
+		info, s, err := p.openWithFeedback(ctx, src, track, quality, nil, nil, nil)
 		if err == nil {
 			dl, _ := s.source()
 			stop := context.AfterFunc(ctx, dl.Close)

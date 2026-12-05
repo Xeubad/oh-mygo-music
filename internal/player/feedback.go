@@ -1,12 +1,5 @@
 package player
 
-import (
-	"context"
-	"errors"
-
-	"mygo-music/internal/music"
-)
-
 // PlaybackFeedback 只提供已知阶段和错误分类，不把插件的原始错误交给界面。
 type PlaybackFeedback struct {
 	Attempt int
@@ -94,18 +87,8 @@ func (p *Player) setFailure(source string, err error, target failureTarget) {
 	p.err = errorText(err)
 	p.feedback.Source = source
 	p.feedback.target = target
-	switch {
-	case errors.Is(err, music.ErrSignIn):
-		p.feedback.Failure = "sign-in"
-	case errors.Is(err, music.ErrSetup):
-		p.feedback.Failure = "setup"
-	case errors.Is(err, errNoSource):
-		p.feedback.Failure = "source-unavailable"
-	case errors.Is(err, music.ErrUnavailable):
-		p.feedback.Failure = "unavailable"
-	case errors.Is(err, context.DeadlineExceeded):
-		p.feedback.Failure = "timeout"
-	default:
+	p.feedback.Failure = failureCategory(err)
+	if p.feedback.Failure == "" {
 		p.feedback.Failure = "failed"
 	}
 }

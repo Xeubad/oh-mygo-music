@@ -2,16 +2,46 @@ package app
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
 )
+
+// 播放详情把插件、实际平台与音质分开说：本地文件能确认，平台和音质没有就明确标未确认。
+func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
+	a := newTestApp()
+	a.pl = player.New(a.post)
+	a.pl.Source = a.sourceByID
+	a.settings.Quality = "lossless"
+	tr := song("one", "A local song")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	path, err := filepath.Abs("../player/testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.pl.SetStream(&music.Stream{URL: music.FileURL(path), Type: "mp3"})
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 960, 700)
+	settled(tt)
+	if err := tt.Click("Playback details"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	for _, want := range []string{"Source type: Local file", "Platform: not reported", "Actual quality: Quality unknown"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Errorf("playback details missing %q", want)
+		}
+	}
+}
 
 // 普通插件错误仍可找回和重试，但界面及剪贴板都不暴露原始请求。
 func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
@@ -572,4 +602,33 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	_ = tt.Click("Playback details")
 	settled(tt)
 	saveFrame(t, dir, "p0-nowplaying-quality-unknown.png", tt.Image())
+
+	// 4. 成功播放详情：本地文件、取流步骤与未标明的平台
+	a = newTestApp()
+	ch := posts(a)
+	a.pl = player.New(a.post)
+	a.pl.Source = a.sourceByID
+	a.settings.Quality = "lossless"
+	path, err := filepath.Abs("../player/testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake(a).stream = func(_, _ string) (*music.Stream, error) {
+		return &music.Stream{URL: music.FileURL(path), Type: "mp3", Quality: "lossless"}, nil
+	}
+	traceTrack := song("trace", "A local song")
+	traceTrack.Source = "fake"
+	a.pl.PlayTrack([]music.Track{traceTrack}, 0)
+	until(t, ch, func() bool { return a.pl.Stream() != nil && !a.pl.Loading() })
+	a.nowPlaying = true
+	tt = ui.NewTester(a.view, 960, 700)
+	settled(tt)
+	_ = tt.Click("Playback details")
+	settled(tt)
+	saveFrame(t, dir, "p0-playback-details-trace.png", tt.Image())
+	// 中文文案单独出一张，确认中文详情不会被截断。
+	i18n.SetLanguage(i18n.Chinese)
+	defer i18n.SetLanguage(i18n.English)
+	settled(tt)
+	saveFrame(t, dir, "p0-playback-details-trace-zh.png", tt.Image())
 }

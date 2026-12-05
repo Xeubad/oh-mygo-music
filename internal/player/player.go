@@ -94,12 +94,15 @@ type Player struct {
 	liveGen            int
 	liveStage          string
 	liveTried          int
-	gen                int // counts loads, to drop the results of stale ones
-	loadCancel         context.CancelFunc
-	coverCancel        context.CancelFunc
-	sourceSwitch       *sourceSwitch
-	playback           *playbackAttempt
-	monitorCancel      context.CancelFunc
+	// trace 记录当前播放代的取流步骤，供详情按顺序展示；由 liveMu 保护。
+	trace         []TraceStep
+	traceGen      int
+	gen           int // counts loads, to drop the results of stale ones
+	loadCancel    context.CancelFunc
+	coverCancel   context.CancelFunc
+	sourceSwitch  *sourceSwitch
+	playback      *playbackAttempt
+	monitorCancel context.CancelFunc
 
 	lyrics           []lyrics.Line
 	lyricsSource     *music.Lyrics
@@ -1047,6 +1050,7 @@ func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *
 	p.sleepRemoteFail = nil
 	p.gen++
 	gen := p.gen
+	p.resetTrace(gen)
 	p.playback = playback
 	p.at = at
 	p.track = &t
@@ -1097,6 +1101,8 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 		var err error
 		info, s, err = p.openWithFeedback(context.Background(), src, t, quality, pre, func() {
 			p.setLiveStage(gen, "buffering")
+		}, func(step TraceStep) {
+			p.noteTrace(gen, step)
 		})
 		settings := p.transitionSettings()
 		if err == nil && p.Transitions != nil && settings.Crossfade {
@@ -1369,10 +1375,15 @@ var errNoSource = errors.New("player: no such source")
 // there, or else streamed into the cache, and kept once it has all come in.
 // What failed ahead is asked for again: it may have been a moment's.
 func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahead) (*music.Stream, stream, error) {
-	return p.openWithFeedback(context.Background(), src, t, quality, pre, nil)
+	return p.openWithFeedback(context.Background(), src, t, quality, pre, nil, nil)
 }
 
-func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music.Track, quality string, pre *ahead, buffering func()) (*music.Stream, stream, error) {
+func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music.Track, quality string, pre *ahead, buffering func(), note func(TraceStep)) (*music.Stream, stream, error) {
+	trace := func(kind, result string, err error) {
+		if note != nil {
+			note(TraceStep{Kind: kind, Result: result, Reason: failureCategory(err)})
+		}
+	}
 	if src == nil {
 		if pre != nil {
 			pre.close()
@@ -1390,23 +1401,35 @@ func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music
 				path, _ := music.PathOf(info.URL)
 				var err error
 				if dl, err = openFile(path); err != nil {
+					trace(TracePrefetch, "failed", err)
 					return nil, nil, err
 				}
 			}
+			trace(TracePrefetch, "ok", nil)
+		} else {
+			trace(TracePrefetch, "failed", pre.err)
 		}
 	}
 	if !ok {
 		dl, info, ok = p.Cache.lookup(t.Source, t.ID, quality)
+		if ok {
+			trace(TraceCache, "ok", nil)
+		} else {
+			trace(TraceCache, "miss", nil)
+		}
 	}
 	if !ok {
 		var err error
 		info, err = src.Stream(t.ID, quality)
 		if err != nil {
+			trace(TraceSource, "failed", err)
 			return nil, nil, err
 		}
 		if info == nil {
+			trace(TraceSource, "failed", music.ErrUnavailable)
 			return nil, nil, music.ErrUnavailable
 		}
+		trace(TraceSource, "ok", nil)
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -1431,12 +1454,15 @@ func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music
 			s.Close()
 		}
 		dl.Close()
+		trace(TraceDecode, "failed", ctx.Err())
 		return nil, nil, ctx.Err()
 	}
 	if err != nil {
 		dl.Close()
+		trace(TraceDecode, "failed", err)
 		return nil, nil, err
 	}
+	trace(TraceDecode, "ok", nil)
 	return info, s, nil
 }
 
