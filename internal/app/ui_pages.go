@@ -271,10 +271,24 @@ func (a *app) playlistPage(c *ui.Context) {
 		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
-	a.trackRows(c, pl.Tracks, true, func(c *ui.Context) { a.playlistHeader(c, pl) })
+	// 搜索栏固定在页头之上，tracks 是这一帧过滤后的列表；页头的播放按钮
+	// 也作用于它。
+	var tracks []music.Track
+	header := func(c *ui.Context) { a.playlistHeader(c, pl, tracks) }
+	ui.Column(c).Grow(1).Children(func() {
+		top, _ := a.insets(c)
+		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
+			a.pageSearchRow(c, pl.Tracks, &tracks, false)
+		})
+		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
+			if len(tracks) == 0 && strings.TrimSpace(a.localSearch.query) != "" {
+				a.noMatchNote(c)
+			}
+		})
+	})
 }
 
-func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
+func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.Track) {
 	p := a.pal
 	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
 		ui.Box(c).Size(212, 212).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
@@ -293,7 +307,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 			}
 			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				a.playButtons(c, pl.Tracks)
+				a.playButtons(c, tracks)
 				if a.savable(pl) {
 					icon, label := iconPlus, TC("Save", "library")
 					if a.isSaved(pl) {
@@ -403,6 +417,8 @@ func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 // likedPage lists the songs the listener likes, loaded a page at a time.
 func (a *app) likedPage(c *ui.Context) {
 	lib := a.library
+	// 搜索栏固定在页头之上；播放按钮作用于这一帧过滤后的列表。
+	var tracks []music.Track
 	header := func(c *ui.Context) {
 		p := a.pal
 		ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
@@ -415,8 +431,8 @@ func (a *app) likedPage(c *ui.Context) {
 				if lib.likedPaged.loaded {
 					ui.Text(c, i18n.Songs(len(lib.likedList))).FontSize(13).TextColor(p.muted)
 				}
-				if len(lib.likedList) > 0 {
-					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() { a.playButtons(c, lib.likedList) })
+				if len(tracks) > 0 {
+					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() { a.playButtons(c, tracks) })
 				}
 			})
 		})
@@ -429,11 +445,24 @@ func (a *app) likedPage(c *ui.Context) {
 		a.trackSkeleton(c, a.pageShimmer(c), true, header)
 		return
 	}
-	a.trackRows(c, lib.likedList, true, header, func(c *ui.Context) {
-		a.pageFoot(c, &lib.likedPaged, func() { a.loadLikedPage(lib) })
-		if len(lib.likedList) == 0 {
-			a.empty(c, T("Songs you like will show here"))
+	ui.Column(c).Grow(1).Children(func() {
+		top, _ := a.insets(c)
+		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
+			a.pageSearchRow(c, lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more)
+		})
+		// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
+		if strings.TrimSpace(a.localSearch.query) != "" && lib.likedPaged.more &&
+			!lib.likedPaged.loading && lib.likedPaged.err == "" {
+			a.loadLikedPage(lib)
 		}
+		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
+			a.pageFoot(c, &lib.likedPaged, func() { a.loadLikedPage(lib) })
+			if len(lib.likedList) == 0 {
+				a.empty(c, T("Songs you like will show here"))
+			} else if len(tracks) == 0 && strings.TrimSpace(a.localSearch.query) != "" {
+				a.noMatchNote(c)
+			}
+		})
 	})
 }
 
@@ -517,12 +546,25 @@ func (a *app) freshenLiked(lib *library) {
 // trackRows lists tracks under a header, which scrolls with them; a click
 // plays the list from the track clicked.
 func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
+	a.trackRowsIn(c, false, tracks, covers, header, footer...)
+}
+
+// trackRowsFixed is trackRows under a bar that stays at the top of the page:
+// the list takes the room the bars over the page would otherwise leave it.
+func (a *app) trackRowsFixed(c *ui.Context, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
+	a.trackRowsIn(c, true, tracks, covers, header, footer...)
+}
+
+func (a *app) trackRowsIn(c *ui.Context, fixed bool, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
 	// A song's menu can take it out of the playlist it is listed in.
 	var pid string
 	if a.route.page == pagePlaylist {
 		pid = a.route.id
 	}
 	top, bottom := a.insets(c)
+	if fixed {
+		top = 0
+	}
 	// Rows out of view are not built, their marks with them: a list
 	// scrolled away from its start or end has content under the bars.
 	a.underTop, a.underBottom = true, true

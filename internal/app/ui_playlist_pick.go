@@ -11,12 +11,13 @@ import (
 	"mygo-music/internal/music"
 )
 
-// 歌单搜索接受拼音：名字转成无声调全拼和首字母串，输入任意一段都能匹配，
-// 「hcj」「hongchenkezhan」都能搜到「红尘客栈」。转换结果按名字缓存。
-var playlistPinyinIndexes sync.Map // map[string][2]string
+// 歌单搜索与歌单内搜索都接受拼音：名字转成无声调全拼和首字母串，输入任意
+// 一段都能匹配，「hcj」「hongchenkezhan」都能搜到「红尘客栈」。转换结果按
+// 名字缓存。
+var pinyinIndexes sync.Map // map[string][2]string
 
-func playlistPinyinIndex(name string) (full, initials string) {
-	if v, ok := playlistPinyinIndexes.Load(name); ok {
+func pinyinIndex(name string) (full, initials string) {
+	if v, ok := pinyinIndexes.Load(name); ok {
 		p := v.([2]string)
 		return p[0], p[1]
 	}
@@ -28,8 +29,15 @@ func playlistPinyinIndex(name string) (full, initials string) {
 		}
 	}
 	p := [2]string{strings.ToLower(fullBuilder.String()), strings.ToLower(initialsBuilder.String())}
-	playlistPinyinIndexes.Store(name, p)
+	pinyinIndexes.Store(name, p)
 	return p[0], p[1]
+}
+
+// pinyinContains reports whether word is part of text's pinyin, run together
+// or by initials.
+func pinyinContains(text, word string) bool {
+	full, initials := pinyinIndex(text)
+	return strings.Contains(full, word) || strings.Contains(initials, word)
 }
 
 func playlistMatch(query, name string) bool {
@@ -40,8 +48,7 @@ func playlistMatch(query, name string) bool {
 	if q == "" {
 		return true
 	}
-	full, initials := playlistPinyinIndex(name)
-	return strings.Contains(full, q) || strings.Contains(initials, q)
+	return pinyinContains(name, q)
 }
 
 // playlistPickState is the dialog that puts songs in one of the listener's

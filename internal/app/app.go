@@ -145,6 +145,8 @@ type app struct {
 
 	query     string
 	searchBox ui.Handle
+	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
+	localSearch localSearchState
 
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
