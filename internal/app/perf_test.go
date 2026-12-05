@@ -36,6 +36,41 @@ func TestNavigationFrameBudget(t *testing.T) {
 	}
 }
 
+// 听歌报告完成周/月切换和滚动后，静止的图表不应持续请求新帧。
+func TestListenReportIdleFrameBudget(t *testing.T) {
+	a := openListenReportFixture(t)
+	var viewport ui.Rect
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		viewport = listenViewport(a, c)
+		a.view(c)
+	}, listenFixtureWidth, listenFixtureHeight)
+	settled(tt)
+	checkIdle := func(phase string) {
+		t.Helper()
+		// Advance 会自己处理 After 等定时帧；同时记录重建数，避免漏掉持续唤醒。
+		before := builds
+		pending := 0
+		for range 60 {
+			tt.Advance(time.Second / 60)
+			if tt.FramePending() {
+				pending++
+				tt.Frame()
+			}
+		}
+		if rebuilt := builds - before; pending > 1 || rebuilt > 1 {
+			t.Errorf("%s后静止一秒仍有 %d 次待绘、%d 次重建", phase, pending, rebuilt)
+		}
+	}
+	for _, period := range []string{"本月", "本周"} {
+		switchListenPeriod(t, tt, viewport, period)
+		checkIdle("切换到" + period)
+	}
+	scrollListen(t, tt, viewport, ui.RoleText, "59 分钟")
+	checkIdle("滚到最近报告")
+}
+
 // playingApp is an app playing a track with lyrics, at a position the test
 // sets with pl.Seek, and the number of times its view was built.
 func playingApp() (*app, *ui.Tester, *int) {

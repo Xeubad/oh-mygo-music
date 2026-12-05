@@ -683,7 +683,7 @@ type trackKey struct{ source, id string }
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) {
-	a.trackRowPlay(c, tracks, i, covers, pid, func() { a.pl.PlayTrack(tracks, i) })
+	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.pl.PlayTrack(tracks, i) })
 }
 
 // fadeLayer 是一层常驻的纯色叠层，用姿态的淡入淡出来表现状态变化。
@@ -699,7 +699,7 @@ func fadeLayer(c *ui.Context, color ui.Color, shown bool, radius float32) {
 }
 
 // 列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
-func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bool, pid string, play func()) {
+func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bool, pid string, ranked bool, play func()) {
 	p := a.pal
 	tr := &tracks[i]
 	w, _ := c.Size()
@@ -731,6 +731,13 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			switch {
 			case selecting:
 				a.trackSelectionMark(c, selected)
+			case ranked:
+				// 月榜的名次是报告数据；鼠标移入或开始播放也不替换成播放图标。
+				ink := p.muted
+				if i < 3 {
+					ink = a.reportBlue()
+				}
+				ui.Textf(c, "%02d", i+1).FontSize(17).FontWeight(700).FontFeatures("tnum").TextColor(ink)
 			case playing:
 				a.nowPlayingBars(c)
 			case hovered && !tr.Unavailable:
@@ -776,7 +783,11 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 		})
 		if tr.PlayCount > 0 {
-			ui.Text(c, Tf("%d plays", tr.PlayCount)).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(76).TextAlign(ui.End).SingleLine()
+			ink := p.faint
+			if ranked {
+				ink = p.text
+			}
+			ui.Text(c, Tf("%d plays", tr.PlayCount)).FontSize(12).FontFeatures("tnum").TextColor(ink).Width(76).TextAlign(ui.End).SingleLine()
 		}
 		ui.Text(c, clock(tr.Length())).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint).Width(52).TextAlign(ui.End)
 		if selecting {

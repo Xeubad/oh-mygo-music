@@ -77,6 +77,9 @@ func (a *app) browsePage(c *ui.Context) {
 	if lib.id == "qishui-app-login" && id == "listening-modes" && a.listeningModes(c, d) {
 		return
 	}
+	if lib.id == "netease" && id == "listen" && a.listenReport(c, d.page) {
+		return
+	}
 	a.browseRows(c, d.page, id, func(c *ui.Context) { a.browseHeader(c, d.page) })
 }
 
