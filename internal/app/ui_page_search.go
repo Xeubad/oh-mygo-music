@@ -167,34 +167,75 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 	})
 }
 
-// noMatchNote 是过滤后没有结果时的提示。
-func (a *app) noMatchNote(c *ui.Context) {
-	ui.Text(c, T("No songs match")).FontSize(13).TextColor(a.pal.muted).Padding(8, 12)
+// noMatchState 是搜索没有结果时居中的空状态；副标题和按钮由调用者补。
+func (a *app) noMatchState(c *ui.Context, more func()) {
+	p := a.pal
+	ui.Column(c).Padding(56, 24, 40, 24).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(44, 44).Radius(22).Background(p.hover).Center().Children(func() {
+			ui.Icon(c, iconSearch).Size(17, 17).TextColor(p.muted)
+		})
+		ui.Text(c, T("No songs match")).FontSize(15).FontWeight(600)
+		if more != nil {
+			more()
+		}
+	})
 }
 
-// playlistNoMatch 在过滤后没有结果时，说明歌单还有没载入的歌；音源支持
-// 分页时再给一个按钮，让用户主动拉一页继续搜。
-func (a *app) playlistNoMatch(c *ui.Context, pl *music.Playlist, s *localSearchState) {
-	a.noMatchNote(c)
-	if s.noMore || pl.TrackCount <= len(pl.Tracks) {
+// noMatchNote 是过滤后没有结果时的提示。
+func (a *app) noMatchNote(c *ui.Context) {
+	a.noMatchState(c, nil)
+}
+
+// searchMoreButton 是继续往后加载歌单的按钮；primary 用于空状态里的主行动。
+func (a *app) searchMoreButton(c *ui.Context, pl *music.Playlist, s *localSearchState, primary bool) {
+	if s.noMore || !a.library.can("playlistTracks") {
 		return
 	}
 	p := a.pal
-	ui.Row(c).Padding(0, 12, 6, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, Tf("%d of %d songs loaded", len(pl.Tracks), pl.TrackCount)).FontSize(12).TextColor(p.muted)
-		if !a.library.can("playlistTracks") {
+	label := T("Search More")
+	if s.loadingMore {
+		label = T("Searching…")
+	}
+	bg, fg := p.hover.Over(p.bg), p.text
+	if primary {
+		bg, fg = p.accent, p.onAccent
+	}
+	if pillButton(c.Key("search-more"), iconSearch, label, bg, fg).Clicked() && !s.loadingMore {
+		a.loadMorePlaylistTracks(pl, s)
+	}
+}
+
+// playlistNoMatch 是歌单过滤后没有结果时的空状态：说明还有没载入的歌，
+// 音源支持分页时再给一个主按钮，让用户主动拉一页继续搜。
+func (a *app) playlistNoMatch(c *ui.Context, pl *music.Playlist, s *localSearchState) {
+	p := a.pal
+	rest := pl.TrackCount - len(pl.Tracks)
+	a.noMatchState(c, func() {
+		if rest <= 0 {
 			return
 		}
-		label := T("Search More")
-		if s.loadingMore {
-			label = T("Searching…")
-		}
-		if pillButton(c.Key("search-more"), iconSearch, label, p.hover.Over(p.bg), p.text).Clicked() && !s.loadingMore {
-			a.loadMorePlaylistTracks(pl, s)
-		}
+		ui.Text(c, Tf("%d more songs are not loaded", rest)).FontSize(12.5).TextColor(p.muted)
+		a.searchMoreButton(c, pl, s, true)
 	})
+}
+
+// playlistSearchFoot 是歌单搜索结果的页脚：没有结果时给居中的空状态，
+// 有结果时在列表末尾也留一个继续往后搜的入口。
+func (a *app) playlistSearchFoot(c *ui.Context, pl *music.Playlist, s *localSearchState, tracks []music.Track) {
+	if strings.TrimSpace(s.query) == "" {
+		return
+	}
+	if len(tracks) == 0 {
+		a.playlistNoMatch(c, pl, s)
+	} else if rest := pl.TrackCount - len(pl.Tracks); rest > 0 && !s.noMore {
+		p := a.pal
+		ui.Row(c).Padding(16, 12, 20, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, Tf("%d more songs are not loaded", rest)).FontSize(12).TextColor(p.muted)
+			a.searchMoreButton(c, pl, s, false)
+		})
+	}
 	if s.moreErr != "" {
-		ui.Text(c, s.moreErr).FontSize(12).TextColor(p.muted).Padding(0, 12, 6, 12)
+		ui.Text(c, s.moreErr).FontSize(12).TextColor(a.pal.muted).AlignSelf(ui.Center).Padding(0, 24, 12, 24)
 	}
 }
 

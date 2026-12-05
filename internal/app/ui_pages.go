@@ -287,9 +287,7 @@ func (a *app) playlistPage(c *ui.Context) {
 			a.pageSearchRow(c, pl.Tracks, &tracks, false, T("Search in This Playlist"))
 		})
 		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
-			if len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
-				a.playlistNoMatch(c, pl, s)
-			}
+			a.playlistSearchFoot(c, pl, s, tracks)
 		})
 	})
 }
@@ -349,6 +347,10 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.T
 // playButtons are the buttons of a page that play what it lists, in order or
 // shuffled.
 func (a *app) playButtons(c *ui.Context, tracks []music.Track) {
+	// 列表被搜空时不摆播放和随机播放，免得点了没有任何可放的歌。
+	if len(tracks) == 0 {
+		return
+	}
 	p := a.pal
 	if pillButton(c.Key("play"), iconPlay, T("Play"), p.accent, p.onAccent).Clicked() {
 		if a.pl.Shuffle() {

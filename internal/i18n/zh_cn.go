@@ -405,7 +405,7 @@ var zhCN = map[string]string{
 	"No songs match":                         "没有匹配的歌曲",
 	"%d / %d":                                "%d / %d",
 	"Search More":                            "继续搜索",
-	"%d of %d songs loaded":                  "已载入 %d / %d 首",
+	"%d more songs are not loaded":           "还有 %d 首没载入",
 	"Couldn't load more songs":               "无法载入更多歌曲",
 	"Added to Liked Songs":                   "已添加到我喜欢的音乐",
 	"Added to the playlist":                  "已添加到歌单",

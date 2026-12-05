@@ -180,6 +180,49 @@ func TestPlaylistSearchLoadsMorePages(t *testing.T) {
 	}
 }
 
+// 已经搜到歌时，也还能继续往后加载，把后面页里的匹配也找出来。
+func TestPlaylistSearchCanGoOnWithResults(t *testing.T) {
+	a := editTestApp()
+	pl := a.playlists["10"]
+	pl.TrackCount = 3
+	pl.Tracks = []music.Track{song("1", "晴天", "周杰伦")}
+	var offsets []int
+	fake(a).playlistTracks = func(id string, offset int) (*music.Page, error) {
+		offsets = append(offsets, offset)
+		return &music.Page{Tracks: []music.Track{song("2", "晴天娃娃", "某人")}}, nil
+	}
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("Search Songs")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	tt.Type("qingtian")
+	settled(tt)
+	if !tt.HasText("晴天") {
+		t.Fatal("the matching song does not show")
+	}
+	if !tt.HasText(T("Search More")) {
+		t.Fatal("no way to keep searching after a match")
+	}
+	if err := tt.Click(T("Search More")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	until(t, ch, func() bool { return len(pl.Tracks) == 2 })
+	settled(tt)
+	if !tt.HasText("晴天娃娃") {
+		t.Error("a match on the next page did not show")
+	}
+	if len(offsets) != 1 || offsets[0] != 1 {
+		t.Errorf("asked for offsets %v, want 1", offsets)
+	}
+	if tt.HasText(T("Search More")) {
+		t.Error("the button stays after the last page")
+	}
+}
+
 // 音源不支持歌单分页时，只说明还有歌没载入，不给点不动的按钮。
 func TestPlaylistSearchMoreNeedsPagedSource(t *testing.T) {
 	a := editTestApp()
@@ -194,7 +237,7 @@ func TestPlaylistSearchMoreNeedsPagedSource(t *testing.T) {
 	settled(tt)
 	tt.Type("yequ")
 	settled(tt)
-	if !tt.HasText(Tf("%d of %d songs loaded", 1, 4)) {
+	if !tt.HasText(Tf("%d more songs are not loaded", 3)) {
 		t.Error("it does not say only some songs are loaded")
 	}
 	if tt.HasText(T("Search More")) {
@@ -235,6 +278,9 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	tt.Type("yequ")
 	settled(tt)
 	saveFrame(t, dir, "playlist-search-more.png", tt.Image())
+	tt.SetDark(true)
+	settled(tt)
+	saveFrame(t, dir, "playlist-search-more-dark.png", tt.Image())
 }
 
 // 喜欢页搜索时把剩下的页也加载完，未加载页里的歌也能搜到。
