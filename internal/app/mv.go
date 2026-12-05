@@ -52,9 +52,9 @@ func mvSourceFor(id mv.SourceID, cookie string, quality mv.QualityOptions) mv.So
 	}
 }
 
-// mvSource 返回当前首选的 MV 源；多源顺序接入后在这里扩展。
-func mvSource(cookie string, quality mv.QualityOptions) mv.Source {
-	return mvSourceFor(mv.SourceBilibili, cookie, quality)
+// mvSearchSource 按源搜索；测试替换它来避开网络。
+var mvSearchSource = func(ctx context.Context, source mv.SourceID, query, cookie string) ([]mv.Candidate, error) {
+	return mvSourceFor(source, cookie, mv.QualityOptions{}).Search(ctx, query)
 }
 
 var mvResolve = func(ctx context.Context, source mv.SourceID, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
@@ -421,21 +421,41 @@ func (a *app) autoMatchMV(tr *music.Track) {
 	}()
 }
 
-// autoPickMV 为没有绑定的歌挑一条 MV：先按「歌名 歌手」找有把握的，
-// 找不到就用歌名再搜一次、直接取第一条。
-//
-// 兜底取第一条是听众定的规则：这类歌常常只有手书、翻制或音频版上传，
-// 没有把握的严格门槛会让 MV 页一直空着；宁可先给一个画面，不好再换。
+// autoPickMV 按源顺序为没有绑定的歌挑一条 MV：前一源没有任何可用结果时才试下一个。
 func autoPickMV(ctx context.Context, track music.Track, cookie string) (mv.Candidate, bool) {
 	duration := time.Duration(track.Duration) * time.Millisecond
-	if found, err := mvSearchCandidates(ctx, strings.TrimSpace(track.Name+" "+track.ArtistNames()), cookie); err == nil {
-		ranked := mv.Rank(found, track.Name, track.ArtistNames(), duration, 8)
-		if pick, ok := mv.AutoMatch(ranked, track.Name, duration); ok {
+	for _, source := range mvSourceOrder() {
+		pick, ok := autoPickFromSource(ctx, source, track, duration, cookie)
+		if ok {
 			return pick, true
 		}
+		// 整体超时后继续试只会把等待拖得更久。
+		if ctx.Err() != nil {
+			return mv.Candidate{}, false
+		}
 	}
-	// 兜底：只按歌名搜，取排在第一的那条。
-	found, err := mvSearchCandidates(ctx, strings.TrimSpace(track.Name), cookie)
+	return mv.Candidate{}, false
+}
+
+// autoPickFromSource 在一个源里先按严格门槛找，找不到就用歌名再搜一次、直接取第一条。
+//
+// 兜底是听众定的规则：这类歌常常只有手书、翻制或音频版上传，
+// 没有把握的严格门槛会让 MV 页一直空着；宁可先给一个画面，不好再换。
+func autoPickFromSource(ctx context.Context, source mv.SourceID, track music.Track, duration time.Duration, cookie string) (mv.Candidate, bool) {
+	if query := strings.TrimSpace(track.Name + " " + track.ArtistNames()); query != "" {
+		if found, err := mvSearchSource(ctx, source, query, cookie); err == nil {
+			ranked := mv.Rank(found, track.Name, track.ArtistNames(), duration, 8)
+			if pick, ok := mv.AutoMatch(ranked, track.Name, duration); ok {
+				pick.Source = source
+				return pick, true
+			}
+		}
+	}
+	name := strings.TrimSpace(track.Name)
+	if name == "" {
+		return mv.Candidate{}, false
+	}
+	found, err := mvSearchSource(ctx, source, name, cookie)
 	if err != nil {
 		return mv.Candidate{}, false
 	}
@@ -443,7 +463,9 @@ func autoPickMV(ctx context.Context, track music.Track, cookie string) (mv.Candi
 	if len(ranked) == 0 {
 		return mv.Candidate{}, false
 	}
-	return ranked[0], true
+	pick := ranked[0]
+	pick.Source = source
+	return pick, true
 }
 
 // autoMatchDone 在主线程收尾：挑到了就写绑定，两条搜索都空就记下“没搜到”，

@@ -64,11 +64,14 @@ func TestMVSkipsUnboundTrack(t *testing.T) {
 // 没绑定的歌在 MV 页签显示时搜一次并写成自动绑定，之后按它加载画面。
 func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 	a := newTestApp()
-	old, oldResolve := mvSearchCandidates, mvResolve
-	defer func() { mvSearchCandidates, mvResolve = old, oldResolve }()
-	searches := 0
-	mvSearchCandidates = func(_ context.Context, query, _ string) ([]mv.Candidate, error) {
-		searches++
+	old, oldResolve := mvSearchSource, mvResolve
+	defer func() { mvSearchSource, mvResolve = old, oldResolve }()
+	searches := map[mv.SourceID]int{}
+	mvSearchSource = func(_ context.Context, source mv.SourceID, query, _ string) ([]mv.Candidate, error) {
+		searches[source]++
+		if source != mv.SourceBilibili {
+			return nil, nil // 首选源没有结果，回退到 B 站
+		}
 		return []mv.Candidate{{VideoID: "BVAUTO", Title: query, Duration: 200 * time.Second}}, nil
 	}
 	mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
@@ -84,15 +87,15 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying, a.npPane = true, paneMV
-	// 每帧都会调用 openMV，同一首歌只该搜一次。
+	// 每帧都会调用 openMV，同一首歌只该搜一轮。
 	a.openMV()
 	a.openMV()
 	runPost(t, ch)
-	if searches != 1 {
-		t.Fatalf("searched %d times, want once", searches)
+	if searches[mv.SourceNetease] == 0 || searches[mv.SourceBilibili] != 1 {
+		t.Fatalf("searches %v, want netease tried and Bilibili searched once", searches)
 	}
 	binding, ok := store.CurrentBinding("fake", "auto-1")
-	if !ok || binding.VideoID != "BVAUTO" || !binding.Auto {
+	if !ok || binding.VideoID != "BVAUTO" || !binding.Auto || binding.MVSource != mv.SourceBilibili {
 		t.Fatalf("binding %+v, %v", binding, ok)
 	}
 	// 下一次 openMV 有绑定可用了，画面开始加载。
@@ -105,9 +108,9 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 // 关掉自动匹配后，没绑定的歌不去联网。
 func TestMVAutoMatchOffDoesNotSearch(t *testing.T) {
 	a := newTestApp()
-	old := mvSearchCandidates
-	defer func() { mvSearchCandidates = old }()
-	mvSearchCandidates = func(context.Context, string, string) ([]mv.Candidate, error) {
+	old := mvSearchSource
+	defer func() { mvSearchSource = old }()
+	mvSearchSource = func(context.Context, mv.SourceID, string, string) ([]mv.Candidate, error) {
 		t.Error("searched with auto match off")
 		return nil, nil
 	}
@@ -127,10 +130,13 @@ func TestMVAutoMatchOffDoesNotSearch(t *testing.T) {
 // 有把握的没找到时，用歌名再搜一次并直接绑第一条。
 func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 	a := newTestApp()
-	old, oldResolve := mvSearchCandidates, mvResolve
-	defer func() { mvSearchCandidates, mvResolve = old, oldResolve }()
+	old, oldResolve := mvSearchSource, mvResolve
+	defer func() { mvSearchSource, mvResolve = old, oldResolve }()
 	var queries []string
-	mvSearchCandidates = func(_ context.Context, query, _ string) ([]mv.Candidate, error) {
+	mvSearchSource = func(_ context.Context, source mv.SourceID, query, _ string) ([]mv.Candidate, error) {
+		if source != mv.SourceBilibili {
+			return nil, nil
+		}
 		queries = append(queries, query)
 		// 两条都不满足时长要求，严格门槛会拒绝，兜底才该接手。
 		return []mv.Candidate{
@@ -166,9 +172,9 @@ func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 // 两次都没搜到东西时，MV 页的按钮说明“没搜到”，而不是静悄悄什么都不发生。
 func TestMVAutoMatchSaysWhenNothingFound(t *testing.T) {
 	a := newTestApp()
-	old := mvSearchCandidates
-	defer func() { mvSearchCandidates = old }()
-	mvSearchCandidates = func(context.Context, string, string) ([]mv.Candidate, error) {
+	old := mvSearchSource
+	defer func() { mvSearchSource = old }()
+	mvSearchSource = func(context.Context, mv.SourceID, string, string) ([]mv.Candidate, error) {
 		return nil, nil
 	}
 	store, err := mv.Open(t.TempDir() + "/mv.json")
@@ -723,6 +729,43 @@ func TestMVBindSwitchesSources(t *testing.T) {
 	}
 	if kept, ok := store.Binding("net", "switch", mv.SourceNetease); !ok || kept.VideoID != "1001" {
 		t.Fatalf("netease binding lost after switching: %+v ok=%v", kept, ok)
+	}
+}
+
+// 首选源有合格结果时不会再去搜下一个源。
+func TestMVAutoMatchStopsAtFirstSource(t *testing.T) {
+	a := newTestApp()
+	old, oldResolve := mvSearchSource, mvResolve
+	defer func() { mvSearchSource, mvResolve = old, oldResolve }()
+	bilibiliSearches := 0
+	mvSearchSource = func(_ context.Context, source mv.SourceID, query, _ string) ([]mv.Candidate, error) {
+		if source == mv.SourceBilibili {
+			bilibiliSearches++
+			return nil, nil
+		}
+		return []mv.Candidate{{VideoID: "1001", Title: query, Duration: 200 * time.Second}}, nil
+	}
+	mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
+		return nil, errors.New("offline in tests")
+	}
+	store, err := mv.Open(t.TempDir() + "/mv.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mvStore = store
+	tr := song("first-source", "晴天", "周杰伦")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	ch := posts(a)
+	a.nowPlaying, a.npPane = true, paneMV
+	a.openMV()
+	runPost(t, ch)
+	if bilibiliSearches != 0 {
+		t.Fatalf("searched Bilibili %d times, want 0", bilibiliSearches)
+	}
+	binding, ok := store.CurrentBinding("fake", "first-source")
+	if !ok || binding.MVSource != mv.SourceNetease || binding.VideoID != "1001" {
+		t.Fatalf("binding %+v ok=%v, want the netease pick", binding, ok)
 	}
 }
 

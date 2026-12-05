@@ -25,11 +25,6 @@ type mvDialogState struct {
 	epoch      uint64
 }
 
-// mvSearchCandidates 是搜索的测试替换点；生产环境按当前源搜索。
-var mvSearchCandidates = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
-	return mvSource(cookie, mv.QualityOptions{}).Search(ctx, query)
-}
-
 // mvSearchAllSources 同时搜两个源。一个源失败不影响另一个；都失败才报错，
 // 这样网易云服务没开时仍能看到 B 站结果。
 var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
