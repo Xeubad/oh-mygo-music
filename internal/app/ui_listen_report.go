@@ -21,24 +21,24 @@ func listenSectionsOf(page *music.Browse) (s listenSections, ok bool) {
 	for i := range page.Sections {
 		sec := &page.Sections[i]
 		var dest **music.Section
-		switch sec.Title {
-		case "总收听":
+		// 按音源给的稳定 kind 认分区；标题会随语言和文案变，不能当契约。
+		switch sec.Kind {
+		case "listen.total":
 			dest = &s.total
-		case "本周分布":
+		case "listen.week":
 			dest = &s.week
-		case "本月分布":
+		case "listen.month":
 			dest = &s.month
-		case "年度足迹":
+		case "listen.years":
 			dest = &s.years
-		case "今日收听":
+		case "listen.today":
 			dest = &s.today
-		case "本月排行":
+		case "listen.rank":
 			dest = &s.rank
-		default:
-			if sec.Title != "最近报告" && !strings.HasPrefix(sec.Title, "最近报告 · ") {
-				return s, false
-			}
+		case "listen.recap":
 			dest = &s.recap
+		default:
+			return s, false
 		}
 		if *dest != nil || len(sec.Links)+len(sec.Filters)+len(sec.Albums)+len(sec.Artists)+len(sec.Shows)+len(sec.Stations)+len(sec.Playlists) != 0 || sec.MorePage != "" || sec.Input != nil || sec.Pager {
 			return s, false
@@ -50,7 +50,7 @@ func listenSectionsOf(page *music.Browse) (s listenSections, ok bool) {
 		}
 		*dest = sec
 	}
-	return s, s.total != nil && len(s.total.Stats) > 0 && s.total.Stats[0].Label == "累计"
+	return s, s.total != nil && len(s.total.Stats) > 0
 }
 
 // 浏览历史仍由宿主 ListState 管理；周期和图表选择只属于当前报告，不能泄漏给另一音源。
@@ -128,11 +128,11 @@ func (a *app) listenReport(c *ui.Context, page *music.Browse) bool {
 						slices.SortStableFunc(bars, byYear)
 					}
 					ui.Column(c).Gap(14).Children(func() {
-						note := "播放次数"
+						note := T("Plays")
 						if len(bars) > 1 {
-							note = bars[0].Label + "—" + bars[len(bars)-1].Label + "  /  播放次数"
+							note = Tf("%s–%s  /  Plays", bars[0].Label, bars[len(bars)-1].Label)
 						}
-						a.reportHeading(c, "年度足迹", note)
+						a.reportHeading(c, s.years.Title, note)
 						a.reportChart(c, bars, shown)
 					})
 				case "recap":
@@ -147,7 +147,7 @@ func (a *app) listenReport(c *ui.Context, page *music.Browse) bool {
 						a.trackRowPlay(c, sec.Tracks, i, true, "", sec == s.rank, func() { a.pl.PlayTrack(sec.Tracks, i) })
 						return
 					}
-					a.reportHeading(c, sec.Title, strconv.Itoa(len(sec.Tracks))+" 首")
+					a.reportHeading(c, sec.Title, Tf("%d songs", len(sec.Tracks)))
 					if sec == s.today || s.today == nil {
 						tracks := sec.Tracks
 						if sec != s.rank && s.rank != nil {
@@ -227,7 +227,7 @@ func (a *app) reportCover(c *ui.Context, title string, stats []music.Stat, shown
 				ui.Icon(c, iconAlbum).Size(18, 18).TextColor(ink)
 				ui.Text(c, title).FontSize(17).FontWeight(650).TextColor(ink)
 			})
-			ui.Text(c, "累计收听").Margin(15, 0, 0, 0).FontSize(13).TextColor(ink.Alpha(0.83))
+			ui.Text(c, T("Total listening")).Margin(15, 0, 0, 0).FontSize(13).TextColor(ink.Alpha(0.83))
 			metric := ui.RichText(c).FontSize(size).FontWeight(750).TextColor(ink).FontFeatures("tnum").LineHeight(1.2)
 			metric.TransformOrigin(0, 1).AnimatePose(ui.Pose{Scale: 1 - 0.07*b2f(!shown), Fade: 0.8 * b2f(!shown)}, ui.Snappy)
 			metric.Children(func() {
@@ -243,7 +243,7 @@ func (a *app) reportCover(c *ui.Context, title string, stats []music.Stat, shown
 			ui.Row(c).Wrap().Padding(14, inset).Gap(10).Children(func() {
 				for i, stat := range stats[1:] {
 					ui.Column(c.Key(i)).Basis(88).Grow(1).Gap(4).Children(func() {
-						caption := stat.Label + "收听"
+						caption := Tf("%s listening", stat.Label)
 						ui.Text(c, caption).TextColor(ink.Alpha(0.75)).FontSize(12)
 						ui.Text(c, stat.Value).FontSize(16).FontWeight(650).TextColor(ink)
 						if stat.Hint != "" {
@@ -258,7 +258,7 @@ func (a *app) reportCover(c *ui.Context, title string, stats []music.Stat, shown
 
 func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 	_, dates, _ := strings.Cut(sec.Title, " · ")
-	a.reportHeading(c, "最近一周报告", dates)
+	a.reportHeading(c, T("Latest weekly report"), dates)
 	if len(sec.Stats)+len(sec.Bars) == 0 {
 		a.empty(c, sec.Empty)
 		return
@@ -266,9 +266,10 @@ func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 	// 周报先说这一周听得怎样，再把歌曲、歌手和风格排在一起，不让普通数字拆散偏好卡。
 	var facts, favorites []music.Stat
 	for _, stat := range sec.Stats {
-		if strings.Contains(stat.Label, "歌曲") || strings.Contains(stat.Label, "歌手") || strings.Contains(stat.Label, "风格") || strings.Contains(stat.Label, "最爱") {
+		switch stat.Kind {
+		case "song", "artist", "style":
 			favorites = append(favorites, stat)
-		} else {
+		default:
 			facts = append(facts, stat)
 		}
 	}
@@ -291,12 +292,12 @@ func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 		ui.Grid(c).Columns(cols).Gap(10).Margin(14, 0, 0, 0).Children(func() {
 			for i, stat := range favorites {
 				icon := iconCharts
-				switch {
-				case strings.Contains(stat.Label, "歌手"):
+				switch stat.Kind {
+				case "artist":
 					icon = iconUser
-				case strings.Contains(stat.Label, "歌曲"):
+				case "song":
 					icon = iconNote
-				case strings.Contains(stat.Label, "风格"):
+				case "style":
 					icon = iconRadio
 				}
 				ui.Column(c.Key(i)).MinWidth(0).Padding(16).Gap(7).Radius(12).Background(a.reportBlue().Alpha(0.09).Over(a.pal.bg)).Children(func() {
@@ -315,7 +316,7 @@ func (a *app) reportRecap(c *ui.Context, sec *music.Section, shown bool) {
 	if len(sec.Bars) > 0 {
 		ui.Column(c).Margin(12, 0, 0, 0).Children(func() {
 			a.reportPanel(c, func() {
-				a.reportHeading(c, "收听时段", "分钟")
+				a.reportHeading(c, T("Listening by hour"), T("minutes"))
 				a.reportChart(c, sec.Bars, shown)
 			})
 		})

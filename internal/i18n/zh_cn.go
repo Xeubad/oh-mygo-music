@@ -1307,4 +1307,16 @@ var zhCN = map[string]string{
 	"Copied details":         "已复制详情",
 	"Open Logs":              "打开日志",
 	"The log has the full details. Reloading starts from here; the music keeps playing.": "完整信息在日志里。重新加载会从当前页面继续，音乐不会停。",
+
+	"Listening rhythm":     "收听节奏",
+	"Daily duration":       "每日时长",
+	"This week":            "本周",
+	"This month":           "本月",
+	"No records yet":       "暂无记录",
+	"Total listening":      "累计收听",
+	"%s listening":         "%s收听",
+	"Latest weekly report": "最近一周报告",
+	"Listening by hour":    "收听时段",
+	"minutes":              "分钟",
+	"%s–%s  /  Plays":      "%s—%s  /  播放次数",
 }

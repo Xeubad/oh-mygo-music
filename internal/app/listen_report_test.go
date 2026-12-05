@@ -64,15 +64,15 @@ func openListenReportFixture(t *testing.T) *app {
 		return bars
 	}
 	page := &music.Browse{Title: "听歌足迹", Subtitle: "累计收听 8 小时 49 分", Sections: []music.Section{
-		{Title: "总收听", Stats: []music.Stat{
+		{Title: "总收听", Kind: "listen.total", Stats: []music.Stat{
 			{Label: "累计", Value: "8 小时 49 分"}, {Label: "今天", Value: "48 分钟"},
 			{Label: "本周", Value: "2 小时 29 分", Hint: "听了 6 天"}, {Label: "本月", Value: "2 小时 10 分", Hint: "听了 4 天"},
 		}},
-		{Title: "今日收听", Tracks: today},
-		{Title: "本周分布", Bars: days(0, 19, 15, 0, 18, 17, 32, 48)},
-		{Title: "本月分布", Bars: days(2, 0, 17, 28, 37, 48)},
-		{Title: "本月排行", Tracks: rank},
-		{Title: "年度足迹", Bars: []music.Bar{
+		{Title: "今日收听", Kind: "listen.today", Tracks: today},
+		{Title: "本周分布", Kind: "listen.week", Bars: days(0, 19, 15, 0, 18, 17, 32, 48)},
+		{Title: "本月分布", Kind: "listen.month", Bars: days(2, 0, 17, 28, 37, 48)},
+		{Title: "本月排行", Kind: "listen.rank", Tracks: rank},
+		{Title: "年度足迹", Kind: "listen.years", Bars: []music.Bar{
 			{Label: "2018", Value: 3, Text: "3 次 · 8 分钟"},
 			{Label: "2019", Value: 13, Text: "13 次 · 39 分钟"},
 			{Label: "2020", Value: 0, Text: "0 次 · 0 秒"},
@@ -83,10 +83,10 @@ func openListenReportFixture(t *testing.T) *app {
 			{Label: "2025", Value: 18, Text: "18 次 · 51 分钟"},
 			{Label: "2026", Value: 70, Text: "70 次 · 3 小时 28 分"},
 		}},
-		{Title: listenReportTitle, Empty: "这周还没有生成报告", Stats: []music.Stat{
+		{Title: listenReportTitle, Kind: "listen.recap", Empty: "这周还没有生成报告", Stats: []music.Stat{
 			{Label: "本周共听", Value: "59 分钟", Hint: "比上周多听 12 分钟"},
-			{Label: "最爱歌曲", Value: "夜航船", Hint: "岑野"}, {Label: "最爱歌手", Value: "雾岛乐队"},
-			{Label: "最爱风格", Value: "独立流行"},
+			{Label: "最爱歌曲", Value: "夜航船", Hint: "岑野", Kind: "song"}, {Label: "最爱歌手", Value: "雾岛乐队", Kind: "artist"},
+			{Label: "最爱风格", Value: "独立流行", Kind: "style"},
 		}, Bars: []music.Bar{
 			{Label: "清晨", Value: 3, Text: "3 分钟"}, {Label: "上午", Value: 8, Text: "8 分钟"},
 			{Label: "中午", Value: 2, Text: "2 分钟"}, {Label: "下午", Value: 12, Text: "12 分钟"},

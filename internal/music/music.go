@@ -219,6 +219,9 @@ type Input struct {
 // shown in the order of the fields.
 type Section struct {
 	Title string `json:"title,omitempty"`
+	// Kind is the source's stable name for this section. The app lays out a
+	// page of its own by kind, since a title is localized and may change.
+	Kind string `json:"kind,omitempty"`
 	// Filters 是排在内容之前的紧凑筛选栏，选中状态由音源提供。
 	Filters   []Link     `json:"filters,omitempty"`
 	Tracks    []Track    `json:"tracks,omitempty"`
@@ -269,6 +272,9 @@ type Stat struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
 	Hint  string `json:"hint,omitempty"`
+	// Kind groups a figure, such as "song" or "artist" in a weekly report, so
+	// the app can place it without reading a localized label.
+	Kind string `json:"kind,omitempty"`
 }
 
 // Bar is one labelled measurement in a section's horizontal chart.

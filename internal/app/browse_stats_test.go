@@ -102,8 +102,8 @@ func TestBrowseAllZeroBars(t *testing.T) {
 // 插件给已知分区追加新内容时应退回通用页，不能在报告里悄悄丢掉它。
 func TestListenReportKeepsUnknownContent(t *testing.T) {
 	page := &music.Browse{Sections: []music.Section{
-		{Title: "总收听", Stats: []music.Stat{{Label: "累计", Value: "0 秒"}}},
-		{Title: "年度足迹", Bars: []music.Bar{{Label: "2025"}}, Tracks: []music.Track{song("extra", "年度代表作")}},
+		{Title: "总收听", Kind: "listen.total", Stats: []music.Stat{{Label: "累计", Value: "0 秒"}}},
+		{Title: "年度足迹", Kind: "listen.years", Bars: []music.Bar{{Label: "2025"}}, Tracks: []music.Track{song("extra", "年度代表作")}},
 	}}
 	if _, ok := listenSectionsOf(page); ok {
 		t.Fatal("不支持年度区块附带曲目的报告接管了页面")
