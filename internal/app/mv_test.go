@@ -748,10 +748,11 @@ func TestMVSearchGroupsBothSources(t *testing.T) {
 	}
 }
 
-// 手动挑另一个源的候选后当前源跟着换，原有那条绑定仍然保留。
+// 手动挑另一个源的候选后当前源跟着换，原有那条绑定仍然保留；重启后仍是这个选择。
 func TestMVBindSwitchesSources(t *testing.T) {
 	a := newTestApp()
-	store, err := mv.Open(t.TempDir() + "/mv.json")
+	path := t.TempDir() + "/mv.json"
+	store, err := mv.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,6 +772,15 @@ func TestMVBindSwitchesSources(t *testing.T) {
 	}
 	if kept, ok := store.Binding("net", "switch", mv.SourceNetease); !ok || kept.VideoID != "1001" {
 		t.Fatalf("netease binding lost after switching: %+v ok=%v", kept, ok)
+	}
+
+	// 重新打开存储模拟重启：仍然直接用 B 站那条。
+	reopened, err := mv.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := reopened.CurrentBinding("net", "switch"); !ok || got.MVSource != mv.SourceBilibili || got.VideoID != "BV1" {
+		t.Fatalf("binding after restart: %+v ok=%v", got, ok)
 	}
 }
 

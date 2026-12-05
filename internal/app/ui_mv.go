@@ -65,6 +65,7 @@ var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.C
 
 // rankCandidates 按源分组、组内按匹配分排序。两个源的评分口径不同，
 // 不能混在一起排；界面也按这个顺序插入组标题。
+// 每源只留前 3 条：面板首屏要能同时看到两个组的来源，更多靠搜索词细化。
 func (a *app) rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidate {
 	duration := time.Duration(tr.Duration) * time.Millisecond
 	out := make([]mv.Candidate, 0, len(found))
@@ -75,7 +76,7 @@ func (a *app) rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidat
 				group = append(group, candidate)
 			}
 		}
-		out = append(out, mv.Rank(group, tr.Name, tr.ArtistNames(), duration, 8)...)
+		out = append(out, mv.Rank(group, tr.Name, tr.ArtistNames(), duration, 3)...)
 	}
 	return out
 }
@@ -255,7 +256,7 @@ func (a *app) mvDialogView(c *ui.Context) {
 	d := &a.mvDialog
 	ui.DialogBase(c.Key("mv-binding"), &d.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(560).Height(460).Padding(20).Radius(18).Gap(12).
+		panel.Width(560).Height(560).Padding(20).Radius(18).Gap(12).
 			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
 			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
 		panel.Children(func() {
