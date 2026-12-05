@@ -26,11 +26,9 @@ type mvDialogState struct {
 	epoch      uint64
 }
 
-// mvSearchCandidates 是搜索的测试替换点；生产环境直接查 B 站。
+// mvSearchCandidates 是搜索的测试替换点；生产环境按当前源搜索。
 var mvSearchCandidates = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
-	client := mv.NewClient()
-	client.Cookie = cookie
-	return client.Search(ctx, query)
+	return mvSource(cookie, mv.QualityOptions{}).Search(ctx, query)
 }
 
 // mvButton 在 MV 页提供一个入口，已有绑定时把操作收在同一菜单里。

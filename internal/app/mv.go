@@ -41,10 +41,13 @@ type mvState struct {
 	controls bool
 }
 
+// mvSource 返回当前首选的 MV 源；多源顺序接入后在这里扩展。
+func mvSource(cookie string, quality mv.QualityOptions) mv.Source {
+	return mv.NewBilibili(cookie, quality)
+}
+
 var mvResolve = func(ctx context.Context, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
-	client := mv.NewClient()
-	client.Cookie, client.Quality = cookie, options
-	return client.Resolve(ctx, videoID)
+	return mvSource(cookie, options).Resolve(ctx, videoID)
 }
 
 func mvStreamResolver(videoID string, quality mv.QualityOptions, cookie string) func(context.Context) (*mv.Resolved, error) {

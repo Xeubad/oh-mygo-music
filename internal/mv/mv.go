@@ -9,6 +9,8 @@ import "time"
 
 // Candidate 是一次搜索里的一条待确认结果。它不是绑定，听众确认前不生效。
 type Candidate struct {
+	// Source 是候选来自哪个 MV 源；同一视频 ID 在不同源之间不可互换。
+	Source    SourceID
 	VideoID   string
 	Title     string
 	Uploader  string
