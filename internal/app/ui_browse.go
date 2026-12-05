@@ -210,27 +210,32 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 		cards(rowPlaylists, sec, s, len(sec.Playlists), cols)
 		cards(rowShows, sec, s, len(sec.Shows), cols)
 		cards(rowStations, sec, s, len(sec.Stations), cols)
-		links := sec.Links
-		if sec.OneRow {
-			links = links[:min(len(links), cols)]
-		}
-		// 有图入口仍按列数分行，无图入口汇成紧凑胶囊行。
-		for from := 0; from < len(links); {
-			if links[from].ImageURL == "" {
+		if sec.Circles {
+			// 圆形入口即使没有封面也占一列，不能拆进文字胶囊行。
+			cards(rowLinks, sec, s, len(sec.Links), cols)
+		} else {
+			links := sec.Links
+			if sec.OneRow {
+				links = links[:min(len(links), cols)]
+			}
+			// 有图入口仍按列数分行，无图入口汇成紧凑胶囊行。
+			for from := 0; from < len(links); {
+				if links[from].ImageURL == "" {
+					to := from + 1
+					for to < len(links) && links[to].ImageURL == "" {
+						to++
+					}
+					rows = append(rows, browseRow{rowTextLinks, s, from, to})
+					from = to
+					continue
+				}
 				to := from + 1
-				for to < len(links) && links[to].ImageURL == "" {
+				for to < min(from+cols, len(links)) && links[to].ImageURL != "" {
 					to++
 				}
-				rows = append(rows, browseRow{rowTextLinks, s, from, to})
+				rows = append(rows, browseRow{rowLinks, s, from, to})
 				from = to
-				continue
 			}
-			to := from + 1
-			for to < min(from+cols, len(links)) && links[to].ImageURL != "" {
-				to++
-			}
-			rows = append(rows, browseRow{rowLinks, s, from, to})
-			from = to
 		}
 		if sec.Empty != "" && len(sec.Filters)+len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
 			rows = append(rows, browseRow{rowEmpty, s, 0, 0})
@@ -467,12 +472,41 @@ func (a *app) cardRow(c *ui.Context, sec *music.Section, r browseRow, cols int) 
 				a.stationCard(c.Key(sec.Stations[i].ID), &sec.Stations[i])
 			case rowLinks:
 				l := &sec.Links[i]
-				if a.coverCard(c.Key(l.Page), l.Title, l.ImageURL, l.Subtitle, nil) {
+				if sec.Circles {
+					if a.circleLinkCard(c.Key(l.Page), l) {
+						a.open(route{page: pageBrowse, id: l.Page})
+					}
+				} else if a.coverCard(c.Key(l.Page), l.Title, l.ImageURL, l.Subtitle, nil) {
 					a.open(route{page: pageBrowse, id: l.Page})
 				}
 			}
 		}
 	})
+}
+
+// circleLinkCard 只负责页面导航，不展示副标题或播放操作。
+func (a *app) circleLinkCard(c *ui.Context, l *music.Link) bool {
+	p := a.pal
+	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(l.Title)
+	hovered := card.Hovered()
+	card.Children(func() {
+		art := ui.Box(c).AspectRatio(1).Radius(999)
+		if hovered {
+			art.Shadow(0, 12, 28, -6, p.cardShade)
+		} else {
+			art.Shadow(0, 0, 0, 0, ui.Color{})
+		}
+		art.Children(func() {
+			a.coverFill(c, l.ImageURL, 400, 999)
+			if l.ImageURL == "" {
+				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconNote).Size(40, 40).TextColor(p.faint)
+				})
+			}
+		})
+		ui.Text(c, l.Title).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35).TextAlign(ui.Center)
+	})
+	return card.Clicked()
 }
 
 // sectionOf finds the section a section's page shows.
