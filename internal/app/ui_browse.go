@@ -210,19 +210,28 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 		cards(rowPlaylists, sec, s, len(sec.Playlists), cols)
 		cards(rowShows, sec, s, len(sec.Shows), cols)
 		cards(rowStations, sec, s, len(sec.Stations), cols)
+		// 指定列数只约束链接，其他卡片保留各自的自适应列宽。
+		linkCols := cols
+		if sec.Columns > 0 {
+			linkCols = sec.Columns
+		}
 		if sec.Circles {
 			// 圆形入口即使没有封面也占一列，不能拆进文字胶囊行。
-			cards(rowLinks, sec, s, len(sec.Links), cols)
+			cards(rowLinks, sec, s, len(sec.Links), linkCols)
 		} else {
 			links := sec.Links
 			if sec.OneRow {
-				links = links[:min(len(links), cols)]
+				links = links[:min(len(links), linkCols)]
 			}
-			// 有图入口仍按列数分行，无图入口汇成紧凑胶囊行。
+			// 无图入口默认汇成紧凑胶囊行，仅显式列数限制每行数量。
 			for from := 0; from < len(links); {
 				if links[from].ImageURL == "" {
 					to := from + 1
-					for to < len(links) && links[to].ImageURL == "" {
+					limit := len(links)
+					if sec.Columns > 0 {
+						limit = min(limit, from+linkCols)
+					}
+					for to < limit && links[to].ImageURL == "" {
 						to++
 					}
 					rows = append(rows, browseRow{rowTextLinks, s, from, to})
@@ -230,7 +239,7 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 					continue
 				}
 				to := from + 1
-				for to < min(from+cols, len(links)) && links[to].ImageURL != "" {
+				for to < min(from+linkCols, len(links)) && links[to].ImageURL != "" {
 					to++
 				}
 				rows = append(rows, browseRow{rowLinks, s, from, to})
@@ -457,6 +466,10 @@ const cardRowGap = 28
 // cardRow is a row of a section's cards, which keep their columns whatever
 // the number in the last row.
 func (a *app) cardRow(c *ui.Context, sec *music.Section, r browseRow, cols int) {
+	// 渲染与链接分行使用同一列数，避免六个入口在 Grid 内再次换行。
+	if r.kind == rowLinks && sec.Columns > 0 {
+		cols = sec.Columns
+	}
 	ui.Grid(c).Columns(cols).GapX(20).Margin(0, 12, cardRowGap, 12).Children(func() {
 		for i := r.from; i < r.to; i++ {
 			switch r.kind {

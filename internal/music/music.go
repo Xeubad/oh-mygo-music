@@ -225,6 +225,9 @@ type Section struct {
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
+	// Columns lays the section's Links out in this many columns, one row when
+	// it covers them all. Zero fits as many columns as the row holds.
+	Columns int `json:"columns,omitempty"`
 	// Circles lays Links out as a row of round icon entries, like a launcher.
 	Circles bool `json:"circles,omitempty"`
 	// Input asks for text on this page, above what the section lists.
