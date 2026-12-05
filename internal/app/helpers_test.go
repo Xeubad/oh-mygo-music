@@ -105,11 +105,15 @@ type fakeSource struct {
 	comments    func(track string, offset int) (*music.CommentPage, error)
 	likeComment func(track, comment string, on bool) error
 	postComment func(track, text string) (*music.Comment, error)
-	lyrics      func(id string) (*music.Lyrics, error)
-	lyricsCtx   func(context.Context, string) (*music.Lyrics, error)
-	stream      func(id, quality string) (*music.Stream, error)
-	setSetting  func(key, value string) error
-	stopped     func(track music.Track, heard, duration time.Duration, finished bool)
+	// 由测试专用包装实现可选接口，基础来源仍可用于验证入口隐藏。
+	commentsOf    func(kind, id string, offset int) (*music.CommentPage, error)
+	likeCommentOf func(kind, id, commentID string, on bool) error
+	postCommentOf func(kind, id, text string) (*music.Comment, error)
+	lyrics        func(id string) (*music.Lyrics, error)
+	lyricsCtx     func(context.Context, string) (*music.Lyrics, error)
+	stream        func(id, quality string) (*music.Stream, error)
+	setSetting    func(key, value string) error
+	stopped       func(track music.Track, heard, duration time.Duration, finished bool)
 
 	// 歌单只载入一部分时，继续取下一页；nil 表示不支持。
 	playlistTracks func(id string, offset int) (*music.Page, error)

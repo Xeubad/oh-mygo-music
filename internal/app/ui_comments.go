@@ -16,10 +16,13 @@ import (
 type commentState struct {
 	track   string // whose comments they are: its source and ID
 	lib     *library
-	id      string // its ID
+	id      string          // its ID
+	kind    string          // 非空时通过 ResourceCommenter 访问资源，歌曲评论保留原接口。
+	liking  map[string]bool // 资源点赞等待落地后再接受下一次操作，避免失败回滚覆盖新意图。
 	list    []music.Comment
 	total   int
 	more    bool
+	offset  int // 资源分页游标统计原始返回项，发表和去重不改变服务端分页位置。
 	loaded  bool
 	loading bool
 	err     string
@@ -196,7 +199,7 @@ func (a *app) commentsPane(c *ui.Context, tr *music.Track) {
 	scroll.Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			for i := range cs.list {
-				a.commentRow(c.Key(cs.list[i].ID), &cs.list[i], now)
+				a.commentRow(c.Key(cs.list[i].ID), cs, &cs.list[i], now)
 			}
 			if cs.loading {
 				commentSkeleton(c.Key("more"), npShimmer(c), 2)
@@ -227,9 +230,13 @@ func (a *app) commentsPane(c *ui.Context, tr *music.Track) {
 
 // commentBox is where the listener writes a comment.
 func (a *app) commentBox(c *ui.Context, cs *commentState) {
+	bg, fg := white.Alpha(0.14), white
+	if cs.kind != "" {
+		bg, fg = a.pal.hover.Over(a.pal.bg), a.pal.text
+	}
 	ui.Row(c.Key("comment-box")).Gap(8).AlignItems(ui.Center).Margin(0, 8, 8, 0).Children(func() {
 		in := ui.TextInput(c.Key("draft"), &cs.draft).Placeholder(T("Write a comment…")).Label(T("Write a comment…")).FontSize(13.5).Grow(1).Shrink(1).MinWidth(0)
-		send := pillButton(c.Key("send"), nil, T("Post"), white.Alpha(0.14), white)
+		send := pillButton(c.Key("send"), nil, T("Post"), bg, fg)
 		if strings.TrimSpace(cs.draft) == "" || cs.posting {
 			send.Disabled(true).Opacity(0.5)
 		}
@@ -242,6 +249,10 @@ func (a *app) commentBox(c *ui.Context, cs *commentState) {
 // postComment posts what the listener wrote, showing it first of the comments
 // once the source took it.
 func (a *app) postComment(cs *commentState) {
+	if cs.kind != "" {
+		a.postResourceComment(cs)
+		return
+	}
 	text := strings.TrimSpace(cs.draft)
 	lib, track, id := cs.lib, cs.track, cs.id
 	if text == "" || cs.posting || lib == nil {
@@ -275,18 +286,22 @@ func (a *app) postComment(cs *commentState) {
 
 // commentRow is a comment: who wrote it, what, when, and how many liked it,
 // with a thumb to like it too.
-func (a *app) commentRow(c *ui.Context, cm *music.Comment, now time.Time) {
+func (a *app) commentRow(c *ui.Context, cs *commentState, cm *music.Comment, now time.Time) {
+	text, muted := white.Alpha(0.92), white.Alpha(0.6)
+	if cs.kind != "" {
+		text, muted = a.pal.text, a.pal.muted
+	}
 	ui.Row(c).Padding(12).Gap(12).Radius(12).AlignItems(ui.Start).Children(func() {
 		a.avatar(c, cm.AvatarURL, 34, white.Alpha(0.1))
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, cm.Author).FontSize(13).FontWeight(600).TextColor(white.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, cm.Author).FontSize(13).FontWeight(600).TextColor(muted).SingleLine().Shrink(1).MinWidth(0)
 				ui.Spacer(c)
-				a.commentLike(c.Key("like"), cm)
+				a.commentLike(c.Key("like"), cs, cm)
 			})
-			ui.Text(c, cm.Text).FontSize(15).LineHeight(1.55).TextColor(white.Alpha(0.92))
+			ui.Text(c, cm.Text).FontSize(15).LineHeight(1.55).TextColor(text)
 			if cm.Time > 0 {
-				ui.Text(c, i18n.Ago(time.UnixMilli(cm.Time), now)).FontSize(11.5).TextColor(white.Alpha(0.38))
+				ui.Text(c, i18n.Ago(time.UnixMilli(cm.Time), now)).FontSize(11.5).TextColor(muted.Alpha(0.7))
 			}
 		})
 	})
@@ -294,18 +309,27 @@ func (a *app) commentRow(c *ui.Context, cm *music.Comment, now time.Time) {
 
 // commentLike is a comment's thumb, with how many liked it, which likes it
 // or unlikes it, if the source lets it: in red once liked.
-func (a *app) commentLike(c *ui.Context, cm *music.Comment) {
-	can := a.comments.lib.can("likeComment")
+func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
+	can := cs.lib.can("likeComment")
+	if cs.kind != "" {
+		can = resourceCommenter(cs.lib) != nil
+	}
 	if !can && cm.Likes == 0 {
 		return
 	}
 	label, fg := T("Like"), white.Alpha(0.42)
+	if cs.kind != "" {
+		fg = a.pal.muted
+	}
 	if cm.Liked {
 		label, fg = T("Unlike"), a.pal.accent
 	}
 	b := ui.ButtonBase(c).Gap(4).Padding(3, 6).Margin(-3, -6).Radius(999).AlignItems(ui.Center).FocusRing(false).Label(label).Disabled(!can)
 	if b.Hovered() && !cm.Liked && can {
 		fg = white.Alpha(0.75)
+		if cs.kind != "" {
+			fg = a.pal.text
+		}
 	}
 	b.TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 	b.Children(func() {
@@ -318,8 +342,15 @@ func (a *app) commentLike(c *ui.Context, cm *music.Comment) {
 			ui.Text(c, count(cm.Likes)).FontSize(12).FontFeatures("tnum")
 		}
 	})
+	if cs.liking[cm.ID] {
+		b.Disabled(true)
+	}
 	if b.Clicked() {
-		a.toggleCommentLike(cm.ID)
+		if cs.kind != "" {
+			a.toggleResourceCommentLike(cs, cm.ID)
+		} else {
+			a.toggleCommentLike(cm.ID)
+		}
 	}
 }
 

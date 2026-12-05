@@ -169,7 +169,8 @@ func (a *app) showPage(c *ui.Context) {
 				if desc := strings.TrimSpace(show.Description); desc != "" {
 					ui.Text(c, strings.ReplaceAll(desc, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 				}
-				ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
+				ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
+					a.resourceCommentsButton(c, "show", show.ID, show.Name)
 					if pillButton(c.Key("play"), iconPlay, T("Play"), p.accent, p.onAccent).Clicked() {
 						a.playEpisodes(d)
 					}

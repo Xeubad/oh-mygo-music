@@ -318,6 +318,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.T
 			}
 			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
 				a.playButtons(c, tracks)
+				a.resourceCommentsButton(c, "playlist", pl.ID, pl.Name)
 				if a.savable(pl) {
 					icon, label := iconPlus, TC("Save", "library")
 					if a.isSaved(pl) {

@@ -99,6 +99,7 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 			})
 			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
 				a.playButtons(c, tracks)
+				a.resourceCommentsButton(c, "album", al.ID, al.Name)
 				if a.can("saveAlbum") {
 					icon, label := iconPlus, TC("Save", "library")
 					if al.Saved {

@@ -38,7 +38,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil {
+	if !c.Focused(a.searchBox) && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -91,6 +91,8 @@ func (a *app) view(c *ui.Context) {
 		a.aiSuggestOverlay(c, npOpen && npSettled)
 	})
 	a.backgroundTasksLayer(c)
+	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。
+	a.resourceCommentsView(c)
 	a.signInDialog(c, a.pal)
 	a.installDialog(c, a.pal)
 	a.playlistNameDialog(c)
@@ -119,7 +121,7 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil {
+	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.resourceComments != nil {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
@@ -172,6 +174,8 @@ func (a *app) show(r route) {
 	}
 	a.activate(lib)
 	if r != a.route {
+		// 离开就作废弹窗，快速返回同一页也不能恢复旧请求或旧点击。
+		a.resourceComments = nil
 		a.exitTrackSelect()
 	}
 	a.route = r

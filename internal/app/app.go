@@ -203,6 +203,8 @@ type app struct {
 	comments      commentState
 	tabCount      rollState // the count on the comments' tab, as it rolls
 
+	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
+
 	// mv 是在线 MV 背景：绑定、解析结果与正在播放的静音视频。
 	mv                mvState
 	mvStore           *mv.Store
