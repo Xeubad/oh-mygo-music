@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"time"
 
@@ -40,7 +39,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 	var binding mv.Binding
 	var bound bool
 	if a.mvStore != nil {
-		binding, bound = a.mvStore.Binding(tr.Source, tr.ID)
+		binding, bound = a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	}
 	label := T("Choose MV")
 	// 自动匹配两次搜索都没拿到结果时，把原因写在按钮上，免得以为功能没生效。
@@ -79,7 +78,8 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 			a.openMVDialog(tr)
 		}
 		if menu.Item(T("Open source")).Chosen() {
-			services.OpenURL("https://www.bilibili.com/video/" + url.PathEscape(binding.VideoID))
+			// 用绑定自己的源生成页面地址，换源后不会仍打开 B 站。
+			services.OpenURL(mvSourceFor(binding.MVSource, "", mv.QualityOptions{}).PageURL(binding.VideoID))
 		}
 		if menu.Item(T("Watch mode")).Chosen() {
 			// 进入观看模式时先收起控件，画面保持干净；点击画面再唤出。
@@ -92,7 +92,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 			delta int
 		}{{"Delay video by 100 ms", -100}, {"Advance video by 100 ms", 100}} {
 			if menu.Item(T(offset.label)).Chosen() {
-				if err := a.mvStore.ChangeOffset(tr.Source, tr.ID, offset.delta); err != nil {
+				if err := a.mvStore.ChangeOffset(tr.Source, tr.ID, binding.MVSource, offset.delta); err != nil {
 					a.toast = T("Couldn't save the MV.")
 				} else {
 					a.mv.forceSync = true
@@ -101,7 +101,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 		}
 		menu.Separator()
 		if menu.Item(T("Remove")).Chosen() {
-			if err := a.mvStore.DeleteBinding(tr.Source, tr.ID); err != nil {
+			if err := a.mvStore.DeleteBinding(tr.Source, tr.ID, binding.MVSource); err != nil {
 				a.toast = T("Couldn't save the MV.")
 			} else {
 				a.closeMV()
@@ -183,6 +183,7 @@ func (a *app) bindMV(c mv.Candidate) {
 	err := a.mvStore.PutBinding(mv.Binding{
 		Source:      d.track.Source,
 		TrackID:     d.track.ID,
+		MVSource:    candidateSource(c),
 		TrackName:   d.track.Name,
 		TrackArtist: d.track.ArtistNames(),
 		VideoID:     c.VideoID,

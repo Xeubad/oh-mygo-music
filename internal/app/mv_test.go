@@ -71,7 +71,7 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 		searches++
 		return []mv.Candidate{{VideoID: "BVAUTO", Title: query, Duration: 200 * time.Second}}, nil
 	}
-	mvResolve = func(context.Context, string, mv.QualityOptions, string) (*mv.Resolved, error) {
+	mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
 		return nil, errors.New("offline in tests")
 	}
 	store, err := mv.Open(t.TempDir() + "/mv.json")
@@ -91,7 +91,7 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 	if searches != 1 {
 		t.Fatalf("searched %d times, want once", searches)
 	}
-	binding, ok := store.Binding("fake", "auto-1")
+	binding, ok := store.CurrentBinding("fake", "auto-1")
 	if !ok || binding.VideoID != "BVAUTO" || !binding.Auto {
 		t.Fatalf("binding %+v, %v", binding, ok)
 	}
@@ -138,7 +138,7 @@ func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 			{VideoID: "SECOND", Title: "别的歌", Duration: 200 * time.Second},
 		}, nil
 	}
-	mvResolve = func(context.Context, string, mv.QualityOptions, string) (*mv.Resolved, error) {
+	mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
 		return nil, errors.New("offline in tests")
 	}
 	store, err := mv.Open(t.TempDir() + "/mv.json")
@@ -153,7 +153,7 @@ func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 	a.nowPlaying, a.npPane = true, paneMV
 	a.openMV()
 	runPost(t, ch)
-	binding, ok := store.Binding("fake", "fallback-1")
+	binding, ok := store.CurrentBinding("fake", "fallback-1")
 	if !ok || binding.VideoID != "FIRST" || !binding.Auto {
 		t.Fatalf("binding %+v, %v: want the first result", binding, ok)
 	}
@@ -200,7 +200,7 @@ func TestMVAutoMatchKeepsManualBinding(t *testing.T) {
 	tr := song("manual-1", "晴天", "周杰伦")
 	tr.Source = "fake"
 	a.autoMatched(0, tr, mv.Candidate{VideoID: "BVAUTO", Title: "晴天 MV"})
-	binding, ok := a.mvStore.Binding("fake", "manual-1")
+	binding, ok := a.mvStore.CurrentBinding("fake", "manual-1")
 	if !ok || binding.VideoID != "BVTEST" || binding.Auto {
 		t.Fatalf("binding %+v, %v: the manual choice was replaced", binding, ok)
 	}
@@ -219,7 +219,7 @@ func TestMVAutoMatchDropsStaleResult(t *testing.T) {
 	epoch := a.mv.epoch
 	a.closeMV() // 切歌或离开页签会让在途的结果过期
 	a.autoMatched(epoch, tr, mv.Candidate{VideoID: "BVAUTO", Title: "晴天 MV"})
-	if _, ok := store.Binding("fake", "stale-1"); ok {
+	if _, ok := store.CurrentBinding("fake", "stale-1"); ok {
 		t.Fatal("a stale auto match was written")
 	}
 }
@@ -236,11 +236,11 @@ func TestMVBindingUsesSourceAndTrack(t *testing.T) {
 	tr.Source = "net"
 	a.mvDialog = mvDialogState{open: true, track: &tr}
 	a.bindMV(mv.Candidate{VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦"})
-	got, ok := store.Binding("net", "same-id")
+	got, ok := store.CurrentBinding("net", "same-id")
 	if !ok || got.VideoID != "BV1" {
 		t.Fatalf("binding %+v, %v", got, ok)
 	}
-	if _, ok := store.Binding("other", "same-id"); ok {
+	if _, ok := store.CurrentBinding("other", "same-id"); ok {
 		t.Fatal("binding leaked to another source")
 	}
 }
@@ -363,7 +363,10 @@ func TestMVRefreshUsesCapturedQualityAndSanitizesFailure(t *testing.T) {
 	a := newTestApp()
 	a.settings.MVQuality, a.mvCredential = 720, "SESSDATA=secret-value"
 	oldResolver := mvResolve
-	mvResolve = func(_ context.Context, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
+	mvResolve = func(_ context.Context, source mv.SourceID, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
+		if source != mv.SourceBilibili {
+			t.Errorf("MV resolver received unexpected source: %q", source)
+		}
 		if videoID != "BVTEST" || options.MaxHeight != 720 || cookie != "SESSDATA=secret-value" {
 			t.Errorf("MV resolver received unexpected video or preferences: %q, %+v", videoID, options)
 		}
@@ -380,7 +383,7 @@ func TestMVRefreshUsesCapturedQualityAndSanitizesFailure(t *testing.T) {
 			URL: stale.URL, ExpiresAt: time.Now().Add(time.Hour),
 			StreamInfo: mv.StreamInfo{Quality: 80, FPS: 60, Kind: "dash-avc1"},
 		},
-		mvStreamResolver("BVTEST", options, cookie),
+		mvStreamResolver(mv.SourceBilibili, "BVTEST", options, cookie),
 		cookie,
 	)
 	if err != nil {
@@ -424,7 +427,7 @@ func TestMVDiscardsSupersededLoadResult(t *testing.T) {
 	secondStarted, secondRelease := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	oldResolver := mvResolve
-	mvResolve = func(context.Context, string, mv.QualityOptions, string) (*mv.Resolved, error) {
+	mvResolve = func(context.Context, mv.SourceID, string, mv.QualityOptions, string) (*mv.Resolved, error) {
 		switch calls.Add(1) {
 		case 1:
 			close(firstStarted)
@@ -600,7 +603,7 @@ func TestMVManageMenuChangesOffset(t *testing.T) {
 	if err := tester.ChooseMenuItem(T("Advance video by 100 ms")); err != nil {
 		t.Fatal(err)
 	}
-	binding, ok := a.mvStore.Binding(tr.Source, tr.ID)
+	binding, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	if !ok || binding.OffsetMs != 100 || !a.mv.forceSync {
 		t.Fatalf("expected a persisted +100 ms offset and forced sync, got %+v", binding)
 	}

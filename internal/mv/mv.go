@@ -20,26 +20,43 @@ type Candidate struct {
 	Reasons   []string
 }
 
-// Binding 是一首歌与一条 MV 的对应关系，键为音源加曲目 ID。
-// 它有两个来源：听众在候选里挑的，和自动匹配自己认定的（Auto）。
+// Binding 是一首歌与一条 MV 的对应关系，键为音源、曲目 ID 和 MV 源。
+// 同一首歌可以在每个 MV 源各存一条，Selected 记录当前用哪条。
+// 旧版本没有 MVSource 字段，加载时按 B 站处理。
 type Binding struct {
-	Source      string    `json:"source"`
-	TrackID     string    `json:"trackId"`
-	TrackName   string    `json:"trackName,omitempty"`
-	TrackArtist string    `json:"trackArtist,omitempty"`
-	VideoID     string    `json:"videoId"`
-	Title       string    `json:"title,omitempty"`
-	Uploader    string    `json:"uploader,omitempty"`
-	OffsetMs    int       `json:"offsetMs,omitempty"`
+	Source      string   `json:"source"`
+	TrackID     string   `json:"trackId"`
+	MVSource    SourceID `json:"mvSource,omitempty"`
+	TrackName   string   `json:"trackName,omitempty"`
+	TrackArtist string   `json:"trackArtist,omitempty"`
+	VideoID     string   `json:"videoId"`
+	Title       string   `json:"title,omitempty"`
+	Uploader    string   `json:"uploader,omitempty"`
+	OffsetMs    int      `json:"offsetMs,omitempty"`
 	// Auto 表示这条来自自动匹配，不是听众挑的；听众手动选一条就覆盖它。
 	Auto      bool      `json:"auto,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// Key 是绑定和缓存的主键。不同音源的曲目 ID 会撞，所以必须带上音源。
-func (b Binding) Key() string { return bindingKey(b.Source, b.TrackID) }
+// Key 是绑定在存储里的主键。不同 MV 源的同名 ID 会撞，所以必须带上源。
+func (b Binding) Key() string { return bindingKey(b.Source, b.TrackID, b.MVSource) }
 
-func bindingKey(source, trackID string) string { return source + "\x00" + trackID }
+// SongKey 只标识歌曲，用来记录这首歌当前选中的 MV 源。
+func (b Binding) SongKey() string { return songKey(b.Source, b.TrackID) }
+
+func songKey(source, trackID string) string { return source + "\x00" + trackID }
+
+func bindingKey(source, trackID string, mvSource SourceID) string {
+	return songKey(source, trackID) + "\x00" + string(normalizeSource(mvSource))
+}
+
+// normalizeSource 把旧数据里的空源当作 B 站。
+func normalizeSource(id SourceID) SourceID {
+	if id == "" {
+		return SourceBilibili
+	}
+	return id
+}
 
 // QualityOptions 控制 B 站视频选轨，清晰度优先于同档位的帧率偏好。
 type QualityOptions struct {

@@ -41,20 +41,39 @@ type mvState struct {
 	controls bool
 }
 
+// mvSourceFor 按源 ID 构造客户端。空值和未知 ID 都按 B 站处理，兼容旧绑定。
+// 网易云源只接受它自己的登录态（首版为空），不把 B 站 Cookie 送过去。
+func mvSourceFor(id mv.SourceID, cookie string, quality mv.QualityOptions) mv.Source {
+	switch id {
+	case mv.SourceNetease:
+		return mv.NewNetease("", "", quality)
+	default:
+		return mv.NewBilibili(cookie, quality)
+	}
+}
+
 // mvSource 返回当前首选的 MV 源；多源顺序接入后在这里扩展。
 func mvSource(cookie string, quality mv.QualityOptions) mv.Source {
-	return mv.NewBilibili(cookie, quality)
+	return mvSourceFor(mv.SourceBilibili, cookie, quality)
 }
 
-var mvResolve = func(ctx context.Context, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
-	return mvSource(cookie, options).Resolve(ctx, videoID)
+var mvResolve = func(ctx context.Context, source mv.SourceID, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
+	return mvSourceFor(source, cookie, options).Resolve(ctx, videoID)
 }
 
-func mvStreamResolver(videoID string, quality mv.QualityOptions, cookie string) func(context.Context) (*mv.Resolved, error) {
+func mvStreamResolver(source mv.SourceID, videoID string, quality mv.QualityOptions, cookie string) func(context.Context) (*mv.Resolved, error) {
 	resolve := mvResolve
 	return func(ctx context.Context) (*mv.Resolved, error) {
-		return resolve(ctx, videoID, quality, cookie)
+		return resolve(ctx, source, videoID, quality, cookie)
 	}
+}
+
+// candidateSource 给测试构造的候选兜底：没有源字段时视为 B 站。
+func candidateSource(c mv.Candidate) mv.SourceID {
+	if c.Source == "" {
+		return mv.SourceBilibili
+	}
+	return c.Source
 }
 
 func (a *app) mvQualityOptions() mv.QualityOptions {
@@ -149,7 +168,7 @@ func (a *app) mvOffset(tr *music.Track) int {
 	if a.mvStore == nil {
 		return 0
 	}
-	if b, ok := a.mvStore.Binding(tr.Source, tr.ID); ok {
+	if b, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID); ok {
 		return b.OffsetMs
 	}
 	return 0
@@ -180,7 +199,7 @@ func (a *app) openMV() {
 	if a.mv.key != "" {
 		a.closeMV()
 	}
-	binding, ok := a.mvStore.Binding(tr.Source, tr.ID)
+	binding, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	if !ok {
 		// 没有绑定：开着自动匹配就先找一条，下一帧按新绑定加载。
 		a.autoMatchMV(tr)
@@ -191,7 +210,7 @@ func (a *app) openMV() {
 	epoch := a.mv.epoch
 	// 初次解析和后续刷新共用本轮设置，登录切换或画质变更会重建这一轮。
 	cookie, quality := a.mvCookie(), a.mvQualityOptions()
-	resolve := mvStreamResolver(binding.VideoID, quality, cookie)
+	resolve := mvStreamResolver(binding.MVSource, binding.VideoID, quality, cookie)
 
 	// 先解析，主线程确认请求仍有效后再创建代理和播放器。
 	go func() {
@@ -401,7 +420,7 @@ func (a *app) mvAutoRefused(tr *music.Track) bool {
 	if tr == nil || !a.settings.MVAutoMatch || a.mvStore == nil || !a.mvAutoNone[bindingKeyOf(tr)] {
 		return false
 	}
-	_, bound := a.mvStore.Binding(tr.Source, tr.ID)
+	_, bound := a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	return !bound
 }
 
@@ -412,12 +431,13 @@ func (a *app) autoMatched(epoch uint64, tr music.Track, pick mv.Candidate) {
 		return
 	}
 	// 听众自己已经挑过一条，自动结果不能覆盖。
-	if _, ok := a.mvStore.Binding(tr.Source, tr.ID); ok {
+	if _, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID); ok {
 		return
 	}
 	_ = a.mvStore.PutBinding(mv.Binding{
 		Source:      tr.Source,
 		TrackID:     tr.ID,
+		MVSource:    candidateSource(pick),
 		TrackName:   tr.Name,
 		TrackArtist: tr.ArtistNames(),
 		VideoID:     pick.VideoID,

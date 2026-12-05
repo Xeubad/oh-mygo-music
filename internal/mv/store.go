@@ -23,6 +23,8 @@ type Store struct {
 type storeData struct {
 	Bindings map[string]Binding  `json:"bindings"`
 	Resolved map[string]Resolved `json:"resolved"`
+	// Selected 记录每首歌当前用哪个 MV 源；手动切换或自动匹配时更新。
+	Selected map[string]SourceID `json:"selected,omitempty"`
 }
 
 // Open 读取磁盘上的数据；文件不存在时从空开始，让首次启动不用特殊处理。
@@ -52,26 +54,70 @@ func Open(path string) (*Store, error) {
 	if s.data.Resolved == nil {
 		s.data.Resolved = map[string]Resolved{}
 	}
+	if s.data.Selected == nil {
+		s.data.Selected = map[string]SourceID{}
+	}
+	s.migrateLocked()
 	return s, nil
 }
 
 func newStoreData() storeData {
-	return storeData{Bindings: map[string]Binding{}, Resolved: map[string]Resolved{}}
+	return storeData{Bindings: map[string]Binding{}, Resolved: map[string]Resolved{}, Selected: map[string]SourceID{}}
 }
 
-// Binding 取一首歌的绑定。没有时返回零值和 false。
-func (s *Store) Binding(source, trackID string) (Binding, bool) {
+// migrateLocked 把旧版不带 MV 源的绑定搬到带源的新键。
+// 键变了但内容不动，迁移失败也不丢数据：旧键仍能读，只是 CurrentBinding 找不到。
+func (s *Store) migrateLocked() {
+	bindings := make(map[string]Binding, len(s.data.Bindings))
+	for _, b := range s.data.Bindings {
+		b.MVSource = normalizeSource(b.MVSource)
+		bindings[b.Key()] = b
+	}
+	s.data.Bindings = bindings
+	// 旧数据每首歌只有一条绑定；补上当前源，CurrentBinding 才能稳定命中。
+	for _, b := range s.data.Bindings {
+		if _, ok := s.data.Selected[b.SongKey()]; !ok {
+			s.data.Selected[b.SongKey()] = b.MVSource
+		}
+	}
+}
+
+// Binding 取一首歌在指定 MV 源的绑定。没有时返回零值和 false。
+func (s *Store) Binding(source, trackID string, mvSource SourceID) (Binding, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, ok := s.data.Bindings[bindingKey(source, trackID)]
+	b, ok := s.data.Bindings[bindingKey(source, trackID, mvSource)]
 	return b, ok
 }
 
-// PutBinding 写入或替换一首歌的绑定，并立即落盘。
+// CurrentBinding 取这首歌当前选中的绑定。选中记录缺失时退回任意一条，
+// 这样旧数据或手写文件也不会让 MV 页突然变空。
+func (s *Store) CurrentBinding(source, trackID string) (Binding, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := songKey(source, trackID)
+	if selected, ok := s.data.Selected[key]; ok {
+		if b, ok := s.data.Bindings[bindingKey(source, trackID, selected)]; ok {
+			return b, true
+		}
+	}
+	for _, b := range s.data.Bindings {
+		if b.Source == source && b.TrackID == trackID {
+			return b, true
+		}
+	}
+	return Binding{}, false
+}
+
+// PutBinding 写入或替换指定源的那条绑定，并把它设为这首歌当前用的源。
 func (s *Store) PutBinding(b Binding) error {
 	b.UpdatedAt = time.Now()
+	if b.MVSource == "" {
+		b.MVSource = SourceBilibili
+	}
 	s.mu.Lock()
 	s.data.Bindings[b.Key()] = b
+	s.data.Selected[b.SongKey()] = b.MVSource
 	// 换 MV 后旧的解析结果不再对应，顺手清掉，避免下次误用。
 	delete(s.data.Resolved, b.VideoID)
 	err := s.saveLocked()
@@ -99,25 +145,28 @@ func (s *Store) HasOtherSourceBinding(source, name, artist string) bool {
 	return false
 }
 
-// DeleteBinding 解除绑定，并清掉该 MV 的解析缓存。
-func (s *Store) DeleteBinding(source, trackID string) error {
+// DeleteBinding 只解除指定 MV 源的那条；其他源的绑定保留，方便切回去。
+func (s *Store) DeleteBinding(source, trackID string, mvSource SourceID) error {
 	s.mu.Lock()
-	key := bindingKey(source, trackID)
-	b, ok := s.data.Bindings[key]
-	delete(s.data.Bindings, key)
-	if ok {
+	key := bindingKey(source, trackID, mvSource)
+	if b, ok := s.data.Bindings[key]; ok {
 		delete(s.data.Resolved, b.VideoID)
+	}
+	delete(s.data.Bindings, key)
+	song := songKey(source, trackID)
+	if selected, ok := s.data.Selected[song]; ok && selected == normalizeSource(mvSource) {
+		delete(s.data.Selected, song)
 	}
 	err := s.saveLocked()
 	s.mu.Unlock()
 	return err
 }
 
-func (s *Store) ChangeOffset(source, trackID string, delta int) error {
+func (s *Store) ChangeOffset(source, trackID string, mvSource SourceID, delta int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key := bindingKey(source, trackID)
+	key := bindingKey(source, trackID, mvSource)
 	b, ok := s.data.Bindings[key]
 	if !ok {
 		return nil
