@@ -225,6 +225,8 @@ type Section struct {
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
 	Links     []Link     `json:"links,omitempty"`
+	// Circles lays Links out as a row of round icon entries, like a launcher.
+	Circles bool `json:"circles,omitempty"`
 	// Input asks for text on this page, above what the section lists.
 	Input *Input `json:"input,omitempty"`
 	// MorePage is the Browse page with the rest of it, if there is one.
