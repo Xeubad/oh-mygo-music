@@ -28,9 +28,10 @@ type mvDialogState struct {
 // mvSearchAllSources 同时搜两个源。一个源失败不影响另一个；都失败才报错，
 // 这样网易云服务没开时仍能看到 B 站结果。
 var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
+	// 走 mvSourceFor：装了插件就用插件，没装时才是内置的 API 服务。
 	sources := []mv.Source{
-		mv.NewNetease("", "", mv.QualityOptions{}),
-		mv.NewBilibili(cookie, mv.QualityOptions{}),
+		mvSourceFor(mv.SourceNetease, "", mv.QualityOptions{}),
+		mvSourceFor(mv.SourceBilibili, cookie, mv.QualityOptions{}),
 	}
 	type answer struct {
 		candidates []mv.Candidate

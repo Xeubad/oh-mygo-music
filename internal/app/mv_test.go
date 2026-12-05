@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 	"mygo-music/internal/mv"
+	"mygo-music/internal/plugin"
 )
 
 // 有绑定的歌在歌词页打开时请求 MV；切走后释放。
@@ -926,5 +928,66 @@ func TestMVKeepsSourceOnUnsupportedOrAuthFailure(t *testing.T) {
 				t.Fatalf("current source = %q, want the original netease binding", got.MVSource)
 			}
 		})
+	}
+}
+
+// staticMVSource 是只用来验证源选择的假源。
+type staticMVSource struct{ id mv.SourceID }
+
+func (s staticMVSource) ID() mv.SourceID { return s.id }
+func (s staticMVSource) Label() string   { return string(s.id) }
+func (s staticMVSource) Search(context.Context, string) ([]mv.Candidate, error) {
+	return nil, nil
+}
+func (s staticMVSource) Resolve(context.Context, string) (*mv.Resolved, error) {
+	return nil, errors.New("no")
+}
+func (s staticMVSource) PageURL(string) string { return "" }
+
+// 装了插件后同名内置源让位：插件自己处理加密，不需要 API 服务。
+func TestMVSourceForPrefersPlugin(t *testing.T) {
+	old := mvPluginSources
+	defer func() { mvPluginSources = old }()
+	fake := staticMVSource{id: mv.SourceNetease}
+	mvPluginSources = []mv.Source{fake}
+	if got := mvSourceFor(mv.SourceNetease, "", mv.QualityOptions{}); got != fake {
+		t.Fatalf("source %T, want the plugin", got)
+	}
+	// 别的源不受影响。
+	if _, ok := mvSourceFor(mv.SourceBilibili, "", mv.QualityOptions{}).(*mv.Bilibili); !ok {
+		t.Fatal("bilibili source replaced")
+	}
+}
+
+// 只提供 MV 能力的插件不进侧边栏，但仍留在 Plugins 页并作为 MV 源。
+func TestMVCapablePluginStaysOutOfSidebar(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "netease")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"netease","name":"NetEase"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`
+export function mvSearch() { return []; }
+export function mvResolve() { return {}; }
+`), 0o644)
+	p, err := plugin.Load(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+
+	a := newTestApp()
+	a.plugins = append(a.plugins, p)
+	a.allLibs = append(a.allLibs, newLibrary(p))
+	a.enabledChanged()
+	if slices.ContainsFunc(a.libs, func(l *library) bool { return l.id == "netease" }) {
+		t.Fatal("MV-only plugin shows in the sidebar")
+	}
+	if !slices.ContainsFunc(a.allLibs, func(l *library) bool { return l.id == "netease" }) {
+		t.Fatal("MV-only plugin missing from the Plugins page")
+	}
+	sources := a.mvSources()
+	if len(sources) != 1 || sources[0].ID() != mv.SourceNetease {
+		t.Fatalf("mv sources %+v", sources)
 	}
 }

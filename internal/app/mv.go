@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"mygo-music/internal/music"
 	"mygo-music/internal/mv"
+	"mygo-music/internal/plugin"
 )
 
 // mvState 是一首歌的 MV 背景在该设备上的全部状态。
@@ -41,9 +43,34 @@ type mvState struct {
 	controls bool
 }
 
+// mvPluginSources 是插件提供的 MV 源，启动时登记。
+// 与内置源同 ID 时优先：插件自己处理加密与登录，装了插件就不必再跑 API 服务。
+var mvPluginSources []mv.Source
+
+// mvSources 收集已启用、且声明了 MV 能力的插件；停用的插件不能再当源。
+func (a *app) mvSources() []mv.Source {
+	var out []mv.Source
+	for _, p := range a.plugins {
+		if !p.Can("mvSearch") || !p.Can("mvResolve") {
+			continue
+		}
+		if slices.Contains(a.settings.DisabledPlugins, p.Info().ID) {
+			continue
+		}
+		out = append(out, plugin.NewMVSource(p))
+	}
+	return out
+}
+
 // mvSourceFor 按源 ID 构造客户端。空值和未知 ID 都按 B 站处理，兼容旧绑定。
 // 网易云源只接受它自己的登录态（首版为空），不把 B 站 Cookie 送过去。
 func mvSourceFor(id mv.SourceID, cookie string, quality mv.QualityOptions) mv.Source {
+	// 插件优先：同名的内置源只是没装插件时的兜底。
+	for _, source := range mvPluginSources {
+		if source.ID() == id {
+			return source
+		}
+	}
 	switch id {
 	case mv.SourceNetease:
 		return mv.NewNetease("", "", quality)
