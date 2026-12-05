@@ -227,7 +227,11 @@ type Section struct {
 	Playlists []Playlist `json:"playlists,omitempty"`
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
-	Links     []Link     `json:"links,omitempty"`
+	// Stats shows the source's formatted figures as a row of cards.
+	Stats []Stat `json:"stats,omitempty"`
+	// Bars compares values on a scale shared only by this section.
+	Bars  []Bar  `json:"bars,omitempty"`
+	Links []Link `json:"links,omitempty"`
 	// Columns lays the section's Links out in this many columns, one row when
 	// it covers them all. Zero fits as many columns as the row holds.
 	Columns int `json:"columns,omitempty"`
@@ -258,6 +262,21 @@ type Section struct {
 	// Subtitle follows the count of songs on that page, such as "Picked for
 	// your taste, new every day at 6:00".
 	Subtitle string `json:"subtitle,omitempty"`
+}
+
+// Stat is a figure formatted by the source, with an optional note below it.
+type Stat struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Hint  string `json:"hint,omitempty"`
+}
+
+// Bar is one labelled measurement in a section's horizontal chart.
+type Bar struct {
+	Label string `json:"label"`
+	// Value sets the fill width; Text is displayed verbatim, independently of Value.
+	Value float64 `json:"value"`
+	Text  string  `json:"text,omitempty"`
 }
 
 // Link opens another Browse page.

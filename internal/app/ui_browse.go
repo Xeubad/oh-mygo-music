@@ -158,6 +158,8 @@ const (
 	rowPlaylists
 	rowShows
 	rowStations
+	rowStats
+	rowBars
 	rowLinks
 	rowFilters
 	rowTextLinks
@@ -210,6 +212,12 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 		cards(rowPlaylists, sec, s, len(sec.Playlists), cols)
 		cards(rowShows, sec, s, len(sec.Shows), cols)
 		cards(rowStations, sec, s, len(sec.Stations), cols)
+		if len(sec.Stats) > 0 {
+			rows = append(rows, browseRow{rowStats, s, 0, len(sec.Stats)})
+		}
+		if len(sec.Bars) > 0 {
+			rows = append(rows, browseRow{rowBars, s, 0, len(sec.Bars)})
+		}
 		// 指定列数只约束链接，其他卡片保留各自的自适应列宽。
 		linkCols := cols
 		if sec.Columns > 0 {
@@ -246,7 +254,7 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 				from = to
 			}
 		}
-		if sec.Empty != "" && len(sec.Filters)+len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
+		if sec.Empty != "" && len(sec.Filters)+len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Stats)+len(sec.Bars)+len(sec.Links) == 0 {
 			rows = append(rows, browseRow{rowEmpty, s, 0, 0})
 		}
 	}
@@ -324,6 +332,10 @@ func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section,
 		a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
 	case rowFilters:
 		a.browseChips(c, sec.Filters)
+	case rowStats:
+		a.browseStats(c, sec.Stats)
+	case rowBars:
+		a.browseBars(c, sec.Bars)
 	case rowTextLinks:
 		a.browseChips(c, sec.Links[r.from:r.to])
 	case rowInput:
@@ -364,6 +376,47 @@ func (a *app) resourceSectionRows(c *ui.Context, sections []music.Section) []fun
 		})
 	}
 	return rows
+}
+
+func (a *app) browseStats(c *ui.Context, stats []music.Stat) {
+	p := a.pal
+	ui.Row(c).Wrap().Gap(12).AlignItems(ui.Start).Margin(0, 12, 16, 12).Children(func() {
+		for i, stat := range stats {
+			ui.Column(c.Key(i)).Basis(148).Grow(1).MinWidth(0).Padding(12, 16).Gap(4).Radius(10).Background(p.hover).Children(func() {
+				ui.Text(c, stat.Label).FontSize(13).TextColor(p.muted)
+				ui.Text(c, stat.Value).FontSize(24).FontWeight(700).FontFeatures("tnum")
+				if stat.Hint != "" {
+					ui.Text(c, stat.Hint).FontSize(12).TextColor(p.muted)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) browseBars(c *ui.Context, bars []music.Bar) {
+	var peak float64
+	for _, bar := range bars {
+		peak = max(peak, bar.Value)
+	}
+	p := a.pal
+	ui.Column(c).Gap(12).Margin(0, 12, 16, 12).Children(func() {
+		for i, bar := range bars {
+			ui.Column(c.Key(i)).Gap(5).Children(func() {
+				ui.Row(c).AlignItems(ui.Baseline).Gap(12).Children(func() {
+					ui.Text(c, bar.Label).Grow(1).Shrink(1).MinWidth(0).FontSize(13)
+					if bar.Text != "" {
+						ui.Text(c, bar.Text).FontSize(13).TextColor(p.muted).FontFeatures("tnum")
+					}
+				})
+				ui.Box(c).Height(6).Radius(3).Background(p.hover).Children(func() {
+					// 只有正值才绘制填充，此时区块峰值也必定为正；全零时保留空轨和文字。
+					if bar.Value > 0 {
+						ui.Box(c).Height(6).Radius(3).WidthPercent(float32(bar.Value / peak * 100)).Background(p.accent)
+					}
+				})
+			})
+		}
+	})
 }
 
 func (a *app) browseChips(c *ui.Context, links []music.Link) {
