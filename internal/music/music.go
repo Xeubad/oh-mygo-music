@@ -38,6 +38,9 @@ type Track struct {
 	Artists  []Artist `json:"artists,omitempty"`
 	Album    Album    `json:"album"`
 	Duration int64    `json:"duration"` // milliseconds
+	// PlayCount is how many times the listener played the track, for a source
+	// that ranks them.
+	PlayCount int `json:"playCount,omitempty"`
 	// URL is the track's page at its source, for sharing.
 	URL string `json:"url,omitempty"`
 	// Unavailable says the listener can't play it, for a source that knows.

@@ -610,6 +610,14 @@ func (a *app) trackRowsIn(c *ui.Context, fixed bool, tracks []music.Track, cover
 	// Rows out of view are not built, their marks with them: a list
 	// scrolled away from its start or end has content under the bars.
 	a.underTop, a.underBottom = true, true
+	// 仅排行数据需要次数表头，普通曲目列表不额外占列。
+	plays := false
+	for _, tr := range tracks {
+		if tr.PlayCount > 0 {
+			plays = true
+			break
+		}
+	}
 	rows := len(tracks) + 1 + len(footer)
 	a.rowKeys.update(tracks)
 	keys := a.rowKeys.keys
@@ -642,6 +650,9 @@ func (a *app) trackRowsIn(c *ui.Context, fixed bool, tracks []music.Track, cover
 							ui.Text(c, T("Songs")).Grow(3).Basis(0).MinWidth(0)
 							ui.Text(c, T("Album")).Grow(2).Basis(0).MinWidth(0)
 							ui.Box(c).Width(32)
+							if plays {
+								ui.Text(c, T("Plays")).Width(76).TextAlign(ui.End).SingleLine()
+							}
 							ui.Text(c, T("Duration")).Width(52).TextAlign(ui.End).SingleLine()
 						})
 						ui.Box(c).Height(0.5).Background(a.pal.hairline)
@@ -764,6 +775,9 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 				a.likeButton(c.Key("like"), tr, 15, p.muted)
 			}
 		})
+		if tr.PlayCount > 0 {
+			ui.Text(c, Tf("%d plays", tr.PlayCount)).FontSize(12).FontFeatures("tnum").TextColor(p.faint).Width(76).TextAlign(ui.End).SingleLine()
+		}
 		ui.Text(c, clock(tr.Length())).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint).Width(52).TextAlign(ui.End)
 		if selecting {
 			ui.Box(c).Width(30).Shrink(0)
