@@ -539,6 +539,8 @@ type PlaylistPager interface {
 // comments of their own, of the kind named: album, playlist or show.
 type ResourceCommenter interface {
 	CommentsOf(kind, id string, offset int) (*CommentPage, error)
+	LikeCommentOf(kind, id, commentID string, on bool) error
+	PostCommentOf(kind, id, text string) (*Comment, error)
 }
 
 // An AlternativeFinder is a source that can point at other versions of a
