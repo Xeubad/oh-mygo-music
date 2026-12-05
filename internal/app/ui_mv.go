@@ -83,6 +83,10 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 		if menu.Item(T("Open source")).Chosen() {
 			services.OpenURL("https://www.bilibili.com/video/" + url.PathEscape(binding.VideoID))
 		}
+		if menu.Item(T("Watch mode")).Chosen() {
+			// 进入观看模式时先收起控件，画面保持干净；点击画面再唤出。
+			a.mv.watching, a.mv.controls = true, false
+		}
 		menu.Separator()
 		menu.Item(Tf("Video offset: %+d ms", binding.OffsetMs)).Disabled(true)
 		for _, offset := range []struct {

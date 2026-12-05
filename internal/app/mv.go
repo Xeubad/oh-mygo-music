@@ -36,6 +36,9 @@ type mvState struct {
 	pan          ui.Point
 	panKey       string
 	panSize      ui.Point
+	// 观看模式：默认藏起歌词与控件，点画面切换 controls；退出时两者一起复位。
+	watching bool
+	controls bool
 }
 
 var mvResolve = func(ctx context.Context, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {

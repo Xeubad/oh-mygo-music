@@ -42,6 +42,7 @@ var zhCN = map[string]string{
 	"Check likes":                        "查询喜欢状态",
 
 	"MV Background":          "MV 背景",
+	"Watch mode":             "观看模式",
 	"MV":                     "MV",
 	"Choose an MV for %s":    "为 %s 选择 MV",
 	"Choose MV":              "选择 MV",

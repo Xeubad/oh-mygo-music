@@ -136,7 +136,14 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.searchBox.Focus(c)
 	})
 	if a.nowPlaying {
-		c.OnShortcut(0, ui.KeyEscape, func() { a.nowPlaying = false })
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
+			if a.mv.watching && a.npPane == paneMV {
+				a.mv.watching, a.mv.controls = false, false
+				return
+			}
+			a.nowPlaying = false
+		})
 		// ⌘ and a number choose Now Playing's tab of that place.
 		if a.pl.Current() != nil {
 			for i, t := range a.npTabs() {

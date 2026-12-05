@@ -637,6 +637,44 @@ func TestMVFailureShowsFallbackStatus(t *testing.T) {
 	}
 }
 
+// 观看模式藏起歌词和控件，点画面唤出，Esc 退回复原。
+func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
+	a := newTestApp()
+	tr := song("mv-watch", "Watch mode")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	const line = "A line that hides in watch mode"
+	a.pl.SetLyrics(lyrics.Build("[00:01]"+line, ""))
+	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
+	a.mv.key = bindingKeyOf(&tr)
+	a.mv.frame = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
+	a.nowPlaying, a.npPane, a.npT = true, paneMV, 1
+	tester := ui.NewTester(a.view, 880, 650)
+	tester.Move(160, 60)
+	settled(tester)
+	tester.Click(T("Manage MV"))
+	if err := tester.ChooseMenuItem(T("Watch mode")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+	if _, ok := tester.Find(line); ok {
+		t.Fatal("lyrics visible in watch mode")
+	}
+	if _, ok := tester.Find(T("Close")); ok {
+		t.Fatal("controls visible before the picture is clicked")
+	}
+	tester.ClickAt(440, 325)
+	settled(tester)
+	if _, ok := tester.Find(T("Close")); !ok {
+		t.Fatal("controls did not appear after clicking the picture")
+	}
+	tester.Key(0, ui.KeyEscape)
+	settled(tester)
+	if a.mv.watching {
+		t.Fatal("escape did not leave watch mode")
+	}
+}
+
 func newTestMVStore(t *testing.T, source, trackID string) *mv.Store {
 	t.Helper()
 	store, err := mv.Open(t.TempDir() + "/mv.json")

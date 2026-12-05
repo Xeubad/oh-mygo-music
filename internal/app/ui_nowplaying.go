@@ -587,21 +587,35 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 // mvBody 是 MV 开启时的正文：歌词居中单列，底部一条纯色控制条。
 // 不用玻璃模糊：视频逐帧变化，实时模糊会糊成噪点且更费。
 func (a *app) mvBody(c *ui.Context, tr *music.Track, accent ui.Color, w, h float32, pointerIn bool) {
-	// 顶部保留关闭按钮，不另加标题行，让画面尽量干净。
-	a.npRise(ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow(), 0).Children(func() {
-		reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
-			closeBtn := iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.8), T("Close"))
-			if closeBtn.Clicked() {
-				a.nowPlaying = false
-			}
+	// 观看模式默认藏起所有控件和歌词；普通模式仍跟随指针进出窗口。
+	controls := pointerIn
+	if a.mv.watching {
+		controls = a.mv.controls
+	}
+	// 点击层放在控件之前：点画面切换显隐，控件在上层仍可正常操作。
+	if a.mv.watching {
+		ui.Box(c.Key("mv-watch-toggle")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+			OnClick(func() { a.mv.controls = !a.mv.controls })
+	}
+	showChrome := !a.mv.watching || a.mv.controls
+	if showChrome {
+		// 顶部保留关闭按钮，不另加标题行，让画面尽量干净。
+		a.npRise(ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow(), 0).Children(func() {
+			reveal(ui.Box(c.Key("close-reveal")), controls).Children(func() {
+				closeBtn := iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.8), T("Close"))
+				if closeBtn.Clicked() {
+					a.nowPlaying = false
+				}
+			})
 		})
-	})
-	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() {
-		a.paneTabs(c)
-		a.mvButton(c, tr)
-	})
+		a.npRise(reveal(npTabsRow(c, w), controls), 0).Children(func() {
+			a.paneTabs(c)
+			a.mvButton(c, tr)
+		})
+	}
 	showingVideo := a.mvShown(c) && a.mv.hasPicture(tr)
-	if !a.settings.MVHideLyrics || !showingVideo {
+	// 观看模式强制隐藏歌词；退出后恢复用户自己的「隐藏 MV 歌词」设置。
+	if !a.mv.watching && (!a.settings.MVHideLyrics || !showingVideo) {
 		// 歌词列居中，最大 620px；顶栏 72px，底部控制条 72px。
 		ui.Column(c).Absolute().Top(72).Left(max((w-620)/2, 24)).Width(min(w-48, 620)).
 			Bottom(72).Children(func() {
@@ -610,18 +624,20 @@ func (a *app) mvBody(c *ui.Context, tr *music.Track, accent ui.Color, w, h float
 			})
 		})
 	}
-	// 底部控制条：纯色暗调，歌名在左，播控在右，一条细白边分界。
-	ui.Row(c.Key("mv-bar")).Absolute().Left(0).Right(0).Bottom(0).Height(72).
-		Padding(0, 24).AlignItems(ui.Center).Gap(16).
-		Background(ui.RGBA(6, 8, 12, 0.5)).
-		Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, tr.Name).FontSize(16).FontWeight(700).SingleLine()
-				ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(white.Alpha(0.6)).SingleLine()
+	if showChrome {
+		// 底部控制条：纯色暗调，歌名在左，播控在右，一条细白边分界。
+		ui.Row(c.Key("mv-bar")).Absolute().Left(0).Right(0).Bottom(0).Height(72).
+			Padding(0, 24).AlignItems(ui.Center).Gap(16).
+			Background(ui.RGBA(6, 8, 12, 0.5)).
+			Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, tr.Name).FontSize(16).FontWeight(700).SingleLine()
+					ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(white.Alpha(0.6)).SingleLine()
+				})
+				ui.Spacer(c)
+				a.transport(c, white, white.Alpha(0.5), accent, 24)
 			})
-			ui.Spacer(c)
-			a.transport(c, white, white.Alpha(0.5), accent, 24)
-		})
+	}
 }
 
 // npZoomFusion 让窗格切换有个过渡：画面型窗格缩放加模糊，列表型窗格短位移淡入。
