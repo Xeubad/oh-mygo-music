@@ -125,14 +125,14 @@ func TestMVSearchFrame(t *testing.T) {
 		track: &tr,
 		query: "晴天 周杰伦",
 		candidates: []mv.Candidate{
-			{VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
-			{VideoID: "BV2", Title: "晴天 现场版", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "Artist matches"}},
-			{VideoID: "BV3", Title: "晴天 纯享", Uploader: "音乐搬运", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
-			{VideoID: "BV4", Title: "ChiChill乐团 · 晴天 现场版", Uploader: "周杰伦官方", Reasons: []string{"Song title words match", "Duration matches"}},
-			{VideoID: "BV5", Title: "晴天 (Hi-Res 无损)", Uploader: "{{PERSON_9w9tt0oc}}", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
-			{VideoID: "BV6", Title: "翻唱 晴天", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration differs a lot"}},
-			{VideoID: "BV7", Title: "晴天 · 钢琴版", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration matches"}},
-			{VideoID: "BV8", Title: "晴天 MV 官方", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "MV or official"}},
+			{Source: mv.SourceNetease, VideoID: "1001", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
+			{Source: mv.SourceNetease, VideoID: "1002", Title: "晴天 现场版", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "Artist matches"}},
+			{Source: mv.SourceNetease, VideoID: "1003", Title: "晴天 纯享", Uploader: "音乐搬运", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
+			{Source: mv.SourceNetease, VideoID: "1004", Title: "ChiChill乐团 · 晴天 现场版", Uploader: "周杰伦官方", Reasons: []string{"Song title words match", "Duration matches"}},
+			{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
+			{Source: mv.SourceBilibili, VideoID: "BV2", Title: "晴天 (Hi-Res 无损)", Uploader: "{{PERSON_9w9tt0oc}}", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
+			{Source: mv.SourceBilibili, VideoID: "BV3", Title: "翻唱 晴天", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration differs a lot"}},
+			{Source: mv.SourceBilibili, VideoID: "BV4", Title: "晴天 MV 官方", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "MV or official"}},
 		},
 	}
 	tester := ui.NewTester(a.view, 1180, 780)

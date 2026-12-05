@@ -65,10 +65,10 @@ var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.C
 
 // rankCandidates 按源分组、组内按匹配分排序。两个源的评分口径不同，
 // 不能混在一起排；界面也按这个顺序插入组标题。
-func rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidate {
+func (a *app) rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidate {
 	duration := time.Duration(tr.Duration) * time.Millisecond
 	out := make([]mv.Candidate, 0, len(found))
-	for _, id := range mvSourceOrder() {
+	for _, id := range a.mvSourceOrder() {
 		group := make([]mv.Candidate, 0, len(found))
 		for _, candidate := range found {
 			if candidateSource(candidate) == id {
@@ -124,6 +124,8 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 			// 自动匹配的结果要能一眼认出来，免得以为是自己挑的。
 			menu.Item(T("Auto-matched")).Disabled(true)
 		}
+		// 当前画面来自哪个源，换源和排查时都要能看见。
+		menu.Item(Tf("Source: %s", T(mv.SourceLabel(binding.MVSource)))).Disabled(true)
 		if menu.Item(T("Change")).Chosen() {
 			a.openMVDialog(tr)
 		}
@@ -202,7 +204,7 @@ func (a *app) searchMV() {
 			a.post(func() { a.mvSearchDone(epoch, nil, err) })
 			return
 		}
-		ranked := rankCandidates(found, tr)
+		ranked := a.rankCandidates(found, tr)
 		a.post(func() { a.mvSearchDone(epoch, ranked, nil) })
 	}()
 }

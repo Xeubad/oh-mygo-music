@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 )
 
@@ -170,6 +171,9 @@ type settings struct {
 	// 结果足够确定的 MV 直接绑上（门槛见 mv.AutoMatch）。默认开启，
 	// 只有真的在 MV 页签看的时候才联网。
 	MVAutoMatch bool `json:"mvAutoMatch"`
+	// MVSource 是首选的 MV 源：搜索、自动匹配和取流失败回退都先试它，
+	// 另一个源作为兜底。空值和未知值按网易处理。
+	MVSource string `json:"mvSource,omitempty"`
 	// MVUsePluginLogin 记住听众选过「使用插件登录」：下次启动直接复用插件的
 	// B 站登录，不用再点一次；插件自己退出登录后复用自然失效。
 	MVUsePluginLogin bool `json:"mvUsePluginLogin"`
@@ -191,7 +195,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true}
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
 }
 
 type coverBackdropStyle struct {
@@ -256,6 +260,9 @@ func loadSettings() settings {
 			s.MVPanY = min(60, max(-60, s.MVPanY))
 			if s.MVQuality != 480 && s.MVQuality != 720 && s.MVQuality != 1080 {
 				s.MVQuality = 1080
+			}
+			if s.MVSource != string(mv.SourceNetease) && s.MVSource != string(mv.SourceBilibili) {
+				s.MVSource = string(mv.SourceNetease)
 			}
 			// 旧版布尔联网开关迁移：开过就当作原生的服务商联网增强；
 			// 新字段已有值时以新字段为准，不再覆盖。

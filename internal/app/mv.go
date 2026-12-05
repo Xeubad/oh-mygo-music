@@ -247,9 +247,17 @@ func (a *app) openMV() {
 	}()
 }
 
-// mvSourceOrder 是取流失败时的尝试顺序；接入首选源设置后由它决定。
-func mvSourceOrder() []mv.SourceID {
-	return []mv.SourceID{mv.SourceNetease, mv.SourceBilibili}
+// mvSourceOrder 是搜索展示、自动匹配和失败回退的顺序：首选源在前，另一个兜底。
+func (a *app) mvSourceOrder() []mv.SourceID {
+	first := mv.SourceID(a.settings.MVSource)
+	if first != mv.SourceNetease && first != mv.SourceBilibili {
+		first = mv.SourceNetease
+	}
+	other := mv.SourceBilibili
+	if first == mv.SourceBilibili {
+		other = mv.SourceNetease
+	}
+	return []mv.SourceID{first, other}
 }
 
 // fallbackMVBinding 按源顺序取当前源之后的第一条已存在绑定。
@@ -257,7 +265,7 @@ func (a *app) fallbackMVBinding(tr *music.Track, after mv.SourceID) (mv.Binding,
 	if a.mvStore == nil || tr == nil {
 		return mv.Binding{}, false
 	}
-	order := mvSourceOrder()
+	order := a.mvSourceOrder()
 	for i, id := range order {
 		if id != after {
 			continue
@@ -413,18 +421,20 @@ func (a *app) autoMatchMV(tr *music.Track) {
 	a.mvAutoTried[key] = true
 	track, epoch := *tr, a.mv.epoch
 	cookie := a.mvCookie()
+	// 设置只在开工时读一次，搜索过程中改首选源不影响这一轮。
+	order := a.mvSourceOrder()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		pick, ok := autoPickMV(ctx, track, cookie)
+		pick, ok := autoPickMV(ctx, track, cookie, order)
 		a.post(func() { a.autoMatchDone(epoch, key, track, pick, ok) })
 	}()
 }
 
 // autoPickMV 按源顺序为没有绑定的歌挑一条 MV：前一源没有任何可用结果时才试下一个。
-func autoPickMV(ctx context.Context, track music.Track, cookie string) (mv.Candidate, bool) {
+func autoPickMV(ctx context.Context, track music.Track, cookie string, order []mv.SourceID) (mv.Candidate, bool) {
 	duration := time.Duration(track.Duration) * time.Millisecond
-	for _, source := range mvSourceOrder() {
+	for _, source := range order {
 		pick, ok := autoPickFromSource(ctx, source, track, duration, cookie)
 		if ok {
 			return pick, true

@@ -88,6 +88,8 @@ var zhCN = map[string]string{
 	"Searching…":                                    "正在搜索…",
 	"Couldn't search for MVs.":                      "没能搜到 MV 结果，检查网络后重试。",
 	"NetEase Cloud Music":                           "网易音乐",
+	"Preferred MV Source":                           "首选 MV 源",
+	"Search and automatic matching try this source first; the other is the fallback when it has nothing playable.": "搜索和自动匹配先试这个源；它没有可播放结果时再用另一个。",
 	"Couldn't save the MV.":                         "没能保存这条 MV，请重试。",
 	"Title matches":                                 "标题一致",
 	"Title contains the song":                       "标题包含歌名",

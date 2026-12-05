@@ -329,6 +329,48 @@ func TestMVReducedMotionDoesNotLoadVideo(t *testing.T) {
 	}
 }
 
+// 首选 MV 源写入后保留，非法值回落到网易。
+func TestMVSourcePreferenceSurvivesRestart(t *testing.T) {
+	userDataPath, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathUserData, dir)
+	t.Cleanup(func() { mygo.App.SetPath(mygo.PathUserData, userDataPath) })
+	path, err := settingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preferences := defaultSettings()
+	preferences.MVSource, preferences.path = string(mv.SourceBilibili), path
+	if err := preferences.save(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := loadSettings(); loaded.MVSource != string(mv.SourceBilibili) {
+		t.Fatalf("restored MV source %q, want bilibili", loaded.MVSource)
+	}
+	if err := os.WriteFile(path, []byte(`{"mvSource":"unknown"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded := loadSettings(); loaded.MVSource != string(mv.SourceNetease) {
+		t.Fatalf("unknown MV source %q, want the netease default", loaded.MVSource)
+	}
+}
+
+// 首选源决定搜索、自动匹配和回退的顺序。
+func TestMVSourceOrderFollowsPreference(t *testing.T) {
+	a := newTestApp()
+	a.settings.MVSource = string(mv.SourceBilibili)
+	if order := a.mvSourceOrder(); order[0] != mv.SourceBilibili || order[1] != mv.SourceNetease {
+		t.Fatalf("order %v, want bilibili first", order)
+	}
+	a.settings.MVSource = "bogus"
+	if order := a.mvSourceOrder(); order[0] != mv.SourceNetease {
+		t.Fatalf("order %v, want the netease default", order)
+	}
+}
+
 // 画质上限和 60 帧偏好写入后，在重新读取设置时保留。
 func TestMVQualityPreferencesSurviveRestart(t *testing.T) {
 	userDataPath, err := mygo.App.Path(mygo.PathUserData)

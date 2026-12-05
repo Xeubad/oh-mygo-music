@@ -16,6 +16,7 @@ import (
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/plugin"
 )
 
@@ -855,6 +856,20 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				if !s.MVBackground {
 					a.closeMV()
 				}
+				a.changed()
+			}
+		})
+		row(T("Preferred MV Source"), T("Search and automatic matching try this source first; the other is the fallback when it has nothing playable."), func() {
+			values := []string{string(mv.SourceNetease), string(mv.SourceBilibili)}
+			labels := []string{T("NetEase Cloud Music"), T("Bilibili")}
+			preferred := s.MVSource
+			if preferred == "" {
+				preferred = string(mv.SourceNetease)
+			}
+			at := slices.Index(values, preferred)
+			if selected, ok := choice(c, "mv-source", T("Preferred MV Source"), labels, at); ok {
+				s.MVSource = values[selected]
+				a.closeMV()
 				a.changed()
 			}
 		})
