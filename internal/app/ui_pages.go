@@ -278,7 +278,7 @@ func (a *app) playlistPage(c *ui.Context) {
 	ui.Column(c).Grow(1).Children(func() {
 		top, _ := a.insets(c)
 		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
-			a.pageSearchRow(c, pl.Tracks, &tracks, false)
+			a.pageSearchRow(c, pl.Tracks, &tracks, false, T("Search in This Playlist"))
 		})
 		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
 			if len(tracks) == 0 && strings.TrimSpace(a.localSearch.query) != "" {
@@ -448,7 +448,7 @@ func (a *app) likedPage(c *ui.Context) {
 	ui.Column(c).Grow(1).Children(func() {
 		top, _ := a.insets(c)
 		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
-			a.pageSearchRow(c, lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more)
+			a.pageSearchRow(c, lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more, T("Search in Liked Songs"))
 		})
 		// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
 		if strings.TrimSpace(a.localSearch.query) != "" && lib.likedPaged.more &&

@@ -400,6 +400,8 @@ var zhCN = map[string]string{
 	"Search Playlists":                       "搜索歌单",
 	"No playlists match":                     "没有匹配的歌单",
 	"Search Songs":                           "搜索歌曲",
+	"Search in This Playlist":                "在此歌单中搜索",
+	"Search in Liked Songs":                  "在我喜欢的音乐中搜索",
 	"No songs match":                         "没有匹配的歌曲",
 	"%d / %d":                                "%d / %d",
 	"Added to Liked Songs":                   "已添加到我喜欢的音乐",

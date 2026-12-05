@@ -69,28 +69,51 @@ func textMatches(word, text string) bool {
 
 // pageSearchRow 画出固定的搜索栏，并把这一帧的过滤结果写进 shown。outer
 // 负责留出页边距与标题栏高度。
-func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.Track, loading bool) {
+func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.Track, loading bool, placeholder string) {
 	key := a.localSearchKey()
 	s := &a.localSearch
 	if s.key != key {
 		*s = localSearchState{key: key}
 	}
 	p := a.pal
-	field := ui.Row(c).Height(34).Grow(1).Radius(9).AlignItems(ui.Stretch)
-	if c.Focused(s.box) {
-		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
-	} else {
-		field.Background(p.hover).Border(1, p.hairline)
-	}
-	field.Children(func() {
-		// 输入框让出左侧图标的位置，长关键词不会盖住它。
-		in := ui.TextInput(c.Key("page-search"), &s.query).Bind(&s.box).Grow(1).MinWidth(0).
-			PaddingStart(31).PaddingEnd(10).Placeholder(T("Search Songs")).FontSize(13).
-			Label(T("Search Songs"))
-		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted).Absolute().Left(10).Top(10).IgnoreInput(true)
-		if in.Shortcut(0, ui.KeyEscape) {
-			s.query = ""
+	// 一条窄搜索控件，不横贯整页；结果计数在它右侧，不挤进输入框。
+	ui.Row(c).Height(30).AlignItems(ui.Center).Children(func() {
+		// 与插件页的搜索框同尺寸，页面之间保持一套控件。
+		field := ui.Row(c).Width(240).Height(30).Shrink(1).MinWidth(160).Radius(8).AlignItems(ui.Stretch)
+		switch {
+		case c.Focused(s.box):
+			field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
+		case field.Hovered():
+			field.Background(p.hover).Border(1, p.muted.Alpha(0.45))
+		default:
+			field.Background(p.hover).Border(1, p.hairline)
 		}
+		field.Children(func() {
+			// 输入框让出左侧图标和右侧清除按钮的位置。
+			in := ui.TextInput(c.Key("page-search"), &s.query).Bind(&s.box).Grow(1).MinWidth(0).
+				PaddingStart(29).PaddingEnd(28).Placeholder(placeholder).FontSize(13).
+				Label(T("Search Songs"))
+			ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted).Absolute().Left(9).Top(8.5).IgnoreInput(true)
+			if in.Shortcut(0, ui.KeyEscape) {
+				s.query = ""
+			}
+			if s.query != "" {
+				x := ui.ButtonBase(c.Key("clear-page-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
+					KeepFocus().FocusRing(false).Label(T("Clear Search"))
+				fill := p.faint
+				if x.Hovered() {
+					fill = p.muted
+				}
+				x.Children(func() {
+					ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
+						ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
+					})
+				})
+				if x.Clicked() {
+					s.query = ""
+				}
+			}
+		})
 		q := strings.TrimSpace(s.query)
 		// 结果位置随行数变化，换了关键词就回到列表顶部。
 		if q != s.applied {
@@ -103,24 +126,7 @@ func (a *app) pageSearchRow(c *ui.Context, tracks []music.Track, shown *[]music.
 			if loading {
 				count += " · " + T("Loading…")
 			}
-			ui.Text(c, count).FontSize(12).TextColor(p.muted).AlignSelf(ui.Center).
-				MarginStart(10).SingleLine()
-		}
-		if s.query != "" {
-			x := ui.ButtonBase(c.Key("clear-page-search")).Size(22, 22).Center().MarginStart(6).
-				KeepFocus().FocusRing(false).Label(T("Clear Search"))
-			fill := p.faint
-			if x.Hovered() {
-				fill = p.muted
-			}
-			x.Children(func() {
-				ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
-					ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
-				})
-			})
-			if x.Clicked() {
-				s.query = ""
-			}
+			ui.Text(c, count).FontSize(12).TextColor(p.muted).MarginStart(10).SingleLine()
 		}
 	})
 }
