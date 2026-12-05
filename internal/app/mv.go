@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"mygo-music/internal/music"
 	"mygo-music/internal/mv"
+	"mygo-music/internal/plugin"
 )
 
 // mvState 是一首歌的 MV 背景在该设备上的全部状态。
@@ -41,17 +43,64 @@ type mvState struct {
 	controls bool
 }
 
-var mvResolve = func(ctx context.Context, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
-	client := mv.NewClient()
-	client.Cookie, client.Quality = cookie, options
-	return client.Resolve(ctx, videoID)
+// mvPluginSources 是插件提供的 MV 源，启动时登记。
+// 与内置源同 ID 时优先：插件自己处理加密与登录，装了插件就不必再跑 API 服务。
+var mvPluginSources []mv.Source
+
+// mvSources 收集已启用、且声明了 MV 能力的插件；停用的插件不能再当源。
+func (a *app) mvSources() []mv.Source {
+	var out []mv.Source
+	for _, p := range a.plugins {
+		if !p.Can("mvSearch") || !p.Can("mvResolve") {
+			continue
+		}
+		if slices.Contains(a.settings.DisabledPlugins, p.Info().ID) {
+			continue
+		}
+		out = append(out, plugin.NewMVSource(p))
+	}
+	return out
 }
 
-func mvStreamResolver(videoID string, quality mv.QualityOptions, cookie string) func(context.Context) (*mv.Resolved, error) {
+// mvSourceFor 按源 ID 构造客户端。空值和未知 ID 都按 B 站处理，兼容旧绑定。
+// 网易云源只接受它自己的登录态（首版为空），不把 B 站 Cookie 送过去。
+func mvSourceFor(id mv.SourceID, cookie string, quality mv.QualityOptions) mv.Source {
+	// 插件优先：同名的内置源只是没装插件时的兜底。
+	for _, source := range mvPluginSources {
+		if source.ID() == id {
+			return source
+		}
+	}
+	switch id {
+	case mv.SourceNetease:
+		return mv.NewNetease("", "", quality)
+	default:
+		return mv.NewBilibili(cookie, quality)
+	}
+}
+
+// mvSearchSource 按源搜索；测试替换它来避开网络。
+var mvSearchSource = func(ctx context.Context, source mv.SourceID, query, cookie string) ([]mv.Candidate, error) {
+	return mvSourceFor(source, cookie, mv.QualityOptions{}).Search(ctx, query)
+}
+
+var mvResolve = func(ctx context.Context, source mv.SourceID, videoID string, options mv.QualityOptions, cookie string) (*mv.Resolved, error) {
+	return mvSourceFor(source, cookie, options).Resolve(ctx, videoID)
+}
+
+func mvStreamResolver(source mv.SourceID, videoID string, quality mv.QualityOptions, cookie string) func(context.Context) (*mv.Resolved, error) {
 	resolve := mvResolve
 	return func(ctx context.Context) (*mv.Resolved, error) {
-		return resolve(ctx, videoID, quality, cookie)
+		return resolve(ctx, source, videoID, quality, cookie)
 	}
+}
+
+// candidateSource 给测试构造的候选兜底：没有源字段时视为 B 站。
+func candidateSource(c mv.Candidate) mv.SourceID {
+	if c.Source == "" {
+		return mv.SourceBilibili
+	}
+	return c.Source
 }
 
 func (a *app) mvQualityOptions() mv.QualityOptions {
@@ -146,7 +195,7 @@ func (a *app) mvOffset(tr *music.Track) int {
 	if a.mvStore == nil {
 		return 0
 	}
-	if b, ok := a.mvStore.Binding(tr.Source, tr.ID); ok {
+	if b, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID); ok {
 		return b.OffsetMs
 	}
 	return 0
@@ -177,7 +226,7 @@ func (a *app) openMV() {
 	if a.mv.key != "" {
 		a.closeMV()
 	}
-	binding, ok := a.mvStore.Binding(tr.Source, tr.ID)
+	binding, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	if !ok {
 		// 没有绑定：开着自动匹配就先找一条，下一帧按新绑定加载。
 		a.autoMatchMV(tr)
@@ -188,7 +237,7 @@ func (a *app) openMV() {
 	epoch := a.mv.epoch
 	// 初次解析和后续刷新共用本轮设置，登录切换或画质变更会重建这一轮。
 	cookie, quality := a.mvCookie(), a.mvQualityOptions()
-	resolve := mvStreamResolver(binding.VideoID, quality, cookie)
+	resolve := mvStreamResolver(binding.MVSource, binding.VideoID, quality, cookie)
 
 	// 先解析，主线程确认请求仍有效后再创建代理和播放器。
 	go func() {
@@ -205,10 +254,17 @@ func (a *app) openMV() {
 			if err != nil {
 				kind := "network-or-service"
 				switch {
+				case errors.Is(err, mv.ErrUnauthorized):
+					kind = "sign-in-required"
 				case errors.Is(err, mv.ErrNoCompatibleStream):
 					kind = "unsupported-stream"
 				case errors.Is(err, context.DeadlineExceeded):
 					kind = "timeout"
+				}
+				// 只有取流/加载失败才换源；清晰度不足和登录失效换源也修不好。
+				if kind != "unsupported-stream" && kind != "sign-in-required" &&
+					a.retryWithFallback(tr, binding.MVSource) {
+					return
 				}
 				a.mvFailed("resolve", kind)
 				return
@@ -216,6 +272,55 @@ func (a *app) openMV() {
 			a.mvReady(resolved, resolve, cookie)
 		})
 	}()
+}
+
+// mvSourceOrder 是搜索展示、自动匹配和失败回退的顺序：首选源在前，另一个兜底。
+func (a *app) mvSourceOrder() []mv.SourceID {
+	first := mv.SourceID(a.settings.MVSource)
+	if first != mv.SourceNetease && first != mv.SourceBilibili {
+		first = mv.SourceNetease
+	}
+	other := mv.SourceBilibili
+	if first == mv.SourceBilibili {
+		other = mv.SourceNetease
+	}
+	return []mv.SourceID{first, other}
+}
+
+// fallbackMVBinding 按源顺序取当前源之后的第一条已存在绑定。
+func (a *app) fallbackMVBinding(tr *music.Track, after mv.SourceID) (mv.Binding, bool) {
+	if a.mvStore == nil || tr == nil {
+		return mv.Binding{}, false
+	}
+	order := a.mvSourceOrder()
+	for i, id := range order {
+		if id != after {
+			continue
+		}
+		for _, next := range order[i+1:] {
+			if b, ok := a.mvStore.Binding(tr.Source, tr.ID, next); ok {
+				return b, true
+			}
+		}
+		return mv.Binding{}, false
+	}
+	return mv.Binding{}, false
+}
+
+// retryWithFallback 在当前源取流失败时，切到下一个已有绑定的源并重新加载。
+// 只换当前源标记，不新增绑定；两个源都失败时保持原失败提示。
+func (a *app) retryWithFallback(tr *music.Track, current mv.SourceID) bool {
+	fallback, ok := a.fallbackMVBinding(tr, current)
+	if !ok {
+		return false
+	}
+	if err := a.mvStore.SelectSource(tr.Source, tr.ID, fallback.MVSource); err != nil {
+		return false
+	}
+	// 清掉当前键再走 openMV，同一首歌会按新绑定的源重新解析。
+	a.mv.key, a.mv.loading = "", false
+	a.openMV()
+	return true
 }
 
 // mvReady 在主线程上接住解析结果，打开播放器。
@@ -275,7 +380,7 @@ func (a *app) mvDiagnostics() string {
 	}
 	failure := ""
 	switch a.mv.err {
-	case "unsupported-stream", "timeout", "network-or-service", "local-proxy-unavailable", "decoder-open-failed", "video-playback-failed":
+	case "unsupported-stream", "timeout", "network-or-service", "sign-in-required", "local-proxy-unavailable", "decoder-open-failed", "video-playback-failed":
 		failure = a.mv.err
 	case "":
 	default:
@@ -343,29 +448,51 @@ func (a *app) autoMatchMV(tr *music.Track) {
 	a.mvAutoTried[key] = true
 	track, epoch := *tr, a.mv.epoch
 	cookie := a.mvCookie()
+	// 设置只在开工时读一次，搜索过程中改首选源不影响这一轮。
+	order := a.mvSourceOrder()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		pick, ok := autoPickMV(ctx, track, cookie)
+		pick, ok := autoPickMV(ctx, track, cookie, order)
 		a.post(func() { a.autoMatchDone(epoch, key, track, pick, ok) })
 	}()
 }
 
-// autoPickMV 为没有绑定的歌挑一条 MV：先按「歌名 歌手」找有把握的，
-// 找不到就用歌名再搜一次、直接取第一条。
-//
-// 兜底取第一条是听众定的规则：这类歌常常只有手书、翻制或音频版上传，
-// 没有把握的严格门槛会让 MV 页一直空着；宁可先给一个画面，不好再换。
-func autoPickMV(ctx context.Context, track music.Track, cookie string) (mv.Candidate, bool) {
+// autoPickMV 按源顺序为没有绑定的歌挑一条 MV：前一源没有任何可用结果时才试下一个。
+func autoPickMV(ctx context.Context, track music.Track, cookie string, order []mv.SourceID) (mv.Candidate, bool) {
 	duration := time.Duration(track.Duration) * time.Millisecond
-	if found, err := mvSearchCandidates(ctx, strings.TrimSpace(track.Name+" "+track.ArtistNames()), cookie); err == nil {
-		ranked := mv.Rank(found, track.Name, track.ArtistNames(), duration, 8)
-		if pick, ok := mv.AutoMatch(ranked, track.Name, duration); ok {
+	for _, source := range order {
+		pick, ok := autoPickFromSource(ctx, source, track, duration, cookie)
+		if ok {
 			return pick, true
 		}
+		// 整体超时后继续试只会把等待拖得更久。
+		if ctx.Err() != nil {
+			return mv.Candidate{}, false
+		}
 	}
-	// 兜底：只按歌名搜，取排在第一的那条。
-	found, err := mvSearchCandidates(ctx, strings.TrimSpace(track.Name), cookie)
+	return mv.Candidate{}, false
+}
+
+// autoPickFromSource 在一个源里先按严格门槛找，找不到就用歌名再搜一次、直接取第一条。
+//
+// 兜底是听众定的规则：这类歌常常只有手书、翻制或音频版上传，
+// 没有把握的严格门槛会让 MV 页一直空着；宁可先给一个画面，不好再换。
+func autoPickFromSource(ctx context.Context, source mv.SourceID, track music.Track, duration time.Duration, cookie string) (mv.Candidate, bool) {
+	if query := strings.TrimSpace(track.Name + " " + track.ArtistNames()); query != "" {
+		if found, err := mvSearchSource(ctx, source, query, cookie); err == nil {
+			ranked := mv.Rank(found, track.Name, track.ArtistNames(), duration, 8)
+			if pick, ok := mv.AutoMatch(ranked, track.Name, duration); ok {
+				pick.Source = source
+				return pick, true
+			}
+		}
+	}
+	name := strings.TrimSpace(track.Name)
+	if name == "" {
+		return mv.Candidate{}, false
+	}
+	found, err := mvSearchSource(ctx, source, name, cookie)
 	if err != nil {
 		return mv.Candidate{}, false
 	}
@@ -373,7 +500,9 @@ func autoPickMV(ctx context.Context, track music.Track, cookie string) (mv.Candi
 	if len(ranked) == 0 {
 		return mv.Candidate{}, false
 	}
-	return ranked[0], true
+	pick := ranked[0]
+	pick.Source = source
+	return pick, true
 }
 
 // autoMatchDone 在主线程收尾：挑到了就写绑定，两条搜索都空就记下“没搜到”，
@@ -398,7 +527,7 @@ func (a *app) mvAutoRefused(tr *music.Track) bool {
 	if tr == nil || !a.settings.MVAutoMatch || a.mvStore == nil || !a.mvAutoNone[bindingKeyOf(tr)] {
 		return false
 	}
-	_, bound := a.mvStore.Binding(tr.Source, tr.ID)
+	_, bound := a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	return !bound
 }
 
@@ -409,12 +538,13 @@ func (a *app) autoMatched(epoch uint64, tr music.Track, pick mv.Candidate) {
 		return
 	}
 	// 听众自己已经挑过一条，自动结果不能覆盖。
-	if _, ok := a.mvStore.Binding(tr.Source, tr.ID); ok {
+	if _, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID); ok {
 		return
 	}
 	_ = a.mvStore.PutBinding(mv.Binding{
 		Source:      tr.Source,
 		TrackID:     tr.ID,
+		MVSource:    candidateSource(pick),
 		TrackName:   tr.Name,
 		TrackArtist: tr.ArtistNames(),
 		VideoID:     pick.VideoID,

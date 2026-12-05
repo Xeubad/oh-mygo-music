@@ -396,9 +396,14 @@ func (a *app) enabledChanged() {
 	a.cross = nil
 	a.libs = nil
 	for _, lib := range a.allLibs {
-		if !slices.Contains(a.settings.DisabledPlugins, lib.id) {
-			a.libs = append(a.libs, lib)
+		if slices.Contains(a.settings.DisabledPlugins, lib.id) {
+			continue
 		}
+		// 只提供 MV 能力的插件不是音乐源，不进侧边栏；它仍在 Plugins 页可卸载。
+		if p := pluginOf(lib); p != nil && len(probeCaps(p)) == 0 {
+			continue
+		}
+		a.libs = append(a.libs, lib)
 	}
 	if len(a.libs) == 0 && len(a.allLibs) > 0 {
 		a.libs = a.allLibs[:1]
@@ -423,6 +428,8 @@ func (a *app) enabledChanged() {
 		}
 		a.headers.set(on)
 	}
+	// 停用的插件不能再当 MV 源，和它的歌曲一起消失。
+	mvPluginSources = a.mvSources()
 }
 
 // setPluginEnabled turns a plugin on or off. Off, it stops, its pages go, and if

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"image"
+	"image/color"
 	"os"
 	"strings"
 	"testing"
@@ -15,6 +17,23 @@ import (
 	"mygo-music/internal/mv"
 )
 
+// mvTestFrame 优先用本机截的真实 MV 帧；没有时用渐变占位，截图测试不会因此跳过。
+func mvTestFrame(t *testing.T) *ui.Bitmap {
+	t.Helper()
+	if raw, err := os.ReadFile(`F:\tmp\mv-real-frame.png`); err == nil {
+		if frame, err := ui.DecodeBitmap(raw); err == nil {
+			return frame
+		}
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	for y := 0; y < 360; y++ {
+		for x := 0; x < 640; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(40 + x/8), G: uint8(30 + y/4), B: uint8(90 + x/16), A: 255})
+		}
+	}
+	return ui.NewBitmap(img)
+}
+
 // 设置 MM_FRAMES 后保存 MV 背景下的歌词页，供目视核对遮罩与底部控制条。
 func TestMVBackgroundFrame(t *testing.T) {
 	dir := framesDir(t)
@@ -23,17 +42,8 @@ func TestMVBackgroundFrame(t *testing.T) {
 	a := newTestApp()
 	a.settings.MVBackground = true
 	a.mvStore = newTestMVStore(t, "fake", "mv-frame")
-	// 无头视图不能真的解码视频，用一张实测帧占位，让布局和遮罩能看。
-	// 帧从 F:\tmp\mv-probe-full.mp4 用 ffmpeg 截取，仓库不带上它。
-	raw, err := os.ReadFile(`F:\tmp\mv-real-frame.png`)
-	if err != nil {
-		t.Skip("no MV frame at F:\\tmp\\mv-real-frame.png")
-	}
-	frame, err := ui.DecodeBitmap(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.mv.frame = frame
+	// 无头视图不能真的解码视频，用实测帧或渐变占位，让布局和遮罩能看。
+	a.mv.frame = mvTestFrame(t)
 	tr := song("mv-frame", "晴天", "周杰伦")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
@@ -63,6 +73,29 @@ func TestMVBackgroundFrame(t *testing.T) {
 	compact.Move(440, 300)
 	settled(compact)
 	saveFrame(t, dir, "mv-background-compact.png", compact.Image())
+}
+
+// 设置 MM_FRAMES 后保存观看模式：画面铺满，歌词和控件都收起。
+func TestMVWatchModeFrame(t *testing.T) {
+	dir := framesDir(t)
+	defer i18n.SetLanguage(i18n.English)
+	i18n.SetLanguage(i18n.Chinese)
+	a := newTestApp()
+	a.settings.MVBackground = true
+	a.mvStore = newTestMVStore(t, "fake", "mv-watch-frame")
+	a.mv.frame = mvTestFrame(t)
+	tr := song("mv-watch-frame", "晴天", "周杰伦")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	a.pl.SetLyrics(lyrics.Build("[00:01]故事的小黄花　从出生那年就飘着\n[00:04]童年的荡秋千　随记忆一直晃到现在", ""))
+	a.mv.key = bindingKeyOf(&tr)
+	a.nowPlaying, a.npPane = true, paneMV
+	a.mv.watching = true
+	tester := ui.NewTester(a.view, 1180, 780)
+	tester.SetDark(true)
+	tester.Move(600, 400)
+	settled(tester)
+	saveFrame(t, dir, "mv-watch.png", tester.Image())
 }
 
 // 设置搜索可直接定位 MV 分组，截图用于核对选项布局。
@@ -125,14 +158,12 @@ func TestMVSearchFrame(t *testing.T) {
 		track: &tr,
 		query: "晴天 周杰伦",
 		candidates: []mv.Candidate{
-			{VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
-			{VideoID: "BV2", Title: "晴天 现场版", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "Artist matches"}},
-			{VideoID: "BV3", Title: "晴天 纯享", Uploader: "音乐搬运", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
-			{VideoID: "BV4", Title: "ChiChill乐团 · 晴天 现场版", Uploader: "周杰伦官方", Reasons: []string{"Song title words match", "Duration matches"}},
-			{VideoID: "BV5", Title: "晴天 (Hi-Res 无损)", Uploader: "{{PERSON_9w9tt0oc}}", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
-			{VideoID: "BV6", Title: "翻唱 晴天", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration differs a lot"}},
-			{VideoID: "BV7", Title: "晴天 · 钢琴版", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration matches"}},
-			{VideoID: "BV8", Title: "晴天 MV 官方", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "MV or official"}},
+			{Source: mv.SourceNetease, VideoID: "1001", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
+			{Source: mv.SourceNetease, VideoID: "1002", Title: "晴天 现场版", Uploader: "周杰伦", Reasons: []string{"Title contains the song", "Artist matches"}},
+			{Source: mv.SourceNetease, VideoID: "1003", Title: "晴天 纯享", Uploader: "音乐搬运", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
+			{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦", Reasons: []string{"Title matches", "Artist matches", "MV or official"}},
+			{Source: mv.SourceBilibili, VideoID: "BV2", Title: "晴天 (Hi-Res 无损)", Uploader: "{{PERSON_9w9tt0oc}}", Reasons: []string{"Title contains the song", "Audio-only or non-MV content"}},
+			{Source: mv.SourceBilibili, VideoID: "BV3", Title: "翻唱 晴天", Uploader: "时触", Reasons: []string{"Title contains the song", "Duration differs a lot"}},
 		},
 	}
 	tester := ui.NewTester(a.view, 1180, 780)

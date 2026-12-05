@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"time"
 
@@ -26,11 +25,61 @@ type mvDialogState struct {
 	epoch      uint64
 }
 
-// mvSearchCandidates 是搜索的测试替换点；生产环境直接查 B 站。
-var mvSearchCandidates = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
-	client := mv.NewClient()
-	client.Cookie = cookie
-	return client.Search(ctx, query)
+// mvSearchAllSources 同时搜两个源。一个源失败不影响另一个；都失败才报错，
+// 这样网易云服务没开时仍能看到 B 站结果。
+var mvSearchAllSources = func(ctx context.Context, query, cookie string) ([]mv.Candidate, error) {
+	// 走 mvSourceFor：装了插件就用插件，没装时才是内置的 API 服务。
+	sources := []mv.Source{
+		mvSourceFor(mv.SourceNetease, "", mv.QualityOptions{}),
+		mvSourceFor(mv.SourceBilibili, cookie, mv.QualityOptions{}),
+	}
+	type answer struct {
+		candidates []mv.Candidate
+		err        error
+	}
+	answers := make(chan answer, len(sources))
+	for _, source := range sources {
+		go func(s mv.Source) {
+			found, err := s.Search(ctx, query)
+			answers <- answer{found, err}
+		}(source)
+	}
+	var found []mv.Candidate
+	var firstErr error
+	successes := 0
+	for range sources {
+		got := <-answers
+		if got.err != nil {
+			if firstErr == nil {
+				firstErr = got.err
+			}
+			continue
+		}
+		successes++
+		found = append(found, got.candidates...)
+	}
+	if successes == 0 {
+		return nil, firstErr
+	}
+	return found, nil
+}
+
+// rankCandidates 按源分组、组内按匹配分排序。两个源的评分口径不同，
+// 不能混在一起排；界面也按这个顺序插入组标题。
+// 每源只留前 3 条：面板首屏要能同时看到两个组的来源，更多靠搜索词细化。
+func (a *app) rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidate {
+	duration := time.Duration(tr.Duration) * time.Millisecond
+	out := make([]mv.Candidate, 0, len(found))
+	for _, id := range a.mvSourceOrder() {
+		group := make([]mv.Candidate, 0, len(found))
+		for _, candidate := range found {
+			if candidateSource(candidate) == id {
+				group = append(group, candidate)
+			}
+		}
+		out = append(out, mv.Rank(group, tr.Name, tr.ArtistNames(), duration, 3)...)
+	}
+	return out
 }
 
 // mvButton 在 MV 页提供一个入口，已有绑定时把操作收在同一菜单里。
@@ -42,7 +91,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 	var binding mv.Binding
 	var bound bool
 	if a.mvStore != nil {
-		binding, bound = a.mvStore.Binding(tr.Source, tr.ID)
+		binding, bound = a.mvStore.CurrentBinding(tr.Source, tr.ID)
 	}
 	label := T("Choose MV")
 	// 自动匹配两次搜索都没拿到结果时，把原因写在按钮上，免得以为功能没生效。
@@ -77,11 +126,14 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 			// 自动匹配的结果要能一眼认出来，免得以为是自己挑的。
 			menu.Item(T("Auto-matched")).Disabled(true)
 		}
+		// 当前画面来自哪个源，换源和排查时都要能看见。
+		menu.Item(Tf("Source: %s", T(mv.SourceLabel(binding.MVSource)))).Disabled(true)
 		if menu.Item(T("Change")).Chosen() {
 			a.openMVDialog(tr)
 		}
 		if menu.Item(T("Open source")).Chosen() {
-			services.OpenURL("https://www.bilibili.com/video/" + url.PathEscape(binding.VideoID))
+			// 用绑定自己的源生成页面地址，换源后不会仍打开 B 站。
+			services.OpenURL(mvSourceFor(binding.MVSource, "", mv.QualityOptions{}).PageURL(binding.VideoID))
 		}
 		if menu.Item(T("Watch mode")).Chosen() {
 			// 进入观看模式时先收起控件，画面保持干净；点击画面再唤出。
@@ -94,7 +146,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 			delta int
 		}{{"Delay video by 100 ms", -100}, {"Advance video by 100 ms", 100}} {
 			if menu.Item(T(offset.label)).Chosen() {
-				if err := a.mvStore.ChangeOffset(tr.Source, tr.ID, offset.delta); err != nil {
+				if err := a.mvStore.ChangeOffset(tr.Source, tr.ID, binding.MVSource, offset.delta); err != nil {
 					a.toast = T("Couldn't save the MV.")
 				} else {
 					a.mv.forceSync = true
@@ -103,7 +155,7 @@ func (a *app) mvButton(c *ui.Context, tr *music.Track) {
 		}
 		menu.Separator()
 		if menu.Item(T("Remove")).Chosen() {
-			if err := a.mvStore.DeleteBinding(tr.Source, tr.ID); err != nil {
+			if err := a.mvStore.DeleteBinding(tr.Source, tr.ID, binding.MVSource); err != nil {
 				a.toast = T("Couldn't save the MV.")
 			} else {
 				a.closeMV()
@@ -149,12 +201,12 @@ func (a *app) searchMV() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		found, err := mvSearchCandidates(ctx, query, cookie)
+		found, err := mvSearchAllSources(ctx, query, cookie)
 		if err != nil {
 			a.post(func() { a.mvSearchDone(epoch, nil, err) })
 			return
 		}
-		ranked := mv.Rank(found, tr.Name, tr.ArtistNames(), time.Duration(tr.Duration)*time.Millisecond, 8)
+		ranked := a.rankCandidates(found, tr)
 		a.post(func() { a.mvSearchDone(epoch, ranked, nil) })
 	}()
 }
@@ -166,7 +218,7 @@ func (a *app) mvSearchDone(epoch uint64, candidates []mv.Candidate, err error) {
 	}
 	d.busy = false
 	if err != nil {
-		d.searchErr = T("Couldn't search Bilibili.")
+		d.searchErr = T("Couldn't search for MVs.")
 		return
 	}
 	d.candidates = candidates
@@ -185,6 +237,7 @@ func (a *app) bindMV(c mv.Candidate) {
 	err := a.mvStore.PutBinding(mv.Binding{
 		Source:      d.track.Source,
 		TrackID:     d.track.ID,
+		MVSource:    candidateSource(c),
 		TrackName:   d.track.Name,
 		TrackArtist: d.track.ArtistNames(),
 		VideoID:     c.VideoID,
@@ -204,7 +257,7 @@ func (a *app) mvDialogView(c *ui.Context) {
 	d := &a.mvDialog
 	ui.DialogBase(c.Key("mv-binding"), &d.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(560).Height(460).Padding(20).Radius(18).Gap(12).
+		panel.Width(560).Height(560).Padding(20).Radius(18).Gap(12).
 			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
 			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
 		panel.Children(func() {
@@ -252,8 +305,15 @@ func (a *app) mvDialogView(c *ui.Context) {
 						ui.Text(c, T("Searching…")).FontSize(13).TextColor(p.muted)
 						return
 					}
+					lastSource := mv.SourceID("")
 					for i, candidate := range d.candidates {
 						row := candidate
+						source := candidateSource(row)
+						if source != lastSource {
+							// 分组标题：两个源的分数不能直接比较，分开显示避免混排误导。
+							ui.Text(c, T(mv.SourceLabel(source))).FontSize(11).FontWeight(600).TextColor(p.muted).Padding(6, 0)
+							lastSource = source
+						}
 						item := ui.ButtonBase(c.Key(i)).Fill().Column().AlignItems(ui.Start).
 							Padding(10, 12).Radius(10).Gap(3).FocusRing(false).Label(row.Title)
 						if item.Hovered() {

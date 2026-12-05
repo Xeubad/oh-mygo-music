@@ -115,6 +115,10 @@ func (c *Client) get(ctx context.Context, endpoint, referer string) (map[string]
 		return nil, fmt.Errorf("bilibili %s: response is not JSON (HTTP %d)", endpoint, resp.StatusCode)
 	}
 	if code, ok := number(payload["code"]); ok && code != 0 {
+		// -101 未登录、-111 csrf 校验失败：换源没有用，单独标出来。
+		if code == -101 || code == -111 {
+			return nil, ErrUnauthorized
+		}
 		message, _ := payload["message"].(string)
 		return nil, fmt.Errorf("bilibili %s: code %d %s", endpoint, int(code), message)
 	}
