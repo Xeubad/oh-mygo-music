@@ -122,6 +122,28 @@ func TestWallClickExpandsThenPlays(t *testing.T) {
 	}
 }
 
+// 换歌时整套配色从旧封面渐变到新封面，不直接跳色。
+func TestWallPaletteFadesBetweenCovers(t *testing.T) {
+	var ws wallState
+	start := time.Unix(1, 0)
+	red, blue := ui.RGB(220, 40, 60), ui.RGB(40, 90, 220)
+	from, moving := ws.paletteFor(start, red, 0.52)
+	if moving {
+		t.Fatal("the first palette faded in")
+	}
+	to, moving := ws.paletteFor(start.Add(time.Second), blue, 0.52)
+	if !moving {
+		t.Fatal("a new cover did not start a fade")
+	}
+	mid, moving := ws.paletteFor(start.Add(time.Second+225*time.Millisecond), blue, 0.52)
+	if !moving {
+		t.Fatal("the fade ended after half its time")
+	}
+	if sameRGB(mid.accent, from.accent) || sameRGB(mid.accent, to.accent) {
+		t.Errorf("the middle accent %v is already an end color", mid.accent)
+	}
+}
+
 // 预览卡点播放后，卡内内容重新进场一次，不把预览直接硬切成播控。
 func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
