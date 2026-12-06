@@ -192,17 +192,22 @@ type settings struct {
 	SearchAll bool `json:"searchAll,omitempty"`
 
 	// 墙的显示设置，只存在本机，不写到音源。
-	// WallZoom 是墙的视角：far / near，空值为默认。
+	// WallScale 是墙的视角倍率：0.5 / 0.75 / 1 / 1.25，四档吸附；0 表示默认 1。
+	WallScale float64 `json:"wallScale,omitempty"`
+	// WallZoom 是旧版的视角字段（far / near），只用来迁移到 WallScale。
 	WallZoom string `json:"wallZoom,omitempty"`
-	// WallDimOff 关掉「压暗其他封面」。反向存储：新装和旧配置默认压暗。
-	WallDimOff bool `json:"wallDimOff,omitempty"`
+	// WallTintLevel 是普通封面叠的染色强度：off / weak / medium / strong。
+	// 空值按 medium，旧配置里没有这项时也是中档。
+	WallTintLevel string `json:"wallTintLevel,omitempty"`
+	// WallLightsOut 关灯：除正在播放的大卡外，整面墙只剩隐约的轮廓。
+	WallLightsOut bool `json:"wallLightsOut,omitempty"`
 	// WallIndexOff 关掉封面左上角的序号。反向存储：默认显示。
 	WallIndexOff bool `json:"wallIndexOff,omitempty"`
 	// WallFollowOff 关掉切歌时镜头自动跟随。反向存储：旧配置没有这项时
 	// 保持默认跟随，听众明确关掉后才跨重启保留。
 	WallFollowOff bool `json:"wallFollowOff,omitempty"`
-	// WallTint 墙的背景取当前封面主色。
-	WallTint bool `json:"wallTint,omitempty"`
+	// WallTranslationOff 关掉墙里大卡的歌词翻译。只影响墙，不动播放页的译文。
+	WallTranslationOff bool `json:"wallTranslationOff,omitempty"`
 	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
 	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
 	WallMode bool `json:"wallMode,omitempty"`
@@ -285,10 +290,52 @@ func loadSettings() settings {
 			if s.AIWebSearch && s.AIWebProvider == "" {
 				s.AIWebProvider = "native"
 			}
+			// 旧版三档视角迁移到四档倍率；写回时只保留新字段。
+			if s.WallScale <= 0 {
+				switch s.WallZoom {
+				case "far":
+					s.WallScale = 0.75
+				case "near":
+					s.WallScale = 1.25
+				default:
+					s.WallScale = 1
+				}
+			}
+			s.WallZoom = ""
 		}
 		s.path = path
 	}
 	return s
+}
+
+// wallScaleOf 是墙的视角倍率；没设过时是默认档 1。
+func (s settings) wallScaleOf() float64 {
+	if s.WallScale <= 0 {
+		return 1
+	}
+	return min(1.25, max(0.5, s.WallScale))
+}
+
+// tintLevelOrMedium 是设置里存的染色档位，空值按中档。
+func (s settings) tintLevelOrMedium() string {
+	if s.WallTintLevel == "" {
+		return "medium"
+	}
+	return s.WallTintLevel
+}
+
+// wallTintAlphaOf 是普通封面叠的染色强度；空值按中档，和 MyMusic 的默认一致。
+func (s settings) wallTintAlphaOf() float32 {
+	switch s.WallTintLevel {
+	case "off":
+		return 0
+	case "weak":
+		return 0.32
+	case "strong":
+		return 0.70
+	default:
+		return 0.52
+	}
 }
 
 // save keeps the settings where they were loaded from; defaults that were

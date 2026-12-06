@@ -58,7 +58,7 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	ws := &a.wallState
 	n := len(a.pl.Queue())
 	cols, rows := wallPeriod(n)
-	p, gap := wallPitch(1200, 800, a.settings.WallZoom)
+	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	for by := -3; by <= 3; by++ {
 		for bx := -3; bx <= 3; bx++ {
 			cells := wallBlockCells(bx, by, ws)
@@ -119,6 +119,50 @@ func TestWallClickExpandsThenPlays(t *testing.T) {
 	tt.Frame()
 	if got := a.pl.Current().Name; got != "歌005" {
 		t.Errorf("playing %s after the card's play, want 歌005", got)
+	}
+}
+
+// 预览卡点播放后，卡内内容重新进场一次，不把预览直接硬切成播控。
+func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if f := a.wallState.cardFade(); f < 0.99 {
+		t.Fatalf("the preview had not settled: %v", f)
+	}
+	if err := tt.Click(T("Play")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pl.Current().Name != "歌005" || a.wallState.cardFade() >= 0.5 {
+		t.Errorf("after Play the content is %v opaque, want it settling in", a.wallState.cardFade())
+	}
+}
+
+// 右下角的准星把镜头带回正在播放的那张卡，和 Esc 走同一条路。
+func TestWallLocateButtonReturnsToTheSong(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 10)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wallState.expID == a.pl.QueueEntryID(0) {
+		t.Fatal("the click did not open another card")
+	}
+	if err := tt.Click(T("Back to Now Playing")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(0); got != want {
+		t.Errorf("the locate button opened entry %d, want %d", got, want)
 	}
 }
 
@@ -713,34 +757,44 @@ func TestWallRightClickMenu(t *testing.T) {
 	}
 }
 
-// 墙设置改了立即生效，也写进本机设置；三项默认开，存反向字段。
+// 墙设置改了立即生效，也写进本机设置；开关默认开，存反向字段。
 func TestWallSettingsApply(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	if err := tt.Click(T("Wall Settings")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tt.Find(T("Dim Other Covers")); !ok {
+	if _, ok := tt.Find(T("Cover Tint")); !ok {
 		t.Fatalf("no settings panel: %q", tt.Texts())
 	}
-	beforeP, _ := wallPitch(1200, 800, "")
+	beforeP, _ := wallPitch(1200, 800, a.settings.wallScaleOf())
 	if err := tt.Click(T("Far")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settings.WallZoom != "far" {
-		t.Fatalf("the view is %q, want far", a.settings.WallZoom)
+	if a.settings.WallScale != 0.75 {
+		t.Fatalf("the view is %v, want 0.75", a.settings.WallScale)
 	}
-	if farP, _ := wallPitch(1200, 800, "far"); farP >= beforeP {
+	if farP, _ := wallPitch(1200, 800, 0.75); farP >= beforeP {
 		t.Errorf("the far view's pitch is %v, the default's %v", farP, beforeP)
 	}
-	for _, label := range []string{T("Dim Other Covers"), T("Show Numbers"), T("Follow the Song")} {
+	if a.wallState.zoomAt.IsZero() {
+		t.Error("the view snapped to the new pitch instead of easing")
+	}
+	if err := tt.Click(T("Strong")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settings.WallTintLevel != "strong" {
+		t.Errorf("the tint is %q, want strong", a.settings.WallTintLevel)
+	}
+	for _, label := range []string{T("Lights Out"), T("Show Numbers"), T("Follow the Song")} {
 		clickSettingRole(t, tt, ui.RoleSwitch, label)
 		tt.Frame()
 	}
-	if !a.settings.WallDimOff || !a.settings.WallIndexOff || !a.settings.WallFollowOff {
-		t.Errorf("settings after the switches: dim off %v, numbers off %v, follow off %v",
-			a.settings.WallDimOff, a.settings.WallIndexOff, a.settings.WallFollowOff)
+	if !a.settings.WallLightsOut || !a.settings.WallIndexOff || !a.settings.WallFollowOff {
+		t.Errorf("settings after the switches: lights out %v, numbers off %v, follow off %v",
+			a.settings.WallLightsOut, a.settings.WallIndexOff, a.settings.WallFollowOff)
 	}
 }
 
@@ -748,8 +802,9 @@ func TestWallSettingsApply(t *testing.T) {
 func TestWallSettingsPersist(t *testing.T) {
 	a := newTestApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
-	a.settings.WallZoom = "near"
-	a.settings.WallDimOff = true
+	a.settings.WallScale = 1.25
+	a.settings.WallLightsOut = true
+	a.settings.WallTintLevel = "strong"
 	if err := a.settings.save(); err != nil {
 		t.Fatal(err)
 	}
@@ -761,8 +816,8 @@ func TestWallSettingsPersist(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.WallZoom != "near" || !got.WallDimOff {
-		t.Errorf("read back zoom %q, dim off %v", got.WallZoom, got.WallDimOff)
+	if got.WallScale != 1.25 || !got.WallLightsOut || got.WallTintLevel != "strong" {
+		t.Errorf("read back scale %v, lights out %v, tint %q", got.WallScale, got.WallLightsOut, got.WallTintLevel)
 	}
 }
 
@@ -824,6 +879,19 @@ func TestWallFrames(t *testing.T) {
 				tt.Frame()
 			}
 			saveFrame(t, dir, "wall-preview.png", tt.Image())
+			// 底部设置抽屉滑入后的一帧，以及关灯后的整面墙。
+			if err := tt.Click(T("Wall Settings")); err == nil {
+				for range 14 {
+					tt.Advance(20 * time.Millisecond)
+					tt.Frame()
+				}
+				saveFrame(t, dir, "wall-settings.png", tt.Image())
+				a.wallState.settingsOpen = false
+				a.settings.WallLightsOut = true
+				tt.Frame()
+				saveFrame(t, dir, "wall-lights-out.png", tt.Image())
+				a.settings.WallLightsOut = false
+			}
 		}
 	}
 }
@@ -854,7 +922,7 @@ func TestWallWideCardFrames(t *testing.T) {
 	// 在视野里找一张宽大于高的卡，展开它。墙铺满整窗，坐标不再加顶部
 	// 偏移；判定放宽到窗口内一段安全区，避免夹具因居中位置变化而失效。
 	ws := &a.wallState
-	p, gap := wallPitch(1200, 800, a.settings.WallZoom)
+	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	var r ui.Rect
 search:
 	for by := -3; by <= 3; by++ {
