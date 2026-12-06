@@ -1,9 +1,11 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -220,4 +222,59 @@ func solidBitmap(col ui.Color) *ui.Bitmap {
 		}
 	}
 	return ui.NewBitmap(img)
+}
+
+// 墙内设置：视角、关灯、序号、跟随和染色改了立即生效，也写进本机设置。
+func TestWallSettingsApply(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	if err := tt.Click(T("Wall Settings")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find(T("Dim Other Covers")); !ok {
+		t.Fatalf("no settings panel: %q", tt.Texts())
+	}
+	// 视角选「远」，封面从 112 缩到 88。
+	before := find(t, tt, "歌000")
+	if err := tt.Click(T("Far")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settings.WallZoom != "far" {
+		t.Fatalf("the view is %q, want far", a.settings.WallZoom)
+	}
+	if got := find(t, tt, "歌000").W; got > before.W-20 {
+		t.Errorf("a cover is %v wide after Far, was %v", got, before.W)
+	}
+	// 四项开关逐项翻转。
+	for _, label := range []string{T("Dim Other Covers"), T("Show Numbers"), T("Follow the Song"), T("Tint from the Cover")} {
+		clickSettingRole(t, tt, ui.RoleSwitch, label)
+		tt.Frame()
+	}
+	if !a.settings.WallDim || !a.settings.WallIndex || !a.settings.WallFollowOff || !a.settings.WallTint {
+		t.Errorf("settings after the switches: dim %v, numbers %v, follow off %v, tint %v",
+			a.settings.WallDim, a.settings.WallIndex, a.settings.WallFollowOff, a.settings.WallTint)
+	}
+}
+
+// 墙设置写进 settings.json，重新读出来还在。
+func TestWallSettingsPersist(t *testing.T) {
+	a := newTestApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settings.WallZoom = "near"
+	a.settings.WallDim = true
+	if err := a.settings.save(); err != nil {
+		t.Fatal(err)
+	}
+	var got settings
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.WallZoom != "near" || !got.WallDim {
+		t.Errorf("read back zoom %q, dim %v", got.WallZoom, got.WallDim)
+	}
 }

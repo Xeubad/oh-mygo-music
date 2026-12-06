@@ -142,6 +142,10 @@ func (a *app) shortcuts(c *ui.Context) {
 				a.wallState.cardOpen = false
 				return
 			}
+			if a.wallState.settingsOpen {
+				a.wallState.settingsOpen = false
+				return
+			}
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
 			if a.mv.watching && a.npPane == paneMV {
 				a.mv.watching, a.mv.controls = false, false

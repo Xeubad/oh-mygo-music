@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -39,27 +40,45 @@ type wallState struct {
 	// card is the song its cover was opened large on, while cardOpen.
 	card     int
 	cardOpen bool
+	// settingsOpen shows the wall's display settings.
+	settingsOpen bool
 }
 
 // wallLayout is how the wall lays out its covers in an area: as many
-// columns as rows, and the offsets it rests at, within bounds.
+// columns as rows, the size of a cover and the gap between them (the view
+// chosen), and the offsets it rests at, within bounds.
 type wallLayout struct {
-	cols, rows int
-	bounds     ui.Rect
+	cols, rows  int
+	tile, pitch float32
+	bounds      ui.Rect
 }
 
-// layWall lays n covers out in an area w×h, keeping the first row top
-// down from the area's top, out of the frost, and the last foot up from
-// its foot, above the controls. A long queue makes a wall wider than tall,
-// and wider than the area, which the pointer then moves along both axes;
-// a short one is centered, as wide as it needs.
-func layWall(n int, w, h, top, foot float32) wallLayout {
+// wallMetrics is how big a cover is and how far apart they are, for the
+// wall's view: far shows more of the queue at once, near fewer and larger.
+func wallMetrics(zoom string) (tile, gap float32) {
+	switch zoom {
+	case "far":
+		return 88, 10
+	case "near":
+		return 144, 16
+	}
+	return wallTile, wallGap
+}
+
+// layWall lays n covers of size tile, gap apart, out in an area w×h,
+// keeping the first row top down from the area's top, out of the frost,
+// and the last foot up from its foot, above the controls. A long queue
+// makes a wall wider than tall, and wider than the area, which the
+// pointer then moves along both axes; a short one is centered, as wide as
+// it needs.
+func layWall(n int, w, h, top, foot, tile, gap float32) wallLayout {
 	const pad = 48
-	fit := max(1, int((w-2*pad+wallGap)/wallPitch))
+	pitch := tile + gap
+	fit := max(1, int((w-2*pad+gap)/pitch))
 	cols := max(min(n, fit), int(math.Ceil(math.Sqrt(float64(n)*2.5))))
 	cols = max(1, min(cols, n))
 	rows := (n + cols - 1) / cols
-	cw, ch := float32(cols)*wallPitch-wallGap, float32(rows)*wallPitch-wallGap
+	cw, ch := float32(cols)*pitch-gap, float32(rows)*pitch-gap
 	b := ui.Rect{X: w - pad - cw, W: cw + 2*pad - w, Y: h - foot - ch, H: ch + top + foot - h}
 	if b.W < 0 {
 		b.X, b.W = (w-cw)/2, 0
@@ -67,7 +86,7 @@ func layWall(n int, w, h, top, foot float32) wallLayout {
 	if b.H < 0 {
 		b.Y, b.H = top, 0
 	}
-	return wallLayout{cols, rows, b}
+	return wallLayout{cols, rows, tile, pitch, b}
 }
 
 // clamp returns p held within the offsets the wall rests at.
@@ -78,14 +97,14 @@ func (l wallLayout) clamp(p ui.Point) ui.Point {
 
 // cell returns where the cover of the i-th song is on the wall.
 func (l wallLayout) cell(i int) ui.Point {
-	return ui.Point{X: float32(i%l.cols) * wallPitch, Y: float32(i/l.cols) * wallPitch}
+	return ui.Point{X: float32(i%l.cols) * l.pitch, Y: float32(i/l.cols) * l.pitch}
 }
 
 // centre returns the offset that brings the i-th song's cover to the
 // middle of the area w×h between top and foot, as near as the wall goes.
 func (l wallLayout) centre(i int, w, h, top, foot float32) ui.Point {
 	at := l.cell(i)
-	return l.clamp(ui.Point{X: w/2 - at.X - wallTile/2, Y: (top+h-foot)/2 - at.Y - wallTile/2})
+	return l.clamp(ui.Point{X: w/2 - at.X - l.tile/2, Y: (top+h-foot)/2 - at.Y - l.tile/2})
 }
 
 // shows reports whether the i-th song's cover is wholly in the area w×h
@@ -93,7 +112,7 @@ func (l wallLayout) centre(i int, w, h, top, foot float32) ui.Point {
 func (l wallLayout) shows(i int, off ui.Point, w, h, top, foot float32) bool {
 	at := l.cell(i)
 	x, y := off.X+at.X, off.Y+at.Y
-	return x >= 0 && x+wallTile <= w && y >= top && y+wallTile <= h-foot
+	return x >= 0 && x+l.tile <= w && y >= top && y+l.tile <= h-foot
 }
 
 // wallPane fills Now Playing with the wall, the song playing over it and
@@ -131,6 +150,89 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 		a.wallCard(c, a.wallState.card, w, h)
 	}
 	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() { a.paneTabs(c) })
+	// 墙内设置的入口在右上角，和页签同一行。
+	a.npRise(reveal(ui.Row(c.Key("wall-tools")).Absolute().Top(topBar(c)).Right(24).
+		Height(npTabsHeight).AlignItems(ui.Center), pointerIn), 0).Children(func() {
+		b := iconButton(c.Key("wall-settings"), iconSettings, 17, white.Alpha(0.7), T("Wall Settings"))
+		if b.Clicked() {
+			a.wallState.settingsOpen = !a.wallState.settingsOpen
+		}
+	})
+	if a.wallState.settingsOpen {
+		a.wallSettings(c)
+	}
+}
+
+// wallSettings floats the wall's display settings: how far the view goes,
+// dimming the other covers, numbers, following the song and tinting from
+// the cover. Every change applies at once and is kept on this device.
+func (a *app) wallSettings(c *ui.Context) {
+	s, ws := &a.settings, &a.wallState
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("wall-settings-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+			OnClick(func() { ws.settingsOpen = false })
+		panel := ui.Column(c.Key("wall-settings")).Absolute().Top(topBar(c)+40).Right(24).Width(280).
+			Padding(16).Gap(12).Radius(16).Background(ui.Hex("#1b1e24")).Border(1, white.Alpha(0.12)).
+			Shadow(0, 20, 48, -12, ui.RGBA(0, 0, 0, 0.55))
+		panel.Children(func() {
+			ui.Text(c, T("Display")).FontSize(14).FontWeight(700).TextColor(white)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, T("View")).FontSize(12).TextColor(white.Alpha(0.6))
+				ui.Spacer(c)
+				for _, m := range []struct{ zoom, label string }{
+					{"far", T("Far")}, {"", T("Default")}, {"near", T("Near")},
+				} {
+					zoom, label := m.zoom, m.label
+					on := s.WallZoom == zoom
+					btn := ui.ButtonBase(c.Key("wall-zoom-"+zoom)).Padding(7, 9).Radius(8).FocusRing(false)
+					if on {
+						btn.Background(white.Alpha(0.2))
+					}
+					btn.Children(func() {
+						ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(white.Alpha(0.9))
+					})
+					if btn.Clicked() {
+						s.WallZoom = zoom
+						s.save()
+						// 格子大小变了，重新从当前歌居中，别停在旧偏移上。
+						ws.track = ""
+						ws.off, ws.pan = ui.Point{}, ui.Point{}
+					}
+				}
+			})
+			// Switch 的 Label 只是读屏标签，文字要另放一行左边。
+			row := func(label string, sw func()) {
+				ui.Row(c).Height(26).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, label).FontSize(12).TextColor(white.Alpha(0.85))
+					ui.Spacer(c)
+					sw()
+				})
+			}
+			row(T("Dim Other Covers"), func() {
+				if ui.Switch(c.Key("wall-dim"), &s.WallDim).Label(T("Dim Other Covers")).Changed() {
+					s.save()
+				}
+			})
+			row(T("Show Numbers"), func() {
+				if ui.Switch(c.Key("wall-index"), &s.WallIndex).Label(T("Show Numbers")).Changed() {
+					s.save()
+				}
+			})
+			// 跟随默认开，存的是反向字段。
+			follow := !s.WallFollowOff
+			row(T("Follow the Song"), func() {
+				if ui.Switch(c.Key("wall-follow"), &follow).Label(T("Follow the Song")).Changed() {
+					s.WallFollowOff = !follow
+					s.save()
+				}
+			})
+			row(T("Tint from the Cover"), func() {
+				if ui.Switch(c.Key("wall-tint"), &s.WallTint).Label(T("Tint from the Cover")).Changed() {
+					s.save()
+				}
+			})
+		})
+	})
 }
 
 // wallSong is the song playing, over the wall: its cover, which breathes
@@ -201,7 +303,8 @@ func (a *app) wallSong(c *ui.Context, tr *music.Track, art *artwork, top, h floa
 func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 	pl, ws := a.pl, &a.wallState
 	queue := pl.Queue()
-	l := layWall(len(queue), w, h, top, foot)
+	tile, gap := wallMetrics(a.settings.WallZoom)
+	l := layWall(len(queue), w, h, top, foot, tile, gap)
 	playing := -1
 	if order, at := pl.PlayOrder(); at >= 0 && at < len(order) {
 		playing = order[at]
@@ -220,6 +323,12 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 	// Covers go only into the frost, never past it over the song: the area
 	// clips them, standing still as they move in it.
 	area := ui.Box(c.Key("wall")).Absolute().Top(y).Left(0).Right(0).Bottom(0).Clip()
+	// 海报染色：墙的底取当前封面的主色，和正在播的封面连成一体。
+	if a.settings.WallTint {
+		if art := a.npArt; art != nil {
+			area.Background(art.tint.Mix(ui.RGB(12, 12, 14), 0.78))
+		}
+	}
 	a.npRise(area, 2)
 	// The trackpad and the wheel move it at once: the fingers carry it,
 	// and their momentum, as far as it goes.
@@ -237,7 +346,7 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 		bounds.X -= ws.pan.X
 		bounds.Y -= ws.pan.Y
 		plane := ui.Box(c.Key("wall-plane")).Absolute().Top(0).Left(0).
-			Size(float32(l.cols)*wallPitch, float32(l.rows)*wallPitch).
+			Size(float32(l.cols)*l.pitch, float32(l.rows)*l.pitch).
 			Translate(ws.pan.X, ws.pan.Y).
 			Draggable(&ws.off, ui.DraggableOptions{Bounds: &bounds, Snap: func(p ui.Point) ui.Point { return p }, Animation: wallGlide})
 		ws.shown = plane.DragOffset()
@@ -256,26 +365,26 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 		// it takes the pointer from.
 		pointRow, pointX := -1, float32(0)
 		if px, py, over := plane.PointerPosition(); over && plane.Hovered() && !plane.Dragging() && px >= 0 && py >= 0 &&
-			at.Y+py > frost/2 && at.Y+py < h-foot && py-float32(int(py/wallPitch))*wallPitch < wallTile {
-			pointRow, pointX = int(py/wallPitch), px
+			at.Y+py > frost/2 && at.Y+py < h-foot && py-float32(int(py/l.pitch))*l.pitch < l.tile {
+			pointRow, pointX = int(py/l.pitch), px
 		}
 		planeX := plane.Bounds().X
 		hover := -1
 		pressed := plane.Pressed()
 		// Only the covers in view, or nearly, as far as the rows sway.
-		c0 := max(0, int(math.Floor(float64((-at.X-wallSway)/wallPitch))))
-		c1 := min(l.cols-1, int(math.Floor(float64((w-at.X+wallSway)/wallPitch))))
-		r0 := max(0, int(math.Floor(float64(-at.Y/wallPitch))))
-		r1 := min(l.rows-1, int(math.Floor(float64((h-at.Y)/wallPitch))))
+		c0 := max(0, int(math.Floor(float64((-at.X-wallSway)/l.pitch))))
+		c1 := min(l.cols-1, int(math.Floor(float64((w-at.X+wallSway)/l.pitch))))
+		r0 := max(0, int(math.Floor(float64(-at.Y/l.pitch))))
+		r1 := min(l.rows-1, int(math.Floor(float64((h-at.Y)/l.pitch))))
 		plane.Children(func() {
 			for r := r0; r <= r1; r++ {
 				// Under the frost's opaque top, a row is not built.
-				if at.Y+float32(r)*wallPitch+wallTile < frost*0.1 {
+				if at.Y+float32(r)*l.pitch+l.tile < frost*0.1 {
 					continue
 				}
 				// A row sways as a pose, in frames that only paint.
-				row := ui.Box(c.Key(wallRow(r))).Absolute().Top(float32(r)*wallPitch).Left(0).
-					Size(float32(l.cols)*wallPitch, wallTile)
+				row := ui.Box(c.Key(wallRow(r))).Absolute().Top(float32(r)*l.pitch).Left(0).
+					Size(float32(l.cols)*l.pitch, l.tile)
 				if swaying {
 					to, _ := rowSwayTarget(r, now)
 					row.AnimatePose(ui.Pose{X: to}, ui.Animation{Duration: wallSwayHalf, Ease: ui.EaseInOut})
@@ -287,8 +396,8 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 					if b := row.Bounds(); b.W > 0 {
 						x -= b.X - planeX // how far it had swayed
 					}
-					col := int(math.Floor(float64(x / wallPitch)))
-					if i := r*l.cols + col; x >= 0 && col < l.cols && i < len(queue) && x-float32(col)*wallPitch < wallTile {
+					col := int(math.Floor(float64(x / l.pitch)))
+					if i := r*l.cols + col; x >= 0 && col < l.cols && i < len(queue) && x-float32(col)*l.pitch < l.tile {
 						hover = i
 						plane.Cursor(ui.CursorPointer)
 					}
@@ -308,7 +417,7 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 						case i == hover:
 							lift = 1.04
 						}
-						a.wallTile(c, &queue[i], i, float32(col)*wallPitch, i == playing, i == hover, lift)
+						a.wallTile(c, &queue[i], i, float32(col)*l.pitch, l.tile, i == playing, i == hover, lift)
 					}
 				})
 			}
@@ -401,18 +510,33 @@ func rowSwayTarget(r int, now time.Time) (float32, time.Duration) {
 // wallTile is the cover of the i-th song of the queue, tr, x along its
 // row, scaled to lift: the song playing stands out,
 // ringed, and the one under the pointer says what it is.
-func (a *app) wallTile(c *ui.Context, tr *music.Track, i int, x float32, playing, hovered bool, lift float32) {
-	tile := ui.Box(c.Key(i)).Absolute().Left(x).Top(0).Size(wallTile, wallTile).Radius(12).
+func (a *app) wallTile(c *ui.Context, tr *music.Track, i int, x, size float32, playing, hovered bool, lift float32) {
+	tile := ui.Box(c.Key(i)).Absolute().Left(x).Top(0).Size(size, size).Radius(12).
 		Label(tr.Name).ContextMenu(a.songItems(tr, ""))
 	tile.AnimatePose(ui.Pose{Scale: lift}, ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.2}})
+	// 关灯把不是当前播放的封面压暗，不可用的本来就暗，取更暗的那个。
+	alpha := float32(1)
 	if tr.Unavailable {
-		tile.Opacity(0.4)
+		alpha = 0.4
+	}
+	if a.settings.WallDim && !playing {
+		alpha = min(alpha, 0.35)
+	}
+	if alpha < 1 {
+		tile.Opacity(alpha)
 	}
 	if playing {
 		tile.Shadow(0, 14, 30, -8, ui.RGBA(0, 0, 0, 0.6))
 	}
 	tile.Children(func() {
-		a.cover(c, tr.Album.ImageURL, 240, wallTile, 12)
+		a.cover(c, tr.Album.ImageURL, 240, size, 12)
+		if a.settings.WallIndex {
+			// 序号放在左上角的深色小胶囊里，浅色封面上也看得清。
+			ui.Row(c).Absolute().Top(5).Left(6).Padding(0, 5).Height(16).Radius(8).
+				Background(ui.RGBA(0, 0, 0, 0.62)).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, fmt.Sprint(i+1)).FontSize(9.5).FontWeight(700).TextColor(white)
+			})
+		}
 		if hovered {
 			// Its name and artists over a shade along its foot, on the
 			// cover, so that they move with it.

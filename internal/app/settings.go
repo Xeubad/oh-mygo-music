@@ -191,6 +191,19 @@ type settings struct {
 	// SearchAll 让搜索一次问遍每个能搜的来源；关闭时只搜当前来源。
 	SearchAll bool `json:"searchAll,omitempty"`
 
+	// 墙的显示设置，只存在本机，不写到音源。
+	// WallZoom 是墙的视角：far / near，空值为默认。
+	WallZoom string `json:"wallZoom,omitempty"`
+	// WallDim 关灯：不是当前播放的封面都压暗。
+	WallDim bool `json:"wallDim,omitempty"`
+	// WallIndex 在封面左上角标第几首。
+	WallIndex bool `json:"wallIndex,omitempty"`
+	// WallFollowOff 关掉切歌时镜头自动跟随。反向存储：旧配置没有这项时
+	// 保持默认跟随，听众明确关掉后才跨重启保留。
+	WallFollowOff bool `json:"wallFollowOff,omitempty"`
+	// WallTint 墙的背景取当前封面主色。
+	WallTint bool `json:"wallTint,omitempty"`
+
 	path string // where they were loaded from, and are saved to
 }
 
