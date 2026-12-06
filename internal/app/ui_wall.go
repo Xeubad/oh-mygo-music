@@ -75,10 +75,19 @@ type wallState struct {
 	palTint        ui.Color
 	palAlpha       float32
 	palAt          time.Time
+	// zoomAccum 是 Ctrl+滚轮累计的行程，攒够一格才换视角档，触控板不会
+	// 一次滑过好几档。
+	zoomAccum float32
 	// zoomFrom / zoomAt 是视角换档的过渡：格距在 240ms 里从 old 倍率
 	// 走到新倍率，镜头随后再居中，不整面墙硬跳一下。
 	zoomFrom float64
 	zoomAt   time.Time
+	// zoomPoint 表示这次换档要钉住鼠标下的点（Ctrl+滚轮）：记下屏幕坐标和
+	// 换档前的镜头，每帧按格距比例换算，光标下的封面不跑。
+	zoomPoint bool
+	zoomAX    float32
+	zoomAY    float32
+	zoomACam  wallPoint
 	// expPlaying 是上次看到的「展开卡是不是正在播放」：从预览点播放、
 	// 或自动播到这张卡时，内容重新进场一次。
 	expPlaying bool
@@ -413,10 +422,11 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		return
 	}
 
-	// 视角换档时格距连续走过去，走完再把展开的卡重新居中；否则整面墙
-	// 会硬跳一个大小。
+	// 视角换档时格距连续走过去；设置里换档走完再居中，滚轮换档则一直
+	// 钉住鼠标下的封面，不把画面抢回中间。
 	scale := a.settings.wallScaleOf()
-	if !ws.zoomAt.IsZero() {
+	zooming := !ws.zoomAt.IsZero()
+	if zooming {
 		k := float32(now.Sub(ws.zoomAt).Seconds() / 0.24)
 		if k < 1 {
 			scale = ws.zoomFrom + (scale-ws.zoomFrom)*float64(wallEaseOut(k))
@@ -424,10 +434,19 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		}
 	}
 	p, gap := wallPitch(w, h, scale)
+	// 世界坐标随格距等比缩放，镜头按同一比例换算，光标下的点就留在原处。
+	if zooming && ws.zoomPoint && ws.zoomFrom > 0 {
+		r := scale / ws.zoomFrom
+		ws.cam.snapTo(wallPoint{
+			X: ws.zoomACam.X*r + float64(ws.zoomAX)*(r-1),
+			Y: ws.zoomACam.Y*r + float64(ws.zoomAY)*(r-1),
+		})
+	}
 	cols, rows := wallPeriod(n)
-	if !ws.zoomAt.IsZero() && now.Sub(ws.zoomAt) >= 240*time.Millisecond {
-		ws.zoomAt = time.Time{}
-		if ws.expanded {
+	if zooming && now.Sub(ws.zoomAt) >= 240*time.Millisecond {
+		anchored := ws.zoomPoint
+		ws.zoomAt, ws.zoomPoint = time.Time{}, false
+		if ws.expanded && !anchored {
 			if ref, ok := a.wallRefOfEntry(ws.expID, ws, n, cols, rows, p, gap); ok {
 				a.wallExpand(ref, w, h, p, gap, ws.expID, animate)
 			}
@@ -651,6 +670,11 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			}
 			return true
 		case ui.InputScroll:
+			// Ctrl+滚轮换视角档：上滚拉近、下滚拉远，不推动镜头。
+			if ev.Mods&ui.Ctrl != 0 {
+				a.wallZoomWheel(ev.DY, ev.X, ev.Y+y)
+				return true
+			}
 			// 先撤掉镜头旧目标，否则下一帧弹簧会把刚滚走的墙拉回去。
 			ws.cam.beginDrag()
 			dx, dy := wallScrollDelta(ev)
@@ -1304,16 +1328,56 @@ func wallScaleIndex(scale float64) int {
 	return best
 }
 
-// wallSetScale 换视角档位：格距在 240ms 里走过去，走完镜头再居中。
+// wallSetScale 从设置里换视角档位：格距在 240ms 里走过去，走完镜头再居中。
 func (a *app) wallSetScale(scale float64) {
+	a.wallChangeScale(scale, 0, 0, false)
+}
+
+// wallSetScaleAt 从鼠标位置换档：走完仍钉住这一点，封面不会在脚下被拉走。
+func (a *app) wallSetScaleAt(scale float64, x, y float32) {
+	a.wallChangeScale(scale, x, y, true)
+}
+
+// wallChangeScale 记下这次换档的起点和锚点；档位没变就什么都不做。
+func (a *app) wallChangeScale(scale float64, x, y float32, anchored bool) {
 	s, ws := &a.settings, &a.wallState
 	if s.wallScaleOf() == scale {
 		return
 	}
 	ws.zoomFrom = s.wallScaleOf()
+	ws.zoomAt = ws.now
+	ws.zoomPoint = anchored
+	if anchored {
+		ws.zoomAX, ws.zoomAY, ws.zoomACam = x, y, ws.cam.position()
+	}
 	s.WallScale = scale
 	s.save()
-	ws.zoomAt = ws.now
+}
+
+// wallWheelNotch 是鼠标滚轮一格的行程；触控板的小步攒够这么多才换档。
+const wallWheelNotch = 40
+
+// wallZoomWheel 把 Ctrl+滚轮折成视角档位：上滚拉近、下滚拉远，一格换一档，
+// 到头就停；反向滚动重新累计，不会先抵消掉上一段。缩放始终围绕鼠标位置。
+func (a *app) wallZoomWheel(dy, x, y float32) {
+	ws := &a.wallState
+	if dy == 0 {
+		return
+	}
+	if ws.zoomAccum != 0 && (ws.zoomAccum > 0) != (dy > 0) {
+		ws.zoomAccum = 0
+	}
+	ws.zoomAccum += dy
+	if math.Abs(float64(ws.zoomAccum)) < wallWheelNotch {
+		return
+	}
+	ws.zoomAccum = 0
+	step := 1 // 上滚拉近
+	if dy > 0 {
+		step = -1 // 下滚拉远
+	}
+	idx := min(max(wallScaleIndex(a.settings.wallScaleOf())+step, 0), len(wallScaleSteps)-1)
+	a.wallSetScaleAt(wallScaleSteps[idx], x, y)
 }
 
 // wallSettings 是墙的底部设置抽屉：封面染色四档、视角滑杆、关灯、序号、

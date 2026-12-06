@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -320,6 +321,64 @@ func TestWallWheelScrollsTheRightWay(t *testing.T) {
 		if dx != c.dx || dy != c.dy {
 			t.Errorf("%s scrolls by (%v, %v), want (%v, %v)", c.name, dx, dy, c.dx, c.dy)
 		}
+	}
+}
+
+// Ctrl+滚轮换视角档：上滚拉近、下滚拉远，一格一档，到头就停；触控板的
+// 小步攒够一格才换。
+func TestWallCtrlWheelZooms(t *testing.T) {
+	a, _ := wallApp(t, 40, 0)
+	a.wallZoomWheel(40, 600, 400)
+	if got := a.settings.wallScaleOf(); got != 0.75 {
+		t.Fatalf("one wheel down is %v, want 0.75", got)
+	}
+	a.wallZoomWheel(-40, 600, 400)
+	a.wallZoomWheel(-40, 600, 400)
+	if got := a.settings.wallScaleOf(); got != 1.25 {
+		t.Fatalf("two wheel ups are %v, want 1.25", got)
+	}
+	for range 5 {
+		a.wallZoomWheel(40, 600, 400)
+	}
+	if got := a.settings.wallScaleOf(); got != 0.5 {
+		t.Errorf("scrolling past the far end is %v, want 0.5", got)
+	}
+	// 触控板的小步先只攒行程，够一格才换。
+	a.settings.WallScale = 1
+	a.wallState.zoomAccum = 0
+	a.wallZoomWheel(12, 600, 400)
+	a.wallZoomWheel(12, 600, 400)
+	if got := a.settings.wallScaleOf(); got != 1 {
+		t.Errorf("24 DIP of trackpad already changed the view to %v", got)
+	}
+	a.wallZoomWheel(20, 600, 400)
+	if got := a.settings.wallScaleOf(); got != 0.75 {
+		t.Errorf("40 DIP of trackpad is %v, want 0.75", got)
+	}
+}
+
+// Ctrl+滚轮缩放围绕鼠标位置：光标下的封面缩放前后停在原处，不被拉回中心。
+func TestWallCtrlWheelZoomsAtThePointer(t *testing.T) {
+	a, tt := wallApp(t, 300, 0)
+	tt.Frame()
+	px, py := float32(760), float32(300)
+	p0, _ := wallPitch(1200, 800, a.settings.wallScaleOf())
+	before := wallPoint{X: a.wallState.cam.x + float64(px), Y: a.wallState.cam.y + float64(py)}
+	a.wallZoomWheel(40, px, py)
+	for range 20 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := a.settings.wallScaleOf(); got != 0.75 {
+		t.Fatalf("the wheel zoomed to %v, want 0.75", got)
+	}
+	p1, _ := wallPitch(1200, 800, 0.75)
+	after := wallPoint{X: a.wallState.cam.x + float64(px), Y: a.wallState.cam.y + float64(py)}
+	if dx := math.Abs(before.X/float64(p0) - after.X/float64(p1)); dx > 0.01 {
+		t.Errorf("the point under the pointer moved %.3f cells sideways", dx)
+	}
+	if dy := math.Abs(before.Y/float64(p0) - after.Y/float64(p1)); dy > 0.01 {
+		t.Errorf("the point under the pointer moved %.3f cells vertically", dy)
 	}
 }
 
@@ -951,9 +1010,11 @@ func TestWallFrames(t *testing.T) {
 				tt.Frame()
 				saveFrame(t, dir, "wall-lights-out.png", tt.Image())
 				a.settings.WallLightsOut = false
-				// 拉到最远的一档，看一屏能装下多少封面。
-				a.settings.WallScale = 0.5
-				for range 14 {
+				// 在右下角按 Ctrl+滚轮拉远一档：以指针为中心缩放。
+				a.settings.WallScale = 1
+				a.wallState.zoomAt, a.wallState.zoomPoint = time.Time{}, false
+				a.wallSetScaleAt(0.5, 900, 300)
+				for range 20 {
 					tt.Advance(20 * time.Millisecond)
 					tt.Frame()
 				}
