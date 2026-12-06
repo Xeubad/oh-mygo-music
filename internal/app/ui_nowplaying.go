@@ -435,6 +435,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		ws.expanded, ws.drag, ws.hover = false, nil, wallRef{}
 		ws.anims, ws.followNow, ws.last = nil, false, time.Time{}
 		ws.lyricAt, ws.lyricSeen, ws.exits = time.Time{}, false, nil
+		ws.lyricCur, ws.lyricPrev = -1, -1
 	}
 	// MV 是独立页签：只有选中它时，视频才成为主体。
 	if a.npPane == paneMV {

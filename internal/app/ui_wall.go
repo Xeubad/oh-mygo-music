@@ -46,8 +46,14 @@ type wallState struct {
 	// lyricAt 是这轮歌词开始淡入的时刻，lyricSeen 表示已经起过淡入。
 	lyricAt   time.Time
 	lyricSeen bool
+	// lyricCur / lyricPrev 是换句前后的歌词行，lyricSwap 是换上的时刻：
+	// 160ms 里旧句淡出、新句淡入。
+	lyricCur, lyricPrev int
+	lyricSwap           time.Time
 	// exits 是刚退出展开的卡片和时刻：各自的遮罩在 300ms 里加回来。
 	exits map[wallRef]time.Time
+	// hovers 是普通卡悬停提亮的进度，移开时淡回。
+	hovers map[wallRef]wallHover
 	// followNow 是 Esc 从预览回到当前歌大卡的请求，在下一帧按实际格距执行。
 	followNow bool
 
@@ -64,6 +70,12 @@ type wallDrag struct {
 	lastAt   time.Time
 	maxDist  float32
 	dragging bool
+}
+
+// wallHover 是一张普通卡的悬停提亮：从 from 到 to，120ms 缓出。
+type wallHover struct {
+	from, to float32
+	start    time.Time
 }
 
 // wallRef 指向墙上的一个海报位。
@@ -337,6 +349,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	lyricAlpha := float32(1)
 	if !animate {
 		ws.lyricAt, ws.lyricSeen = time.Time{}, false
+		ws.lyricCur, ws.lyricPrev = -1, -1
 	} else if ws.expanded {
 		cur := -1
 		if tr := pl.Current(); tr != nil {
@@ -346,14 +359,20 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		switch {
 		case cur < 0:
 			ws.lyricAt, ws.lyricSeen, lyricAlpha = time.Time{}, false, 0
+			ws.lyricCur, ws.lyricPrev = -1, -1
 		case !ws.cardSettled(now):
 			ws.lyricAt, ws.lyricSeen, lyricAlpha = time.Time{}, false, 0
+			ws.lyricCur, ws.lyricPrev = -1, -1
 		default:
 			if !ws.lyricSeen {
 				ws.lyricSeen, ws.lyricAt = true, now
+				ws.lyricCur, ws.lyricPrev, ws.lyricSwap = cur, -1, now
+			} else if ws.lyricCur != cur {
+				// 换句时旧句还留着淡出，不直接跳字。
+				ws.lyricPrev, ws.lyricCur, ws.lyricSwap = ws.lyricCur, cur, now
 			}
 			lyricAlpha = wallSettleSpring(now.Sub(ws.lyricAt).Seconds())
-			if lyricAlpha < 1 {
+			if lyricAlpha < 1 || now.Sub(ws.lyricSwap) < 160*time.Millisecond {
 				c.Invalidate()
 			}
 		}
@@ -366,6 +385,12 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	}
 	if len(ws.exits) > 0 {
 		c.Invalidate()
+	}
+	// 淡回 0 的悬停记录用完就清掉，别让地图一直涨。
+	for ref, h := range ws.hovers {
+		if h.to == 0 && now.Sub(h.start) >= 120*time.Millisecond {
+			delete(ws.hovers, ref)
+		}
 	}
 
 	// 悬停：指针下的卡片，拖动时不提亮。
@@ -515,8 +540,16 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						big.show = true
 						continue
 					}
+					hvTarget := float32(0)
+					if ref == ws.hover {
+						hvTarget = 1
+					}
+					hv, hvMoving := ws.hoverProgress(ref, hvTarget)
+					if hvMoving {
+						c.Invalidate()
+					}
 					a.wallPoster(c, &queue[song], song, ref, r, target[s], song == playing,
-						ref == ws.hover, wallRadius(cell, p), ws.posterDimMul(ref))
+						hv, wallRadius(cell, p), ws.posterDimMul(ref))
 				}
 			}
 		}
@@ -534,6 +567,38 @@ func (ws *wallState) posterDimMul(ref wallRef) float32 {
 		return 1
 	}
 	return clamp01(float32(ws.now.Sub(at).Seconds() / 0.3))
+}
+
+// wallEaseOut 是 CSS ease-out 的近似：开头快、后面收住。
+func wallEaseOut(t float32) float32 {
+	t = clamp01(t)
+	return 1 - (1-t)*(1-t)*(1-t)
+}
+
+// hoverProgress 把一张普通卡的提亮推向 target，120ms 缓出；指针中途离开
+// 时从当前值继续淡回，不会跳。返回当前进度和是否还要下一帧。
+func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) {
+	h, ok := ws.hovers[ref]
+	if !ok && target == 0 {
+		return 0, false
+	}
+	value := func(h wallHover) float32 {
+		return h.from + (h.to-h.from)*wallEaseOut(float32(ws.now.Sub(h.start).Seconds()/0.12))
+	}
+	// 目标没变就沿用这一段，不每帧重开动画。
+	if ok && h.to == target {
+		v := value(h)
+		return v, v != target
+	}
+	from := float32(0)
+	if ok {
+		from = value(h)
+	}
+	if ws.hovers == nil {
+		ws.hovers = map[wallRef]wallHover{}
+	}
+	ws.hovers[ref] = wallHover{from: from, to: target, start: ws.now}
+	return from, from != target
 }
 
 // wallRefID 是海报位对应队列项的稳定身份。
@@ -558,14 +623,40 @@ func (a *app) wallHasEntry(id uint64) bool {
 	return false
 }
 
+// wallPosterScrim 和 wallPreviewScrim 是底部压暗：普通卡从四成高度开始，
+// 预览大卡从四成二开始，越往下越暗，文字压在任何封面上都读得清。
+var (
+	wallPosterScrim = []ui.GradientStop{
+		{Color: ui.Transparent, At: 0.40},
+		{Color: ui.RGBA(0, 0, 0, 0.10), At: 0.60},
+		{Color: ui.RGBA(0, 0, 0, 0.42), At: 0.80},
+		{Color: ui.RGBA(0, 0, 0, 0.82), At: 1},
+	}
+	wallPreviewScrim = []ui.GradientStop{
+		{Color: ui.Transparent, At: 0.42},
+		{Color: ui.RGBA(0, 0, 0, 0.24), At: 0.72},
+		{Color: ui.RGBA(0, 0, 0, 0.82), At: 1},
+	}
+)
+
+// wallScrim 铺满封面的一层渐变，不挡指针。
+func wallScrim(c *ui.Context, radius float32, stops []ui.GradientStop) {
+	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
+		LinearGradient(ui.LinearGradient{Angle: 180, Stops: stops}).PassThrough()
+}
+
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
-// 旧卡退出展开后遮罩的进场系数。
-func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r wallRect, cell wallCell, playing, hover bool, radius, dimMul float32) {
+// 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度。
+func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r wallRect, cell wallCell, playing bool, hover, radius, dimMul float32) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
+	titleLH, artistLH := float32(1.33), float32(1.33)
+	badgeTop, badgeH, badgeR, badgeSize, badgeMin := float32(10), float32(22), float32(7), float32(11), float32(32)
 	if short >= 3 {
 		pad, titleSize, artistSize = 16, 20, 14
+		titleLH, artistLH = 1.3, 1.43
+		badgeTop, badgeH, badgeR, badgeSize, badgeMin = 12, 24, 8, 12, 34
 	}
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	card := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
@@ -573,50 +664,67 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 	card.Children(func() {
 		px := wallCoverPixels(max(r.W, r.H))
 		wallCover(c, bitmap(a.art.get(sized(tr.Album.ImageURL, px), false)), radius)
-		// 压暗：非当前封面 44%，悬停 26%，当前副本 30%。
-		dim := float32(0.44)
+		// 压暗：普通卡 44%，悬停提到 26%，当前副本 30%；关闭设置后普通卡
+		// 不压暗，底部渐变照旧。
+		dim := float32(0)
 		switch {
+		case tr.Unavailable:
+			dim = 0.66
 		case playing:
 			dim = 0.30
-		case hover:
-			dim = 0.26
-		case a.settings.WallDimOff:
-			dim = 0
-		}
-		if tr.Unavailable {
-			dim = 0.66
+		case !a.settings.WallDimOff:
+			dim = 0.44 + (0.26-0.44)*hover
 		}
 		dim *= dimMul
 		if dim > 0 {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
 				Background(ui.RGBA(0, 0, 0, dim)).PassThrough()
 		}
-		// 底部渐变从四成高度铺下来，文字层压在上面，任何封面下都读得清。
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(r.H*0.55).Radius(radius).
-			Gradient(ui.RGBA(0, 0, 0, 0.86), ui.Transparent, 0).PassThrough()
+		wallScrim(c, radius, wallPosterScrim)
 		ui.Column(c.Key("caption")).Absolute().Left(0).Right(0).Bottom(0).Padding(pad).Gap(4).
 			PassThrough().Children(func() {
-			ui.Text(c, tr.Name).FontSize(titleSize).FontWeight(700).TextColor(white.Alpha(0.96)).
+			nameColor := white.Alpha(0.96)
+			artistColor := ui.Hex("#BDD9DF")
+			if tr.Unavailable {
+				nameColor, artistColor = white.Alpha(0.55), white.Alpha(0.40)
+			}
+			ui.Text(c, tr.Name).FontSize(titleSize).LineHeight(titleLH).FontWeight(700).TextColor(nameColor).
 				MaxLines(1).SingleLine()
 			if names := tr.ArtistNames(); names != "" {
-				ui.Text(c, names).FontSize(artistSize).FontWeight(500).
-					TextColor(ui.Hex("#BDD9DF")).MaxLines(1).SingleLine()
+				ui.Text(c, names).FontSize(artistSize).LineHeight(artistLH).FontWeight(500).
+					TextColor(artistColor).MaxLines(1).SingleLine()
 			}
 		})
 		if !a.settings.WallIndexOff {
-			ui.Row(c.Key("badge")).Absolute().Top(10).Left(10).Height(22).Padding(0, 8).Radius(7).
+			ui.Row(c.Key("badge")).Absolute().Top(badgeTop).Left(badgeTop).Height(badgeH).
+				MinWidth(badgeMin).Padding(0, 8).Radius(badgeR).
 				Background(ui.Hex("#071A20").Alpha(0.8)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(11).FontWeight(700).
+				ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(badgeSize).FontWeight(700).
 					TextColor(ui.Hex("#B6ECF2"))
 			})
 		}
 		if playing {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
 				Border(2, ui.Hex("#8DEAF3")).PassThrough()
-		}
-		if hover && !playing {
+			a.wallPlayingMark(c)
+		} else if hover > 0.01 {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
-				Border(1, white.Alpha(0.35)).PassThrough()
+				Border(1, white.Alpha(0.35*hover)).PassThrough()
+		}
+	})
+}
+
+// wallPlayingMark 是当前副本右上角的静态播放标记：播放中三根竖条，
+// 暂停时是暂停图标，和 MyMusic 一样不跟着动。
+func (a *app) wallPlayingMark(c *ui.Context) {
+	ui.Row(c.Key("wall-playing")).Absolute().Top(10).Right(10).Size(12, 12).
+		Gap(2).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if !a.pl.Playing() {
+			ui.Icon(c, iconPause).Size(12, 12).TextColor(ui.Hex("#B6ECF2"))
+			return
+		}
+		for range 3 {
+			ui.Box(c).Width(2).Height(8).Radius(1).Background(ui.Hex("#B6ECF2"))
 		}
 	})
 }
@@ -626,13 +734,19 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 // 内容按 final 排版再等比缩进 r（宽高取较小比例），展开途中文字不折行。
 // lyricAlpha 是歌词自己的淡入进度，卡框落定后才从 0 开始。
 func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
+	pl := a.pl
 	pad, titleSize, artistSize := float32(24), float32(46), float32(18)
 	if final.W >= 520 {
 		pad, titleSize, artistSize = 28, 56, 20
 	}
 	key := fmt.Sprintf("wall-card-%d-%d-%d", ref.bx, ref.by, ref.slot)
+	// 大卡外描边向内 2 DIP：正在播放全亮，预览同色 85%。
+	edge := ui.Hex("#8DEAF3")
+	if !playing {
+		edge = edge.Alpha(0.85)
+	}
 	card := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
-		Label(tr.Name).Clip().Border(2, ui.Hex("#8DEAF3").Alpha(0.85)).
+		Label(tr.Name).Clip().Border(2, edge).
 		Shadow(0, 16, 40, -8, ui.RGBA(0, 0, 0, 0.48))
 	card.Children(func() {
 		bmp := bitmap(a.art.get(sized(tr.Album.ImageURL, 600), false))
@@ -644,10 +758,35 @@ func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, 
 				}
 			}
 		}
-		wallCover(c, bmp, radius)
-		// 底部大面积渐变托住文字；预览卡封面保持清晰。
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(r.H*0.66).
-			Gradient(ui.RGBA(0, 0, 0, 0.86), ui.Transparent, 0).PassThrough()
+		if playing {
+			// 有歌词才虚化封面（12 DIP、1.06 倍）并压到 62%；没歌词保持
+			// 清晰封面、只盖 34%，歌名和控件照样读得清。
+			lines, _ := pl.Lyrics()
+			cover := float32(0.34)
+			if len(lines) > 0 {
+				cover = 0.62
+			}
+			if bmp != nil {
+				img := ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+					Fit(ui.Cover).Radius(radius)
+				if len(lines) > 0 {
+					img.Scale(1.06, 1.06).Blur(12)
+				}
+			} else {
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
+					Background(ui.Hex("#17232B")).PassThrough()
+			}
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
+				Background(ui.RGBA(8, 13, 18, cover)).PassThrough()
+		} else {
+			// 预览卡封面保持清晰，只用底部渐变托住文字。
+			if bmp == nil {
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
+					Background(ui.Hex("#17232B")).PassThrough()
+			}
+			wallCover(c, bmp, radius)
+			wallScrim(c, radius, wallPreviewScrim)
+		}
 		// 宽扁的起点卡也要整块装下：两轴取较小比例，只缩不放。
 		k := float32(1)
 		if final.W > 0 && final.H > 0 {
@@ -674,45 +813,50 @@ func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, 
 // 操作贴在底部，和 MyMusic 的展开卡一致。
 func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, titleSize, artistSize float32) {
 	pl := a.pl
-	h := float32(56)
-	if r.W >= 520 {
-		h = 60
+	large := r.W >= 520
+	h, titleLH, arLH, btnText := float32(56), float32(1.22), float32(1.44), float32(16)
+	capH, capRadius, capSize := float32(28), float32(8), float32(13)
+	playW, nextW, moreW := float32(128), float32(216), float32(56)
+	if large {
+		h, titleLH, arLH, btnText = 60, 1.14, 1.4, 17
+		capH, capRadius, capSize = 32, 9, 14
+		playW, nextW, moreW = 152, 276, 60
 	}
-	ui.Row(c).Absolute().Left(pad).Top(pad).Height(28).Padding(0, 12).Radius(8).
+	ui.Row(c).Absolute().Left(pad).Top(pad).Height(capH).Padding(0, 12).Radius(capRadius).
 		Background(ui.Hex("#062831").Alpha(0.86)).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%s · %02d", T("Up Next"), idx+1)).FontSize(13).FontWeight(600).
+		ui.Text(c, fmt.Sprintf("%s · %02d", T("Up Next"), idx+1)).FontSize(capSize).FontWeight(600).
 			TextColor(ui.Hex("#B5F4FA")).SingleLine()
 	})
-	ui.Column(c).Absolute().Left(pad).Right(pad).Bottom(pad).Gap(6).Children(func() {
-		ui.Text(c, tr.Name).FontSize(titleSize).FontWeight(700).TextColor(white.Alpha(0.96)).
-			MaxLines(1).SingleLine()
+	ui.Column(c).Absolute().Left(pad).Right(pad).Bottom(pad).Children(func() {
+		ui.Text(c, tr.Name).FontSize(titleSize).LineHeight(titleLH).FontWeight(750).
+			TextColor(ui.Hex("#A4EFF7")).MaxLines(1).SingleLine()
 		if names := tr.ArtistNames(); names != "" {
-			ui.Text(c, names).FontSize(artistSize).FontWeight(500).
-				TextColor(ui.Hex("#BDD9DF")).MaxLines(1).SingleLine()
+			ui.Text(c, names).FontSize(artistSize).LineHeight(arLH).FontWeight(500).
+				TextColor(ui.Hex("#B2D7DE")).MaxLines(1).SingleLine().Margin(6, 0, 0, 0)
 		}
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			play := ui.ButtonBase(c.Key("wall-card-play")).Height(h).Radius(h/2).Padding(0, 22).
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Margin(20, 0, 0, 0).Children(func() {
+			play := ui.ButtonBase(c.Key("wall-card-play")).Width(playW).Height(h).Radius(h / 2).
 				Background(ui.Hex("#92F0FA")).Center().Label(T("Play")).FocusRing(false)
 			play.Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, iconPlay).Size(20, 20).TextColor(ui.Hex("#00515D"))
-					ui.Text(c, T("Play")).FontSize(16).FontWeight(600).TextColor(ui.Hex("#00515D"))
+					ui.Text(c, T("Play")).FontSize(btnText).FontWeight(600).TextColor(ui.Hex("#00515D"))
 				})
 			})
 			if play.Clicked() {
 				pl.Jump(idx)
 			}
-			next := ui.ButtonBase(c.Key("wall-card-next")).Height(h).Radius(h/2).Padding(0, 18).
+			next := ui.ButtonBase(c.Key("wall-card-next")).Width(nextW).Height(h).Radius(h / 2).
 				Background(ui.Hex("#007C8B")).Center().Label(T("Play Next")).FocusRing(false)
 			next.Children(func() {
-				ui.Text(c, T("Play Next")).FontSize(16).FontWeight(600).TextColor(ui.Hex("#D0FAFF"))
+				ui.Text(c, T("Play Next")).FontSize(btnText).FontWeight(600).TextColor(ui.Hex("#D0FAFF"))
 			})
 			if next.Clicked() {
 				if idx >= 0 && idx < len(pl.Queue()) {
 					pl.PlayNext(pl.Queue()[idx])
 				}
 			}
-			more := ui.ButtonBase(c.Key("wall-card-more")).Size(h, h).Radius(h / 2).
+			more := ui.ButtonBase(c.Key("wall-card-more")).Size(moreW, h).Radius(h / 2).
 				Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(T("More")).FocusRing(false)
 			more.Children(func() {
 				ui.Icon(c, iconMore).Size(22, 22).TextColor(ui.Hex("#B3ECF4"))
@@ -728,62 +872,122 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 // 歌词等卡框落定后单独淡入并上移 12 DIP，不跟卡片一起缩放变形。
 func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, radius float32, lyricAlpha float32) {
 	pl := a.pl
+	large := r.W >= 520
 	state := T("Now Playing")
 	if !pl.Playing() {
 		state = T("Paused")
 	}
-	ui.Column(c).Absolute().Left(pad).Right(pad).Bottom(pad).Gap(8).Children(func() {
-		lines, _ := pl.Lyrics()
-		lines = a.displayedLyrics(tr, lines)
-		pos := a.lyricPosition()
-		cur := lyrics.Index(lines, pos)
-		// 预约下一句到点的刷新；首句还没到时 cur == -1，cur+1 正好指向它，
-		// 墙静止也能到点开始显示，不用一直刷帧。
-		if pl.Playing() && cur+1 < len(lines) {
-			c.After(lines[cur+1].At - pos + 20*time.Millisecond)
+	// 字号分两档：6 格卡一档，1440 档的大卡再大一档。行高按字号倍数写，
+	// 对应 MyMusic 的绝对行高。
+	capH, capRadius, capSize := float32(28), float32(8), float32(12)
+	idSize, idLH, arSize, arLH := float32(20), float32(1.4), float32(14), float32(1.57)
+	titleGap := float32(16)
+	lyricTop, lyricH := float32(150), float32(160)
+	curSize, curLH, trSize, trLH, nextSize, nextLH := float32(28), float32(1.29), float32(13), float32(1.54), float32(16), float32(1.38)
+	nameSize, nameLH := float32(44), float32(1.23)
+	timeSize, timeLH := float32(11), float32(1.45)
+	if large {
+		capH, capRadius, capSize = 32, 9, 14
+		idSize, idLH, arSize, arLH = 22, 1.36, 16, 1.5
+		titleGap = 18
+		lyricTop, lyricH = 164, 232
+		curSize, curLH, trSize, trLH, nextSize, nextLH = 34, 1.29, 16, 1.5, 20, 1.4
+		nameSize, nameLH = 54, 1.19
+		timeSize, timeLH = 12, 1.5
+	}
+	// 身份在顶部，和歌词、播控分开，暂停时位置不跳。
+	ui.Column(c).Absolute().Left(pad).Right(pad).Top(pad).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Height(capH).Padding(0, 12).Radius(capRadius).Background(ui.Hex("#062831").Alpha(0.86)).
+			AlignItems(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("%s · %02d", state, idx+1)).FontSize(capSize).FontWeight(600).
+				TextColor(ui.Hex("#B5F4FA")).SingleLine()
+		})
+		ui.Text(c, tr.Name).FontSize(idSize).LineHeight(idLH).FontWeight(700).TextColor(ui.Hex("#E8FDFF")).
+			MaxLines(1).SingleLine().Margin(titleGap, 0, 0, 0)
+		if names := tr.ArtistNames(); names != "" {
+			ui.Text(c, names).FontSize(arSize).LineHeight(arLH).TextColor(ui.Hex("#B2D7DE")).
+				MaxLines(1).SingleLine().Margin(4, 0, 0, 0)
 		}
-		switch {
-		case cur >= 0 && lyricAlpha > 0:
-			rise := 12 * (1 - lyricAlpha)
-			ui.Text(c, linesText(lines, cur)).Lang(lyrics.Lang(lines)).FontSize(26).FontWeight(700).
-				TextColor(ui.Hex("#D6FCFF")).MaxLines(2).Opacity(lyricAlpha).Translate(0, rise)
-			if cur+1 < len(lines) {
-				ui.Text(c, lines[cur+1].Text).Lang(lyrics.Lang(lines)).FontSize(15).
-					TextColor(white.Alpha(0.42)).MaxLines(1).SingleLine().
-					Opacity(lyricAlpha).Translate(0, rise)
+	})
+
+	// 歌词在中部固定区域垂直居中；换句时旧句 160ms 淡出、新句淡入。
+	lines, _ := pl.Lyrics()
+	lines = a.displayedLyrics(tr, lines)
+	pos := a.lyricPosition()
+	cur := lyrics.Index(lines, pos)
+	// 预约下一句到点的刷新；首句还没到时 cur == -1，cur+1 正好指向它，
+	// 墙静止也能到点开始显示，不用一直刷帧。
+	if pl.Playing() && cur+1 < len(lines) {
+		c.After(lines[cur+1].At - pos + 20*time.Millisecond)
+	}
+	ws := &a.wallState
+	swap := wallEaseOut(float32(ws.now.Sub(ws.lyricSwap).Seconds() / 0.16))
+	// lyricGroup 画一句：当前句、译文和下一句作为一个整体淡入淡出。
+	lyricGroup := func(index int, alpha, rise float32) {
+		if index < 0 || index >= len(lines) || alpha <= 0 {
+			return
+		}
+		ui.Column(c).Absolute().Left(0).Right(0).Top(0).Height(lyricH).
+			Justify(ui.Center).Opacity(alpha).Translate(0, rise).Children(func() {
+			ui.Text(c, linesText(lines, index)).Lang(lyrics.Lang(lines)).FontSize(curSize).LineHeight(curLH).FontWeight(700).
+				TextColor(ui.Hex("#D6FCFF")).MaxLines(2)
+			if text := lines[index].Translation; text != "" {
+				ui.Text(c, text).Lang(lyrics.Lang(lines)).FontSize(trSize).LineHeight(trLH).
+					TextColor(white.Alpha(0.62)).MaxLines(1).SingleLine().Margin(6, 0, 0, 0)
 			}
-		case cur < 0:
-			// 没有歌词时封面中央改用大歌名，卡里不空着。
-			ui.Text(c, tr.Name).FontSize(40).FontWeight(700).TextColor(ui.Hex("#D6FCFF")).
-				MaxLines(2).Margin(0, 10, 0, 10)
-		}
+			if index+1 < len(lines) {
+				ui.Text(c, lines[index+1].Text).Lang(lyrics.Lang(lines)).FontSize(nextSize).LineHeight(nextLH).
+					TextColor(white.Alpha(0.42)).MaxLines(1).SingleLine().Margin(8, 0, 0, 0)
+			}
+		})
+	}
+	ui.Box(c.Key("wall-card-lyrics")).Absolute().Left(pad).Right(pad).Top(lyricTop).Height(lyricH).
+		Children(func() {
+			if cur < 0 {
+				// 没有歌词时封面中央改用大歌名，卡里不空着。
+				ui.Column(c).Absolute().Left(0).Right(0).Top(0).Height(lyricH).Justify(ui.Center).Children(func() {
+					ui.Text(c, tr.Name).FontSize(nameSize).LineHeight(nameLH).FontWeight(700).
+						TextColor(ui.Hex("#D6FCFF")).MaxLines(2)
+				})
+				return
+			}
+			if swap < 1 && ws.lyricPrev >= 0 {
+				lyricGroup(ws.lyricPrev, lyricAlpha*(1-swap), 0)
+			}
+			lyricGroup(cur, lyricAlpha*swap, 12*(1-lyricAlpha))
+		})
+
+	// 进度、时间和播控在底部；时间用等宽数字，走动时不左右晃。
+	shown := pl.Position()
+	if a.npScrub.active || a.npScrub.held {
+		shown = secs(a.npScrub.v)
+	}
+	left := max(pl.Duration()-shown, 0)
+	side, main := float32(44), float32(56)
+	if large {
+		side, main = 48, 60
+	}
+	ui.Column(c).Absolute().Left(pad).Right(pad).Bottom(pad).Gap(8).Children(func() {
 		a.scrubber(c.Key("wall-card-scrub"), &a.npScrub, white.Alpha(0.22), ui.Hex("#9AEFF8"), 12, ui.Hex("#9AEFF8"))
-		ui.Row(c).Gap(14).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			a.wallRoundButton(c, "wall-card-prev", iconPrev, 44, false, pl.Prev)
-			a.wallPlayPause(c, 56, pl)
-			a.wallRoundButton(c, "wall-card-next", iconNext, 44, false, pl.Next)
-			more := ui.ButtonBase(c.Key("wall-card-more")).Size(44, 44).Radius(22).
+		ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
+			ui.Text(c, clock(shown)).FontSize(timeSize).LineHeight(timeLH).FontFeatures("tnum").
+				TextColor(white.Alpha(0.55))
+			ui.Text(c, clock(left)).FontSize(timeSize).LineHeight(timeLH).FontFeatures("tnum").
+				TextColor(white.Alpha(0.55))
+		})
+		ui.Row(c).Gap(20).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			a.wallRoundButton(c, "wall-card-prev", iconPrev, side, false, pl.Prev)
+			a.wallPlayPause(c, main, pl)
+			a.wallRoundButton(c, "wall-card-next", iconNext, side, false, pl.Next)
+			more := ui.ButtonBase(c.Key("wall-card-more")).Size(side, side).Radius(side / 2).
 				Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(T("More")).FocusRing(false)
 			more.Children(func() {
-				ui.Icon(c, iconMore).Size(20, 20).TextColor(ui.Hex("#B3ECF4"))
+				ui.Icon(c, iconMore).Size(side*0.45, side*0.45).TextColor(ui.Hex("#B3ECF4"))
 			})
 			if more.Clicked() {
 				a.songMenu(c.Key("wall-card-menu"), tr, 20, ui.Hex("#B3ECF4"))
 			}
 		})
-	})
-	// 身份在顶部，和歌词、播控分开，暂停时位置不跳。
-	ui.Column(c).Absolute().Left(pad).Right(pad).Top(pad).Gap(2).AlignItems(ui.Start).Children(func() {
-		ui.Row(c).Height(26).Padding(0, 10).Radius(8).Background(ui.Hex("#062831").Alpha(0.8)).
-			AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s · %02d", state, idx+1)).FontSize(12).FontWeight(600).
-				TextColor(ui.Hex("#B5F4FA")).SingleLine()
-		})
-		ui.Text(c, tr.Name).FontSize(18).FontWeight(700).TextColor(ui.Hex("#E8FDFF")).
-			MaxLines(1).SingleLine()
-		if names := tr.ArtistNames(); names != "" {
-			ui.Text(c, names).FontSize(13).TextColor(ui.Hex("#B2D7DE")).MaxLines(1).SingleLine()
-		}
 	})
 }
 
@@ -793,10 +997,14 @@ func (a *app) wallPlayPause(c *ui.Context, size float32, pl *player.Player) {
 		Background(ui.Hex("#92F0FA")).Center().Label(T("Play")).FocusRing(false)
 	b.Children(func() {
 		icon := iconPlay
+		ico := float32(24)
 		if pl.Playing() {
 			icon = iconPause
 		}
-		ui.Icon(c, icon).Size(24, 24).TextColor(ui.Hex("#00515D"))
+		if size >= 60 {
+			ico = 26
+		}
+		ui.Icon(c, icon).Size(ico, ico).TextColor(ui.Hex("#00515D"))
 	})
 	if b.Clicked() {
 		pl.TogglePlay()
@@ -808,7 +1016,11 @@ func (a *app) wallRoundButton(c *ui.Context, key string, icon *ui.SVG, size floa
 	b := ui.ButtonBase(c.Key(key)).Size(size, size).Radius(size / 2).
 		Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(key).FocusRing(false)
 	b.Children(func() {
-		ui.Icon(c, icon).Size(20, 20).TextColor(ui.Hex("#B3ECF4"))
+		ico := float32(20)
+		if size >= 48 {
+			ico = 22
+		}
+		ui.Icon(c, icon).Size(ico, ico).TextColor(ui.Hex("#B3ECF4"))
 	})
 	if b.Clicked() {
 		act()

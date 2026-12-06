@@ -235,6 +235,33 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 	}
 }
 
+// 悬停提亮在 120ms 内缓出到位，指针移到别的卡时从当前值淡回，不跳。
+func TestWallHoverFades(t *testing.T) {
+	ws := &wallState{now: time.Unix(0, 0)}
+	ref, other := wallRef{0, 0, 1, true}, wallRef{0, 0, 2, true}
+	if v, moving := ws.hoverProgress(ref, 1); v != 0 || !moving {
+		t.Fatalf("hover starts at %v moving %v", v, moving)
+	}
+	ws.now = ws.now.Add(60 * time.Millisecond)
+	if v, _ := ws.hoverProgress(ref, 1); v <= 0 || v >= 1 {
+		t.Errorf("hover at 60ms is %v, want partway", v)
+	}
+	ws.now = ws.now.Add(60 * time.Millisecond)
+	if v, moving := ws.hoverProgress(ref, 1); v != 1 || moving {
+		t.Errorf("hover at 120ms is %v moving %v, want 1", v, moving)
+	}
+	// 指针移到另一张：第一张从 1 淡回，第二张从头淡入。
+	was, _ := ws.hoverProgress(ref, 0)
+	now, _ := ws.hoverProgress(other, 1)
+	if was != 1 || now != 0 {
+		t.Errorf("leaving starts at %v and entering at %v, want 1 and 0", was, now)
+	}
+	ws.now = ws.now.Add(120 * time.Millisecond)
+	if v, moving := ws.hoverProgress(ref, 0); v != 0 || moving {
+		t.Errorf("the old card faded to %v moving %v", v, moving)
+	}
+}
+
 // 卡片重叠时命中画在上面的那张：普通卡倒序找，展开的大卡最先找。
 func TestWallHitPrefersTheCardOnTop(t *testing.T) {
 	a := newTestApp()
@@ -355,6 +382,29 @@ func TestWallLyricsStartAtTheFirstLine(t *testing.T) {
 	tt.Frame()
 	if ws.lyricAt.IsZero() {
 		t.Error("the lyrics did not start when the first line arrived")
+	}
+}
+
+// 换句时旧句留在 prev 里淡出，新句从这一刻开始淡入，不直接跳字。
+func TestWallLyricsCrossfadeLineChange(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	a.pl.SetLyrics(lyrics.Build("[00:00]第一句\n[00:05]第二句", ""))
+	tt.Frame()
+	ws := &a.wallState
+	for i := 0; i < 100 && ws.lyricAt.IsZero(); i++ {
+		tt.Advance(10 * time.Millisecond)
+		tt.Frame()
+	}
+	if ws.lyricCur != 0 {
+		t.Fatalf("showing line %d first", ws.lyricCur)
+	}
+	a.pl.Seek(6 * time.Second)
+	tt.Frame()
+	if ws.lyricCur != 1 || ws.lyricPrev != 0 {
+		t.Errorf("crossfade from %d to %d, want 0 to 1", ws.lyricPrev, ws.lyricCur)
+	}
+	if ws.now.Sub(ws.lyricSwap) > 10*time.Millisecond {
+		t.Error("the line change did not start its crossfade")
 	}
 }
 
