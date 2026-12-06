@@ -46,6 +46,9 @@ type wallState struct {
 	// lyricAt 是这轮歌词开始淡入的时刻，lyricSeen 表示已经起过淡入。
 	lyricAt   time.Time
 	lyricSeen bool
+	// cardAt 是大卡内容的出现时刻；同一张卡被队列重排挪位时不重置，
+	// 文字和按钮不会在滑动途中闪一下。
+	cardAt time.Time
 	// lyricCur / lyricPrev 是换句前后的歌词行，lyricSwap 是换上的时刻：
 	// 160ms 里旧句淡出、新句淡入。
 	lyricCur, lyricPrev int
@@ -56,9 +59,16 @@ type wallState struct {
 	hovers map[wallRef]wallHover
 	// followNow 是 Esc 从预览回到当前歌大卡的请求，在下一帧按实际格距执行。
 	followNow bool
+	// followAt 是回到当前播放的时刻：切歌或「下一首播放」后先等指针静置，
+	// 一动就顺延；到点还没动才归位，不打断正在看的卡。
+	followAt time.Time
 
 	settingsOpen bool
 }
+
+// wallFollowIdle 是归位前的静置时间。短到选完歌很快就回当前播放，长到
+// 不会在鼠标还没停时把大卡抢走。
+const wallFollowIdle = 1500 * time.Millisecond
 
 // wallDrag 是一次按下：起点、当时的镜头、最后移动的位置和时间。
 type wallDrag struct {
@@ -220,15 +230,25 @@ func wallNearestCopy(song int, ws *wallState, viewW, viewH float32, n, cols, row
 func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id uint64, animate bool) {
 	ws := &a.wallState
 	oldBX, oldBY, oldSlot, was := ws.expBX, ws.expBY, ws.expSlot, ws.expanded
+	// 同一项被队列重排挪了位：大卡是同一张，从旧卡框滑过去，不缩成
+	// 普通卡再长回来。
+	sameEntry := was && ws.expID == id
 	var fromOld [wallSlots]wallCellF
 	if was {
 		fromOld = ws.cellsAt(oldBX, oldBY)
 	}
 	fromNew := ws.cellsAt(ref.bx, ref.by)
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, ref.bx, ref.by, ref.slot
+	// 换了一张卡才重走内容进场和歌词；同一项被队列重排挪位时内容不重来。
+	if !sameEntry {
+		ws.cardAt = time.Time{}
+		if animate {
+			ws.cardAt = ws.now
+		}
+		// 卡框换了，歌词重新等一次落定；旧卡的遮罩从零开始加回来。
+		ws.lyricAt, ws.lyricSeen = time.Time{}, false
+	}
 	ws.expID = id
-	// 卡框换了，歌词重新等一次落定；旧卡的遮罩从零开始加回来。
-	ws.lyricAt, ws.lyricSeen = time.Time{}, false
 	if animate && was && (oldBX != ref.bx || oldBY != ref.by || oldSlot != ref.slot) {
 		if ws.exits == nil {
 			ws.exits = map[wallRef]time.Time{}
@@ -240,6 +260,9 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 	if animate {
 		if was && (oldBX != ref.bx || oldBY != ref.by) {
 			ws.startBlockAnim(oldBX, oldBY, fromOld)
+		}
+		if sameEntry {
+			fromNew[ref.slot] = wallCellShift(fromOld[oldSlot], oldBX-ref.bx, oldBY-ref.by)
 		}
 		ws.startBlockAnim(ref.bx, ref.by, fromNew)
 		ws.cam.animateTo(target)
@@ -329,11 +352,42 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			}
 		}
 	}
-	// 初次进入，或跟随开启时真的切了歌：展开新的当前曲目并跟过去。
+	// 队列重排（例如「下一首播放」）后，大卡按身份挪到新格：格子换歌时
+	// 大卡不跟着换内容，整张卡从旧卡框滑到新位置。
+	if ws.expanded {
+		if ref, ok := a.wallRefOfEntry(ws.expID, ws, n, cols, rows, p, gap); ok &&
+			(ref.bx != ws.expBX || ref.by != ws.expBY || ref.slot != ws.expSlot) {
+			a.wallExpand(ref, w, h, p, gap, ws.expID, animate)
+		}
+	}
 	follow := !a.settings.WallFollowOff
-	if playing >= 0 && (!ws.expanded || (follow && playingID != ws.playingID)) {
-		if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-			a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded && animate)
+	// 初次进入直接展开；真的切歌时只记下归位时刻，等指针静置再跟过去。
+	if playing >= 0 {
+		switch {
+		case !ws.expanded:
+			if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
+				// 刚进墙时直接到位，不从旧视角飞过来。
+				a.wallExpand(ref, w, h, p, gap, playingID, false)
+			}
+		case follow && playingID != ws.playingID:
+			ws.followAt = now.Add(wallFollowIdle)
+		}
+	}
+	// 到点且指针一直没动：回到当前播放。拖动中继续顺延，不让镜头从
+	// 手里抢走卡片。
+	if !ws.followAt.IsZero() {
+		switch {
+		case ws.drag != nil:
+			ws.followAt = now.Add(wallFollowIdle)
+		case now.Before(ws.followAt):
+			c.After(ws.followAt.Sub(now) + 10*time.Millisecond)
+		default:
+			ws.followAt = time.Time{}
+			if follow && playing >= 0 && (!ws.expanded || ws.expID != playingID) {
+				if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
+					a.wallExpand(ref, w, h, p, gap, playingID, animate)
+				}
+			}
 		}
 	}
 	// 展开项已不在队列里：回到当前曲目。
@@ -407,6 +461,13 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	}
 
 	area.HandleInput(func(ev ui.InputEvent) bool {
+		// 指针一动，「归位」就往后推：用户还在看或拖的时候不抢大卡。
+		switch ev.Kind {
+		case ui.InputPointerDown, ui.InputPointerMove, ui.InputScroll:
+			if !ws.followAt.IsZero() {
+				ws.followAt = ev.Time.Add(wallFollowIdle)
+			}
+		}
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			if ev.Button != 0 {
@@ -538,7 +599,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						big.playing = song == playing
 						big.lyricAlpha = lyricAlpha
 						big.radius = wallRadius(cell, p)
-						big.alpha = ws.cardFade(bx, by)
+						big.alpha = ws.cardFade()
 						big.show = true
 						continue
 					}
@@ -623,6 +684,38 @@ func (a *app) wallHasEntry(id uint64) bool {
 		}
 	}
 	return false
+}
+
+// wallRefOfEntry 找队列项 id 现在坐在哪一格。队列顺序变了以后，展开的大卡
+// 按身份跟过去，而不是让原来的格子换成另一首歌。短队列里同一项会出现多份，
+// 原地还在就用原地，否则取离旧卡最近的一份，别横跨整面墙跳到第一份。
+func (a *app) wallRefOfEntry(id uint64, ws *wallState, n, cols, rows int, p, gap float32) (wallRef, bool) {
+	if id == 0 {
+		return wallRef{}, false
+	}
+	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
+	if a.wallRefID(here, n, cols, rows) == id {
+		return here, true
+	}
+	old := wallWorldF(ws.expBX, ws.expBY, ws.cellsAt(ws.expBX, ws.expBY)[ws.expSlot], p, gap)
+	var best wallRef
+	bestD := float64(math.Inf(1))
+	for by := range rows {
+		for bx := range cols {
+			cells := wallSlotCells(bx, by)
+			for s := range cells {
+				if idx := wallSongAt(bx, by, s, n, cols, rows); idx < 0 || a.pl.QueueEntryID(idx) != id {
+					continue
+				}
+				r := wallWorld(bx, by, cells[s], p, gap)
+				d := math.Hypot(float64(r.centerX()-old.centerX()), float64(r.centerY()-old.centerY()))
+				if d < bestD {
+					best, bestD = wallRef{bx, by, s, true}, d
+				}
+			}
+		}
+	}
+	return best, best.ok
 }
 
 // wallPosterScrim 和 wallPreviewScrim 是底部压暗：普通卡从四成高度开始，
@@ -877,6 +970,9 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 			if next.Clicked() {
 				if idx >= 0 && idx < len(pl.Queue()) {
 					pl.PlayNext(pl.Queue()[idx])
+					// 选完下一首不立刻换卡：指针静置一会儿再回到当前播放，
+					// 期间一动就顺延。
+					a.wallState.followAt = a.wallState.now.Add(wallFollowIdle)
 				}
 			}
 			more := ui.ButtonBase(c.Key("wall-card-more")).Size(moreW, h).Radius(h / 2).

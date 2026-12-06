@@ -100,6 +100,12 @@ func wallWorldF(bx, by int, c wallCellF, pitch, gap float32) wallRect {
 	}
 }
 
+// wallCellShift 把一个块内矩形换到另一块自己的坐标里：块之间只差 12×8
+// 个单元，尺寸不变，队列重排时大卡能从旧卡框接着滑过去。
+func wallCellShift(c wallCellF, dx, dy int) wallCellF {
+	return wallCellF{X: c.X + float64(dx*wallBlockW), Y: c.Y + float64(dy*wallBlockH), W: c.W, H: c.H}
+}
+
 // wallRadius 是卡片圆角：小格 12、三格 16、展开大卡 24，1440 档 28。
 // 一条按当前尺寸连续变化的曲线，展开态翻转的那一帧不会从 24 直接跳回 16。
 func wallRadius(f wallCellF, p float32) float32 {
@@ -149,12 +155,12 @@ func (ws *wallState) cardSettled(now time.Time) bool {
 	return now.Sub(an.start) > time.Second || an.slotSettled(ws.expSlot, now)
 }
 
-// cardFade 是刚展开的大卡内容的出现进度，对应 MyMusic 的 defaultEffectsSpec
-// （阻尼 1、刚度 1600）：开头约 150ms 淡入并上移，落定后为 1。
-func (ws *wallState) cardFade(bx, by int) float32 {
-	an := ws.anims[wallBlock{bx, by}]
-	if an == nil || ws.now.Before(an.start) {
+// cardFade 是大卡内容的出现进度，对应 MyMusic 的 defaultEffectsSpec
+// （阻尼 1、刚度 1600）：开头约 150ms 淡入并上移，落定后为 1。cardAt
+// 为空表示刚进墙或减少动画，内容直接全亮。
+func (ws *wallState) cardFade() float32 {
+	if ws.cardAt.IsZero() || ws.now.Before(ws.cardAt) {
 		return 1
 	}
-	return wallSettleSpring(ws.now.Sub(an.start).Seconds())
+	return wallSettleSpring(ws.now.Sub(ws.cardAt).Seconds())
 }

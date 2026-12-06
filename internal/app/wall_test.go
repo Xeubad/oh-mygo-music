@@ -505,8 +505,8 @@ func TestWallGlidesAfterAThrow(t *testing.T) {
 	}
 }
 
-// The wall follows to the next song played, and stays put when following
-// is off.
+// The wall follows to the next song played once the pointer has been still,
+// and stays put when following is off.
 func TestWallFollowsTheSong(t *testing.T) {
 	a, tt := wallApp(t, 300, 250)
 	in := func(s string) bool {
@@ -517,7 +517,8 @@ func TestWallFollowsTheSong(t *testing.T) {
 		t.Fatal("the wall opened away from the song playing")
 	}
 	a.pl.Jump(20)
-	for range 30 {
+	// 归位要等指针静置 1.5 秒，再留出镜头弹簧的时间。
+	for range 70 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 	}
@@ -527,12 +528,78 @@ func TestWallFollowsTheSong(t *testing.T) {
 	a.settings.WallFollowOff = true
 	before := a.wallState.cam.position()
 	a.pl.Jump(120)
-	for range 30 {
+	for range 70 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 	}
 	if after := a.wallState.cam.position(); after != before {
 		t.Errorf("with following off the wall moved from %v to %v", before, after)
+	}
+}
+
+// 「下一首播放」插入一份副本后，展开的大卡跟着原来那一项走，不会突然
+// 换成另一首歌。
+func TestWallPlayNextKeepsTheCard(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	ws := &a.wallState
+	id := ws.expID
+	if id != a.pl.QueueEntryID(5) {
+		t.Fatalf("the click opened entry %d, want %d", id, a.pl.QueueEntryID(5))
+	}
+	if err := tt.Click(T("Play Next")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.pl.Queue()[1].Name; got != "歌005" {
+		t.Fatalf("Play Next queued %s, want 歌005", got)
+	}
+	if got := ws.expID; got != id {
+		t.Fatalf("the card switched to entry %d after Play Next, want %d", got, id)
+	}
+	n := len(a.pl.Queue())
+	cols, rows := wallPeriod(n)
+	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
+	if got := a.wallRefID(here, n, cols, rows); got != id {
+		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
+	}
+	if got := a.pl.Queue()[wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n, cols, rows)].Name; got != "歌005" {
+		t.Errorf("the big card now shows %s, want 歌005", got)
+	}
+}
+
+// 选完下一首后不立刻换卡：指针静置一会儿才回到当前播放，一动就顺延。
+func TestWallReturnWaitsForIdle(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	preview := a.wallState.expID
+	if err := tt.Click(T("Play Next")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(wallFollowIdle - 200*time.Millisecond)
+	tt.Frame()
+	if a.wallState.expID != preview {
+		t.Fatal("the wall returned before the pointer had been still")
+	}
+	// 指针一动就重新计时，不在用户还在看的时候抢走大卡。
+	tt.Move(30, 770)
+	tt.Frame()
+	tt.Advance(wallFollowIdle - 200*time.Millisecond)
+	tt.Frame()
+	if a.wallState.expID != preview {
+		t.Fatal("moving the pointer did not postpone the return")
+	}
+	for range 3 {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(0); got != want {
+		t.Fatalf("the wall settled on entry %d, want the song playing %d", got, want)
 	}
 }
 
@@ -779,6 +846,85 @@ func TestWallLyricsFrames(t *testing.T) {
 		tt.Frame()
 		saveFrame(t, dir, fmt.Sprintf("wall-lyrics-swap-%d.png", ms), tt.Image())
 	}
+}
+
+// 点当前卡上的下一首：大卡和镜头都不立刻跳走，指针静置后才跟到新歌。
+// 以前切歌是当场重展开，下一首一点整张卡就换了。
+func TestWallNextButtonWaitsForIdle(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	before := a.wallState.cam.position()
+	old := a.wallState.expID
+	if err := tt.Click("wall-card-next"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.pl.Current().Name; got != "歌001" {
+		t.Fatalf("next played %s, want 歌001", got)
+	}
+	if a.wallState.expID != old {
+		t.Fatal("the big card switched to the new song at once")
+	}
+	if got := a.wallState.cam.position(); got != before {
+		t.Fatalf("the camera moved before the pointer had been still: %v → %v", before, got)
+	}
+	for i := 0; i < 40 && a.wallState.expID == old; i++ {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(1); got != want {
+		t.Fatalf("the wall settled on entry %d, want the song playing %d", got, want)
+	}
+}
+
+// With MM_FRAMES set, saves the big card sliding to its new cell after
+// Play Next, then returning to the song playing once the pointer is still.
+func TestWallNextFrames(t *testing.T) {
+	dir := os.Getenv("MM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	a, tt := wallApp(t, 40, 0)
+	giveWallCovers(a)
+	tt.Frame()
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-next-0.png", tt.Image())
+	preview := a.wallState.expID
+	if err := tt.Click(T("Play Next")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	saveFrame(t, dir, "wall-next-reflow-0.png", tt.Image())
+	for _, ms := range []int{40, 80} {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+		saveFrame(t, dir, fmt.Sprintf("wall-next-reflow-%d.png", ms), tt.Image())
+	}
+	for range 20 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-next-reflow-settled.png", tt.Image())
+	// 等到归位那一帧再取图：一次 Advance 太久会把回程动画也走完。
+	for i := 0; i < 40 && a.wallState.expID == preview; i++ {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-next-return-0.png", tt.Image())
+	for _, ms := range []int{80, 160} {
+		tt.Advance(80 * time.Millisecond)
+		tt.Frame()
+		saveFrame(t, dir, fmt.Sprintf("wall-next-return-%d.png", ms), tt.Image())
+	}
+	for range 30 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-next-return-settled.png", tt.Image())
 }
 
 // solidBitmap is a cover of col, lighter toward its foot.
