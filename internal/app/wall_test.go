@@ -235,15 +235,16 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 	}
 }
 
-// Shift+滚轮把纵向滚动改到横向上：上滚看左、下滚看右；普通滚轮和
-// 触控板本来就带横向分量时不改。
-func TestWallShiftWheelScrollsSideways(t *testing.T) {
+// 滚轮把镜头推向系统的滚动方向：上滚看上、下滚看下，Shift+滚轮则上滚
+// 看左、下滚看右；触控板本来就带横向分量时不改，跟手。
+func TestWallWheelScrollsTheRightWay(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		ev     ui.InputEvent
 		dx, dy float32
 	}{
-		{"wheel", ui.InputEvent{DY: 40}, 0, 40},
+		{"wheel down", ui.InputEvent{DY: 40}, 0, -40},
+		{"wheel up", ui.InputEvent{DY: -40}, 0, 40},
 		{"shift wheel down", ui.InputEvent{Mods: ui.Shift, DY: 40}, -40, 0},
 		{"shift wheel up", ui.InputEvent{Mods: ui.Shift, DY: -40}, 40, 0},
 		{"trackpad", ui.InputEvent{Mods: ui.Shift, DX: 12, DY: 3}, 12, 3},
@@ -252,6 +253,25 @@ func TestWallShiftWheelScrollsSideways(t *testing.T) {
 		if dx != c.dx || dy != c.dy {
 			t.Errorf("%s scrolls by (%v, %v), want (%v, %v)", c.name, dx, dy, c.dx, c.dy)
 		}
+	}
+}
+
+// 滚轮真的把镜头推对方向：上滚看上、下滚看下。无头测试没法给滚轮带上
+// Shift，横向的方向由 TestWallWheelScrollsTheRightWay 的映射保证。
+func TestWallWheelMovesTheView(t *testing.T) {
+	a, tt := wallApp(t, 300, 0)
+	cam := func() wallPoint { return a.wallState.cam.position() }
+	start := cam()
+	tt.Wheel(600, 400, 0, -40)
+	tt.Frame()
+	up := cam()
+	if up.Y >= start.Y {
+		t.Errorf("wheel up moved the view to y %v, want above %v", up.Y, start.Y)
+	}
+	tt.Wheel(600, 400, 0, 40)
+	tt.Frame()
+	if down := cam(); down.Y <= up.Y {
+		t.Errorf("wheel down moved the view to y %v, want below %v", down.Y, up.Y)
 	}
 }
 
