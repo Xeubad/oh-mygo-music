@@ -43,6 +43,11 @@ type wallState struct {
 	anims map[wallBlock]*wallBlockAnim
 	// now 是当前帧的时间，命中与动画都按它取几何。
 	now time.Time
+	// settledAt 是展开的大卡自己落定的时刻，歌词从这时单独淡入。
+	settledAt time.Time
+	// exitRef 是刚退出展开的卡片，及它开始的时间：遮罩在 300ms 里加回来。
+	exitRef wallRef
+	exitAt  time.Time
 	// followNow 是 Esc 从预览回到当前歌大卡的请求，在下一帧按实际格距执行。
 	followNow bool
 
@@ -130,18 +135,40 @@ func (ws *wallState) startBlockAnim(bx, by int, from [wallSlots]wallCellF) {
 
 // wallRefWorld 在世界坐标里找点下的海报位，渲染和命中共用。wallWorldF 给的
 // 是整张墙上的绝对坐标，所以这里要和 wx/wy 比，不能和块内坐标比。
+// 命中按绘制顺序的反向找：普通卡后画的在上面；大卡最后绘制，最先测。
 func wallRefWorld(wx, wy float64, p, gap float32, n, cols, rows int, ws *wallState) wallRef {
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
 	bx, by := int(math.Floor(wx/bw)), int(math.Floor(wy/bh))
 	cells := ws.cellsAt(bx, by)
-	for s, c := range cells {
-		r := wallWorldF(bx, by, c, p, gap)
-		if wx >= float64(r.X) && wx <= float64(r.X+r.W) && wy >= float64(r.Y) && wy <= float64(r.Y+r.H) {
-			if wallSongAt(bx, by, s, n, cols, rows) < 0 {
+	hit := func(s int) (wallRef, bool) {
+		r := wallWorldF(bx, by, cells[s], p, gap)
+		if wx < float64(r.X) || wx > float64(r.X+r.W) || wy < float64(r.Y) || wy > float64(r.Y+r.H) {
+			return wallRef{}, false
+		}
+		return wallRef{bx, by, s, true}, true
+	}
+	bigSlot := -1
+	if ws.expanded && bx == ws.expBX && by == ws.expBY {
+		bigSlot = ws.expSlot
+		if ref, ok := hit(bigSlot); ok {
+			if wallSongAt(bx, by, bigSlot, n, cols, rows) < 0 {
 				return wallRef{}
 			}
-			return wallRef{bx, by, s, true}
+			return ref
 		}
+	}
+	for s := wallSlots - 1; s >= 0; s-- {
+		if s == bigSlot {
+			continue
+		}
+		ref, ok := hit(s)
+		if !ok {
+			continue
+		}
+		if wallSongAt(bx, by, s, n, cols, rows) < 0 {
+			return wallRef{}
+		}
+		return ref
 	}
 	return wallRef{}
 }
@@ -172,7 +199,7 @@ func wallNearestCopy(song int, ws *wallState, viewW, viewH float32, n, cols, row
 // 复原、新块让位各走一条弹簧，从当帧显示的矩形接着走，位置不跳。
 func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id uint64, animate bool) {
 	ws := &a.wallState
-	oldBX, oldBY, was := ws.expBX, ws.expBY, ws.expanded
+	oldBX, oldBY, oldSlot, was := ws.expBX, ws.expBY, ws.expSlot, ws.expanded
 	var fromOld [wallSlots]wallCellF
 	if was {
 		fromOld = ws.cellsAt(oldBX, oldBY)
@@ -180,6 +207,11 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 	fromNew := ws.cellsAt(ref.bx, ref.by)
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, ref.bx, ref.by, ref.slot
 	ws.expID = id
+	// 卡框换了，歌词重新等一次落定；旧卡的遮罩从零开始加回来。
+	ws.settledAt = time.Time{}
+	if was && (oldBX != ref.bx || oldBY != ref.by || oldSlot != ref.slot) {
+		ws.exitRef, ws.exitAt = wallRef{oldBX, oldBY, oldSlot, true}, ws.now
+	}
 	cells := wallReflowCells(wallTemplateOf(ref.bx, ref.by), wallMirrorOf(ref.bx, ref.by), ref.slot)
 	target := wallCenterTarget(wallWorldF(ref.bx, ref.by, wallCellsF(cells)[ref.slot], p, gap), viewW, viewH)
 	if animate {
@@ -217,6 +249,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	pl, ws := a.pl, &a.wallState
 	now := c.Now()
 	ws.now = now
+	// 系统「减少动画」下卡片和镜头直接到位，文字也直接显示。
+	animate := !c.Preferences().ReduceMotion
 	dt := 0.0
 	if !ws.last.IsZero() {
 		dt = now.Sub(ws.last).Seconds()
@@ -266,7 +300,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		ws.followNow = false
 		if playing >= 0 {
 			if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-				a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded)
+				a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded && animate)
 			}
 		}
 	}
@@ -274,7 +308,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	follow := !a.settings.WallFollowOff
 	if playing >= 0 && (!ws.expanded || (follow && playingID != ws.playingID)) {
 		if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-			a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded)
+			a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded && animate)
 		}
 	}
 	// 展开项已不在队列里：回到当前曲目。
@@ -287,6 +321,26 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		}
 	}
 	ws.playingID = playingID
+	// 歌词等大卡自己落定后再单独淡入；旁边的卡片还在动也不耽误。
+	lyricAlpha := float32(1)
+	switch {
+	case !animate:
+		ws.settledAt = time.Time{}
+	case ws.expanded && !ws.cardSettled(now):
+		ws.settledAt = time.Time{}
+	case ws.expanded:
+		if ws.settledAt.IsZero() {
+			ws.settledAt = now
+		}
+		lyricAlpha = wallSettleSpring(now.Sub(ws.settledAt).Seconds())
+		if lyricAlpha < 1 {
+			c.Invalidate()
+		}
+	}
+	// 刚退出展开的卡，遮罩在 300ms 里渐渐加回来。
+	if ws.exitRef.ok && ws.posterDimMul(ws.exitRef) < 1 {
+		c.Invalidate()
+	}
 
 	// 悬停：指针下的卡片，拖动时不提亮。
 	ws.hover = wallRef{}
@@ -370,7 +424,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			if up.ok && up == d.down {
 				if !ws.expanded || up.bx != ws.expBX || up.by != ws.expBY || up.slot != ws.expSlot {
 					if id := a.wallRefID(up, n, cols, rows); id != 0 {
-						a.wallExpand(up, w, h, p, gap, id, true)
+						a.wallExpand(up, w, h, p, gap, id, animate)
 					}
 				}
 			}
@@ -395,15 +449,15 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	area.Children(func() {
 		// 大卡最后画：重排途中周围卡片可能压到它，MyMusic 里大卡始终在最上层。
 		var big struct {
-			tr       *music.Track
-			idx      int
-			ref      wallRef
-			r, final wallRect
-			playing  bool
-			settled  bool
-			radius   float32
-			alpha    float32
-			show     bool
+			tr         *music.Track
+			idx        int
+			ref        wallRef
+			r, final   wallRect
+			playing    bool
+			lyricAlpha float32
+			radius     float32
+			alpha      float32
+			show       bool
 		}
 		for by := by0; by <= by1; by++ {
 			for bx := bx0; bx <= bx1; bx++ {
@@ -429,21 +483,30 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						big.tr, big.idx, big.ref, big.r = &queue[song], song, ref, r
 						big.final = wallWorldF(bx, by, wallCellsF(target)[s], p, gap)
 						big.playing = song == playing
-						big.settled = ws.anims[wallBlock{ws.expBX, ws.expBY}] == nil
-						big.radius = wallRadius(target[s], cell, true, p)
+						big.lyricAlpha = lyricAlpha
+						big.radius = wallRadius(cell, p)
 						big.alpha = ws.cardFade(bx, by)
 						big.show = true
 						continue
 					}
 					a.wallPoster(c, &queue[song], song, ref, r, target[s], song == playing,
-						ref == ws.hover, wallRadius(target[s], cell, false, p))
+						ref == ws.hover, wallRadius(cell, p), ws.posterDimMul(ref))
 				}
 			}
 		}
 		if big.show {
-			a.wallBigCard(c, big.tr, big.idx, big.ref, big.r, big.final, big.playing, big.settled, big.radius, big.alpha)
+			a.wallBigCard(c, big.tr, big.idx, big.ref, big.r, big.final, big.playing, big.lyricAlpha, big.radius, big.alpha)
 		}
 	})
+}
+
+// posterDimMul 是刚退出展开的卡片遮罩的进场系数：300ms 里从 0 加到 1。
+// MyMusic 的旧卡不跟卡框共用弹簧，单独把染色遮罩淡回来。
+func (ws *wallState) posterDimMul(ref wallRef) float32 {
+	if !ws.exitRef.ok || ref != ws.exitRef {
+		return 1
+	}
+	return clamp01(float32(ws.now.Sub(ws.exitAt).Seconds() / 0.3))
 }
 
 // wallRefID 是海报位对应队列项的稳定身份。
@@ -469,8 +532,9 @@ func (a *app) wallHasEntry(id uint64) bool {
 }
 
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。
-// radius 由调用方按动画中的格子算，重排时圆角跟着连续变化。
-func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r wallRect, cell wallCell, playing, hover bool, radius float32) {
+// radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
+// 旧卡退出展开后遮罩的进场系数。
+func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r wallRect, cell wallCell, playing, hover bool, radius, dimMul float32) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	if short >= 3 {
@@ -495,6 +559,7 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 		if tr.Unavailable {
 			dim = 0.66
 		}
+		dim *= dimMul
 		if dim > 0 {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
 				Background(ui.RGBA(0, 0, 0, dim)).PassThrough()
@@ -533,7 +598,7 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 // 歌是预览，点卡内播放才切歌。r 是这一刻的矩形，final 是落定后的矩形：
 // 内容按 final 排版再等比缩进 r（宽高取较小比例），展开途中文字不折行。
 // settled 是卡框是否已落定，歌词等它到位后再出现。
-func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, r, final wallRect, playing, settled bool, radius, alpha float32) {
+func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
 	pad, titleSize, artistSize := float32(24), float32(46), float32(18)
 	if final.W >= 520 {
 		pad, titleSize, artistSize = 28, 56, 20
@@ -569,7 +634,7 @@ func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, 
 				Translate(0, 12*(1-alpha))
 			inner.Children(func() {
 				if playing {
-					a.wallBigPlaying(c, tr, idx, final, pad, radius, settled)
+					a.wallBigPlaying(c, tr, idx, final, pad, radius, lyricAlpha)
 				} else {
 					a.wallBigPreview(c, tr, idx, final, pad, titleSize, artistSize)
 				}
@@ -633,8 +698,8 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 }
 
 // wallBigPlaying 是正在播放的卡：身份、歌词、进度和播控都在封面上。
-// settled 之前不画歌词，等卡框落定再出现，避免歌词跟着卡片一起缩放变形。
-func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, radius float32, settled bool) {
+// 歌词等卡框落定后单独淡入并上移 12 DIP，不跟卡片一起缩放变形。
+func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, radius float32, lyricAlpha float32) {
 	pl := a.pl
 	state := T("Now Playing")
 	if !pl.Playing() {
@@ -646,15 +711,17 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 		pos := a.lyricPosition()
 		cur := lyrics.Index(lines, pos)
 		switch {
-		case cur >= 0 && settled:
+		case cur >= 0 && lyricAlpha > 0:
 			if cur+1 < len(lines) && pl.Playing() {
 				c.After(lines[cur+1].At - pos + 20*time.Millisecond)
 			}
+			rise := 12 * (1 - lyricAlpha)
 			ui.Text(c, linesText(lines, cur)).Lang(lyrics.Lang(lines)).FontSize(26).FontWeight(700).
-				TextColor(ui.Hex("#D6FCFF")).MaxLines(2)
+				TextColor(ui.Hex("#D6FCFF")).MaxLines(2).Opacity(lyricAlpha).Translate(0, rise)
 			if cur+1 < len(lines) {
 				ui.Text(c, lines[cur+1].Text).Lang(lyrics.Lang(lines)).FontSize(15).
-					TextColor(white.Alpha(0.42)).MaxLines(1).SingleLine()
+					TextColor(white.Alpha(0.42)).MaxLines(1).SingleLine().
+					Opacity(lyricAlpha).Translate(0, rise)
 			}
 		case cur < 0:
 			// 没有歌词时封面中央改用大歌名，卡里不空着。

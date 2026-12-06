@@ -100,18 +100,53 @@ func wallWorldF(bx, by int, c wallCellF, pitch, gap float32) wallRect {
 	}
 }
 
-// wallRadius 是重排过渡中的圆角：小格 12、大格 16、大卡 24（1440 档 28），
-// 随格子尺寸平滑过渡，跨过三格时不突然跳一档。
-func wallRadius(c wallCell, f wallCellF, grown bool, p float32) float32 {
+// wallRadius 是卡片圆角：小格 12、两格 16、展开大卡 24，格子够大时 28。
+// 一条随当前尺寸连续变化的曲线，展开态翻转的那一帧不会从 24 直接跳回 16。
+func wallRadius(f wallCellF, p float32) float32 {
 	short := float32(min(f.W, f.H))
-	if grown {
-		big := float32(24)
-		if float32(c.W)*p >= 520 {
-			big = 28
-		}
-		return 16 + (big-16)*smoothstep(2, 6, short)
+	return 12 + 4*smoothstep(2, 3, short) + 8*smoothstep(3, 6, short) +
+		4*smoothstep(520, 560, short*p)
+}
+
+// wallSettleSpring 是内容进场的临界弹簧（阻尼 1、刚度 1600）进度：开头
+// 约 150ms 从 0 到 1，对应 MyMusic 的 defaultEffectsSpec。
+func wallSettleSpring(t float64) float32 {
+	if t <= 0 {
+		return 0
 	}
-	return 12 + 4*smoothstep(2, 3, short)
+	w := math.Sqrt(1600)
+	e := math.Exp(-w * t)
+	return float32(1 - e*(1+w*t))
+}
+
+// slotSettled 报告某一位是否已经停在目标上、速度也够慢。展开大卡的歌词
+// 只等它自己这一格，不陪旁边的卡片一起等。
+func (an *wallBlockAnim) slotSettled(slot int, now time.Time) bool {
+	if slot < 0 || slot >= wallSlots {
+		return true
+	}
+	cells, vel := an.cells(now)
+	t, f, v := an.to[slot], cells[slot], vel[slot]
+	if math.Abs(f.X-t.X) > wallTileSettle || math.Abs(f.Y-t.Y) > wallTileSettle ||
+		math.Abs(f.W-t.W) > wallTileSettle || math.Abs(f.H-t.H) > wallTileSettle {
+		return false
+	}
+	for _, speed := range v {
+		if math.Abs(speed) > wallTileSettleV {
+			return false
+		}
+	}
+	return true
+}
+
+// cardSettled 报告展开的大卡是否落定；动画异常时最长等 1 秒，歌词不会
+// 一直不出现。
+func (ws *wallState) cardSettled(now time.Time) bool {
+	an := ws.anims[wallBlock{ws.expBX, ws.expBY}]
+	if an == nil {
+		return true
+	}
+	return now.Sub(an.start) > time.Second || an.slotSettled(ws.expSlot, now)
 }
 
 // cardFade 是刚展开的大卡内容的出现进度，对应 MyMusic 的 defaultEffectsSpec
@@ -121,8 +156,5 @@ func (ws *wallState) cardFade(bx, by int) float32 {
 	if an == nil || ws.now.Before(an.start) {
 		return 1
 	}
-	t := ws.now.Sub(an.start).Seconds()
-	w := math.Sqrt(1600)
-	e := math.Exp(-w * t)
-	return float32(1 - e*(1+w*t))
+	return wallSettleSpring(ws.now.Sub(an.start).Seconds())
 }
