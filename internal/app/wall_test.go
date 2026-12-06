@@ -147,6 +147,44 @@ func TestWallShowsTheSongPlaying(t *testing.T) {
 	}
 }
 
+// 双击封面放大成大卡，卡里点播放放这首；Esc 收起大卡。
+func TestWallCardOpensAndPlays(t *testing.T) {
+	a, tt := wallApp(t, 20, 0)
+	r := find(t, tt, "歌003")
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !a.wallState.cardOpen {
+		t.Fatal("a double click did not open the cover")
+	}
+	if _, ok := tt.Find(T("Play")); !ok {
+		t.Fatalf("the card has no play button: %q", tt.Texts())
+	}
+	if err := tt.Click(T("Play")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.pl.Current().Name; got != "歌003" {
+		t.Errorf("playing %s, want 歌003", got)
+	}
+	if a.wallState.cardOpen {
+		t.Error("the card stayed open after playing")
+	}
+	// 再打开一张，Esc 收起。
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !a.wallState.cardOpen {
+		t.Fatal("the card did not open again")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.wallState.cardOpen {
+		t.Error("Escape left the card open")
+	}
+}
+
 // With MM_FRAMES set, saves the wall of a long queue and a short one.
 func TestWallFrames(t *testing.T) {
 	dir := os.Getenv("MM_FRAMES")

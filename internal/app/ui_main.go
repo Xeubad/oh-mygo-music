@@ -137,6 +137,11 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
+			// 墙上的大卡在最上层，Esc 先收它；再按一次才退正在播放。
+			if a.wallState.cardOpen {
+				a.wallState.cardOpen = false
+				return
+			}
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
 			if a.mv.watching && a.npPane == paneMV {
 				a.mv.watching, a.mv.controls = false, false

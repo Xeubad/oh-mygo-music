@@ -429,7 +429,9 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		a.queueAt = -1
 	}
 	if a.npPane != paneWall {
+		// 离开墙时收起大卡和跟随状态，回来重新从当前歌铺开。
 		a.wallState.track = ""
+		a.wallState.cardOpen = false
 	}
 	// MV 是独立页签：只有选中它时，视频才成为主体。
 	if a.npPane == paneMV {

@@ -36,6 +36,9 @@ type wallState struct {
 	shown ui.Point // where Draggable showed it in the last frame
 	// The song the wall last brought into view, 0 until it shows.
 	track string
+	// card is the song its cover was opened large on, while cardOpen.
+	card     int
+	cardOpen bool
 }
 
 // wallLayout is how the wall lays out its covers in an area: as many
@@ -124,6 +127,9 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 		})
 	a.wallSong(c, tr, art, top, songH)
 	a.wallBar(c, accent)
+	if a.wallState.cardOpen {
+		a.wallCard(c, a.wallState.card, w, h)
+	}
 	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() { a.paneTabs(c) })
 }
 
@@ -310,6 +316,63 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 		if plane.Clicked() && hover >= 0 && hover != playing && !queue[hover].Unavailable {
 			pl.Jump(hover)
 		}
+		// 双击把封面放大成大卡：小格太密容易点错，放大后能看清再决定。
+		if plane.DoubleClicked() && hover >= 0 {
+			ws.card, ws.cardOpen = hover, true
+		}
+	})
+}
+
+// wallCard floats the cover of the i-th song large, with its name, artist,
+// the line sung and a play button: Esc, a click on the shade or playing
+// puts it away. It is laid out against the window, not the wall under the
+// song, which is shorter.
+func (a *app) wallCard(c *ui.Context, i int, w, h float32) {
+	pl, ws := a.pl, &a.wallState
+	queue := pl.Queue()
+	if i < 0 || i >= len(queue) {
+		ws.cardOpen = false
+		return
+	}
+	tr := &queue[i]
+	// 卡片避开顶部页签和底部控制条，窗口矮时也不压住播控。
+	cardW := min(max(w*0.34, 280), 440)
+	cardW = min(cardW, max(h-320, 240))
+	coverSize := cardW - 32
+	cardH := coverSize + 155
+	top := max(24, (h-cardH-90)/2)
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("wall-card-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+			Background(ui.RGBA(0, 0, 0, 0.55)).OnClick(func() { ws.cardOpen = false })
+		// 实底卡片：大卡要看清封面和歌词，墙和上方歌曲不能透过来。
+		card := ui.Box(c.Key("wall-card")).Absolute().Left((w-cardW)/2).Top(top).Width(cardW).
+			Padding(16).Radius(20).Background(ui.Hex("#1b1e24")).Border(1, white.Alpha(0.12)).
+			Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.6))
+		card.Children(func() {
+			ui.Column(c).Gap(10).Children(func() {
+				a.cover(c, tr.Album.ImageURL, 600, coverSize, 14)
+				ui.Text(c, tr.Name).FontSize(20).FontWeight(700).TextColor(white).SingleLine()
+				if names := tr.ArtistNames(); names != "" {
+					ui.Text(c, names).FontSize(13).TextColor(white.Alpha(0.65)).SingleLine()
+				}
+				lines, _ := pl.Lyrics()
+				lines = a.displayedLyrics(tr, lines)
+				if cur := lyrics.Index(lines, a.lyricPosition()); cur >= 0 {
+					ui.Text(c, lines[cur].Text).Lang(lyrics.Lang(lines)).FontSize(14).
+						TextColor(white.Alpha(0.8)).MaxLines(2)
+				}
+				play := ui.ButtonBase(c.Key("wall-card-play")).Height(36).Radius(18).
+					Background(ui.Hex("#ffffff").Alpha(0.92)).Justify(ui.Center).AlignItems(ui.Center).
+					Label(T("Play"))
+				play.Children(func() {
+					ui.Text(c, T("Play")).FontSize(13).FontWeight(700).TextColor(ui.Hex("#15171c"))
+				})
+				if play.Clicked() {
+					pl.Jump(i)
+					ws.cardOpen = false
+				}
+			})
+		})
 	})
 }
 
