@@ -114,8 +114,8 @@ func wallSongAt(bx, by, slot, n, cols, rows int) int {
 }
 
 // wallWorld 把一个块内矩形换成墙面坐标：左上角对齐单元线，宽高各扣一道缝。
-func wallWorld(bx, by int, c wallCell, pitch, gap float32) uiRect {
-	return uiRect{
+func wallWorld(bx, by int, c wallCell, pitch, gap float32) wallRect {
+	return wallRect{
 		X: (float32(bx*wallBlockW + c.X)) * pitch,
 		Y: (float32(by*wallBlockH + c.Y)) * pitch,
 		W: float32(c.W)*pitch - gap,

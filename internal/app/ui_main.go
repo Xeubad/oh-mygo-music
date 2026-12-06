@@ -137,9 +137,9 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
-			// 墙上的大卡在最上层，Esc 先收它；再按一次才退正在播放。
-			if a.wallState.cardOpen {
-				a.wallState.cardOpen = false
+			// 墙上的大卡在最上层，Esc 先收回当前歌；再按一次才退正在播放。
+			if a.wallState.expanded {
+				a.wallState.expanded = false
 				return
 			}
 			if a.wallState.settingsOpen {

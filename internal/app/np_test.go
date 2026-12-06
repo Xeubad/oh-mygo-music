@@ -464,16 +464,22 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 	if a.npPane != paneWall {
 		t.Fatalf("the menu chose pane %d, want the wall", a.npPane)
 	}
-	// 拖一下再点一首，墙在合并后仍能拖、能点。
-	r := find(t, tt, "歌003")
+	// 拖一下再把一张封面展开，点卡里的播放才切歌。
+	r := wallRectInView(t, a, 1)
 	drag(tt, r, -200, 200*time.Millisecond)
 	tt.Frame()
-	if err := tt.Click("歌005"); err != nil {
+	next := wallRectInView(t, a, 2)
+	tt.ClickAt(next.X+next.W/2, next.Y+next.H/2)
+	tt.Frame()
+	if a.wallState.expID != a.pl.QueueEntryID(2) {
+		t.Fatalf("clicking song 3 opened another card")
+	}
+	if err := tt.Click(T("Play")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.pl.Current().Name; got != "歌005" {
-		t.Errorf("playing %s, want 歌005", got)
+	if got := a.pl.Current().Name; got != "歌002" {
+		t.Errorf("playing %s, want 歌002", got)
 	}
 	// 切回列表，队列还在。
 	open()
@@ -484,7 +490,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 	if a.npPane != paneQueue {
 		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
 	}
-	if !tt.HasText("歌005") {
+	if !tt.HasText("歌002") {
 		t.Error("the list lost the queue")
 	}
 }
