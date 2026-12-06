@@ -251,8 +251,10 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 
 // wallPane 用墙填满正在播放页签以下的区域。
 func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color, w, h float32, pointerIn bool) {
-	top := topBar(c) + npTabsHeight
-	a.wall(c, top, w, h-top)
+	// 墙铺满整窗，顶部不再露出 Now Playing 的封面染色带；关闭条和页签
+	// 在墙之后画，浮在墙上。
+	a.wall(c, 0, w, h)
+	a.npClose(c, pointerIn, true)
 	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() { a.paneTabs(c) })
 	// 墙内设置的入口在右上角，和页签同一行。
 	a.npRise(reveal(ui.Row(c.Key("wall-tools")).Absolute().Top(topBar(c)).Right(24).

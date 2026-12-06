@@ -443,16 +443,10 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		return
 	}
 	{
-		// The top strip drags the window; the chevron closes the view,
-		// showing only while the pointer is in the window, as the pane tabs do.
-		a.npRise(ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow(), 0).Children(func() {
-			reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
-				closeBtn := npGlassControlDark(iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.85), T("Close")))
-				if closeBtn.Clicked() {
-					a.nowPlaying = false
-				}
-			})
-		})
+		// 墙铺满整窗，关闭条改由 wallPane 在墙之后画；其余页签里它占住顶部一行。
+		if a.npPane != paneWall {
+			a.npClose(c, pointerIn, false)
+		}
 		if a.npPane == paneStage {
 			// The stage takes the whole view: the lyrics are the show, the
 			// controls a slim bar at the foot.
@@ -699,6 +693,24 @@ const npCoverTop = npTabsHeight + 22
 // pane, so that they stay put going from one to another: at the top, level
 // with the cover's left. They start from the left, so that only the last,
 // the comments, moves as its count changes.
+// npClose 是顶部的拖动条和关闭按钮：overlay 时绝对定位，浮在铺满整窗的
+// 墙上面，不占布局；否则占住顶部一行，让下面的内容从它下面开始。
+func (a *app) npClose(c *ui.Context, pointerIn, overlay bool) {
+	row := ui.Row(c)
+	if overlay {
+		row = row.Absolute().Top(0).Left(0).Right(0)
+	}
+	row = row.Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow()
+	a.npRise(row, 0).Children(func() {
+		reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
+			closeBtn := npGlassControlDark(iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.85), T("Close")))
+			if closeBtn.Clicked() {
+				a.nowPlaying = false
+			}
+		})
+	})
+}
+
 func npTabsRow(c *ui.Context, w float32) ui.Element {
 	// 整行浮在正文之上：待播清单的二级菜单挂在页签下面，不能被后面的列表盖住。
 	return ui.Row(c.Key("tabs")).Absolute().Top(topBar(c)).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
