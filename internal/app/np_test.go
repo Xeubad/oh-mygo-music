@@ -1,7 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -204,6 +207,79 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 	settle()
 	if a.npPane != paneQueue {
 		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
+	}
+}
+
+// 选过墙模式后，下次点待播清单页签直接进墙；选回列表也记住，写进设置。
+func TestUpNextModeIsRemembered(t *testing.T) {
+	a := newTestApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.pl.Cue([]music.Track{song("1", "一")})
+	a.pl.SetLyrics(nil)
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	settle := func() {
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	settle()
+
+	tab, ok := tt.Find("Up Next")
+	if !ok {
+		t.Fatal("no Up Next tab")
+	}
+	open := func() {
+		tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
+		settle()
+	}
+	choose := func(label string) {
+		t.Helper()
+		open()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+	}
+	leaveAndReturn := func() {
+		t.Helper()
+		if err := tt.Click(T("Lyrics")); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+		if err := tt.Click("Up Next"); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+	}
+
+	choose(T("Wall mode"))
+	if !a.settings.WallMode {
+		t.Fatal("choosing the wall was not remembered")
+	}
+	leaveAndReturn()
+	if a.npPane != paneWall {
+		t.Fatalf("Up Next opened pane %d, want the wall", a.npPane)
+	}
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got settings
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.WallMode {
+		t.Error("the wall mode was not written to the settings")
+	}
+
+	choose(T("List mode"))
+	if a.settings.WallMode {
+		t.Fatal("choosing the list did not clear the memory")
+	}
+	leaveAndReturn()
+	if a.npPane != paneQueue {
+		t.Fatalf("Up Next opened pane %d, want the list", a.npPane)
 	}
 }
 

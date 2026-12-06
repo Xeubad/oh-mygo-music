@@ -203,6 +203,9 @@ type settings struct {
 	WallFollowOff bool `json:"wallFollowOff,omitempty"`
 	// WallTint 墙的背景取当前封面主色。
 	WallTint bool `json:"wallTint,omitempty"`
+	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
+	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
+	WallMode bool `json:"wallMode,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }

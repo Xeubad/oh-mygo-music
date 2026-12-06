@@ -420,7 +420,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		a.npPane = a.lyricsPaneChosen()
 	}
 	if a.npPane == paneComments && !a.trackLib(tr).can("comments") {
-		a.npPane = paneQueue
+		a.npPane = a.upNextPane()
 	}
 	if a.npPane == paneMV && (!a.settings.MVBackground || tr.ShowID != "") {
 		a.npPane = a.lyricsPaneChosen()
@@ -932,7 +932,7 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(white.Alpha(0.86)).SingleLine()
 				})
 				if row.Clicked() {
-					a.choosePane(pane)
+					a.chooseUpNext(pane)
 				}
 			}
 		})
@@ -942,11 +942,36 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 // choosePane shows pane i in Now Playing, remembering lyrics or the stage,
 // whichever was chosen, for the next song.
 func (a *app) choosePane(i int) {
+	// 待播清单按上次记下的模式打开：选过墙就直接进墙。
+	if i == paneQueue {
+		i = a.upNextPane()
+	}
 	a.npPane = i
 	if (i == paneLyrics || i == paneStage) && a.settings.LyricsStage != (i == paneStage) {
 		a.settings.LyricsStage = i == paneStage
 		a.settings.save()
 	}
+}
+
+// upNextPane 是「待播清单」该进的模式：记住上次选的墙或列表；播客没有
+// 墙，只能看列表。
+func (a *app) upNextPane() int {
+	if a.settings.WallMode {
+		if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
+			return paneWall
+		}
+	}
+	return paneQueue
+}
+
+// chooseUpNext 从二级菜单选待播清单的模式，并记住它：下次点页签照这个
+// 模式打开。选列表也要记，否则关不掉墙的默认。
+func (a *app) chooseUpNext(pane int) {
+	if a.settings.WallMode != (pane == paneWall) {
+		a.settings.WallMode = pane == paneWall
+		a.settings.save()
+	}
+	a.npPane = pane
 }
 
 // radioChip says which radio plays, over the title: a click on it, or on
