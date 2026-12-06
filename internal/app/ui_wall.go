@@ -507,6 +507,21 @@ func rowSwayTarget(r int, now time.Time) (float32, time.Duration) {
 	return to, time.Duration(half - now.UnixNano()%half)
 }
 
+// wallCoverPixels is how wide a wall cover is fetched: about twice its
+// size, for the display's density, in the steps sources serve. A far
+// view fetches smaller covers than a near one, and the card fetches a
+// large one of its own, so a long queue fills in without pulling full
+// covers for every cell.
+func wallCoverPixels(size float32) int {
+	switch {
+	case size <= 96:
+		return 200
+	case size <= 124:
+		return 240
+	}
+	return 320
+}
+
 // wallTile is the cover of the i-th song of the queue, tr, x along its
 // row, scaled to lift: the song playing stands out,
 // ringed, and the one under the pointer says what it is.
@@ -529,7 +544,7 @@ func (a *app) wallTile(c *ui.Context, tr *music.Track, i int, x, size float32, p
 		tile.Shadow(0, 14, 30, -8, ui.RGBA(0, 0, 0, 0.6))
 	}
 	tile.Children(func() {
-		a.cover(c, tr.Album.ImageURL, 240, size, 12)
+		a.cover(c, tr.Album.ImageURL, wallCoverPixels(size), size, 12)
 		if a.settings.WallIndex {
 			// 序号放在左上角的深色小胶囊里，浅色封面上也看得清。
 			ui.Row(c).Absolute().Top(5).Left(6).Padding(0, 5).Height(16).Radius(8).
