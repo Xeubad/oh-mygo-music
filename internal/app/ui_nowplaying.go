@@ -751,7 +751,9 @@ func (a *app) npTabs() []npTab {
 		if a.settings.MVBackground {
 			tabs = append(tabs, npTab{paneMV, T("MV")})
 		}
-		tabs = append(tabs, npTab{paneQueue, T("Up Next")}, npTab{paneWall, T("Wall")})
+		// 待播清单和海报墙合并成一个页签：墙是待播清单的第二种模式，
+		// 不再单独占一格，页签数量也不随墙模式变化。
+		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	}
 	if tr != nil && a.trackLib(tr).can("comments") {
 		tabs = append(tabs, npTab{paneComments, T("Comments")})
@@ -779,7 +781,8 @@ func (a *app) paneTabs(c *ui.Context) {
 	tabs := a.npTabs()
 	selected := 0
 	for i, t := range tabs {
-		if t.pane == a.npPane {
+		// 墙模式没有自己的页签，高亮仍停在待播清单那一格。
+		if t.pane == a.npPane || (t.pane == paneQueue && a.npPane == paneWall) {
 			selected = i
 			break
 		}
@@ -838,6 +841,15 @@ func (a *app) paneTabs(c *ui.Context) {
 				rollCount(c, &a.tabCount, n, text, fg)
 			})
 			if seg.Clicked() {
+				// 待播清单已选中时，再点一次在列表与墙之间切换。
+				if tab.pane == paneQueue && (a.npPane == paneQueue || a.npPane == paneWall) {
+					if a.npPane == paneQueue {
+						a.npPane = paneWall
+					} else {
+						a.npPane = paneQueue
+					}
+					return
+				}
 				a.choosePane(tab.pane)
 			}
 		}

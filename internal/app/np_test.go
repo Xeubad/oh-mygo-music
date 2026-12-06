@@ -138,7 +138,7 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 		keys  []int // from 1, 0 for the last tab
 		panes []int
 	}{
-		{song("1", "宝船"), []int{5, 2, 1}, []int{paneWall, paneStage, paneLyrics}},
+		{song("1", "宝船"), []int{4, 2, 1}, []int{paneQueue, paneStage, paneLyrics}},
 		{music.Track{ID: "2", Name: "节目", ShowID: "9", Duration: 200000}, []int{0, 1}, []int{paneComments, paneShow}},
 	} {
 		a := newTestApp()
@@ -157,6 +157,51 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane, c.panes[i])
 			}
 		}
+	}
+}
+
+// 待播清单只有一个页签：再次点它，在列表和墙之间切换，高亮一直停在那一格。
+func TestUpNextTabSwitchesModes(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "一")})
+	a.pl.SetLyrics(nil)
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	settle := func() {
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	settle()
+
+	upNext, ok := tt.Find("Up Next")
+	if !ok {
+		t.Fatal("no Up Next tab")
+	}
+	if err := tt.Click("Up Next"); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if a.npPane != paneQueue {
+		t.Fatalf("selecting Up Next chose pane %d, want the list", a.npPane)
+	}
+	// 已选中时再点一次，进入墙模式；页签不跟着变，仍停在待播清单。
+	if err := tt.Click("Up Next"); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if a.npPane != paneWall {
+		t.Fatalf("pressing Up Next again chose pane %d, want the wall", a.npPane)
+	}
+	if r, _ := tt.Find("Up Next"); r.X != upNext.X || r.Y != upNext.Y {
+		t.Errorf("the Up Next tab moved to %v,%v, was at %v,%v", r.X, r.Y, upNext.X, upNext.Y)
+	}
+	if err := tt.Click("Up Next"); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if a.npPane != paneQueue {
+		t.Fatalf("pressing Up Next in the wall chose pane %d, want the list", a.npPane)
 	}
 }
 
@@ -180,7 +225,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	if !ok {
 		t.Fatal("no Lyrics tab")
 	}
-	for _, tab := range []string{"Stage", "Up Next", "Wall", "Lyrics"} {
+	for _, tab := range []string{"Stage", "Up Next", "Lyrics"} {
 		tt.Click(tab)
 		settle()
 		if a.npPane == paneLyrics && tab != "Lyrics" {
