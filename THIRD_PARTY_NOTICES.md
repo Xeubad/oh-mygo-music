@@ -34,6 +34,15 @@
 - 用途：`go-wca` 调用 Windows COM 接口的依赖；仅在 Windows 构建时参与
 - 未修改该组件源码
 
+## myMusic
+
+- 来源：https://github.com/mytv-android/myMusic
+- 许可证：GNU Affero General Public License v3.0（AGPL-3.0），见该仓库 `LICENSE`
+- 用途：封面墙与部分交互的参考来源
+- 直接移植的源码：`internal/app/wall_reflow.go` 中 192 种放大重排表原样照抄自 myMusic 的对应实现
+- 参考并对齐的部分：封面墙的模板版式、镜头与卡片弹簧参数、大卡布局与按钮反馈、四档封面染色、关灯、换歌配色过渡、背景光晕、信息胶囊、底部设置抽屉、回到正在播放、Ctrl+滚轮缩放，以及聚合漫游的权重文案和错误格式、多源更新镜像
+- 本项目与 myMusic 同为 AGPL-3.0，移植与参考部分按同一许可证使用；如需核对，请以上游仓库当前源码为准
+
 ## 与 AGPL-3.0 的组合
 
 本项目是 AGPL-3.0。GPL-3.0 第 13 节允许把 GPL-3.0 作品与 AGPL-3.0 作品链接或组合为一件作品并分发；组合作品整体按 AGPL-3.0 分发，AGPL-3.0 第 13 节的网络条款适用于整个组合。上述宽松许可依赖与 AGPL-3.0 兼容。

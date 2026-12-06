@@ -136,6 +136,12 @@ go test ./internal/... # 运行测试
 - [egoist / MyGo Music](https://github.com/egoist/mygo-music) — 上游播放器、界面与插件生态。
 - [MyGo](https://github.com/egoist/mygo) — 原生桌面界面框架。
 - [folia-major](https://github.com/chthollyphile/folia-major) — 歌词舞台动画的参考来源。
+- [mytv-android / myMusic](https://github.com/mytv-android/myMusic)（AGPL-3.0，与本项目相同）— 封面墙和部分交互的参考来源。以下参考与移植部分按同一许可证使用：
+  - 封面墙：模板拼贴版式、192 种放大重排表（原样照抄）、镜头与卡片弹簧参数、大卡布局与按钮反馈、四档封面染色（默认中档）、关灯、换歌配色过渡和两层光晕背景；
+  - 封面墙信息与操作：队列位置与来源胶囊、下一首播放提示、底部设置抽屉、回到正在播放、Ctrl+滚轮按鼠标位置缩放；
+  - 聚合漫游：权重档位文案（普通/较多/更多）与「来源：错误」的提示格式；
+  - 更新：多源更新镜像与卡顿换源的判定；
+  - 历史版本：歌词律动样式曾移植自 myMusic，后续已回退并从当前代码移除。
 - [NeteaseCloudMusic-Audio-Recognize-Reverse](https://github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse) — 纯 Go 的网易云识曲指纹兼容实现（GPL-3.0），听歌识曲在本机用它计算指纹；不包含 NetEase 插件的 JS/WASM 资产。
 
 本项目基于 **AGPL-3.0** 开源，详见 [LICENSE](LICENSE)。第三方组件与许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
