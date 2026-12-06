@@ -729,6 +729,25 @@ func (a *app) wallPlayingMark(c *ui.Context) {
 	})
 }
 
+// wallButtonFace 是按钮底色：悬停提亮 8%，按下压暗 8%，100ms 过渡，
+// 和 MyMusic 大卡按钮的反馈一致。
+func wallButtonFace(b ui.Element, key string, base ui.Color) ui.Color {
+	target := float32(0)
+	if b.Pressed() {
+		target = -1
+	} else if b.Hovered() {
+		target = 1
+	}
+	face := b.AnimateTo(key, target, ui.Animation{Duration: 100 * time.Millisecond})
+	switch {
+	case face < 0:
+		return base.Mix(ui.RGBA(0, 0, 0, 1), -face*0.08)
+	case face > 0:
+		return base.Mix(white, face*0.08)
+	}
+	return base
+}
+
 // wallBigCard 是墙里展开的 6×6 大卡：正在播的带歌词、进度和播控，别的
 // 歌是预览，点卡内播放才切歌。r 是这一刻的矩形，final 是落定后的矩形：
 // 内容按 final 排版再等比缩进 r（宽高取较小比例），展开途中文字不折行。
@@ -837,6 +856,7 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Margin(20, 0, 0, 0).Children(func() {
 			play := ui.ButtonBase(c.Key("wall-card-play")).Width(playW).Height(h).Radius(h / 2).
 				Background(ui.Hex("#92F0FA")).Center().Label(T("Play")).FocusRing(false)
+			play.Background(wallButtonFace(play, "face", ui.Hex("#92F0FA")))
 			play.Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, iconPlay).Size(20, 20).TextColor(ui.Hex("#00515D"))
@@ -848,6 +868,7 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 			}
 			next := ui.ButtonBase(c.Key("wall-card-next")).Width(nextW).Height(h).Radius(h / 2).
 				Background(ui.Hex("#007C8B")).Center().Label(T("Play Next")).FocusRing(false)
+			next.Background(wallButtonFace(next, "face", ui.Hex("#007C8B")))
 			next.Children(func() {
 				ui.Text(c, T("Play Next")).FontSize(btnText).FontWeight(600).TextColor(ui.Hex("#D0FAFF"))
 			})
@@ -858,6 +879,7 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 			}
 			more := ui.ButtonBase(c.Key("wall-card-more")).Size(moreW, h).Radius(h / 2).
 				Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(T("More")).FocusRing(false)
+			more.Background(wallButtonFace(more, "face", ui.Hex("#173139").Alpha(0.9)))
 			more.Children(func() {
 				ui.Icon(c, iconMore).Size(22, 22).TextColor(ui.Hex("#B3ECF4"))
 			})
@@ -981,6 +1003,7 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 			a.wallRoundButton(c, "wall-card-next", iconNext, side, false, pl.Next)
 			more := ui.ButtonBase(c.Key("wall-card-more")).Size(side, side).Radius(side / 2).
 				Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(T("More")).FocusRing(false)
+			more.Background(wallButtonFace(more, "face", ui.Hex("#173139").Alpha(0.9)))
 			more.Children(func() {
 				ui.Icon(c, iconMore).Size(side*0.45, side*0.45).TextColor(ui.Hex("#B3ECF4"))
 			})
@@ -995,6 +1018,7 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 func (a *app) wallPlayPause(c *ui.Context, size float32, pl *player.Player) {
 	b := ui.ButtonBase(c.Key("wall-card-toggle")).Size(size, size).Radius(size / 2).
 		Background(ui.Hex("#92F0FA")).Center().Label(T("Play")).FocusRing(false)
+	b.Background(wallButtonFace(b, "face", ui.Hex("#92F0FA")))
 	b.Children(func() {
 		icon := iconPlay
 		ico := float32(24)
@@ -1015,6 +1039,7 @@ func (a *app) wallPlayPause(c *ui.Context, size float32, pl *player.Player) {
 func (a *app) wallRoundButton(c *ui.Context, key string, icon *ui.SVG, size float32, _ bool, act func()) {
 	b := ui.ButtonBase(c.Key(key)).Size(size, size).Radius(size / 2).
 		Background(ui.Hex("#173139").Alpha(0.9)).Center().Label(key).FocusRing(false)
+	b.Background(wallButtonFace(b, "face", ui.Hex("#173139").Alpha(0.9)))
 	b.Children(func() {
 		ico := float32(20)
 		if size >= 48 {
