@@ -416,6 +416,31 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	}
 }
 
+// 已生成在线链接后再次点复制图片必须直接复制，不能只重新发布并多出一条任务。
+func TestCopyImageWithReadyOnlineLinkCopiesWithoutNewTask(t *testing.T) {
+	a, tester, posted, uploads := onlineCardOutputApp(t)
+	copied := make(chan []byte, 1)
+	previous := copyImage
+	copyImage = func(data []byte) error { copied <- data; return nil }
+	defer func() { copyImage = previous }()
+	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
+	if err := tester.Click("Create Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareSucceeded(t, a, tester, posted)
+	tasks := len(a.backgroundTasks)
+	a.openShare(a.sharing.track)
+	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	if err := tester.Click("Copy Image"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool { tester.Frame(); return a.sharing.status == "Image copied" })
+	assertCardListeningQR(t, wait(t, copied, "ready online card"), "https://share.example/s/listening-1")
+	if uploads.Load() != 1 || len(a.backgroundTasks) != tasks {
+		t.Fatalf("copy created another share: uploads=%d tasks=%d", uploads.Load(), len(a.backgroundTasks))
+	}
+}
+
 func awaitShareSucceeded(t *testing.T, a *app, tester *ui.Tester, posted chan func()) {
 	t.Helper()
 	draft := a.sharing
@@ -445,6 +470,49 @@ func awaitShareFailed(t *testing.T, a *app, tester *ui.Tester, posted chan func(
 		return !draft.onlinePublishing && draft.onlineError != nil
 	})
 	tester.Frame()
+}
+
+// 任务卡快速复制遇到撤销只报失败；回到编辑页再复制才按当前草稿重新发布。
+func TestRevokedTaskCopyFailsThenEditorRepublishes(t *testing.T) {
+	var revoked atomic.Bool
+	a, tester, posted, uploads := onlineCardOutputApp(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if revoked.Load() && request.URL.Path == "/api/shares/reuse" {
+			writer.WriteHeader(http.StatusNoContent)
+			return true
+		}
+		return false
+	})
+	var copied string
+	previous := copyText
+	copyText = func(text string) error { copied = text; return nil }
+	defer func() { copyText = previous }()
+	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
+	if err := tester.Click("Create Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareSucceeded(t, a, tester, posted)
+	revoked.Store(true)
+	if err := tester.Click("Copy Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareFailed(t, a, tester, posted)
+	if copied != "" || a.sharing.open {
+		t.Fatal("revoked task copied a link or left its editor open")
+	}
+	a.openShare(a.sharing.track)
+	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	if err := tester.Click("Copy Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareSucceeded(t, a, tester, posted)
+	revoked.Store(false)
+	if err := tester.Click("Copy Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool { tester.Frame(); return copied != "" })
+	if copied != "https://share.example/s/listening-2" || uploads.Load() != 2 {
+		t.Fatalf("reopened editor did not republish: link=%q uploads=%d", copied, uploads.Load())
+	}
 }
 
 // 结果卡可能留存很久，明确复制时仍要检查撤销状态，不能复制已失效链接。

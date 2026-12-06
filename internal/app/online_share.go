@@ -36,6 +36,10 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		draft.status = T("Could not connect to share service")
 		return
 	}
+	// 草稿在上次发布后被编辑过时，旧快照已不能代表本次发布，必须重新生成。
+	if !a.onlineLinkMatchesDraft(draft) {
+		draft.metadata, draft.cardSnapshot, draft.shareCover = nil, nil, nil
+	}
 	metadata, err := a.onlineShareMetadata(draft)
 	if err != nil {
 		draft.onlineError = err

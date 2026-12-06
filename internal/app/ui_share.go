@@ -19,10 +19,6 @@ func (a *app) shareDialog(c *ui.Context) {
 	if draft == nil || !draft.open {
 		return
 	}
-	if draft.backgroundTask != nil && !draft.onlinePublishing {
-		a.openBackgroundShare(draft)
-		draft = a.sharing
-	}
 	width, height := c.Size()
 	palette := a.pal
 	// 面板可见性与任务生命周期分离，Escape 或遮罩只关闭编辑页。

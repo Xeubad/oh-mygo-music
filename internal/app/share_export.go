@@ -12,6 +12,9 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
+// errShareUnavailable 表示服务端已找不到草稿对应的分享，可安全地重新发布。
+var errShareUnavailable = errors.New("share is no longer available")
+
 // 领取结果仍校验服务端有效性；只有这次明确点击允许后续剪贴板或文件操作。
 func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 	task := draft.backgroundTask
@@ -31,12 +34,20 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 				return
 			}
 			if err == nil && (result == nil || result.URL != draft.onlineURL) {
-				err = errors.New(T("Share is no longer available. Retry to prepare it again."))
+				err = errShareUnavailable
 			}
 			if err != nil {
+				// 编辑页里发现分享已在服务端消失时直接按当前草稿重新准备；
+				// 任务卡上的快速复制只报告失败，避免用户没看到界面就重新上传。
+				if errors.Is(err, errShareUnavailable) && draft.open {
+					a.retryBackgroundShare(draft)
+					return
+				}
 				draft.onlineError = err
 				task.state, task.status = backgroundTaskFailed, T("Could not verify share. Retry or open to edit.")
 				task.retry = func() { a.retryBackgroundShare(draft) }
+				// 面板让出位置，失败任务卡和重试入口不被遮住。
+				draft.open = false
 				return
 			}
 			task.status = T("Online link ready")
@@ -76,6 +87,16 @@ const (
 func (a *app) prepareOnlineCardOutput(draft *shareDraft, output shareOutput) bool {
 	if !draft.cardOnline && output != shareOutputCopyLink {
 		return false
+	}
+	// 当前草稿已有成功发布的结果时，复制或保存直接交给该任务完成：
+	// 既会重新校验服务端有效性，也不会为一次点击重新发布并多出一条后台任务。
+	if a.onlineLinkMatchesDraft(draft) && draft.backgroundTask != nil &&
+		draft.backgroundTask.state == backgroundTaskSucceeded && draft.metadata != nil && draft.shareClient != nil {
+		if output == shareOutputCopyLink || len(draft.png) > 0 && draft.pngURL == a.shareCardURL(draft) {
+			a.deliverBackgroundShare(draft, output)
+			return true
+		}
+		return true
 	}
 	if draft.onlinePublishing || draft.exporting {
 		return true

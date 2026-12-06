@@ -120,6 +120,9 @@ func (a *app) openShare(track music.Track) {
 		old.open = true
 		if task := old.backgroundTask; task != nil && !task.removed {
 			task.open = func() { a.openBackgroundShare(old) }
+		} else {
+			// 任务已被清除后不能再把它当作可复制的发布结果。
+			old.backgroundTask, old.metadata, old.shareClient, old.shareCover = nil, nil, nil, nil
 		}
 		a.sharing = old
 		a.requestShareRender()
@@ -342,8 +345,8 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 			qr := *draft.qr
 			editor.qr = &qr
 		}
-		editor.backgroundTask, editor.metadata, editor.shareClient, editor.cardSnapshot = nil, nil, nil, nil
-		editor.shareCover = nil
+		// 任务、交付所需快照与客户端保留给复制/保存动作；编辑后重新发布时会重建。
+		editor.cardSnapshot = nil
 		editor.rendering, editor.exporting = false, false
 		draft = &editor
 	}
