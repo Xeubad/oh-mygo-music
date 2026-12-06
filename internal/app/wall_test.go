@@ -639,6 +639,34 @@ func TestWallReturnWaitsForIdle(t *testing.T) {
 	}
 }
 
+// 大卡上的三点直接弹出曲目菜单。以前在点击回调里另建按钮，菜单挂到
+// 一个没画出来的元素上，点了没有反应。
+func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		open func(t *testing.T, a *app, tt *ui.Tester)
+	}{
+		{"playing", func(t *testing.T, a *app, tt *ui.Tester) {}},
+		{"preview", func(t *testing.T, a *app, tt *ui.Tester) {
+			r := wallRectInView(t, a, 5)
+			tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+			tt.Frame()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, tt := wallApp(t, 40, 0)
+			c.open(t, a, tt)
+			if err := tt.Click(T("More")); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if menu := tt.Menu(); len(menu) == 0 {
+				t.Fatalf("the %s card's More opened no menu", c.name)
+			}
+		})
+	}
+}
+
 // A cover's right click opens the same song menu the list shows.
 func TestWallRightClickMenu(t *testing.T) {
 	a, tt := wallApp(t, 20, 0)
