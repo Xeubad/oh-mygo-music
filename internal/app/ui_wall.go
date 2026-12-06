@@ -737,11 +737,13 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 		lines = a.displayedLyrics(tr, lines)
 		pos := a.lyricPosition()
 		cur := lyrics.Index(lines, pos)
+		// 预约下一句到点的刷新；首句还没到时 cur == -1，cur+1 正好指向它，
+		// 墙静止也能到点开始显示，不用一直刷帧。
+		if pl.Playing() && cur+1 < len(lines) {
+			c.After(lines[cur+1].At - pos + 20*time.Millisecond)
+		}
 		switch {
 		case cur >= 0 && lyricAlpha > 0:
-			if cur+1 < len(lines) && pl.Playing() {
-				c.After(lines[cur+1].At - pos + 20*time.Millisecond)
-			}
 			rise := 12 * (1 - lyricAlpha)
 			ui.Text(c, linesText(lines, cur)).Lang(lyrics.Lang(lines)).FontSize(26).FontWeight(700).
 				TextColor(ui.Hex("#D6FCFF")).MaxLines(2).Opacity(lyricAlpha).Translate(0, rise)

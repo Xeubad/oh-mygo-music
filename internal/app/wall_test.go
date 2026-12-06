@@ -342,6 +342,22 @@ func TestWallLyricsWaitForTheCard(t *testing.T) {
 	}
 }
 
+// 首句还没到时歌词保持隐藏，播放位置到点后自己开始淡入。
+func TestWallLyricsStartAtTheFirstLine(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	a.pl.SetLyrics(lyrics.Build("[00:10]让风慢慢经过", ""))
+	tt.Frame()
+	ws := &a.wallState
+	if !ws.lyricAt.IsZero() {
+		t.Fatal("the lyrics appeared before their first line")
+	}
+	a.pl.Seek(10 * time.Second)
+	tt.Frame()
+	if ws.lyricAt.IsZero() {
+		t.Error("the lyrics did not start when the first line arrived")
+	}
+}
+
 // 旧卡退出展开后，遮罩在 300ms 里渐渐加回来；连着换两张时各走各的，
 // 别的卡不受影响。
 func TestWallOldCoverDimsIn(t *testing.T) {
