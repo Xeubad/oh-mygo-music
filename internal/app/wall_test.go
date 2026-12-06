@@ -771,6 +771,14 @@ func TestWallLyricsFrames(t *testing.T) {
 		tt.Frame()
 	}
 	saveFrame(t, dir, "wall-lyrics-settled.png", tt.Image())
+	// 换到第二句：取交叉淡变中间和结束的两帧，看旧句淡出、新句淡入。
+	a.pl.Seek(30 * time.Second)
+	tt.Frame()
+	for _, ms := range []int{80, 180} {
+		tt.Advance(time.Duration(ms) * time.Millisecond)
+		tt.Frame()
+		saveFrame(t, dir, fmt.Sprintf("wall-lyrics-swap-%d.png", ms), tt.Image())
+	}
 }
 
 // solidBitmap is a cover of col, lighter toward its foot.
