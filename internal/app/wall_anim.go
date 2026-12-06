@@ -114,11 +114,15 @@ func wallRadius(c wallCell, f wallCellF, grown bool, p float32) float32 {
 	return 12 + 4*smoothstep(2, 3, short)
 }
 
-// cardFade 是刚展开的大卡内容淡入：封面先弹过去，文字和按钮很快跟上。
+// cardFade 是刚展开的大卡内容的出现进度，对应 MyMusic 的 defaultEffectsSpec
+// （阻尼 1、刚度 1600）：开头约 150ms 淡入并上移，落定后为 1。
 func (ws *wallState) cardFade(bx, by int) float32 {
 	an := ws.anims[wallBlock{bx, by}]
 	if an == nil || ws.now.Before(an.start) {
 		return 1
 	}
-	return smoothstep(0, 0.18, float32(ws.now.Sub(an.start).Seconds()))
+	t := ws.now.Sub(an.start).Seconds()
+	w := math.Sqrt(1600)
+	e := math.Exp(-w * t)
+	return float32(1 - e*(1+w*t))
 }
