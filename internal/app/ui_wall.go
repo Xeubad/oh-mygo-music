@@ -43,11 +43,11 @@ type wallState struct {
 	anims map[wallBlock]*wallBlockAnim
 	// now 是当前帧的时间，命中与动画都按它取几何。
 	now time.Time
-	// settledAt 是展开的大卡自己落定的时刻，歌词从这时单独淡入。
-	settledAt time.Time
-	// exitRef 是刚退出展开的卡片，及它开始的时间：遮罩在 300ms 里加回来。
-	exitRef wallRef
-	exitAt  time.Time
+	// lyricAt 是这轮歌词开始淡入的时刻，lyricSeen 表示已经起过淡入。
+	lyricAt   time.Time
+	lyricSeen bool
+	// exits 是刚退出展开的卡片和时刻：各自的遮罩在 300ms 里加回来。
+	exits map[wallRef]time.Time
 	// followNow 是 Esc 从预览回到当前歌大卡的请求，在下一帧按实际格距执行。
 	followNow bool
 
@@ -135,42 +135,50 @@ func (ws *wallState) startBlockAnim(bx, by int, from [wallSlots]wallCellF) {
 
 // wallRefWorld 在世界坐标里找点下的海报位，渲染和命中共用。wallWorldF 给的
 // 是整张墙上的绝对坐标，所以这里要和 wx/wy 比，不能和块内坐标比。
-// 命中按绘制顺序的反向找：普通卡后画的在上面；大卡最后绘制，最先测。
+// 动画中的卡片会略微越过块边界，所以连同相邻块一起找；命中取绘制顺序最上面
+// 的那张：普通卡按块 (by, bx) 与 slot 先后，大卡在所有卡之后画。
 func wallRefWorld(wx, wy float64, p, gap float32, n, cols, rows int, ws *wallState) wallRef {
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
-	bx, by := int(math.Floor(wx/bw)), int(math.Floor(wy/bh))
-	cells := ws.cellsAt(bx, by)
-	hit := func(s int) (wallRef, bool) {
-		r := wallWorldF(bx, by, cells[s], p, gap)
-		if wx < float64(r.X) || wx > float64(r.X+r.W) || wy < float64(r.Y) || wy > float64(r.Y+r.H) {
-			return wallRef{}, false
+	pbx, pby := int(math.Floor(wx/bw)), int(math.Floor(wy/bh))
+	var best wallRef
+	var bestOrder [4]int
+	top := func(order [4]int) bool {
+		if !best.ok {
+			return true
 		}
-		return wallRef{bx, by, s, true}, true
-	}
-	bigSlot := -1
-	if ws.expanded && bx == ws.expBX && by == ws.expBY {
-		bigSlot = ws.expSlot
-		if ref, ok := hit(bigSlot); ok {
-			if wallSongAt(bx, by, bigSlot, n, cols, rows) < 0 {
-				return wallRef{}
+		for i := range order {
+			if order[i] != bestOrder[i] {
+				return order[i] > bestOrder[i]
 			}
-			return ref
+		}
+		return false
+	}
+	for by := pby - 1; by <= pby+1; by++ {
+		for bx := pbx - 1; bx <= pbx+1; bx++ {
+			cells := ws.cellsAt(bx, by)
+			bigSlot := -1
+			if ws.expanded && bx == ws.expBX && by == ws.expBY {
+				bigSlot = ws.expSlot
+			}
+			for s, c := range cells {
+				if wallSongAt(bx, by, s, n, cols, rows) < 0 {
+					continue
+				}
+				r := wallWorldF(bx, by, c, p, gap)
+				if wx < float64(r.X) || wx > float64(r.X+r.W) || wy < float64(r.Y) || wy > float64(r.Y+r.H) {
+					continue
+				}
+				order := [4]int{0, by, bx, s}
+				if s == bigSlot {
+					order = [4]int{1, by, bx, s}
+				}
+				if top(order) {
+					best, bestOrder = wallRef{bx, by, s, true}, order
+				}
+			}
 		}
 	}
-	for s := wallSlots - 1; s >= 0; s-- {
-		if s == bigSlot {
-			continue
-		}
-		ref, ok := hit(s)
-		if !ok {
-			continue
-		}
-		if wallSongAt(bx, by, s, n, cols, rows) < 0 {
-			return wallRef{}
-		}
-		return ref
-	}
-	return wallRef{}
+	return best
 }
 
 // wallNearestCopy 找离墙面中心最近的、坐 song 的海报位。
@@ -208,9 +216,12 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, ref.bx, ref.by, ref.slot
 	ws.expID = id
 	// 卡框换了，歌词重新等一次落定；旧卡的遮罩从零开始加回来。
-	ws.settledAt = time.Time{}
-	if was && (oldBX != ref.bx || oldBY != ref.by || oldSlot != ref.slot) {
-		ws.exitRef, ws.exitAt = wallRef{oldBX, oldBY, oldSlot, true}, ws.now
+	ws.lyricAt, ws.lyricSeen = time.Time{}, false
+	if animate && was && (oldBX != ref.bx || oldBY != ref.by || oldSlot != ref.slot) {
+		if ws.exits == nil {
+			ws.exits = map[wallRef]time.Time{}
+		}
+		ws.exits[wallRef{oldBX, oldBY, oldSlot, true}] = ws.now
 	}
 	cells := wallReflowCells(wallTemplateOf(ref.bx, ref.by), wallMirrorOf(ref.bx, ref.by), ref.slot)
 	target := wallCenterTarget(wallWorldF(ref.bx, ref.by, wallCellsF(cells)[ref.slot], p, gap), viewW, viewH)
@@ -321,24 +332,39 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		}
 	}
 	ws.playingID = playingID
-	// 歌词等大卡自己落定后再单独淡入；旁边的卡片还在动也不耽误。
+	// 歌词等大卡自己落定、且真的有一句可唱时再淡入；晚到的歌词不会被
+	// 直接亮出来，旁边的卡片还在动也不耽误。
 	lyricAlpha := float32(1)
-	switch {
-	case !animate:
-		ws.settledAt = time.Time{}
-	case ws.expanded && !ws.cardSettled(now):
-		ws.settledAt = time.Time{}
-	case ws.expanded:
-		if ws.settledAt.IsZero() {
-			ws.settledAt = now
+	if !animate {
+		ws.lyricAt, ws.lyricSeen = time.Time{}, false
+	} else if ws.expanded {
+		cur := -1
+		if tr := pl.Current(); tr != nil {
+			lines, _ := pl.Lyrics()
+			cur = lyrics.Index(a.displayedLyrics(tr, lines), a.lyricPosition())
 		}
-		lyricAlpha = wallSettleSpring(now.Sub(ws.settledAt).Seconds())
-		if lyricAlpha < 1 {
-			c.Invalidate()
+		switch {
+		case cur < 0:
+			ws.lyricAt, ws.lyricSeen, lyricAlpha = time.Time{}, false, 0
+		case !ws.cardSettled(now):
+			ws.lyricAt, ws.lyricSeen, lyricAlpha = time.Time{}, false, 0
+		default:
+			if !ws.lyricSeen {
+				ws.lyricSeen, ws.lyricAt = true, now
+			}
+			lyricAlpha = wallSettleSpring(now.Sub(ws.lyricAt).Seconds())
+			if lyricAlpha < 1 {
+				c.Invalidate()
+			}
 		}
 	}
-	// 刚退出展开的卡，遮罩在 300ms 里渐渐加回来。
-	if ws.exitRef.ok && ws.posterDimMul(ws.exitRef) < 1 {
+	// 刚退出展开的卡，遮罩在 300ms 里各自渐渐加回来。
+	for ref, at := range ws.exits {
+		if now.Sub(at) >= 300*time.Millisecond {
+			delete(ws.exits, ref)
+		}
+	}
+	if len(ws.exits) > 0 {
 		c.Invalidate()
 	}
 
@@ -503,10 +529,11 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 // posterDimMul 是刚退出展开的卡片遮罩的进场系数：300ms 里从 0 加到 1。
 // MyMusic 的旧卡不跟卡框共用弹簧，单独把染色遮罩淡回来。
 func (ws *wallState) posterDimMul(ref wallRef) float32 {
-	if !ws.exitRef.ok || ref != ws.exitRef {
+	at, ok := ws.exits[ref]
+	if !ok {
 		return 1
 	}
-	return clamp01(float32(ws.now.Sub(ws.exitAt).Seconds() / 0.3))
+	return clamp01(float32(ws.now.Sub(at).Seconds() / 0.3))
 }
 
 // wallRefID 是海报位对应队列项的稳定身份。
@@ -597,7 +624,7 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 // wallBigCard 是墙里展开的 6×6 大卡：正在播的带歌词、进度和播控，别的
 // 歌是预览，点卡内播放才切歌。r 是这一刻的矩形，final 是落定后的矩形：
 // 内容按 final 排版再等比缩进 r（宽高取较小比例），展开途中文字不折行。
-// settled 是卡框是否已落定，歌词等它到位后再出现。
+// lyricAlpha 是歌词自己的淡入进度，卡框落定后才从 0 开始。
 func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
 	pad, titleSize, artistSize := float32(24), float32(46), float32(18)
 	if final.W >= 520 {

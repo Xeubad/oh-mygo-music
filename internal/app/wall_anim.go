@@ -100,8 +100,8 @@ func wallWorldF(bx, by int, c wallCellF, pitch, gap float32) wallRect {
 	}
 }
 
-// wallRadius 是卡片圆角：小格 12、两格 16、展开大卡 24，格子够大时 28。
-// 一条随当前尺寸连续变化的曲线，展开态翻转的那一帧不会从 24 直接跳回 16。
+// wallRadius 是卡片圆角：小格 12、三格 16、展开大卡 24，1440 档 28。
+// 一条按当前尺寸连续变化的曲线，展开态翻转的那一帧不会从 24 直接跳回 16。
 func wallRadius(f wallCellF, p float32) float32 {
 	short := float32(min(f.W, f.H))
 	return 12 + 4*smoothstep(2, 3, short) + 8*smoothstep(3, 6, short) +
