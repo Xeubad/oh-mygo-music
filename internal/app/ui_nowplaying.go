@@ -694,6 +694,7 @@ const npCoverTop = npTabsHeight + 22
 // with the cover's left. They start from the left, so that only the last,
 // the comments, moves as its count changes.
 func npTabsRow(c *ui.Context, w float32) ui.Element {
+	// 整行浮在正文之上：待播清单的二级菜单挂在页签下面，不能被后面的列表盖住。
 	return ui.Row(c.Key("tabs")).Absolute().Top(topBar(c)).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
 }
 
@@ -840,19 +841,82 @@ func (a *app) paneTabs(c *ui.Context) {
 				ui.Text(c, tab.label).FontSize(size).FontWeight(600).TextColor(fg)
 				rollCount(c, &a.tabCount, n, text, fg)
 			})
+			// 待播清单合并了墙：悬停这一格，在它下面浮出两种模式。
+			if tab.pane == paneQueue {
+				a.upNextModes(c, seg, segW)
+			}
 			if seg.Clicked() {
-				// 待播清单已选中时，再点一次在列表与墙之间切换。
-				if tab.pane == paneQueue && (a.npPane == paneQueue || a.npPane == paneWall) {
-					if a.npPane == paneQueue {
-						a.npPane = paneWall
-					} else {
-						a.npPane = paneQueue
-					}
-					return
-				}
 				a.choosePane(tab.pane)
 			}
 		}
+	})
+}
+
+// npModeKey keys a mode of the Up Next tab's menu.
+type npModeKey int
+
+// npModeMenuHeight is how tall the Up Next tab's menu is, for the pointer
+// going off the tab onto it to keep it open.
+const npModeMenuHeight = 2*28 + 2 + 8
+
+// upNextModes floats the Up Next tab's two modes, the list and the wall,
+// under it, the one showing checked. It goes over the pane as an overlay:
+// the pane's own list would take the pointer after the tab and cover the
+// menu. The menu counts as part of the tab, so the pointer going from one
+// to the other keeps it open.
+func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
+	open := seg.Hovered()
+	if !open {
+		// 页签和菜单之间只隔 2 DIP；指针越过这段、落在菜单范围内时仍算展开。
+		if x, y, _ := seg.PointerPosition(); x >= -8 && x <= width+8 && y >= 24 && y <= 24+npModeMenuHeight {
+			open = true
+		}
+	}
+	if !open {
+		return
+	}
+	at := seg.Bounds()
+	// 菜单按两种模式里更长的文字取宽，别把「列表模式」截成「List mo…」。
+	modeW := width
+	for _, label := range []string{T("List mode"), T("Wall mode")} {
+		tw, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12.5, Weight: 600})
+		modeW = max(modeW, tw+52) // 打勾 13 + 间距 6 + 左右内边距 16，再留一点余量
+	}
+	ui.Overlay(c, func() {
+		menu := ui.Column(c.Key("np-modes")).Absolute().Left(at.X-2).Top(at.Y+24).Width(modeW+8).
+			Padding(4).Gap(1).Radius(12).Material(forcedGlass{}).
+			Border(1, white.Alpha(0.14)).Shadow(0, 14, 34, -10, ui.RGBA(0, 0, 0, 0.45))
+		menu.Children(func() {
+			for _, m := range []struct {
+				pane  int
+				label string
+			}{
+				{paneQueue, T("List mode")},
+				{paneWall, T("Wall mode")},
+			} {
+				pane, label := m.pane, m.label
+				row := ui.ButtonBase(c.Key(npModeKey(pane))).Height(28).Padding(0, 8).Radius(8).
+					AlignItems(ui.Center).Gap(6).FocusRing(false)
+				bg := ui.Transparent
+				if row.Hovered() {
+					bg = white.Alpha(0.14)
+				}
+				row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+				chosen := a.npPane == pane
+				row.Children(func() {
+					if chosen {
+						ui.Icon(c, iconCheck).Size(13, 13).TextColor(white)
+					} else {
+						// 未选中项留出同样宽的位置，两种模式的文字不错开。
+						ui.Box(c).Size(13, 13)
+					}
+					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(white.Alpha(0.86)).SingleLine()
+				})
+				if row.Clicked() {
+					a.choosePane(pane)
+				}
+			}
+		})
 	})
 }
 

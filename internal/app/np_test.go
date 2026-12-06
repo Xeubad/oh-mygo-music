@@ -160,8 +160,9 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 	}
 }
 
-// 待播清单只有一个页签：再次点它，在列表和墙之间切换，高亮一直停在那一格。
-func TestUpNextTabSwitchesModes(t *testing.T) {
+// 悬停待播清单页签浮出二级菜单：选墙模式切到墙，选列表模式切回；
+// 指针不在页签上时菜单不出现。
+func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "一")})
 	a.pl.SetLyrics(nil)
@@ -174,34 +175,35 @@ func TestUpNextTabSwitchesModes(t *testing.T) {
 	}
 	settle()
 
-	upNext, ok := tt.Find("Up Next")
+	tab, ok := tt.Find("Up Next")
 	if !ok {
 		t.Fatal("no Up Next tab")
 	}
-	if err := tt.Click("Up Next"); err != nil {
-		t.Fatal(err)
+	if tt.HasText(T("Wall mode")) {
+		t.Fatal("the menu showed without the pointer on the tab")
 	}
+	tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
 	settle()
-	if a.npPane != paneQueue {
-		t.Fatalf("selecting Up Next chose pane %d, want the list", a.npPane)
+	if _, ok := tt.Find(T("Wall mode")); !ok {
+		t.Fatalf("hovering Up Next showed no menu: %q", tt.Texts())
 	}
-	// 已选中时再点一次，进入墙模式；页签不跟着变，仍停在待播清单。
-	if err := tt.Click("Up Next"); err != nil {
+	if err := tt.Click(T("Wall mode")); err != nil {
 		t.Fatal(err)
 	}
 	settle()
 	if a.npPane != paneWall {
-		t.Fatalf("pressing Up Next again chose pane %d, want the wall", a.npPane)
+		t.Fatalf("Wall mode chose pane %d, want the wall", a.npPane)
 	}
-	if r, _ := tt.Find("Up Next"); r.X != upNext.X || r.Y != upNext.Y {
-		t.Errorf("the Up Next tab moved to %v,%v, was at %v,%v", r.X, r.Y, upNext.X, upNext.Y)
+	// 墙模式没有自己的页签，待播清单仍停在原位。
+	if r, _ := tt.Find("Up Next"); r.X != tab.X || r.Y != tab.Y {
+		t.Errorf("the Up Next tab moved to %v,%v, was at %v,%v", r.X, r.Y, tab.X, tab.Y)
 	}
-	if err := tt.Click("Up Next"); err != nil {
+	if err := tt.Click(T("List mode")); err != nil {
 		t.Fatal(err)
 	}
 	settle()
 	if a.npPane != paneQueue {
-		t.Fatalf("pressing Up Next in the wall chose pane %d, want the list", a.npPane)
+		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
 	}
 }
 
