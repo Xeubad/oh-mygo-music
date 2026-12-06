@@ -891,6 +891,13 @@ func TestWallFrames(t *testing.T) {
 				tt.Frame()
 				saveFrame(t, dir, "wall-lights-out.png", tt.Image())
 				a.settings.WallLightsOut = false
+				// 拉到最远的一档，看一屏能装下多少封面。
+				a.settings.WallScale = 0.5
+				for range 14 {
+					tt.Advance(20 * time.Millisecond)
+					tt.Frame()
+				}
+				saveFrame(t, dir, "wall-far.png", tt.Image())
 			}
 		}
 	}
