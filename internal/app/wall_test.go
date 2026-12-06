@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 )
 
@@ -452,6 +453,96 @@ func TestWallFrames(t *testing.T) {
 			saveFrame(t, dir, "wall-preview.png", tt.Image())
 		}
 	}
+}
+
+// giveWallCovers puts a gradient cover on every song of the wall.
+func giveWallCovers(a *app) {
+	colors := []ui.Color{ui.RGB(220, 120, 160), ui.RGB(90, 140, 220), ui.RGB(240, 200, 110), ui.RGB(120, 200, 170), ui.RGB(170, 120, 230)}
+	for i := range a.pl.Queue() {
+		url := fmt.Sprintf("art%d", i)
+		a.pl.Queue()[i].Album.ImageURL = url
+		giveCover(a, url, coverImage(colors[i%len(colors)], colors[(i+2)%len(colors)]))
+	}
+}
+
+// With MM_FRAMES set, saves a wide, flat cover with a long title growing:
+// the case where scaling by width alone would clip the text.
+func TestWallWideCardFrames(t *testing.T) {
+	dir := os.Getenv("MM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	a, tt := wallApp(t, 300, 40)
+	for i := range a.pl.Queue() {
+		a.pl.Queue()[i].Name = fmt.Sprintf("歌%03d 一个很长的名字", i)
+	}
+	giveWallCovers(a)
+	tt.Frame()
+	// 在视野里找一张宽大于高的卡，展开它。
+	ws := &a.wallState
+	p, gap := wallPitch(1200, 800, a.settings.WallZoom)
+	var r ui.Rect
+search:
+	for by := -3; by <= 3; by++ {
+		for bx := -3; bx <= 3; bx++ {
+			for _, c := range ws.cellsAt(bx, by) {
+				if c.W <= c.H {
+					continue
+				}
+				w := wallWorldF(bx, by, c, p, gap)
+				rr := ui.Rect{X: float32(float64(w.X) - ws.cam.x), Y: float32(float64(w.Y)-ws.cam.y) + 64, W: w.W, H: w.H}
+				cx, cy := rr.X+rr.W/2, rr.Y+rr.H/2
+				if rr.W < 460 && cx > 200 && cx < 1000 && cy > 120 && cy < 780 {
+					r = rr
+					break search
+				}
+			}
+		}
+	}
+	if r.W == 0 {
+		t.Fatal("no wide card in view")
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	saveFrame(t, dir, "wall-wide-0.png", tt.Image())
+	for _, ms := range []int{40, 80} {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+		saveFrame(t, dir, fmt.Sprintf("wall-wide-%d.png", ms), tt.Image())
+	}
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-wide-settled.png", tt.Image())
+}
+
+// With MM_FRAMES set, saves Esc going back to the song playing, whose
+// lyrics wait for the card to settle.
+func TestWallLyricsFrames(t *testing.T) {
+	dir := os.Getenv("MM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	a, tt := wallApp(t, 40, 0)
+	a.pl.SetLyrics(lyrics.Build("[00:00]让风慢慢经过\n[00:30]这一刻，唱给你听", ""))
+	giveWallCovers(a)
+	tt.Frame()
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	for range 3 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(160 * time.Millisecond)
+	tt.Frame()
+	saveFrame(t, dir, "wall-lyrics-160.png", tt.Image())
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	saveFrame(t, dir, "wall-lyrics-settled.png", tt.Image())
 }
 
 // solidBitmap is a cover of col, lighter toward its foot.
