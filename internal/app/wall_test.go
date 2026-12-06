@@ -6,6 +6,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -276,5 +277,61 @@ func TestWallSettingsPersist(t *testing.T) {
 	}
 	if got.WallZoom != "near" || !got.WallDim {
 		t.Errorf("read back zoom %q, dim %v", got.WallZoom, got.WallDim)
+	}
+}
+
+// 墙上的封面右键出歌曲菜单，和列表里右键看到的一样。
+func TestWallRightClickMenu(t *testing.T) {
+	a, tt := wallApp(t, 20, 0)
+	// 先在列表里右键同一首，拿到菜单项。
+	a.npPane = paneQueue
+	tt.Frame()
+	if err := tt.RightClick("歌003"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	inList := tt.Menu()
+	if len(inList) == 0 {
+		t.Fatal("the list opened no menu")
+	}
+	// 切到墙，右键同一首，菜单项应一致。
+	a.npPane = paneWall
+	tt.Frame()
+	if err := tt.RightClick("歌003"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if onWall := tt.Menu(); !slices.Equal(inList, onWall) {
+		t.Errorf("the wall menu %q differs from the list's %q", onWall, inList)
+	}
+}
+
+// 关掉切歌跟随后，换一首歌不会把墙拉到新歌。
+func TestWallFollowOffStaysPut(t *testing.T) {
+	a, tt := wallApp(t, 300, 250)
+	a.settings.WallFollowOff = true
+	before := a.wallState.off
+	a.pl.Jump(20)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if a.wallState.off != before {
+		t.Errorf("the wall moved from %v to %v with following off", before, a.wallState.off)
+	}
+}
+
+// 墙格按格子大小取小图：远的视角取 200，默认 240，近的 320；大卡另取大图。
+func TestWallCoverPixels(t *testing.T) {
+	for _, c := range []struct {
+		zoom string
+		want int
+	}{{"far", 200}, {"", 240}, {"near", 320}} {
+		tile, _ := wallMetrics(c.zoom)
+		if got := wallCoverPixels(tile); got != c.want {
+			t.Errorf("%q covers are fetched at %d px, want %d", c.zoom, got, c.want)
+		}
+	}
+	if wallCoverPixels(144) >= 600 {
+		t.Error("the card would show the wall's small cover enlarged")
 	}
 }

@@ -310,8 +310,9 @@ func (a *app) wall(c *ui.Context, y, w, h, top, foot, frost float32) {
 		playing = order[at]
 	}
 	// Shown, the wall brings the song playing to its middle; after, it
-	// glides to the next as little as shows it, unless held.
-	if tr := pl.Current(); tr != nil && tr.Source+"\x00"+tr.ID != ws.track && playing >= 0 {
+	// glides to the next as little as shows it, unless held. The listener
+	// can turn the following off in the wall's settings.
+	if tr := pl.Current(); !a.settings.WallFollowOff && tr != nil && tr.Source+"\x00"+tr.ID != ws.track && playing >= 0 {
 		if ws.track == "" {
 			ws.pan, ws.off = ui.Point{}, l.centre(playing, w, h, top, foot)
 		} else if !l.shows(playing, addPoint(ws.shown, ws.pan), w, h, top, foot) {

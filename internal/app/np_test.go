@@ -430,3 +430,61 @@ func TestLyricsFillATallWindow(t *testing.T) {
 		}
 	}
 }
+
+// 合并后墙模式不回退：从菜单切墙，拖动并点一首，再切回列表，队列还在。
+func TestUpNextModesRoundTrip(t *testing.T) {
+	a := newTestApp()
+	var tracks []music.Track
+	for i := range 40 {
+		tracks = append(tracks, song(fmt.Sprint(i+1), fmt.Sprintf("歌%03d", i)))
+	}
+	a.pl.Cue(tracks)
+	a.pl.SetLyrics(nil)
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	tab, ok := tt.Find("Up Next")
+	if !ok {
+		t.Fatal("no Up Next tab")
+	}
+	open := func() {
+		tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+	}
+	open()
+	if err := tt.Click(T("Wall mode")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.npPane != paneWall {
+		t.Fatalf("the menu chose pane %d, want the wall", a.npPane)
+	}
+	// 拖一下再点一首，墙在合并后仍能拖、能点。
+	r := find(t, tt, "歌003")
+	drag(tt, r, -200, 200*time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("歌005"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.pl.Current().Name; got != "歌005" {
+		t.Errorf("playing %s, want 歌005", got)
+	}
+	// 切回列表，队列还在。
+	open()
+	if err := tt.Click(T("List mode")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.npPane != paneQueue {
+		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
+	}
+	if !tt.HasText("歌005") {
+		t.Error("the list lost the queue")
+	}
+}
