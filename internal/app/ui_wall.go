@@ -292,6 +292,15 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	}
 }
 
+// wallScrollDelta 是滚轮推动墙面的量。Shift+滚轮按横向走，和系统滚动
+// 容器的约定一致：向下滚就是往右看。触控板本来就带横向分量时保持原样。
+func wallScrollDelta(ev ui.InputEvent) (dx, dy float32) {
+	if ev.Mods&ui.Shift != 0 && ev.DX == 0 {
+		return ev.DY, 0
+	}
+	return ev.DX, ev.DY
+}
+
 // wall 是墙的渲染与输入：镜头推进、可见卡片、大卡和手势。
 func (a *app) wall(c *ui.Context, y, w, h float32) {
 	pl, ws := a.pl, &a.wallState
@@ -546,7 +555,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		case ui.InputScroll:
 			// 先撤掉镜头旧目标，否则下一帧弹簧会把刚滚走的墙拉回去。
 			ws.cam.beginDrag()
-			ws.cam.dragTo(wallPoint{X: ws.cam.x - float64(ev.DX), Y: ws.cam.y - float64(ev.DY)})
+			dx, dy := wallScrollDelta(ev)
+			ws.cam.dragTo(wallPoint{X: ws.cam.x - float64(dx), Y: ws.cam.y - float64(dy)})
 			return true
 		}
 		return false

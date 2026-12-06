@@ -235,6 +235,25 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 	}
 }
 
+// Shift+滚轮把纵向滚动改到横向上，和系统的横向滚动约定一致；普通滚轮
+// 和触控板本来就带横向分量时不改。
+func TestWallShiftWheelScrollsSideways(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		ev     ui.InputEvent
+		dx, dy float32
+	}{
+		{"wheel", ui.InputEvent{DY: 40}, 0, 40},
+		{"shift wheel", ui.InputEvent{Mods: ui.Shift, DY: 40}, 40, 0},
+		{"trackpad", ui.InputEvent{Mods: ui.Shift, DX: 12, DY: 3}, 12, 3},
+	} {
+		dx, dy := wallScrollDelta(c.ev)
+		if dx != c.dx || dy != c.dy {
+			t.Errorf("%s scrolls by (%v, %v), want (%v, %v)", c.name, dx, dy, c.dx, c.dy)
+		}
+	}
+}
+
 // 悬停提亮在 120ms 内缓出到位，指针移到别的卡时从当前值淡回，不跳。
 func TestWallHoverFades(t *testing.T) {
 	ws := &wallState{now: time.Unix(0, 0)}
