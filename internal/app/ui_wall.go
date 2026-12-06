@@ -64,7 +64,7 @@ type wallState struct {
 	followAt time.Time
 
 	settingsOpen bool
-	// settingsAt 是设置抽屉开始滑入的时刻，用来做 220ms 的入场。
+	// settingsAt 是抽屉这次打开或关闭的开始时刻；滑入和滑出各 220ms。
 	settingsAt time.Time
 
 	// pal 是这一帧的墙配色；palSet 之前用中性色。paletteFor 从当前封面
@@ -312,16 +312,35 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 			a.wallState.followNow = true
 		}
 		if b := a.wallToolButton(c, "wall-settings", iconSettings, T("Wall Settings")); b.Clicked() {
-			ws := &a.wallState
-			ws.settingsOpen = !ws.settingsOpen
-			if ws.settingsOpen {
-				ws.settingsAt = ws.now
-			}
+			a.wallToggleSettings()
 		}
 	})
-	if a.wallState.settingsOpen {
+	if a.wallState.settingsOpen || a.wallState.settingsClosing() {
 		a.wallSettings(c, w)
 	}
+}
+
+// wallToggleSettings 开或关设置抽屉，都从这一刻开始滑。
+func (a *app) wallToggleSettings() {
+	ws := &a.wallState
+	ws.settingsOpen = !ws.settingsOpen
+	ws.settingsAt = ws.now
+}
+
+// wallCloseSettings 关掉设置抽屉；已经关着时不动。
+func (a *app) wallCloseSettings() {
+	ws := &a.wallState
+	if !ws.settingsOpen {
+		return
+	}
+	ws.settingsOpen = false
+	ws.settingsAt = ws.now
+}
+
+// settingsClosing 报告抽屉关掉后是否还在滑出：这 220ms 里仍要画，也要帧。
+func (ws *wallState) settingsClosing() bool {
+	return !ws.settingsOpen && !ws.settingsAt.IsZero() &&
+		ws.now.Sub(ws.settingsAt) < 220*time.Millisecond
 }
 
 // wallToolButton 是墙右下角的玻璃圆钮，悬停略提亮。
@@ -1302,23 +1321,34 @@ func (a *app) wallSetScale(scale float64) {
 func (a *app) wallSettings(c *ui.Context, w float32) {
 	s, ws := &a.settings, &a.wallState
 	pal := ws.pal
-	// 抽屉从下方 36 DIP 升上来，遮罩一起淡入。
-	progress := float32(1)
+	// 抽屉从下方 36 DIP 升上来、关掉时沿原路滑下去，遮罩一起淡入淡出。
+	k := float32(0)
 	if !ws.settingsAt.IsZero() {
-		progress = wallEaseOut(float32(ws.now.Sub(ws.settingsAt).Seconds() / 0.22))
-		if progress < 1 {
-			c.Invalidate()
-		}
+		k = wallEaseOut(float32(ws.now.Sub(ws.settingsAt).Seconds() / 0.22))
+	}
+	progress, closing := k, !ws.settingsOpen
+	if closing {
+		progress = 1 - k
+	}
+	if (closing && progress > 0) || (!closing && progress < 1) {
+		c.Invalidate()
 	}
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("wall-settings-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		scrim := ui.Box(c.Key("wall-settings-scrim")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 			Background(ui.RGBA(0, 0, 0, 0.40*progress)).
-			OnClick(func() { ws.settingsOpen = false })
+			OnClick(func() { a.wallCloseSettings() })
+		// 滑出途中不再拦住指针，底下的封面墙马上能点。
+		if closing {
+			scrim.PassThrough()
+		}
 		width := min(float32(520), w-48)
 		panel := ui.Column(c.Key("wall-settings")).Absolute().Left((w-width)/2).Bottom(24).
 			Width(width).Padding(20).Gap(14).Radius(20).Background(ui.Hex("#14181d")).
 			Border(1, white.Alpha(0.10)).Shadow(0, 24, 60, -16, ui.RGBA(0, 0, 0, 0.60)).
 			Translate(0, 36*(1-progress)).Opacity(progress)
+		if closing {
+			panel.PassThrough()
+		}
 		panel.Children(func() {
 			ui.Column(c).Gap(3).Children(func() {
 				ui.Text(c, T("Wall Settings")).FontSize(16).FontWeight(700).TextColor(pal.ink)

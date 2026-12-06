@@ -137,9 +137,9 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
-			// 设置和菜单在最上层，Esc 先关它们。
+			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
 			if a.wallState.settingsOpen {
-				a.wallState.settingsOpen = false
+				a.wallCloseSettings()
 				return
 			}
 			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。

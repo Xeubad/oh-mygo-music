@@ -820,6 +820,36 @@ func TestWallSettingsApply(t *testing.T) {
 	}
 }
 
+// Esc 关设置抽屉时先滑出再消失，不瞬间不见。
+func TestWallSettingsSlidesOut(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	if err := tt.Click(T("Wall Settings")); err != nil {
+		t.Fatal(err)
+	}
+	for range 14 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.Find(T("Cover Tint")); !ok {
+		t.Fatal("no settings drawer")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.wallState.settingsOpen {
+		t.Fatal("Esc left the drawer open")
+	}
+	if _, ok := tt.Find(T("Cover Tint")); !ok {
+		t.Fatal("the drawer vanished instead of sliding out")
+	}
+	for range 12 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.Find(T("Cover Tint")); ok {
+		t.Error("the drawer is still there after sliding out")
+	}
+}
+
 // 墙设置写进 settings.json，重新读出来还在。
 func TestWallSettingsPersist(t *testing.T) {
 	a := newTestApp()
@@ -908,7 +938,15 @@ func TestWallFrames(t *testing.T) {
 					tt.Frame()
 				}
 				saveFrame(t, dir, "wall-settings.png", tt.Image())
-				a.wallState.settingsOpen = false
+				// Esc 关抽屉：先存滑出中的一帧，再等它走完。
+				tt.Key(0, ui.KeyEscape)
+				tt.Advance(100 * time.Millisecond)
+				tt.Frame()
+				saveFrame(t, dir, "wall-settings-closing.png", tt.Image())
+				for range 8 {
+					tt.Advance(20 * time.Millisecond)
+					tt.Frame()
+				}
 				a.settings.WallLightsOut = true
 				tt.Frame()
 				saveFrame(t, dir, "wall-lights-out.png", tt.Image())
