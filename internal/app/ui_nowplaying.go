@@ -899,7 +899,7 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 	modeW := width
 	for _, label := range []string{T("List mode"), T("Wall mode")} {
 		tw, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12.5, Weight: 600})
-		modeW = max(modeW, tw+52) // 打勾 13 + 间距 6 + 左右内边距 16，再留一点余量
+		modeW = max(modeW, tw+60) // 模式图标 14 + 两处间距 12 + 打勾 13 + 左右内边距 16，再留一点余量
 	}
 	ui.Overlay(c, func() {
 		menu := ui.Column(c.Key("np-modes")).Absolute().Left(at.X-2).Top(at.Y+24).Width(modeW+8).
@@ -909,11 +909,12 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 			for _, m := range []struct {
 				pane  int
 				label string
+				icon  *ui.SVG
 			}{
-				{paneQueue, T("List mode")},
-				{paneWall, T("Wall mode")},
+				{paneQueue, T("List mode"), iconQueue},
+				{paneWall, T("Wall mode"), iconWall},
 			} {
-				pane, label := m.pane, m.label
+				pane, label, icon := m.pane, m.label, m.icon
 				row := ui.ButtonBase(c.Key(npModeKey(pane))).Height(28).Padding(0, 8).Radius(8).
 					AlignItems(ui.Center).Gap(6).FocusRing(false)
 				bg := ui.Transparent
@@ -923,13 +924,12 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 				row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
 				chosen := a.npPane == pane
 				row.Children(func() {
+					// 两种模式都带自己的图标；打勾留在选中项的右边。
+					ui.Icon(c, icon).Size(14, 14).TextColor(white.Alpha(0.7))
+					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(white.Alpha(0.86)).SingleLine()
 					if chosen {
 						ui.Icon(c, iconCheck).Size(13, 13).TextColor(white)
-					} else {
-						// 未选中项留出同样宽的位置，两种模式的文字不错开。
-						ui.Box(c).Size(13, 13)
 					}
-					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(white.Alpha(0.86)).SingleLine()
 				})
 				if row.Clicked() {
 					a.chooseUpNext(pane)

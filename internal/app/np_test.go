@@ -190,6 +190,9 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 	if _, ok := tt.Find(T("Wall mode")); !ok {
 		t.Fatalf("hovering Up Next showed no menu: %q", tt.Texts())
 	}
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		saveFrame(t, dir, "np-modes.png", tt.Image())
+	}
 	if err := tt.Click(T("Wall mode")); err != nil {
 		t.Fatal(err)
 	}
