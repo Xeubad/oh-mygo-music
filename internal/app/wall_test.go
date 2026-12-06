@@ -131,6 +131,117 @@ func TestWallClicksACoverInAnotherBlock(t *testing.T) {
 	}
 }
 
+// 展开不是瞬间跳：大卡从原格子用弹簧长大，先快后慢、略过目标再收住；
+// 镜头同时走，不等卡片到位。
+func TestWallExpandSpringsIntoPlace(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 1)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	width := func() float32 {
+		t.Helper()
+		got, ok := tt.Find("歌001")
+		if !ok {
+			t.Fatal("no big card")
+		}
+		return got.W
+	}
+	w0 := width()
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	w80 := width()
+	if !a.wallState.cam.moving() {
+		t.Error("the camera had settled 80ms into the expansion")
+	}
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	w160 := width()
+	tt.Advance(110 * time.Millisecond)
+	tt.Frame()
+	w270 := width()
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	end := width()
+	t.Logf("card width 0/80/160/270/settled: %v %v %v %v %v", w0, w80, w160, w270, end)
+	// 起点是那张 2×2 小卡（152），终点是 6×6 大卡（472）。
+	if w0 > 200 {
+		t.Errorf("the card started at %v wide, want the small cell", w0)
+	}
+	if w80 <= w0 || w80 > 400 {
+		t.Errorf("80ms into the expansion the card is %v wide (%v at start)", w80, w0)
+	}
+	if w160 < 400 {
+		t.Errorf("160ms in the card is still %v wide, want most of the way", w160)
+	}
+	if w270 < 470 {
+		t.Errorf("the card reached only %v by 270ms", w270)
+	}
+	if got := absF(end - 472); got > 2 {
+		t.Errorf("the card settled at %v wide, want 472", end)
+	}
+	if a.wallState.cam.moving() || len(a.wallState.anims) > 0 {
+		t.Error("the wall kept animating after it settled")
+	}
+}
+
+// Esc 从预览回到当前歌的大卡，走动画而不是瞬间跳，也不经过空展开态。
+func TestWallEscapeReturnsToCurrentCard(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(5); got != want {
+		t.Fatalf("the click opened entry %d, want %d", got, want)
+	}
+	// 等卡片让位走了一段再按 Esc，才看得出回当前卡是动画过去的。
+	tt.Advance(160 * time.Millisecond)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(0); got != want {
+		t.Fatalf("Esc left entry %d open, want the song playing %d", got, want)
+	}
+	if len(a.wallState.anims) == 0 {
+		t.Error("Esc jumped to the current card instead of animating to it")
+	}
+	for range 40 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if len(a.wallState.anims) > 0 {
+		t.Error("the card kept animating")
+	}
+}
+
+// 滚轮接管镜头后，旧弹簧不能把墙拉回去。
+func TestWallWheelStopsTheCamera(t *testing.T) {
+	a, tt := wallApp(t, 300, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(30 * time.Millisecond)
+	tt.Frame()
+	tt.Wheel(600, 400, 400, 0)
+	tt.Frame()
+	at := a.wallState.cam.position()
+	for range 8 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := a.wallState.cam.position(); got != at {
+		t.Errorf("the wheel scrolled to %v, then the wall drifted to %v", at, got)
+	}
+}
+
+// absF is the distance between two lengths.
+func absF(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // Dragging the wall moves it and plays nothing.
 func TestWallDragDoesNotPlay(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
@@ -316,10 +427,25 @@ func TestWallFrames(t *testing.T) {
 		tt.Frame()
 		saveFrame(t, dir, fmt.Sprintf("wall-%d.png", n), tt.Image())
 		if n == 300 {
-			// 展开另一张封面，看预览形态。
+			// 展开另一张封面：记录弹簧长大的几帧和落定后的预览形态。
 			r := wallRectInView(t, a, 41)
 			tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-			for range 20 {
+			tt.Frame()
+			saveFrame(t, dir, "wall-grow-0.png", tt.Image())
+			steps := []struct {
+				at time.Duration
+				d  time.Duration
+			}{
+				{80 * time.Millisecond, 80 * time.Millisecond},
+				{160 * time.Millisecond, 80 * time.Millisecond},
+				{270 * time.Millisecond, 110 * time.Millisecond},
+			}
+			for _, s := range steps {
+				tt.Advance(s.d)
+				tt.Frame()
+				saveFrame(t, dir, fmt.Sprintf("wall-grow-%d.png", s.at.Milliseconds()), tt.Image())
+			}
+			for range 40 {
 				tt.Advance(50 * time.Millisecond)
 				tt.Frame()
 			}
