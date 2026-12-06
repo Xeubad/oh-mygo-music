@@ -556,6 +556,23 @@ func TestWallFollowsTheSong(t *testing.T) {
 	}
 }
 
+// 墙上的“更多”按钮必须真的弹出歌曲菜单，不能点了没反应。
+func TestWallMoreOpensSongMenu(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if err := tt.Click(T("More")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	items := tt.Menu()
+	if len(items) == 0 {
+		t.Fatal("the wall more button opened no menu")
+	}
+	tt.CloseMenu()
+}
+
 // 「下一首播放」插入一份副本后，展开的大卡跟着原来那一项走，不会突然
 // 换成另一首歌。
 func TestWallPlayNextKeepsTheCard(t *testing.T) {

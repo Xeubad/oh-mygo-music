@@ -991,9 +991,8 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 			more.Children(func() {
 				ui.Icon(c, iconMore).Size(22, 22).TextColor(ui.Hex("#B3ECF4"))
 			})
-			if more.Clicked() {
-				a.songMenu(c.Key("wall-card-menu"), tr, 20, ui.Hex("#B3ECF4"))
-			}
+			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
+			more.Menu(a.songItems(tr, ""))
 		})
 	})
 }
@@ -1115,9 +1114,8 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 			more.Children(func() {
 				ui.Icon(c, iconMore).Size(side*0.45, side*0.45).TextColor(ui.Hex("#B3ECF4"))
 			})
-			if more.Clicked() {
-				a.songMenu(c.Key("wall-card-menu"), tr, 20, ui.Hex("#B3ECF4"))
-			}
+			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
+			more.Menu(a.songItems(tr, ""))
 		})
 	})
 }
