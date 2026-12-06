@@ -50,7 +50,8 @@ func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
 
 // wallRectInView returns where a copy of song shows inside the window,
 // for tests to click and drag it: the copies found by label may be off
-// screen or move as the block reflows.
+// screen or move as the block reflows. 墙铺满整窗（顶部页签是浮层），
+// 这里不再加顶部偏移，否则点到的是卡片下方的空白。
 func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	t.Helper()
 	const top = 64
@@ -68,7 +69,7 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 				w := wallWorld(bx, by, cells[s], p, gap)
 				r := ui.Rect{
 					X: float32(float64(w.X) - ws.cam.x),
-					Y: float32(float64(w.Y)-ws.cam.y) + top,
+					Y: float32(float64(w.Y) - ws.cam.y),
 					W: w.W, H: w.H,
 				}
 				// 点中心要在窗口里；卡片可以有一部分被边缘裁掉。
@@ -850,7 +851,8 @@ func TestWallWideCardFrames(t *testing.T) {
 	}
 	giveWallCovers(a)
 	tt.Frame()
-	// 在视野里找一张宽大于高的卡，展开它。
+	// 在视野里找一张宽大于高的卡，展开它。墙铺满整窗，坐标不再加顶部
+	// 偏移；判定放宽到窗口内一段安全区，避免夹具因居中位置变化而失效。
 	ws := &a.wallState
 	p, gap := wallPitch(1200, 800, a.settings.WallZoom)
 	var r ui.Rect
@@ -862,9 +864,9 @@ search:
 					continue
 				}
 				w := wallWorldF(bx, by, c, p, gap)
-				rr := ui.Rect{X: float32(float64(w.X) - ws.cam.x), Y: float32(float64(w.Y)-ws.cam.y) + 64, W: w.W, H: w.H}
+				rr := ui.Rect{X: float32(float64(w.X) - ws.cam.x), Y: float32(float64(w.Y) - ws.cam.y), W: w.W, H: w.H}
 				cx, cy := rr.X+rr.W/2, rr.Y+rr.H/2
-				if rr.W < 460 && cx > 200 && cx < 1000 && cy > 120 && cy < 780 {
+				if rr.W >= 240 && rr.W < 460 && cx > 100 && cx < 1100 && cy > 120 && cy < 760 {
 					r = rr
 					break search
 				}
