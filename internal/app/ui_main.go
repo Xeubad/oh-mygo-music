@@ -293,8 +293,9 @@ func (a *app) sidebar(c *ui.Context) {
 				a.navItem(c, n.icon, n.label, n.route)
 			}
 			// 聚合漫游横跨所有来源，不随当前来源的导航变化；没有可漫游的来源时不出入口。
+			// 图标用跨来源的地球，避免和单源「私人漫游」的声波图标重合。
 			if len(a.roamSources()) > 0 {
-				a.navItem(c, iconRadio, T("Mixed Radio"), route{page: pageRoam})
+				a.navItem(c, iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
 			if a.searched.query != "" && a.searched.src == a.id {
 				a.navItem(c, iconSearch, T("Search Results"), a.searched)
