@@ -235,6 +235,90 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 	}
 }
 
+// 卡片重叠时命中画在上面的那张：普通卡倒序找，展开的大卡最先找。
+func TestWallHitPrefersTheCardOnTop(t *testing.T) {
+	a := newTestApp()
+	ws := &a.wallState
+	ws.now = time.Now()
+	an := &wallBlockAnim{start: ws.now}
+	// 12 位全都落在一起，点哪都在所有卡上；to 与 from 相同，取当前帧不跳。
+	for i := range an.from {
+		an.from[i] = wallCellF{X: 0, Y: 0, W: 2, H: 2}
+		an.to[i] = an.from[i]
+	}
+	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
+	cols, rows := wallPeriod(300)
+	if ref := wallRefWorld(80, 80, 80, 8, 300, cols, rows, ws); ref.slot != 11 {
+		t.Fatalf("hit slot %d under overlapping covers, want the last drawn slot 11", ref.slot)
+	}
+	// 展开的大卡最后绘制，同一个点先归它。
+	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, 0, 0, 0
+	if ref := wallRefWorld(80, 80, 80, 8, 300, cols, rows, ws); !ref.ok || ref.slot != 0 {
+		t.Fatalf("hit %+v, want the expanded card at slot 0", ref)
+	}
+}
+
+// 歌词等的是大卡自己那格落定，不是整块 12 格都停。
+func TestWallCardSettlesBeforeTheBlock(t *testing.T) {
+	ws := &wallState{expanded: true, expBX: 0, expBY: 0, expSlot: 0}
+	an := &wallBlockAnim{start: time.Unix(0, 0)}
+	for i := range an.from {
+		an.from[i] = wallCellF{W: 2, H: 2}
+		an.to[i] = an.from[i]
+	}
+	// 只有第 3 位还在往 6 格长，大卡那格没动。
+	an.to[3] = wallCellF{W: 6, H: 6}
+	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
+	at := an.start.Add(100 * time.Millisecond)
+	if !ws.cardSettled(at) {
+		t.Error("the card waited for the neighbours instead of its own slot")
+	}
+	if an.settled(at) {
+		t.Error("the test needs the block to still be moving")
+	}
+}
+
+// 系统开启「减少动画」时，点卡直接到位，不起弹簧也不移镜头。
+func TestWallReduceMotionSnaps(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(5); got != want {
+		t.Fatalf("the click opened entry %d, want %d", got, want)
+	}
+	if len(a.wallState.anims) > 0 || a.wallState.cam.moving() {
+		t.Error("with reduced motion the card and camera should be in place at once")
+	}
+}
+
+// 旧卡退出展开后，遮罩在 300ms 里渐渐加回来，别的卡不受影响。
+func TestWallOldCoverDimsIn(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	ws := &a.wallState
+	old := ws.exitRef
+	if !old.ok {
+		t.Fatal("no cover left the expansion")
+	}
+	if m := ws.posterDimMul(old); m >= 1 {
+		t.Errorf("the old cover was dimmed at once (%v), want it to fade in", m)
+	}
+	if m := ws.posterDimMul(wallRef{bx: 99}); m != 1 {
+		t.Errorf("an untouched cover's dim multiplier is %v, want 1", m)
+	}
+	for range 8 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	if m := ws.posterDimMul(old); m < 1 {
+		t.Errorf("the old cover's dim reached only %v after 400ms", m)
+	}
+}
+
 // absF is the distance between two lengths.
 func absF(v float32) float32 {
 	if v < 0 {
@@ -538,6 +622,14 @@ func TestWallLyricsFrames(t *testing.T) {
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 	saveFrame(t, dir, "wall-lyrics-160.png", tt.Image())
+	// 等大卡自己落定，再取一张歌词刚开始出现后 40ms 的帧，分清淡入和瞬显。
+	for i := 0; i < 200 && a.wallState.settledAt.IsZero(); i++ {
+		tt.Advance(10 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	saveFrame(t, dir, "wall-lyrics-fade-40.png", tt.Image())
 	for range 40 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
