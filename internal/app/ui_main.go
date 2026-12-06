@@ -137,13 +137,18 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
-			// 墙上的大卡在最上层，Esc 先收回当前歌；再按一次才退正在播放。
-			if a.wallState.expanded {
-				a.wallState.expanded = false
-				return
-			}
+			// 设置和菜单在最上层，Esc 先关它们。
 			if a.wallState.settingsOpen {
 				a.wallState.settingsOpen = false
+				return
+			}
+			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。
+			if a.npPane == paneWall && a.wallState.expanded {
+				if a.wallState.expID != a.wallState.playingID {
+					a.wallState.followNow = true
+					return
+				}
+				a.nowPlaying = false
 				return
 			}
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。

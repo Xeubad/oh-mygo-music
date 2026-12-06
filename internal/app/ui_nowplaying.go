@@ -429,8 +429,11 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		a.queueAt = -1
 	}
 	if a.npPane != paneWall {
-		// 离开墙时收起大卡，回来重新从当前歌铺开。
-		a.wallState.expanded = false
+		// 离开墙时收起大卡和未完成的动画，回来重新从当前歌铺开。
+		// 帧时钟也归零，别把离开的时长当成一帧算进镜头。
+		ws := &a.wallState
+		ws.expanded, ws.drag, ws.hover = false, nil, wallRef{}
+		ws.anims, ws.followNow, ws.last = nil, false, time.Time{}
 	}
 	// MV 是独立页签：只有选中它时，视频才成为主体。
 	if a.npPane == paneMV {
