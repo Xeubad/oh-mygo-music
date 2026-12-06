@@ -258,6 +258,26 @@ func TestWallHitPrefersTheCardOnTop(t *testing.T) {
 	}
 }
 
+// 弹簧越过块边界的卡片也能点：命中不只看点落在哪一块。
+func TestWallHitCoversOvershootAcrossBlocks(t *testing.T) {
+	a := newTestApp()
+	ws := &a.wallState
+	ws.now = time.Now()
+	an := &wallBlockAnim{start: ws.now}
+	for i := range an.from {
+		an.from[i] = wallCellF{Y: 3, W: 1, H: 1}
+		an.to[i] = an.from[i]
+	}
+	// slot 4 的左边缘越过块边界 0.1 格，伸进左边一块。
+	an.from[4] = wallCellF{X: -0.1, Y: 3, W: 1, H: 1}
+	an.to[4] = an.from[4]
+	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
+	cols, rows := wallPeriod(300)
+	if ref := wallRefWorld(-2, 3.5*80, 80, 8, 300, cols, rows, ws); !ref.ok || ref.bx != 0 || ref.slot != 4 {
+		t.Fatalf("hit %+v, want the overshooting card in block (0,0)", ref)
+	}
+}
+
 // 歌词等的是大卡自己那格落定，不是整块 12 格都停。
 func TestWallCardSettlesBeforeTheBlock(t *testing.T) {
 	ws := &wallState{expanded: true, expBX: 0, expBY: 0, expSlot: 0}
@@ -291,18 +311,51 @@ func TestWallReduceMotionSnaps(t *testing.T) {
 	if len(a.wallState.anims) > 0 || a.wallState.cam.moving() {
 		t.Error("with reduced motion the card and camera should be in place at once")
 	}
+	if len(a.wallState.exits) > 0 {
+		t.Error("with reduced motion the old cover should be dimmed at once")
+	}
 }
 
-// 旧卡退出展开后，遮罩在 300ms 里渐渐加回来，别的卡不受影响。
+// 歌词等卡框落定后才开始淡入；扩展开头不先亮出来。
+func TestWallLyricsWaitForTheCard(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	a.pl.SetLyrics(lyrics.Build("[00:00]让风慢慢经过", ""))
+	tt.Frame()
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	for range 3 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(160 * time.Millisecond)
+	tt.Frame()
+	if !a.wallState.lyricAt.IsZero() {
+		t.Error("the lyrics started fading before the card settled")
+	}
+	for i := 0; i < 100 && a.wallState.lyricAt.IsZero(); i++ {
+		tt.Advance(10 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.wallState.lyricAt.IsZero() {
+		t.Error("the lyrics never started fading in")
+	}
+}
+
+// 旧卡退出展开后，遮罩在 300ms 里渐渐加回来；连着换两张时各走各的，
+// 别的卡不受影响。
 func TestWallOldCoverDimsIn(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
 	ws := &a.wallState
-	old := ws.exitRef
-	if !old.ok {
-		t.Fatal("no cover left the expansion")
+	if len(ws.exits) != 1 {
+		t.Fatalf("%d covers left the expansion, want 1", len(ws.exits))
+	}
+	var old wallRef
+	for ref := range ws.exits {
+		old = ref
 	}
 	if m := ws.posterDimMul(old); m >= 1 {
 		t.Errorf("the old cover was dimmed at once (%v), want it to fade in", m)
@@ -310,12 +363,29 @@ func TestWallOldCoverDimsIn(t *testing.T) {
 	if m := ws.posterDimMul(wallRef{bx: 99}); m != 1 {
 		t.Errorf("an untouched cover's dim multiplier is %v, want 1", m)
 	}
+	// 上一张还没暗完就再换一张，两张都从自己的进度继续。
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	r = wallRectInView(t, a, 7)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if len(ws.exits) != 2 {
+		t.Fatalf("%d covers are dimming after two switches, want 2", len(ws.exits))
+	}
+	for ref := range ws.exits {
+		if m := ws.posterDimMul(ref); m >= 1 {
+			t.Errorf("cover %+v jumped straight to its dim (%v)", ref, m)
+		}
+	}
 	for range 8 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 	}
-	if m := ws.posterDimMul(old); m < 1 {
-		t.Errorf("the old cover's dim reached only %v after 400ms", m)
+	if len(ws.exits) != 0 {
+		t.Errorf("%d covers are still dimming after 400ms", len(ws.exits))
+	}
+	if m := ws.posterDimMul(old); m != 1 {
+		t.Errorf("the first old cover's dim multiplier is %v after it finished", m)
 	}
 }
 
@@ -623,7 +693,7 @@ func TestWallLyricsFrames(t *testing.T) {
 	tt.Frame()
 	saveFrame(t, dir, "wall-lyrics-160.png", tt.Image())
 	// 等大卡自己落定，再取一张歌词刚开始出现后 40ms 的帧，分清淡入和瞬显。
-	for i := 0; i < 200 && a.wallState.settledAt.IsZero(); i++ {
+	for i := 0; i < 200 && a.wallState.lyricAt.IsZero(); i++ {
 		tt.Advance(10 * time.Millisecond)
 		tt.Frame()
 	}
