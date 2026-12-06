@@ -292,11 +292,11 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	}
 }
 
-// wallScrollDelta 是滚轮推动墙面的量。Shift+滚轮按横向走，和系统滚动
-// 容器的约定一致：向下滚就是往右看。触控板本来就带横向分量时保持原样。
+// wallScrollDelta 是滚轮推动墙面的量。Shift+滚轮按横向走：上滚看左、
+// 下滚看右，和系统横向滚动的方向一致。触控板本来就带横向分量时保持原样。
 func wallScrollDelta(ev ui.InputEvent) (dx, dy float32) {
 	if ev.Mods&ui.Shift != 0 && ev.DX == 0 {
-		return ev.DY, 0
+		return -ev.DY, 0
 	}
 	return ev.DX, ev.DY
 }

@@ -235,8 +235,8 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 	}
 }
 
-// Shift+滚轮把纵向滚动改到横向上，和系统的横向滚动约定一致；普通滚轮
-// 和触控板本来就带横向分量时不改。
+// Shift+滚轮把纵向滚动改到横向上：上滚看左、下滚看右；普通滚轮和
+// 触控板本来就带横向分量时不改。
 func TestWallShiftWheelScrollsSideways(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -244,7 +244,8 @@ func TestWallShiftWheelScrollsSideways(t *testing.T) {
 		dx, dy float32
 	}{
 		{"wheel", ui.InputEvent{DY: 40}, 0, 40},
-		{"shift wheel", ui.InputEvent{Mods: ui.Shift, DY: 40}, 40, 0},
+		{"shift wheel down", ui.InputEvent{Mods: ui.Shift, DY: 40}, -40, 0},
+		{"shift wheel up", ui.InputEvent{Mods: ui.Shift, DY: -40}, 40, 0},
 		{"trackpad", ui.InputEvent{Mods: ui.Shift, DX: 12, DY: 3}, 12, 3},
 	} {
 		dx, dy := wallScrollDelta(c.ev)
