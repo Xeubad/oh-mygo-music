@@ -80,6 +80,10 @@ func (a *app) loadAccount(lib *library) {
 				// 同一插件可能切换两个均已登录的平台，不能继续显示上一账号的个人列表。
 				a.afterAccount(lib)
 			}
+			// 账号确认后，补上因身份未知而等待的全局收藏键。
+			if acc != nil {
+				a.resumeShortcutLike(lib)
+			}
 		})
 	}()
 }
