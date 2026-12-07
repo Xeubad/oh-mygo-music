@@ -397,6 +397,22 @@ func (p *Player) refill() {
 	if p.feed == nil || p.feeding || p.at < len(p.order)-2 {
 		return
 	}
+	p.fetchFeed()
+}
+
+// FeedMore asks the radio for a batch now, as the wall does when the camera
+// reaches the last cover, rather than waiting for playback to near the end.
+// Reports whether there was a radio to ask.
+func (p *Player) FeedMore() bool {
+	if p.feed == nil || p.feeding {
+		return false
+	}
+	p.fetchFeed()
+	return true
+}
+
+// fetchFeed asks the feed for more and appends what it gives.
+func (p *Player) fetchFeed() {
 	p.feeding = true
 	gen := p.radioGen
 	p.feed(func(more []music.Track) {
@@ -495,7 +511,8 @@ func (p *Player) SetReshuffleOnSwitch(on bool) {
 		return
 	}
 	p.reshuffleSwitch = on
-	if !on || p.at < 0 {
+	// 章节队列（有声书/播客）不重排：打开开关时正在听的第 7 章之后还是第 8 章。
+	if !on || p.at < 0 || !p.reshufflesOnNext() {
 		return
 	}
 	p.commitTransitions()
@@ -679,11 +696,18 @@ func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
 func (p *Player) Next() {
 	p.commitTransitions()
 	// 手动切歌才随机挑下一首；自然播完仍按墙上显示的次序走。
-	if p.reshuffleSwitch && p.at >= 0 && p.at+1 < len(p.order) {
+	if p.reshufflesOnNext() && p.at >= 0 && p.at+1 < len(p.order) {
 		p.cancelTransitionPreparation()
 		p.pickAheadNext()
 	}
 	p.next()
+}
+
+// reshufflesOnNext 决定手动切歌要不要随机重排待播。
+// 「切歌时重排」是给歌单的；有声书和播客的章节有固定先后，下一集必须是下一集，
+// 否则听第 7 章按一下下一首会随机跳到第 44 章。
+func (p *Player) reshufflesOnNext() bool {
+	return p.reshuffleSwitch && (p.track == nil || p.track.ShowID == "")
 }
 
 func (p *Player) next() {
@@ -724,7 +748,7 @@ func (p *Player) Jump(i int) {
 	p.commitTransitions()
 	for k, v := range p.order {
 		if v == i {
-			if p.reshuffleSwitch && p.at >= 0 && k != p.at {
+			if p.reshufflesOnNext() && p.at >= 0 && k != p.at {
 				// 选中的歌先播，随后重排它后面的待播；已播前缀和上一首不动。
 				p.cancelTransitionPreparation()
 				if k > p.at {

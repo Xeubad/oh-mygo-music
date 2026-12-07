@@ -128,6 +128,32 @@ func TestReshuffleOnSwitchKeepsHistory(t *testing.T) {
 	}
 }
 
+// 章节队列（有声书/播客）有固定先后：开着「切歌时重排」按下一首也必须是下一章，
+// 不能随机跳到别的章节。
+func TestManualNextKeepsEpisodeOrder(t *testing.T) {
+	for range 5 {
+		p := New(func(func()) {})
+		var tracks []music.Track
+		for i := range 8 {
+			tracks = append(tracks, music.Track{ID: string(rune('a' + i)), ShowID: "book"})
+		}
+		p.Cue(tracks)
+		p.at = 2
+		p.track = &p.queue[2]
+		p.SetReshuffleOnSwitch(true)
+		order, _ := p.PlayOrder()
+		for k := range order {
+			if order[k] != k {
+				t.Fatalf("turning reshuffle on reordered the episodes: %v", order)
+			}
+		}
+		p.Next()
+		if got := p.Current().ID; got != "d" {
+			t.Fatalf("next on an episode queue picked %s, want d", got)
+		}
+	}
+}
+
 // 手动下一首随机挑一首待播并重排其余；上一首仍回到刚播过的那首。
 func TestManualNextRerollsAndPrevReturns(t *testing.T) {
 	p := New(func(func()) {})
