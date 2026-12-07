@@ -78,6 +78,8 @@ type settings struct {
 	// Quality is what's asked of sources: standard, high or lossless. A source
 	// may ignore it.
 	Quality string `json:"quality"`
+	// PlaybackSpeed 是内容时间倍率（0.5–3），0 表示旧配置，按原速处理。
+	PlaybackSpeed float64 `json:"playbackSpeed"`
 	// 空值表示沿用播放音质（Quality），显式设置时作为下载的默认请求音质。
 	DownloadQuality string `json:"downloadQuality,omitempty"`
 	// DownloadDirectory 为默认下载文件夹；空值表示使用系统默认下载目录。
@@ -216,7 +218,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
 }
 
 type coverBackdropStyle struct {
@@ -265,6 +267,11 @@ func loadSettings() settings {
 			s.StageStyle = "classic"
 			json.Unmarshal(b, &s)
 			s.LyricsOffsetMs = min(lyricOffsetLimit, max(-lyricOffsetLimit, s.LyricsOffsetMs))
+			// 旧配置没有倍率字段（0），按原速；超出范围的写回时收进 0.5–3。
+			if s.PlaybackSpeed == 0 {
+				s.PlaybackSpeed = 1
+			}
+			s.PlaybackSpeed = min(3, max(0.5, s.PlaybackSpeed))
 			for key, value := range s.SongLyricsOffsets {
 				clamped := min(lyricOffsetLimit, max(-lyricOffsetLimit, value))
 				if clamped != value {

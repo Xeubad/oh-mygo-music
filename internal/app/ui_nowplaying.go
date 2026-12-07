@@ -555,6 +555,8 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 					})
 					ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
 						a.volumeSlider(c, white.Alpha(0.75), white.Alpha(0.18), min(168, side-72))
+						a.speedButton(c, "np", white.Alpha(0.75), true, true)
+						a.voiceButton(c, "np", white.Alpha(0.75), true, true)
 						a.sleepTimerButton(c, "np", white.Alpha(0.75), true, true)
 					})
 				})
@@ -1053,6 +1055,8 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 					}
 				}
 				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+				a.speedButton(c, "stage", white.Alpha(0.65), true, false)
+				a.voiceButton(c, "stage", white.Alpha(0.65), true, false)
 				a.sleepTimerButton(c, "stage", white.Alpha(0.65), true, false)
 				a.volumeButton(c, white.Alpha(0.65))
 			})

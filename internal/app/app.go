@@ -250,6 +250,10 @@ type app struct {
 	volumeOpen          bool // the volume popover of the player bar shows
 	mutedFrom           float64
 	sleep               sleepTimerState
+	speedOpen           bool
+	speedAnchor         string
+	voiceOpen           bool
+	voiceAnchor         string
 	now                 func() time.Time
 	globalShortcuts     *shortcutManager
 	shortcutEdit        shortcutEditor
@@ -533,6 +537,7 @@ func Run() error {
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Transitions = func() player.TransitionSettings { return a.settings.playbackTransitions() }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
+		a.pl.SetSpeed(a.settings.PlaybackSpeed)
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.pl.Changed = func() {

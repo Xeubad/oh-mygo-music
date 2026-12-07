@@ -485,6 +485,7 @@ func (a *app) playerBar(c *ui.Context) {
 				a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
 			}
 			a.queueDrawerButton(c)
+			a.speedButton(c, "bar", p.muted, a.pal.dark, false)
 			a.sleepTimerButton(c, "bar", p.muted, a.pal.dark, false)
 			a.volumeButton(c, p.text.Alpha(0.75))
 		})
