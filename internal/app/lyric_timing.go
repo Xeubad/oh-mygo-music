@@ -49,8 +49,10 @@ func (a *app) lyricOffset(track *music.Track) time.Duration {
 		return 0
 	}
 	value := a.settings.LyricsOffsetMs
-	if override, ok := a.settings.SongLyricsOffsets[a.lyricTimingKey(track)]; ok {
-		value = override
+	if len(a.settings.SongLyricsOffsets) > 0 {
+		if override, ok := a.settings.SongLyricsOffsets[a.lyricTimingKey(track)]; ok {
+			value = override
+		}
 	}
 	return time.Duration(min(lyricOffsetLimit, max(-lyricOffsetLimit, value))) * time.Millisecond
 }

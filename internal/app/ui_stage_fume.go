@@ -144,10 +144,15 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 	current := page.typeFor(cur, &lines[cur], lang)
 	end, focus := current.reading(pos)
 	block := page.blocks[cur]
+	if motion := a.stageMotion(c); motion > 0 {
+		// 轻柔档让镜头在词与行中心之间缓行，强烈档更紧地贴住印字位置。
+		lineWidth, _ := current.layout.Size()
+		focus.X = lerp(lineWidth/2, focus.X, min(1, motion))
+	}
 	focus.X += block.x
 	focus.Y += block.y
 	motion := a.stageMotion(c)
-	scale := float32(1)
+	scale := 1 + max(0, motion-1)*0.28
 	if motion == 0 {
 		tw, th := current.layout.Size()
 		focus = ui.Point{X: block.x + tw/2, Y: block.y + th/2}
@@ -171,7 +176,7 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 			focus.X, focus.Y = lerp(focus.X, page.extent.W/2, k), lerp(focus.Y, page.extent.H/2, k)
 		}
 	}
-	layer := ui.Box(c.Key("fume-page")).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().Label(lines[cur].Text).PassThrough()
+	layer := ui.Box(c.Key("fume-page")).Absolute().Top(0).Left(0).Right(0).Bottom(84).Clip().Label(lines[cur].Text).PassThrough()
 	layer.Draw(func(p *ui.Painter, r ui.Rect) {
 		ox, oy := r.X+r.W/2-focus.X*scale, r.Y+r.H/2-focus.Y*scale
 		top, bottom := (r.Y-oy)/scale, (r.Y+r.H-oy)/scale
@@ -194,12 +199,17 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 			p.Transform(ui.Scaling(scale, scale), x, y, func() {
 				paper := float32(0.19)
 				if i < cur {
-					paper = 0.49
+					// 唱过的句子先保留浓墨，再随媒体时间淡为纸面上的余痕。
+					paper = lerp(0.78, 0.39, easeOutCubic(float32((pos-lines[i].End).Seconds()/2)))
 				}
 				if i == cur {
 					paper = 0.57
 				}
-				p.TextLayout(t.layout, x, y, a.stagePalette.ink.primary.Alpha(paper))
+				body := a.stagePalette.ink.primary.Alpha(paper)
+				if i == cur && a.stagePalette.ink.bg.A != 0 {
+					body = a.stagePalette.ink.secondary
+				}
+				p.TextLayout(t.layout, x, y, body)
 				if i != cur {
 					return
 				}

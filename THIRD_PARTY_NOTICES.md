@@ -56,6 +56,8 @@ Oh MyGo Music 的流光、云阶与倾诉参考了 Folia 的 `classic`、`partit
 
 这些实现使用 MyGo 的系统字体和本项目的图标；验收样例 `stagePreviewSong` 使用自写文本。
 
+舞台沿用 MyGo 已依赖的 go-text/typesetting v0.3.5 识别 Unicode 字素边界，Copyright 2021 The go-text authors，许可为 `Unlicense OR BSD-3-Clause`。[go-text/typesetting 许可](https://github.com/go-text/typesetting/blob/v0.3.5/LICENSE)
+
 ## 与 AGPL-3.0 的组合
 
 本项目是 AGPL-3.0。GPL-3.0 第 13 节允许把 GPL-3.0 作品与 AGPL-3.0 作品链接或组合为一件作品并分发；组合作品整体按 AGPL-3.0 分发，AGPL-3.0 第 13 节的网络条款适用于整个组合。上述宽松许可依赖与 AGPL-3.0 兼容。

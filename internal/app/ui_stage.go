@@ -110,6 +110,10 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 	dim, quiet := a.quietShown(c, box, tr, lines, loaded)
 	if len(lines) == 0 {
 		box.Children(func() {
+			defer a.stageQuiet(c, dim, f, w)
+			if quiet && dim > 0.98 {
+				return
+			}
 			quietUnder(ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center(), dim).Children(func() {
 				if !loaded {
 					stageSkeleton(c, npShimmer(c), f, w)
@@ -117,7 +121,6 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 				}
 				ui.Text(c, T("No lyrics. Enjoy the music.")).FontSize(28).FontWeight(800).TextColor(a.stagePalette.ink.secondary)
 			})
-			a.stageQuiet(c, dim, f, w)
 		})
 		return
 	}
@@ -134,7 +137,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		}
 		if c.Preferences().ReduceMotion {
 			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
-		} else if a.settings.StageStyle == "fume" && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
+		} else if (a.settings.StageStyle == "fume" || a.settings.StageStyle == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
 			c.After(time.Second / 30)
 		} else {
 			stageNextFrame(c, lines, cur, pos, lead, pl.Speed())
@@ -164,8 +167,17 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 				// A long break before the next line.
 				a.interlude(c, tr, accent, pos, lines[cur].End, lines[cur+1].At)
 			case a.settings.StageStyle == "fume":
-				a.fumeStage(c, lines, cur, pos, w, max(1, h-66), accent)
+				a.fumeStage(c, lines, cur, pos, w, max(1, h-84), accent)
 			default:
+				if a.settings.StageStyle == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
+					// 旧字群向上远离并先淡出，当前句保持在焦点位置。
+					k := clamp01(float32((pos - lines[cur].At).Seconds() / 0.22))
+					prev := a.lineLayout(c, &lines[cur-1], f, w, h)
+					ui.Box(c.Key("cloud-trace")).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+						r.Y -= h * (0.14 + 0.08*k)
+						drawCadenza(p, r, prev.cloud, pos, lines[cur-1].WordsSource, 0.22*(1-k), 0, a.stagePalette.ink.primary, accent)
+					})
+				}
 				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
 				if a.settings.StageStyle == "cadenza" && cur+1 < len(lines) {
 					a.lineLayout(c, &lines[cur+1], f, w, h)
@@ -352,14 +364,15 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 	}
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x*motion, y*motion).Rotate(rotate*motion).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
-		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
-		if blur*motion > 0.3 {
-			text.Blur(blur * motion)
-		}
 		if glow > 0.01 {
 			// The glow: the word again, in light, blurred around it.
 			ui.Text(c.Key("glow"), word.Text).Absolute().Top(0).Left(0).FontSize(f).FontWeight(800).NoWrap().
 				TextColor(accent.Alpha(min(1, 0.85*glow*motion))).Blur(f * 0.2).PassThrough()
+		}
+		// 柔光在后、正文在前，活跃字的字骨仍清晰。
+		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
+		if blur*motion > 0.3 {
+			text.Blur(blur * motion)
 		}
 	})
 	if a.settings.StageSparks && motion > 0 {

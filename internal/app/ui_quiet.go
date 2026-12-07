@@ -31,6 +31,8 @@ const (
 type quietState struct {
 	track  string
 	lines  int // how many lines they were found among
+	first  *lyrics.Line
+	loaded bool
 	quiets []lyrics.Quiet
 	cm     *music.Comment
 }
@@ -42,8 +44,13 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 		return nil, 0
 	}
 	qs := &a.quiet
-	if qs.track != tr.ID || qs.lines != len(lines) || qs.quiets == nil {
-		qs.track, qs.lines = tr.ID, len(lines)
+	key := a.lyricKey(tr)
+	var first *lyrics.Line
+	if len(lines) > 0 {
+		first = &lines[0]
+	}
+	if qs.track != key || qs.lines != len(lines) || qs.first != first || qs.loaded != loaded || qs.quiets == nil {
+		qs.track, qs.lines, qs.first, qs.loaded = key, len(lines), first, loaded
 		qs.quiets = lyrics.Quiets(lines, tr.Length(), quietLeast)
 		if len(lines) == 0 && loaded && tr.Length() >= quietLeast {
 			qs.quiets = []lyrics.Quiet{{From: 0, To: tr.Length()}}
@@ -91,8 +98,8 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 func (a *app) quietShown(c *ui.Context, el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (float32, bool) {
 	pl := a.pl
 	cm, next := a.quietComment(tr, lines, loaded, a.lyricPosition())
-	if pl.Playing() && next > 0 {
-		c.After(next + 20*time.Millisecond)
+	if pl.Playing() && !c.WindowHidden() && next > 0 {
+		c.After(time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond)
 	}
 	to := float32(0)
 	if cm != nil {

@@ -45,8 +45,7 @@ func (a *app) stageMotion(c *ui.Context) float32 {
 	}
 }
 
-// stageStyleButton names the stage's style, and opens the menu of the
-// others.
+// 旧配置中的 classic、空值和下架的样式统一落到流光。
 func stageStyleChoice(id string) struct{ id, label string } {
 	for _, s := range stageStyles {
 		if s.id == id {

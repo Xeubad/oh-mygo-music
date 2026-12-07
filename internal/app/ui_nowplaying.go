@@ -257,6 +257,10 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	if art == nil && tr.Album.ImageURL != "" {
 		shown = a.npArt
 	}
+	if a.npPane == paneStage && (art == nil || art.failed) {
+		// 封面刚切换时不要用上一首的强调色冒充本曲的本地配色。
+		shown = nil
+	}
 	a.npArt = shown
 	tint := ui.RGB(120, 120, 130)
 	if shown != nil && !shown.failed {
@@ -270,6 +274,13 @@ func (a *app) nowPlayingView(c *ui.Context) {
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := ui.Hex("#0b0b0d")
+	readingStage := a.npPane == paneStage && (a.settings.StageStyle == "fume" || a.settings.StageStyle == "cadenza") && !a.settings.Fog
+	if readingStage {
+		bg = tint.Mix(bg, 0.84)
+	}
+	if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
+		bg = a.stagePalette.ink.bg
+	}
 	if t := a.npT; t < 1 && !a.npStill {
 		bg = bg.Alpha(smoothstep(0, 0.35, t))
 	}
@@ -297,13 +308,31 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		}
 		bloom.Children(func() {
 			if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
-				ink := a.stagePalette.ink
-				// 舞台底色只在本窗格生效；视频位于底色之下，留少量透出。
-				alpha := float32(1)
+				// 无视频时根节点已经铺好实底，省去一遍全屏混合。
 				if a.mvShown(c) && a.mv.hasPicture(tr) {
-					alpha = 0.90
+					ui.Box(c.Key("song-stage-color")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Background(bg.Alpha(0.90))
 				}
-				ui.Box(c.Key("song-stage-color")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Background(ink.bg.Alpha(alpha))
+				return
+			}
+			if readingStage {
+				if shown != nil && a.settings.CoverBackdrop {
+					// 用缓存的小图直接采样；调低模糊时渐显清晰封面。暗度合并进贴图，省去整屏柔焦和蒙层。
+					style := a.settings.CoverBackdropStyle
+					level := uint8(255 * (0.50 - 0.24*clamp01(float32(style.Shade/100))))
+					shade := ui.RGB(level, level, level)
+					soft := clamp01(float32(style.Blur / 50))
+					ui.Box(c.Key("stage-cover-wash")).Absolute().Top(0).Bottom(0).Left(0).Right(0).Clip().PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+						if (soft < 1 || shown.backdrop == nil) && shown.bmp != nil {
+							bw, bh := shown.bmp.Size()
+							if bw > 0 && bh > 0 {
+								p.ImageRegion(shown.bmp, ui.Rect{}, coverRect(r, float32(bw), float32(bh)), ui.ImageOptions{Tint: shade})
+							}
+						}
+						if soft > 0 && shown.backdrop != nil {
+							p.ImageRegion(shown.backdrop, ui.Rect{}, coverRect(r, 48, 48), ui.ImageOptions{Tint: shade.Alpha(soft)})
+						}
+					})
+				}
 				return
 			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。

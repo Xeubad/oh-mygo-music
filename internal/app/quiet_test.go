@@ -73,6 +73,18 @@ func TestQuietComment(t *testing.T) {
 	}
 }
 
+// 同曲重载了相同行数的新时间轴时，间奏和热评必须随新歌词一起移动。
+func TestQuietChangesWithReplacedLyrics(t *testing.T) {
+	a, tr, lines := quietApp(5 * time.Second)
+	if cm, _ := a.quietComment(&tr, lines, true, 5*time.Second); cm == nil {
+		t.Fatal("fixture has no quiet intro")
+	}
+	replacement := []lyrics.Line{{At: 0, End: 8 * time.Second, Text: "开场演唱"}, {At: 8 * time.Second, End: 16 * time.Second, Text: "接着唱"}, {At: 16 * time.Second, End: 24 * time.Second, Text: "第三句"}}
+	if cm, _ := a.quietComment(&tr, replacement, true, 5*time.Second); cm != nil {
+		t.Fatal("old comment hid the new lyric")
+	}
+}
+
 // In the quiet, the lyrics pane and the stage show the top comment, which
 // opens the comments.
 func TestQuietCard(t *testing.T) {

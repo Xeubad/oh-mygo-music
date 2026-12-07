@@ -34,7 +34,17 @@ func prepareCadenza(l *lyrics.Line, base, w, h float32, lang string) []cloudWord
 		depth := last.y + last.h + size*0.28
 		if depth <= h*0.86 || size <= 9 {
 			for i := range cloud {
-				cloud[i].y -= depth / 2
+				word := &cloud[i]
+				word.y -= depth / 2
+				// 焦点词有自己的空间，周边词从上下两侧汇向它；短句也能形成字群。
+				if !word.hero {
+					side := float32(1)
+					if i%2 == 0 {
+						side = -1
+					}
+					word.y += side * size * (0.33 + 0.58*lineRandom(l.At.Seconds(), float64(i)))
+					word.y = max(-h*0.46, min(word.y, h*0.46-word.h))
+				}
 			}
 			return cloud
 		}
