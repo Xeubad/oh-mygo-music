@@ -553,7 +553,8 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 					ui.Box(c).Margin(10, 0, 12, 0).Children(func() {
 						a.transport(c, white, white.Alpha(0.45), accent, 27)
 					})
-					ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+					// 窄窗口下音量、倍速、音色、定时放不进一行：换行，别画到卡片外面。
+					ui.Row(c).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
 						a.volumeSlider(c, white.Alpha(0.75), white.Alpha(0.18), min(168, side-72))
 						a.speedButton(c, "np", white.Alpha(0.75), true, true)
 						a.voiceButton(c, "np", white.Alpha(0.75), true, true)
