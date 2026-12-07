@@ -377,6 +377,15 @@ func (p *Plugin) Stopped(t music.Track, heard, duration, position time.Duration,
 	}
 }
 
+// Progress tells the plugin where playback stands, if it has "progress": for
+// keeping a service's resume point up to date while a track plays.
+func (p *Plugin) Progress(t music.Track, position time.Duration) {
+	params := map[string]any{"id": t.ID, "position": position.Milliseconds()}
+	if err := p.call("progress", params, nil); err != nil && !errors.Is(err, music.ErrUnsupported) {
+		log.Printf("plugin %s: progress: %v", p.manifest.ID, err)
+	}
+}
+
 func (p *Plugin) Lyrics(id string) (*music.Lyrics, error) {
 	var l music.Lyrics
 	if err := p.call("lyrics", map[string]string{"id": id}, &l); err != nil {

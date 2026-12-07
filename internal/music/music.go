@@ -482,6 +482,12 @@ type PlayReporter interface {
 	Stopped(track Track, heard, duration, position time.Duration, finished bool)
 }
 
+// A PlayProgress is a source that wants the position while a track plays, not
+// only when it ends: for keeping a service's resume point up to date.
+type PlayProgress interface {
+	Progress(track Track, position time.Duration)
+}
+
 // Source is where music comes from. Everything but Info and Can may take a
 // while and is called off the main thread. A source that doesn't do something
 // answers ErrUnsupported, and Can says so beforehand for the views to leave it

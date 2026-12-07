@@ -57,7 +57,12 @@ type Player struct {
 	Record func(source string) bool
 	// Reported 听见一首歌停下来：heard 是实听时长，finished 是自然播完。
 	Reported func(PlayEnd)
+	// Progress, if set, hears where playback stands every progressEvery while
+	// it plays, for sources that sync their position to a service.
+	Progress func(track music.Track, position time.Duration)
 
+	// progressAt 是距上次向音源回传位置累计的播放时长。
+	progressAt time.Duration
 	queue       []music.Track
 	queueIDs    []uint64
 	nextQueueID uint64

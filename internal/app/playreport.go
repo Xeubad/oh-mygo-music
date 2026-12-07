@@ -44,6 +44,17 @@ func (a *app) setupPlayReport() {
 			a.homeStale(end.Track.Source)
 		}()
 	}
+	a.pl.Progress = func(track music.Track, position time.Duration) {
+		progress, ok := a.sourceByID(track.Source).(music.PlayProgress)
+		if !ok {
+			return
+		}
+		// 同上：插件回传走网络，放到后台，首页缓存随后标脏。
+		go func() {
+			progress.Progress(track, position)
+			a.homeStale(track.Source)
+		}()
+	}
 }
 
 // canReportPlay 报告是否有源会上报播放；都没有时设置页不显示这一节。

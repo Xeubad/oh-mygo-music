@@ -150,6 +150,45 @@ func TestReportPauseDoesNotSettle(t *testing.T) {
 	}
 }
 
+// 播放中每 30 秒把位置交给音源，官方进度不用等暂停或切歌。
+func TestProgressReportsWhilePlaying(t *testing.T) {
+	ch, p := posted()
+	defer p.out.Close()
+	for len(ch) > 0 {
+		(<-ch)()
+	}
+	var pending []func()
+	p.after = func(_ time.Duration, fn func()) { pending = append(pending, fn) }
+	p.Reported = func(PlayEnd) {}
+	calls := make(chan time.Duration, 4)
+	p.Progress = func(track music.Track, pos time.Duration) { calls <- pos }
+	p.playing = true
+	p.track = &music.Track{ID: "1", Duration: 600000}
+	p.report.follow(*p.track, 0)
+	p.sampleReport()
+	for i := 0; i < 30; i++ {
+		if len(pending) == 0 {
+			t.Fatal("no tick scheduled")
+		}
+		fn := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		fn()
+		for len(ch) > 0 {
+			(<-ch)()
+		}
+	}
+	select {
+	case <-calls:
+	case <-time.After(time.Second):
+		t.Fatal("progress never reported after 30 seconds")
+	}
+	select {
+	case <-calls:
+		t.Fatal("reported twice within 30 seconds")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 // 续播起播后马上切歌，报告位置不能退回 0，否则续播点会被清掉。
 func TestResumeReportsItsStart(t *testing.T) {
 	p, ch, _, q := servedQueue(t, "a", "b")

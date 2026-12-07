@@ -46,9 +46,14 @@ func (r *playReport) settle(finished bool) *PlayEnd {
 	return &PlayEnd{Track: r.track, Heard: r.heard, Duration: r.duration, Position: r.last, Finished: finished}
 }
 
+// progressEvery 是向音源回传位置的间隔：播放中官方进度也能跟着走，
+// 不用等暂停或切歌。
+const progressEvery = 30 * time.Second
+
 // beginReport 开始跟随正在播放的歌，先把上一次播放结算掉。
 func (p *Player) beginReport() {
 	p.settleReport(false)
+	p.progressAt = 0
 	if p.track == nil {
 		return
 	}
@@ -76,8 +81,8 @@ func (p *Player) settleReport(finished bool) {
 // sampleReport 每秒取一次位置交给计时；暂停后链停，恢复播放再由 sync 启动。
 // 采样间隔与 reportTick 对齐，正常播放的增量刚好一秒。
 func (p *Player) sampleReport() {
-	// 没人关心结算就不必计时，也让不设 Reported 的测试完全不碰到定时器。
-	if p.after == nil || p.sampling || !p.playing || p.Reported == nil {
+	// 没人关心结算或位置就不必计时，也让不设回调的测试完全不碰到定时器。
+	if p.after == nil || p.sampling || !p.playing || (p.Reported == nil && p.Progress == nil) {
 		return
 	}
 	quiet := p.Quiet
@@ -91,7 +96,17 @@ func (p *Player) sampleReport() {
 	p.after(reportTick, func() {
 		quiet(func() {
 			p.sampling = false
-			p.report.tick(p.Position(), p.playing)
+			pos := p.Position()
+			p.report.tick(pos, p.playing)
+			if p.playing && p.Progress != nil && p.track != nil {
+				p.progressAt += reportTick
+				if p.progressAt >= progressEvery {
+					p.progressAt = 0
+					// 回传可能等网络，不能挡住播放器所在的采样链。
+					track := *p.track
+					go p.Progress(track, pos)
+				}
+			}
 			p.sampleReport()
 		})
 	})
