@@ -54,7 +54,17 @@ Oh MyGo Music 的流光、云阶与倾诉参考了 Folia 的 `classic`、`partit
 | [`fume`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer/fume) | `internal/app/ui_stage_fume.go` |
 | [`useThemeController.ts`](https://github.com/chthollyphile/folia-major/blob/v0.8.2/src/hooks/useThemeController.ts) | `internal/app/stage_palette.go`、`internal/ai/palette.go` |
 
-这些实现使用 MyGo 的系统字体和本项目的图标；验收样例 `stagePreviewSong` 使用自写文本。
+上述 Go 绘制路径用于兼容回退。完整舞台由本地 WebView 加载 `internal/stageweb/stage.zip`，主播放界面、快捷键和音频仍由 MyGo 负责。2026 年 12 月 7 日的适配保留上游 18 个渲染器和 6 个背景，替换播放器外壳，接入本地时钟、封面、暂停帧控制和可选节拍分析，并修订浮名在暂停定位时的相机落点。验收歌曲 `stagePreviewSong` 使用本项目原创歌词。
+
+| 随包组件或数据 | 来源和许可 |
+|---|---|
+| 视觉样式、背景、镜头、分词与节拍运行时 | chthollyphile 与 Folia 贡献者。源目录 `src/components/visualizer`、`src/utils/lyrics`、`src/services/analysis`、`src/services/beatFx`，AGPL-3.0。固定上游版本、构建脚本、变更和宿主入口见 `internal/stageweb/build.py`、`internal/stageweb/frontend`。[固定源码](https://github.com/chthollyphile/folia-major/tree/2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b) |
+| JavaScript 依赖与图标 | 包内 `licenses/` 按依赖保存名称、版本、来源及许可。React、Motion、PixiJS、Three.js、Pretext 等使用 MIT，`postprocessing` 使用 Zlib，Paper Shaders 及 BudouX 使用 Apache-2.0，OpenCC JS 使用 MIT AND Apache-2.0，Lucide 含 ISC 与 Feather 衍生图标的 MIT 署名。[锁文件](https://github.com/chthollyphile/folia-major/blob/v0.8.2/package-lock.json) |
+| 中文字体及词典 | Noto Serif SC 经 Fontsource 5.2.9 分发，OFL-1.1 全文随字体保存在 `fonts/LICENSE`。jieba 词典和 HMM 数据为 MIT，署名和许可见 `JIEBA-LICENSE.txt`。[字体上游](https://github.com/notofonts/noto-cjk) · [词典版本](https://github.com/chthollyphile/folia-major/blob/v0.8.2/dev/icuFolia/jieba/README.md) |
+| 雾笺雨滴与笔顺 | 雨滴衍生代码保留 SardineFish 的 MIT（`RAINDROP-LICENSE.txt`）。AnimCJK 笔顺按指定提交和哈希转换，APL 授权文本、COPYING、NOTICE 及转换日期在 `licenses/nebbia-strokes/`。[笔顺来源及转换](https://github.com/chthollyphile/folia-major/blob/v0.8.2/dev/nebbia/nebbiaStrokesPlugin.mjs) |
+| 可选本地分析权重 | Beat This! 为 JKU Linz，HTDemucs 为 Meta 及相关转换贡献者，模型来源与 MIT 许可随上游清单记录。下载使用固定哈希。[模型及转换信息](https://github.com/chthollyphile/folia-major/blob/v0.8.2/shared/modelManifest.json) |
+
+构建对应源码时在本仓库运行 `python internal/stageweb/build.py`。构建脚本按提交和 SHA-256 校验源码归档，使用该提交的依赖锁、资产许可与本仓库中的改动。发行工作流将固定上游源码归档附到同一草稿，宿主和适配源码随本项目版本标签提供。软件图形后端沿用上游的排版与运镜，使用低分辨率背景快照、简化的辉光和浏览器缓存的浮名字块。正常硬件路径使用上游场景绘制。
 
 舞台沿用 MyGo 已依赖的 go-text/typesetting v0.3.5 识别 Unicode 字素边界，Copyright 2021 The go-text authors，许可为 `Unlicense OR BSD-3-Clause`。[go-text/typesetting 许可](https://github.com/go-text/typesetting/blob/v0.3.5/LICENSE)
 
