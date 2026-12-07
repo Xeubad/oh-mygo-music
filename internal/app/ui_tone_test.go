@@ -34,7 +34,7 @@ func TestToneDrawerSavesVoice(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if err := tt.Click("音色"); err != nil {
+	if err := tt.Click("真人发音"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -80,5 +80,28 @@ func TestToneDrawerRemembersEachShow(t *testing.T) {
 	}
 	if got := wait(t, saved, "the tone saved"); got != "tone:5=4" {
 		t.Fatalf("saved %q", got)
+	}
+}
+// 音色按钮直接显示当前选中的声音，不能固定写设置名。
+func TestVoiceButtonShowsCurrentTone(t *testing.T) {
+	a := newTestApp()
+	src := fake(a)
+	src.vals["tone"] = "4"
+	src.info.Settings = []music.Setting{{
+		Key:   "tone",
+		Type:  "select",
+		Label: "音色",
+		Options: []music.SettingOption{
+			{Value: "0", Label: "真人发音"},
+			{Value: "4", Label: "成熟大叔"},
+		},
+	}}
+	a.pl.Cue([]music.Track{song("2", "二")})
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("成熟大叔") {
+		t.Fatal("the button should show the current voice")
 	}
 }

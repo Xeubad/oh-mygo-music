@@ -59,6 +59,17 @@ func voiceOptionLabel(setting music.Setting, value string) string {
 	return value
 }
 
+// voiceButtonLabel 是按钮上显示的当前音色；没匹配上时才退回设置名，
+// 不能永远显示「默认音色」，否则换过的声音看不出来。
+func voiceButtonLabel(setting music.Setting, current string) string {
+	for _, option := range setting.Options {
+		if option.Value == current {
+			return option.Label
+		}
+	}
+	return setting.Label
+}
+
 // changeTone 写入这本书的音色后重载当前章：插件按音色分缓存，旧音频不会自动换声。
 func (a *app) changeTone(setting music.Setting, key, value string) {
 	lib := a.library
@@ -86,10 +97,12 @@ func (a *app) voiceButton(c *ui.Context, kind string, color ui.Color, dark, cent
 	if !ok {
 		return
 	}
+	// 按钮直接写当前音色，选完立刻能看见换了什么。
+	currentLabel := voiceButtonLabel(setting, current)
 	button := ui.ButtonBase(c.Key("voice")).Height(28).PaddingX(8).Radius(999).
-		Label(setting.Label).Tooltip(voiceOptionLabel(setting, current)).TextColor(color)
+		Label(currentLabel).Tooltip(setting.Label).TextColor(color)
 	button.Children(func() {
-		ui.Text(c, setting.Label).FontSize(11.5).FontWeight(650).SingleLine()
+		ui.Text(c, currentLabel).FontSize(11.5).FontWeight(650).SingleLine()
 	})
 	if button.Clicked() {
 		if a.voiceOpen && a.voiceAnchor == kind {
