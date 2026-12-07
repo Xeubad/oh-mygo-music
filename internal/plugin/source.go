@@ -364,11 +364,12 @@ func (p *Plugin) Played(t music.Track) {
 // Stopped tells the plugin how a play ended, if it has "stopped": for a
 // service that counts listening from it. Durations are milliseconds, as a
 // track's are.
-func (p *Plugin) Stopped(t music.Track, heard, duration time.Duration, finished bool) {
+func (p *Plugin) Stopped(t music.Track, heard, duration, position time.Duration, finished bool) {
 	params := map[string]any{
 		"id":       t.ID,
 		"heard":    heard.Milliseconds(),
 		"duration": duration.Milliseconds(),
+		"position": position.Milliseconds(),
 		"finished": finished,
 	}
 	if err := p.call("stopped", params, nil); err != nil && !errors.Is(err, music.ErrUnsupported) {

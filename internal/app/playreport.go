@@ -22,7 +22,7 @@ func (a *app) setupPlayReport() {
 			return
 		}
 		// 插件要等网络，不能挡播放器所在的主线程。
-		go reporter.Stopped(end.Track, end.Heard, end.Duration, end.Finished)
+		go reporter.Stopped(end.Track, end.Heard, end.Duration, end.Position, end.Finished)
 	}
 }
 

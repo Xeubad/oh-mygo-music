@@ -380,7 +380,7 @@ func (s *fakeSource) Stream(id, quality string) (*music.Stream, error) {
 	return s.stream(id, quality)
 }
 
-func (s *fakeSource) Stopped(track music.Track, heard, duration time.Duration, finished bool) {
+func (s *fakeSource) Stopped(track music.Track, heard, duration, position time.Duration, finished bool) {
 	if s.stopped != nil {
 		s.stopped(track, heard, duration, finished)
 	}

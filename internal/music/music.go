@@ -43,6 +43,9 @@ type Track struct {
 	PlayCount int `json:"playCount,omitempty"`
 	// URL is the track's page at its source, for sharing.
 	URL string `json:"url,omitempty"`
+	// StartAt is where to start the track, in milliseconds, for a source
+	// that keeps how far the listener got: zero plays it from the beginning.
+	StartAt int64 `json:"startAt,omitempty"`
 	// Unavailable says the listener can't play it, for a source that knows.
 	Unavailable bool `json:"unavailable,omitempty"`
 	// 该队列位置成功开播的版本；不改原始 ID，也不传播到重复入队的其他位置。
@@ -472,7 +475,9 @@ type Recorder interface {
 // A PlayReporter is a source that wants to know how a play ended, to report
 // it to its service: how much of the track was heard, and whether it ran out.
 type PlayReporter interface {
-	Stopped(track Track, heard, duration time.Duration, finished bool)
+	// Stopped tells the source how a play ended: heard is what it actually
+	// played, position where it stood at the end.
+	Stopped(track Track, heard, duration, position time.Duration, finished bool)
 }
 
 // Source is where music comes from. Everything but Info and Can may take a

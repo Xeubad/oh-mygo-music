@@ -1080,6 +1080,10 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 		playback = &playbackAttempt{dir: dir, skipped: skipped}
 	}
 	t := p.queue[p.order[at]]
+	// 音源记住的续播点：调用方没指定起点时，从曲目自带的 StartAt 开始。
+	if from == 0 && t.StartAt > 0 {
+		from = time.Duration(t.StartAt) * time.Millisecond
+	}
 	src := p.sourceOf(&t)
 	gen := p.beginPlayback(at, play, from, playback, t, src)
 	p.syncSystemMedia()

@@ -83,7 +83,7 @@ func TestReportSettlesWhenTrackChanges(t *testing.T) {
 	if len(ends) != 1 {
 		t.Fatalf("settled %d times, want once: %+v", len(ends), ends)
 	}
-	if ends[0].Track.ID != "1" || ends[0].Heard != 2*time.Second || ends[0].Finished {
+	if ends[0].Track.ID != "1" || ends[0].Heard != 2*time.Second || ends[0].Position != 2*time.Second || ends[0].Finished {
 		t.Errorf("settled %+v", ends[0])
 	}
 }
@@ -104,8 +104,8 @@ func TestReportSettlesFinishedAtEnd(t *testing.T) {
 	if len(ends) != 1 || !ends[0].Finished {
 		t.Fatalf("settled %+v at the end", ends)
 	}
-	if ends[0].Heard != 2*time.Second {
-		t.Errorf("heard %s", ends[0].Heard)
+	if ends[0].Heard != 2*time.Second || ends[0].Position != 2*time.Second {
+		t.Errorf("heard %s at %s", ends[0].Heard, ends[0].Position)
 	}
 }
 

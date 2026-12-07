@@ -31,7 +31,10 @@ type PlayEnd struct {
 	Track    music.Track
 	Heard    time.Duration // 实际听到的时长
 	Duration time.Duration // 整首的长度
-	Finished bool          // 是否自然放到结尾
+	// Position is where playback stood when it ended, unlike Heard, which
+	// leaves out what was skipped and what an earlier play got through.
+	Position time.Duration
+	Finished bool // 是否自然放到结尾
 }
 
 // settle 结束本次播放，返回要回传的内容；一秒都没真听过就不返回。
@@ -40,7 +43,7 @@ func (r *playReport) settle(finished bool) *PlayEnd {
 		return nil
 	}
 	r.done = true
-	return &PlayEnd{Track: r.track, Heard: r.heard, Duration: r.duration, Finished: finished}
+	return &PlayEnd{Track: r.track, Heard: r.heard, Duration: r.duration, Position: r.last, Finished: finished}
 }
 
 // beginReport 开始跟随正在播放的歌，先把上一次播放结算掉。
