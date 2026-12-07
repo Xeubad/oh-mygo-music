@@ -133,6 +133,8 @@ go test ./internal/... # 运行测试
 
 ## 致谢与许可
 
+- 歌词舞台的流光、云阶、倾诉、心象和浮名参考了 chthollyphile 与 Folia 贡献者的作品。[Folia v0.8.2](https://github.com/chthollyphile/folia-major/tree/v0.8.2)
+
 - [egoist / MyGo Music](https://github.com/egoist/mygo-music) — 上游播放器、界面与插件生态。
 - [MyGo](https://github.com/egoist/mygo) — 原生桌面界面框架。
 - [folia-major](https://github.com/chthollyphile/folia-major) — 歌词舞台动画的参考来源。

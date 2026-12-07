@@ -43,6 +43,19 @@
 - 参考并对齐的部分：封面墙的模板版式、镜头与卡片弹簧参数、大卡布局与按钮反馈、四档封面染色、关灯、换歌配色过渡、背景光晕、信息胶囊、底部设置抽屉、回到正在播放、Ctrl+滚轮缩放，以及聚合漫游的权重文案和错误格式、多源更新镜像
 - 本项目与 myMusic 同为 AGPL-3.0，移植与参考部分按同一许可证使用；如需核对，请以上游仓库当前源码为准
 
+## Folia 歌词舞台
+
+Oh MyGo Music 的流光、云阶与倾诉参考了 Folia 的 `classic`、`partita`、`tilt`。2026 年 12 月 7 日参照 chthollyphile 与 Folia 贡献者发布的 v0.8.2（`2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b`）改进流光、云阶，并以 MyGo 原生文字与绘图实现心象、浮名和手动单曲配色。Folia 源码按 GNU Affero General Public License v3.0 发布。[标签源码与许可](https://github.com/chthollyphile/folia-major/blob/v0.8.2/LICENSE)
+
+| Folia 参考文件 | 本项目实现 |
+|---|---|
+| [`classic`、`partita`、`tilt`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer) | `internal/app/ui_stage.go`、`ui_stage_styles.go`、`stage_layout.go` |
+| [`cadenza`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer/cadenza) | `internal/app/ui_stage_cadenza.go` |
+| [`fume`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer/fume) | `internal/app/ui_stage_fume.go` |
+| [`useThemeController.ts`](https://github.com/chthollyphile/folia-major/blob/v0.8.2/src/hooks/useThemeController.ts) | `internal/app/stage_palette.go`、`internal/ai/palette.go` |
+
+这些实现使用 MyGo 的系统字体和本项目的图标；验收样例 `stagePreviewSong` 使用自写文本。
+
 ## 与 AGPL-3.0 的组合
 
 本项目是 AGPL-3.0。GPL-3.0 第 13 节允许把 GPL-3.0 作品与 AGPL-3.0 作品链接或组合为一件作品并分发；组合作品整体按 AGPL-3.0 分发，AGPL-3.0 第 13 节的网络条款适用于整个组合。上述宽松许可依赖与 AGPL-3.0 兼容。
