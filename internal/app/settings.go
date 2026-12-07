@@ -266,12 +266,11 @@ func settingsPath() (string, error) {
 // loadSettings reads the settings, or returns the defaults.
 func loadSettings() settings {
 	s := defaultSettings()
-	s.StageStyle = "classic"
 	if path, err := settingsPath(); err == nil {
 		if b, err := os.ReadFile(path); err == nil {
-			// 旧配置缺失 stageStyle 时用 Classic；存的已下架样式由 stageStyleOrClassic 回落。
-			s.StageStyle = "classic"
 			json.Unmarshal(b, &s)
+			// 早期用 classic 或空串保存流光；下架样式同样回到菜单里的流光。
+			s.StageStyle = stageStyleChoice(s.StageStyle).id
 			s.LyricsOffsetMs = min(lyricOffsetLimit, max(-lyricOffsetLimit, s.LyricsOffsetMs))
 			// 旧配置没有倍率字段（0），按原速；超出范围的写回时收进 0.5–3。
 			if s.PlaybackSpeed == 0 {

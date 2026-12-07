@@ -198,6 +198,9 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			if pane == paneLyrics && a.lyricAt != 1 {
 				t.Fatalf("paused list still at %d", a.lyricAt)
 			}
+			if pane == paneStage && !tester.HasText("第二句") {
+				t.Fatal("stage subtitle still follows uncalibrated audio time")
+			}
 			if err := tester.Click("Later 100 ms"); err != nil {
 				t.Fatal(err)
 			}

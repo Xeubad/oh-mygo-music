@@ -222,7 +222,7 @@ func TestStageLanguageKeepsSourceTimingAndFallsBack(t *testing.T) {
 	a := newTestApp()
 	track := &music.Track{ID: "timing", Source: "fake"}
 	source := []lyrics.Line{
-		{At: time.Second, End: 5 * time.Second, Text: "hello world", Translation: "我们一起出发",
+		{At: time.Second, End: 5 * time.Second, WordsSource: true, Text: "hello world", Translation: "我们一起出发",
 			Words: []lyrics.Word{{Text: "hello ", Start: time.Second, End: 1200 * time.Millisecond}, {Text: "world", Start: 1200 * time.Millisecond, End: 5 * time.Second}}},
 		{At: 10 * time.Second, End: 13 * time.Second, Text: "original fallback", Translation: " \t ",
 			Words: []lyrics.Word{{Text: "original fallback", Start: 10 * time.Second, End: 13 * time.Second}}},
@@ -234,7 +234,7 @@ func TestStageLanguageKeepsSourceTimingAndFallsBack(t *testing.T) {
 	a.settings.HidePlaybackTranslation = true
 	a.settings.StageLanguage = "translation"
 	shown := a.stageLyrics(track, source)
-	if shown[0].Text != "我们一起出发" || shown[0].Translation != "" || shown[0].At != time.Second || shown[0].End != 5*time.Second {
+	if shown[0].WordsSource || shown[0].Text != "我们一起出发" || shown[0].Translation != "" || shown[0].At != time.Second || shown[0].End != 5*time.Second {
 		t.Fatalf("translation changed its line interval: %+v", shown[0])
 	}
 	var text strings.Builder

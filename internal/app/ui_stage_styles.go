@@ -45,13 +45,17 @@ func (a *app) stageMotion(c *ui.Context) float32 {
 
 // stageStyleButton names the stage's style, and opens the menu of the
 // others.
-func (a *app) stageStyleButton(c *ui.Context) {
-	label := stageStyles[0].label
+func stageStyleChoice(id string) struct{ id, label string } {
 	for _, s := range stageStyles {
-		if s.id == a.settings.StageStyle {
-			label = s.label
+		if s.id == id {
+			return s
 		}
 	}
+	return stageStyles[0]
+}
+
+func (a *app) stageStyleButton(c *ui.Context) {
+	selected := stageStyleChoice(a.settings.StageStyle)
 	b := npGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
 		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style")))
 	fg := white.Alpha(0.82)
@@ -59,12 +63,12 @@ func (a *app) stageStyleButton(c *ui.Context) {
 		fg = white
 	}
 	b.Children(func() {
-		ui.Text(c, T(label)).FontSize(13).FontWeight(600).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
+		ui.Text(c, T(selected.label)).FontSize(13).FontWeight(600).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 	})
 	b.Menu(func(m *ui.Menu) {
 		for _, s := range stageStyles {
-			if m.Item(T(s.label)).Checked(a.settings.StageStyle == s.id).Chosen() && a.settings.StageStyle != s.id {
+			if m.Item(T(s.label)).Checked(selected.id == s.id).Chosen() && a.settings.StageStyle != s.id {
 				a.settings.StageStyle = s.id
 				if err := a.settings.save(); err != nil {
 					a.toast = T("Could not save display preferences")
@@ -249,6 +253,9 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 			if since > 0 {
 				e := springStep(since)
 				x, scale, opacity = lerp(row.x+side, row.x, e), lerp(0.85, 1, e), clamp01(since/0.1)
+			}
+			if motion == 0 {
+				opacity = 1
 			}
 			// The guide, a corner under the row's end, drawn in as it
 			// comes, lit while it is sung.

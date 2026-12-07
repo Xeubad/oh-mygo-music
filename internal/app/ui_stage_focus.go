@@ -13,7 +13,7 @@ func (a *app) stageFocusLine(c *ui.Context, line *lyrics.Line, position time.Dur
 	motion := a.stageMotion(c)
 	wave := a.settings.StageStyle == "wave"
 	levels, available := a.pl.Levels()
-	if wave && available && a.pl.Playing() && motion > 0 {
+	if wave && available && a.pl.Playing() && motion > 0 && !c.WindowHidden() {
 		c.After(33 * time.Millisecond)
 	}
 	progress := clamp01(float32((position - line.At).Seconds() / max(0.1, (line.End-line.At).Seconds())))
@@ -42,7 +42,7 @@ func (a *app) stageFocusLine(c *ui.Context, line *lyrics.Line, position time.Dur
 						scale += 0.055 * motion * float32(math.Sin(math.Pi*float64(clamp01(since/float32(max(0.1, (word.End-word.Start).Seconds()))))))
 					}
 					text := ui.Text(c.Key(index), word.Text).FontSize(size).FontWeight(700).TextColor(color).Scale(scale, scale)
-					if a.settings.StageSparks {
+					if a.settings.StageSparks && motion > 0 {
 						stageSparks(text, since, float64(word.Start/time.Millisecond), index == len(line.Words)-1, accent)
 					}
 				}

@@ -115,20 +115,21 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		})
 		return
 	}
-	pos := pl.Position()
+	// 歌词、译文、热评和前奏共用校准后的时间；音频进度条仍读播放器。
+	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Under a hot comment there is nothing to move: the quiet asks for
 	// the frame where it ends.
-	if pl.Playing() && !(quiet && dim > 0.98) {
+	if pl.Playing() && !c.WindowHidden() && !(quiet && dim > 0.98) {
 		// Tilt shows a part of a line a little before it is sung.
 		lead := 80 * time.Millisecond
 		if a.settings.StageStyle == "tilt" {
 			lead = tiltLead
 		}
 		if c.Preferences().ReduceMotion {
-			c.After(stageBoundaryWait(lines, cur, pos))
+			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
 		} else {
-			stageNextFrame(c, lines, cur, pos, lead)
+			stageNextFrame(c, lines, cur, pos, lead, pl.Speed())
 		}
 	}
 
@@ -137,9 +138,12 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 	lang := lyrics.Lang(lines)
 	box.Children(func() {
 		defer a.stageQuiet(c, dim, f, w)
-		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough(), dim).Children(func() {
+		if quiet && dim > 0.98 {
+			return
+		}
+		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().PassThrough(), dim).Children(func() {
 			// The line before goes as the new one comes.
-			if cur > 0 {
+			if cur > 0 && !c.Preferences().ReduceMotion {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
 					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
@@ -193,10 +197,10 @@ func stageBoundaryWait(lines []lyrics.Line, current int, position time.Duration)
 // changes: at once while a word springs in or its glow changes, a few
 // times a second while words only drift, and else when the next word is
 // due, lead before it. Most of a song is the slow kind.
-func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration) {
+func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration, speed float64) {
 	if cur < 0 {
 		if len(lines) > 0 {
-			c.After(min(100*time.Millisecond, lines[0].At-pos))
+			c.After(min(100*time.Millisecond, time.Duration(float64(lines[0].At-pos)/max(0.5, speed))))
 		}
 		return
 	}
@@ -218,7 +222,10 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 	}
 	wait := 100 * time.Millisecond // the drift, and the breathing of a break
 	if !drifting && next > 0 {
-		wait = min(next, 250*time.Millisecond)
+		wait = min(time.Duration(float64(next)/max(0.5, speed)), 250*time.Millisecond)
+	}
+	if !drifting && next < 0 && cur == len(lines)-1 {
+		return
 	}
 	c.After(wait)
 }
@@ -226,7 +233,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
 func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
-	if len(l.Words) == 0 {
+	if len(l.Words) == 0 || !l.WordsSource {
 		ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(32, 64).Opacity(fade).PassThrough().Children(func() {
 			ui.Text(c, l.Text).FontSize(f).FontWeight(700).TextAlign(ui.Center).TextColor(white)
 		})
@@ -295,6 +302,14 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 	}
 
 	motion := a.stageMotion(c)
+	if motion == 0 {
+		color = white.Alpha(0.72)
+		if pos >= word.Start && pos < word.End {
+			color = accent
+		}
+		ui.Text(c, word.Text).MarginEnd(s.margin).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
+		return
+	}
 	scale = 1 + (scale-1)*motion
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x*motion, y*motion).Rotate(rotate*motion).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
@@ -308,7 +323,7 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 				TextColor(accent.Alpha(min(1, 0.85*glow*motion))).Blur(f * 0.2).PassThrough()
 		}
 	})
-	if a.settings.StageSparks {
+	if a.settings.StageSparks && motion > 0 {
 		stageSparks(box, float32((pos - word.Start).Seconds()), float64(word.Start/time.Millisecond), s.last, accent)
 	}
 }
