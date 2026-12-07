@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"math"
+	"os/exec"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -341,7 +342,7 @@ const artRelease = 2 * time.Second
 // is kept smaller: a file's embedded cover can be thousands of pixels across.
 // Its bitmap is made only of the smaller copy, never of the cover as it came.
 func artOf(b []byte, px int) (*ui.Bitmap, image.Image, int, error) {
-	b = stillCover(b)
+	b = coverData(b)
 	img, err := decodeImage(b)
 	if err != nil {
 		return nil, nil, 0, err
@@ -419,12 +420,49 @@ func fetchImage(url string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeImage(b)
+	return decodeImage(coverData(b))
 }
 
 func decodeImage(b []byte) (image.Image, error) {
-	img, _, err := image.Decode(bytes.NewReader(stillCover(b)))
+	img, _, err := image.Decode(bytes.NewReader(b))
 	return img, err
+}
+
+// coverData returns the cover's data as the decoders read it.
+func coverData(b []byte) []byte {
+	b = stillCover(b)
+	// 番茄等书源的封面是 HEIC（HEVC 封在 HEIF 里），Go 的解码器不认识，
+	// 而播放这些书源本来就依赖 ffmpeg：借用它转出第一帧 JPEG。
+	if isHEIF(b) {
+		if jpg, err := heifToJPEG(b); err == nil {
+			return jpg
+		}
+	}
+	return b
+}
+
+// isHEIF tells whether data is a HEIF file by the brand in its ftyp box.
+func isHEIF(b []byte) bool {
+	if len(b) < 12 || string(b[4:8]) != "ftyp" {
+		return false
+	}
+	switch string(b[8:12]) {
+	case "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1":
+		return true
+	}
+	return false
+}
+
+// heifToJPEG decodes a HEIF cover's first frame to JPEG with ffmpeg, whose
+// absence leaves the caller with the error of decoding it as it came.
+func heifToJPEG(b []byte) ([]byte, error) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
+		"-i", "pipe:0", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+	cmd.Stdin = bytes.NewReader(b)
+	return cmd.Output()
 }
 
 // stillCover returns the data of a cover that the decoders read. Some
