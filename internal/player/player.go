@@ -66,6 +66,8 @@ type Player struct {
 	shuffle     bool
 	repeat      RepeatMode
 	volume      float64
+	// speed 是内容时间的播放倍率；1 为原速。output 层会把设备时间换算回内容时间。
+	speed float64
 
 	// A radio goes on with the tracks its feed gives, as the queue nears
 	// its end, for as long as nothing else is played.
@@ -147,7 +149,7 @@ type Player struct {
 }
 
 func New(post func(func())) *Player {
-	p := &Player{post: post, at: -1, volume: 0.8, gain: 1}
+	p := &Player{post: post, at: -1, volume: 0.8, gain: 1, speed: 1}
 	p.after = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	p.now = time.Now
 	p.newOutput = func(decoder audio.Decoder) audioOutput { return audio.NewPlayer(decoder) }
@@ -831,6 +833,28 @@ func (p *Player) SetVolume(v float64) {
 	}
 }
 
+// SetSpeed 设置内容时间的播放倍率（0.5–3）。变速要重建解码器，当前曲目
+// 会从同一内容位置重新接入，进度条和续播秒数因此不会跳。
+func (p *Player) SetSpeed(v float64) {
+	if math.IsNaN(v) || v <= 0 {
+		return
+	}
+	v = min(max(v, 0.5), 3)
+	if v == p.speed {
+		return
+	}
+	position := p.Position()
+	p.speed = v
+	// 远控播放器的速度由远端决定；本地只记住下次播放用的倍率。
+	if p.out == nil || p.remote != nil && p.remote.started {
+		return
+	}
+	p.loadSkipping(p.at, 0, forward, p.playing, position)
+}
+
+// Speed is the content-time playback rate, 1 for normal.
+func (p *Player) Speed() float64 { return p.speed }
+
 // applyGain sets the volume of what plays: the listener's, which the ear
 // hears in powers, and the track's gain, if normalizing.
 func (p *Player) applyGain() {
@@ -1183,6 +1207,12 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 	factory := p.newOutput
 	if factory == nil {
 		factory = func(decoder audio.Decoder) audioOutput { return audio.NewPlayer(decoder) }
+	}
+	if speed := p.speed; speed != 1 {
+		build := factory
+		factory = func(decoder audio.Decoder) audioOutput {
+			return &speedOutput{audioOutput: build(newSpeedDecoder(decoder, speed)), speed: speed}
+		}
 	}
 	out := factory(decoder)
 	p.out = out
