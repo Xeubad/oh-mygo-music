@@ -495,6 +495,8 @@ var zhCN = map[string]string{
 	"Current value":          "当前值",
 	"Song":                   "歌曲",
 	"Similar Songs":          "相似歌曲",
+	"Playback speed":         "播放速度",
+	"You might also like":    "猜你喜欢",
 	"Songs like %s":          "与《%s》相似的歌曲",
 	"Copy Title":             "复制歌名",
 	"Copy Title and Artists": "复制歌名和歌手",
