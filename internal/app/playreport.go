@@ -2,10 +2,23 @@ package app
 
 import (
 	"slices"
+	"time"
 
 	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 )
+
+// homeStale 让某个音源的首页在下次显示时重新加载：插件本地记录的续播位置
+// 只在 played/stopped 后变化，不能让旧首页缓存挡一小时。
+func (a *app) homeStale(source string) {
+	a.post(func() {
+		for _, lib := range a.libs {
+			if lib.id == source {
+				lib.homeAt = time.Time{}
+			}
+		}
+	})
+}
 
 // setupPlayReport 把一次播放的结束交给音源回传平台（听歌打卡）。
 // 总开关和按源关闭都在这里判一次，player 只负责计时和结算。
@@ -14,7 +27,11 @@ func (a *app) setupPlayReport() {
 		if a.settings.PlayReportOff {
 			return false
 		}
-		return !slices.Contains(a.settings.PlayReportOffSources, source)
+		on := !slices.Contains(a.settings.PlayReportOffSources, source)
+		if on {
+			a.homeStale(source)
+		}
+		return on
 	}
 	a.pl.Reported = func(end player.PlayEnd) {
 		reporter, ok := a.sourceByID(end.Track.Source).(music.PlayReporter)
@@ -22,7 +39,10 @@ func (a *app) setupPlayReport() {
 			return
 		}
 		// 插件要等网络，不能挡播放器所在的主线程。
-		go reporter.Stopped(end.Track, end.Heard, end.Duration, end.Position, end.Finished)
+		go func() {
+			reporter.Stopped(end.Track, end.Heard, end.Duration, end.Position, end.Finished)
+			a.homeStale(end.Track.Source)
+		}()
 	}
 }
 

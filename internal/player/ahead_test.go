@@ -71,6 +71,20 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// A track that says where to start plays from there.
+func TestTrackStartAtBeginsThere(t *testing.T) {
+	p, ch, _, q := servedQueue(t, "a")
+	// 定位要经由过渡解码器完成，生产环境里它总是启用。
+	p.Transitions = func() TransitionSettings { return TransitionSettings{} }
+	q[0].Duration = 5000
+	q[0].StartAt = 2000
+	p.PlayQueue(q, 0)
+	settle(t, ch, p)
+	if !p.Playing() || p.Position() < 2*time.Second {
+		t.Fatalf("playing %v at %v, err %q, loading %v", p.Playing(), p.Position(), p.Err(), p.Loading())
+	}
+}
+
 // The next song is asked for once the current one plays, and comes in
 // meanwhile: it then plays from that, its source asked for it once and its
 // address fetched once, as a plugin's may answer only one request.
