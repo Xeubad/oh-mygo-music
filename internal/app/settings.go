@@ -119,8 +119,9 @@ type settings struct {
 	ShareServerURL string `json:"shareServerUrl,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
-	StageStyle     string `json:"stageStyle,omitempty"`
-	StageIntensity string `json:"stageIntensity,omitempty"`
+	StageStyle        string                      `json:"stageStyle,omitempty"`
+	StageIntensity    string                      `json:"stageIntensity,omitempty"`
+	SongStagePalettes map[string]songStagePalette `json:"songStagePalettes,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing

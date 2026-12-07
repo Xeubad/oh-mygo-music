@@ -33,12 +33,12 @@ func (a *app) stageFocusLine(c *ui.Context, line *lyrics.Line, position time.Dur
 				for index, word := range line.Words {
 					since := float32((position - word.Start).Seconds())
 					active := position >= word.Start && position < word.End
-					color, scale := white.Alpha(0.45), float32(1)
+					color, scale := a.stagePalette.ink.secondary, float32(1)
 					if position >= word.Start {
-						color = white.Alpha(0.88)
+						color = a.stagePalette.ink.primary
 					}
 					if active {
-						color = white
+						color = accent
 						scale += 0.055 * motion * float32(math.Sin(math.Pi*float64(clamp01(since/float32(max(0.1, (word.End-word.Start).Seconds()))))))
 					}
 					text := ui.Text(c.Key(index), word.Text).FontSize(size).FontWeight(700).TextColor(color).Scale(scale, scale)

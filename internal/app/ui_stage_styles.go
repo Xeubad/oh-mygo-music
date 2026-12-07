@@ -78,6 +78,8 @@ func (a *app) stageStyleButton(c *ui.Context) {
 			}
 		}
 		m.Separator()
+		m.Submenu(T("Song Colors"), func(menu *ui.Menu) { a.stagePaletteMenu(menu) })
+		m.Separator()
 		intensity := a.settings.StageIntensity
 		if intensity == "" {
 			intensity = "standard"
@@ -384,7 +386,7 @@ func splitParts(words []lyrics.Word, units [][2]int, n int) []tiltPart {
 // the accent, its characters up and down by turns. The whole line is at
 // opacity fade, rising a little as it goes; with sparks, each word throws
 // them as it is sung.
-func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, accent ui.Color, sparks bool, motion float32) {
+func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, primary, accent ui.Color, sparks bool, motion float32) {
 	size := min(w*0.06875, 90)
 	avail := w * 0.85
 	style := func(p tiltPart) (weight int, spacing float32) {
@@ -418,17 +420,17 @@ func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32,
 	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(14).
 		Translate(0, -12*(1-fade)*motion).Opacity(fade).PassThrough().Children(func() {
 		for pi, part := range parts {
-			tiltPartView(c.Key(pi), l.Words[part.from:part.to], part, pos, size, accent, sparks, pi == len(parts)-1, motion)
+			tiltPartView(c.Key(pi), l.Words[part.from:part.to], part, pos, size, primary, accent, sparks, pi == len(parts)-1, motion)
 		}
 	})
 }
 
 // tiltPartView shows a part of a line on 倾诉, its words, as they are at
 // pos, last when the part ends the line.
-func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Duration, size float32, accent ui.Color, sparks, last bool, motion float32) {
+func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Duration, size float32, primary, accent ui.Color, sparks, last bool, motion float32) {
 	ease := func(t float32) float32 { t = clamp01(t); return 1 - (1-t)*(1-t) }
 	since := float32((pos - (words[0].Start - tiltLead)).Seconds())
-	weight, spacing, gap, color, pulse := 400, float32(0.08), float32(0.25), white, float32(0.15)
+	weight, spacing, gap, color, pulse := 400, float32(0.08), float32(0.25), primary, float32(0.15)
 	in := ease(since / 0.55)
 	rise, scale, stagger := 20*(1-in), float32(1), float32(0.04)
 	if part.lean {

@@ -199,7 +199,7 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 				if i == cur {
 					paper = 0.57
 				}
-				p.TextLayout(t.layout, x, y, white.Alpha(paper))
+				p.TextLayout(t.layout, x, y, a.stagePalette.ink.primary.Alpha(paper))
 				if i != cur {
 					return
 				}

@@ -361,13 +361,8 @@ func toWebResults(results []websearch.Result) []ai.WebResult {
 }
 
 func (a *app) aiSettings(c *ui.Context, p palette, s *settings, row settingsRow, block settingsBlock) {
-	settingsHeading(c, block, T("AI Playlist Suggestions"), iconSparkles)
-	block(T("AI Playlist Suggestions"), func() {
-		row(T("Enable AI Suggestions"), T("Let a chat completion service choose one of your own playlists for a song."), func() {
-			if ui.Switch(c.Key("ai-enabled"), &s.AIEnabled).Label(T("Enable AI Suggestions")).Changed() {
-				a.changed()
-			}
-		})
+	settingsHeading(c, block, T("AI Connection"), iconSparkles)
+	block(T("AI Connection"), func() {
 		row(T("Base URL"), T("Any endpoint that answers the OpenAI chat completions protocol."), func() {
 			in := ui.TextInput(c.Key("ai-base-url"), &s.AIBaseURL).Label(T("Base URL")).FontSize(13)
 			if in.Changed() {
@@ -395,6 +390,14 @@ func (a *app) aiSettings(c *ui.Context, p palette, s *settings, row settingsRow,
 			if ui.Button(c.Key("ai-test"), T("Test Connection")).
 				Disabled(a.aiTesting || s.AIBaseURL == "" || s.AIModel == "").Clicked() {
 				a.testAIConnection()
+			}
+		})
+	})
+	settingsHeading(c, block, T("AI Playlist Suggestions"), iconSparkles)
+	block(T("AI Playlist Suggestions"), func() {
+		row(T("Enable AI Suggestions"), T("Let a chat completion service choose one of your own playlists for a song."), func() {
+			if ui.Switch(c.Key("ai-enabled"), &s.AIEnabled).Label(T("Enable AI Suggestions")).Changed() {
+				a.changed()
 			}
 		})
 		// 联网方式：off 关闭；native 让服务商在服务端联网；tavily /

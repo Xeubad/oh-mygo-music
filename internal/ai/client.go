@@ -51,6 +51,13 @@ type Client struct {
 	http *http.Client
 }
 
+type HTTPError struct {
+	StatusCode int
+	message    string
+}
+
+func (e *HTTPError) Error() string { return e.message }
+
 func NewClient(cfg Config) *Client {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -109,7 +116,7 @@ func (c *Client) complete(ctx context.Context, messages []Message, web bool) (st
 		return "", fmt.Errorf("ai: read response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("ai: %s: %s", resp.Status, brief(data))
+		return "", &HTTPError{StatusCode: resp.StatusCode, message: fmt.Sprintf("ai: %s: %s", resp.Status, brief(data))}
 	}
 	var out struct {
 		Choices []struct {

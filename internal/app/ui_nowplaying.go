@@ -263,6 +263,10 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		tint = shown.tint
 	}
 	accent := tint.Mix(white, 0.45)
+	if a.npPane == paneStage {
+		a.stagePalette.ink = a.resolveStageInk(tr, accent)
+		accent = a.stagePalette.ink.accent
+	}
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := ui.Hex("#0b0b0d")
@@ -292,8 +296,22 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				TransformOrigin((from.X+from.W/2)/w, (from.Y+from.H/2)/h).Scale(s, s)
 		}
 		bloom.Children(func() {
+			if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
+				ink := a.stagePalette.ink
+				// 舞台底色只在本窗格生效；视频位于底色之下，留少量透出。
+				alpha := float32(1)
+				if a.mvShown(c) && a.mv.hasPicture(tr) {
+					alpha = 0.90
+				}
+				ui.Box(c.Key("song-stage-color")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Background(ink.bg.Alpha(alpha))
+				return
+			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
 			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall
+			if a.npPane == paneStage && a.settings.CoverBackdrop {
+				// 舞台每拍都要重绘，用封面缓存里的模糊图；无封面的渐变本身就是平滑的。
+				useMaterial = false
+			}
 			// MV 已经是背景了，封面背景不再画，免得把视频盖住。
 			if !a.mvShown(c) || !a.mv.hasPicture(tr) {
 				a.backdrop(c, shown, tint, useMaterial)
@@ -1013,8 +1031,13 @@ func (a *app) radioChip(c *ui.Context, name string) {
 // it is, and the controls.
 func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color) {
 	pl := a.pl
+	ink := a.stagePalette.ink
+	fill := white.Alpha(0.9)
+	if ink.bg.A != 0 {
+		fill = ink.accent
+	}
 	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
-		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35)), 2)
+		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
 				if bmp := bitmap(art); bmp != nil {
@@ -1026,8 +1049,8 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 				// rest of Now Playing does.
 				a.npRise(ui.Row(c).Shrink(1).MinWidth(0).Gap(12).AlignItems(ui.Center), 3).Children(func() {
 					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tr.Name).FontSize(14).FontWeight(700).SingleLine()
-						a.artistLinks(c, tr, white.Alpha(0.55), white).FontSize(12).SingleLine()
+						ui.Text(c, tr.Name).FontSize(14).FontWeight(700).TextColor(ink.primary).SingleLine()
+						a.artistLinks(c, tr, ink.secondary, ink.primary).FontSize(12).SingleLine()
 					})
 					a.likeButton(c.Key("like"), tr, 17, white.Alpha(0.6))
 					a.songMenu(c.Key("more"), tr, 17, white.Alpha(0.6)).Margin(0, 0, 0, -10)
@@ -1055,7 +1078,7 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 						a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, outcome, false, true, true)
 					}
 				}
-				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(ink.secondary)
 				a.speedButton(c, "stage", white.Alpha(0.65), true, false)
 				a.voiceButton(c, "stage", white.Alpha(0.65), true, false)
 				a.sleepTimerButton(c, "stage", white.Alpha(0.65), true, false)
