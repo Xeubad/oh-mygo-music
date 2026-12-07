@@ -483,6 +483,7 @@ func heifToJPEG(b []byte) ([]byte, error) {
 	}
 	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
 		"-i", name, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+	hideConsole(cmd)
 	return cmd.Output()
 }
 
