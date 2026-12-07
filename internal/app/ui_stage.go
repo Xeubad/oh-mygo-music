@@ -19,7 +19,7 @@ import (
 // last says it ends its line.
 type wordShape struct {
 	x, y, rotate, scale, drift float32
-	margin                     float32
+	margin, width              float32
 	last                       bool
 }
 
@@ -61,6 +61,7 @@ func stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
 	for i := range l.Words {
 		ws := seed + float64(i)
 		shapes[i] = wordShape{
+			width:  widths[i],
 			x:      (lineRandom(ws, 1) - 0.5) * 36,
 			y:      (lineRandom(ws, 2) - 0.5) * 36,
 			rotate: (lineRandom(ws, 3) - 0.5) * 10,
@@ -98,6 +99,11 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 	w, h := c.Size()
 	f := min(64, max(36, w*0.045))
 	box := ui.Box(c.Key("stage")).Grow(1)
+	if bounds := box.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
+		w, h = bounds.W, bounds.H
+	} else {
+		h = max(1, h-160)
+	}
 	a.npRise(box, 1)
 	// In a quiet part a hot comment takes the middle, the lyrics nearly
 	// gone under it (ui_quiet.go).
@@ -233,7 +239,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
 func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
-	if len(l.Words) == 0 || !l.WordsSource {
+	if len(l.Words) == 0 {
 		ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(32, 64).Opacity(fade).PassThrough().Children(func() {
 			ui.Text(c, l.Text).FontSize(f).FontWeight(700).TextAlign(ui.Center).TextColor(white)
 		})
@@ -241,33 +247,34 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 	}
 	switch a.settings.StageStyle {
 	case "partita":
-		a.partitaLine(c, l, pos, f, h, fade, accent)
+		a.partitaLine(c, l, pos, f, w, h, fade, accent)
 		return
 	case "tilt":
-		tiltLine(c, l, pos, w, fade, accent, a.settings.StageSparks, a.stageMotion(c))
+		tiltLine(c, l, pos, w, fade, accent, a.settings.StageSparks && a.stageMotion(c) > 0, a.stageMotion(c))
 		return
 	case "spotlight", "wave":
 		a.stageFocusLine(c, l, pos, f, fade, accent)
 		return
 	}
 	seed := float64(l.At / time.Millisecond)
-	shapes := stageShapes(c, l, f)
+	layout := a.lineLayout(c, l, f, w, h)
+	shapes, f := layout.shapes, layout.size
 	// Where the line sits: to one side or the middle, a little up or down.
 	justify := []ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
 	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
-	ui.Row(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, w*0.1).
+	ui.Row(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(60).Padding(0, w*0.1).
 		Wrap().Justify(justify).AlignContent(ui.Center).AlignItems(ui.Center).Translate(0, lift*a.stageMotion(c)).
 		Opacity(fade).PassThrough().Children(func() {
 		for i, word := range l.Words {
-			a.stageWord(c.Key(i), word, shapes[i], pos, f, accent)
+			a.stageWord(c.Key(i), word, shapes[i], pos, f, accent, !l.WordsSource)
 		}
 	})
 }
 
 // stageWord shows a word as it is at pos: waiting to be sung, being sung,
 // or sung.
-func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color) {
+func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color, estimated bool) {
 	const lookahead = 80 * time.Millisecond
 	start := word.Start - lookahead
 	end := max(word.End, word.Start+150*time.Millisecond)
@@ -302,15 +309,20 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 	}
 
 	motion := a.stageMotion(c)
-	if motion == 0 {
+	if motion == 0 || estimated && since <= 0 {
 		color = white.Alpha(0.72)
-		if pos >= word.Start && pos < word.End {
+		if !estimated && pos >= word.Start && pos < word.End {
 			color = accent
 		}
 		ui.Text(c, word.Text).MarginEnd(s.margin).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
 		return
 	}
 	scale = 1 + (scale-1)*motion
+	if estimated {
+		opacity = max(0.72, opacity)
+		x, y, rotate, blur = 0, 0, 0, 0
+		scale = 1 + (scale-1)*0.25
+	}
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x*motion, y*motion).Rotate(rotate*motion).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
 		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)

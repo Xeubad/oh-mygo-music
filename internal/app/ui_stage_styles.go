@@ -230,16 +230,13 @@ func partitaRows(l *lyrics.Line, h float32) []partitaRow {
 // middle, each sliding in from the side of its guide as its first word is
 // due, the words in it springing in as classic's do. The whole line is at
 // opacity fade, swelling a little as it goes.
-func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h, fade float32, accent ui.Color) {
+func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
 	const lookahead = 80 * time.Millisecond
 	motion := a.stageMotion(c)
-	rows := partitaRows(l, h)
-	if wordsLength(l.Words) > 40 {
-		f *= 0.8
-	}
-	f *= 0.8
+	layout := a.lineLayout(c, l, f, w, h)
+	rows, f := layout.rows, layout.size
 	grow := 1 + 0.05*(1-fade)*motion
-	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().
+	ui.Column(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(60).Center().
 		Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
 		for ri, row := range rows {
 			words := l.Words[row.from:row.to]
@@ -254,8 +251,9 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 				e := springStep(since)
 				x, scale, opacity = lerp(row.x+side, row.x, e), lerp(0.85, 1, e), clamp01(since/0.1)
 			}
-			if motion == 0 {
+			if motion == 0 || !l.WordsSource {
 				opacity = 1
+				x, scale = row.x, 1
 			}
 			// The guide, a corner under the row's end, drawn in as it
 			// comes, lit while it is sung.
@@ -267,23 +265,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 				color, alpha = accent, 1
 			}
 
-			shapes := make([]wordShape, len(words))
-			widths := make([]float32, len(words))
-			seed := float64(words[0].Start/time.Millisecond) / 1000
-			for i, w := range words {
-				widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Size: f, Weight: 800})
-				ws := seed + float64(i)*7.13
-				shapes[i] = wordShape{
-					x:      (lineRandom(ws, 1) - 0.5) * 12,
-					y:      (lineRandom(ws, 2) - 0.5) * 12,
-					rotate: (lineRandom(ws, 3) - 0.5) * 6,
-					scale:  row.scale,
-					drift:  (lineRandom(ws, 8) - 0.5) * 20,
-				}
-			}
-			spaceWords(shapes, widths, f*0.1)
-			shapes[len(shapes)-1].margin = 0
-			shapes[len(shapes)-1].last = ri == len(rows)-1
+			shapes := layout.shapes[row.from:row.to]
 
 			pad := f * (row.scale*1.4 - 1) / 2
 			ui.Row(c.Key(ri)).AlignItems(ui.Center).Padding(3, 8).Margin(max(0, pad), 0, max(0, pad)+10, 0).
@@ -304,7 +286,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, h
 				}).
 				Children(func() {
 					for i, w := range words {
-						a.stageWord(c.Key(i), w, shapes[i], pos, f, accent)
+						a.stageWord(c.Key(i), w, shapes[i], pos, f, accent, !l.WordsSource)
 					}
 				})
 		}
@@ -454,6 +436,9 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 	} else if part.tail {
 		size *= 1.18
 	}
+	if motion == 0 {
+		in = 1
+	}
 	row := ui.Row(c).AlignItems(ui.Center).Translate(0, rise*motion).Scale(1+(scale-1)*motion, 1+(scale-1)*motion).Opacity(in)
 	row.Children(func() {
 		k := 0 // characters so far, not counting spaces
@@ -483,6 +468,9 @@ func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Du
 				}
 				s := 1 + swell*pulse*motion
 				shown := ease((since - float32(k)*stagger) / 0.5)
+				if motion == 0 {
+					shown = 1
+				}
 				ch := ui.Text(c.Key([2]int{wi, i}), string(r)).FontSize(size).FontWeight(weight).NoWrap().
 					TextColor(color).MarginEnd(size*spacing).Opacity(shown).Scale(s, s)
 				if part.lean {

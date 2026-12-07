@@ -268,7 +268,14 @@ func TestStageStylesFrame(t *testing.T) {
 	for _, style := range stageStyles {
 		a.settings.StageStyle = style.id
 		tester.Frame()
-		saveFrame(t, dir, "stage-"+map[string]string{"": "flow", "partita": "steps", "tilt": "tilt", "spotlight": "spotlight", "wave": "wave"}[style.id]+".png", tester.Image())
+		name := style.id
+		switch name {
+		case "":
+			name = "flow"
+		case "partita":
+			name = "steps"
+		}
+		saveFrame(t, dir, "stage-"+name+"-reduced.png", tester.Image())
 	}
 	a.pl.Hold(7 * time.Second)
 	for _, style := range []string{"spotlight", "wave"} {

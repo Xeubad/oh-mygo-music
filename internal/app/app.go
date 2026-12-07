@@ -195,6 +195,7 @@ type app struct {
 	lyricTrack    string
 	lyricDisplay  lyricDisplayCache
 	stageDisplay  stageLyricCache
+	stageLayouts  stageLayoutCache
 	sharing       *shareDraft
 	queueOpen     bool
 	queueButton   ui.Handle
