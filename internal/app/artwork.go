@@ -9,6 +9,7 @@ import (
 	_ "image/png"
 	"log"
 	"math"
+	"os"
 	"os/exec"
 	"runtime/debug"
 	"slices"
@@ -466,9 +467,22 @@ func heifToJPEG(b []byte) ([]byte, error) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return nil, err
 	}
+	// ffmpeg 的 HEIF 解析要回退读取，管道输入会报 partial file；先落临时文件。
+	f, err := os.CreateTemp("", "cover-*.heic")
+	if err != nil {
+		return nil, err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
-		"-i", "pipe:0", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
-	cmd.Stdin = bytes.NewReader(b)
+		"-i", name, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
 	return cmd.Output()
 }
 
