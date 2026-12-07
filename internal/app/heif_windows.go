@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -73,6 +74,9 @@ type bitmapInfoHeader struct {
 // systemHEIF decodes the HEIC file at path to JPEG with the system thumbnail
 // provider, at up to 512 px on the longer side.
 func systemHEIF(path string) ([]byte, error) {
+	// COM 按 OS 线程初始化：goroutine 中途换线程会让接口指针失效，先锁线程。
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	// Shell 扩展要求调用线程初始化 COM；解码跑在临时 goroutine 上，通常没初始化。
 	if hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); int32(hr) >= 0 {
 		defer procCoUninitialize.Call()
