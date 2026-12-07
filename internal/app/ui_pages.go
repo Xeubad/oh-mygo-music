@@ -756,7 +756,12 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 			title := ui.Text(c, tr.Name).FontSize(14).FontWeight(500).SingleLine()
 			title.TextColor(title.AnimateColor("name", name, ui.Animation{Duration: 120 * time.Millisecond}))
-			a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+			// 音源给的副标题优先，比如续播卡的「上次听到 3:52」。
+			if tr.Description != "" {
+				ui.Text(c, tr.Description).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0).TextColor(p.muted)
+			} else {
+				a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+			}
 		})
 		if wide {
 			if tr.Album.ID == "" || !a.trackLib(tr).can("album") {
