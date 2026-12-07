@@ -15,6 +15,7 @@ import (
 type showData struct {
 	show        *music.Show
 	episodes    []music.Track
+	related     []music.Show // 首屏附带的「猜你喜欢」
 	page        paged
 	subscribing bool // a subscription or its end is on its way
 	thenPlay    bool // its card's play button waits for it to load
@@ -56,6 +57,9 @@ func (a *app) loadEpisodes(lib *library, id string) {
 			show := page.Show
 			d.show = &show
 			d.episodes = append(d.episodes, page.Episodes...)
+			if offset == 0 {
+				d.related = page.Related
+			}
 			d.page.loaded, d.page.more = true, page.More && len(page.Episodes) > 0
 			a.playLoaded(d)
 		})
@@ -194,6 +198,15 @@ func (a *app) showPage(c *ui.Context) {
 		a.pageFoot(c, &d.page, func() { a.loadEpisodes(lib, id) })
 		if d.page.loaded && len(d.episodes) == 0 {
 			a.empty(c, T("No episodes yet"))
+		}
+		// 猜你喜欢放在目录之后；来源没给就整段不出现。
+		if len(d.related) > 0 {
+			a.section(c, T("You might also like"))
+			ui.Grid(c).Columns(a.columns(c, 150)).GapX(20).GapY(24).Margin(0, 12, 12, 0).Children(func() {
+				for i := range d.related {
+					a.showCard(c.Key(d.related[i].ID), &d.related[i])
+				}
+			})
 		}
 	})
 }

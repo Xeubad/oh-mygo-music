@@ -166,7 +166,9 @@ type Show struct {
 type ShowPage struct {
 	Show     Show    `json:"show"`
 	Episodes []Track `json:"episodes,omitempty"`
-	More     bool    `json:"more,omitempty"`
+	// Related 是详情页的「猜你喜欢」，来源可给可不给。
+	Related []Show `json:"related,omitempty"`
+	More    bool   `json:"more,omitempty"`
 }
 
 // Station is an endless radio: it goes on with what StationNext gives.
