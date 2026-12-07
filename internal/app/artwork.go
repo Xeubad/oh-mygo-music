@@ -30,12 +30,13 @@ import (
 // artwork is a cover, decoded and ready to draw, with what the player
 // derives from it: its color, and a blurred copy to fill a backdrop.
 type artwork struct {
-	bmp      *ui.Bitmap
-	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
-	failed   bool
-	used     time.Time // when it was last asked for
-	size     int       // the bytes it keeps: its data, and the backdrop's pixels
+	bmp       *ui.Bitmap
+	stageJPEG []byte
+	backdrop  *ui.Bitmap
+	tint      ui.Color // the cover's most vivid color
+	failed    bool
+	used      time.Time // when it was last asked for
+	size      int       // the bytes it keeps: its data, and the backdrop's pixels
 }
 
 // artCache loads covers on goroutines and keeps them, up to artLimit
@@ -136,8 +137,14 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 	go func() {
 		c.load(url, l)
 		var blurred *image.RGBA
+		var stageJPEG []byte
 		if l.err == nil && backdrop {
 			blurred = blurImage(l.img)
+			// 只把已解码的小封面交给离线舞台，网页不会收到音源地址、请求头或文件路径。
+			var cover bytes.Buffer
+			if err := jpeg.Encode(&cover, halveTo(l.img, 640), &jpeg.Options{Quality: 86}); err == nil {
+				stageJPEG = cover.Bytes()
+			}
 		}
 		c.post(func() {
 			delete(c.busy, key)
@@ -151,7 +158,7 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 			}
 			// A backdrop shares the bitmap of the cover it is of, which
 			// each counts: the cache keeps either without the other.
-			a := &artwork{bmp: l.bmp, tint: l.tint, used: c.now(), size: l.size}
+			a := &artwork{bmp: l.bmp, stageJPEG: stageJPEG, tint: l.tint, used: c.now(), size: l.size + len(stageJPEG)}
 			if blurred != nil {
 				a.backdrop = ui.NewBitmap(blurred)
 				a.size += len(blurred.Pix)

@@ -106,7 +106,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	other := track
 	other.Source = "other"
 	a.pl.Cue([]music.Track{other})
-	paletteJSON, _ := json.Marshal(testStagePalette)
+	paletteJSON, _ := json.Marshal(ai.StageTheme{Dark: testStagePalette, Light: ai.StagePalette{Background: "#faf9f5", Primary: "#212a36", Secondary: "#485061", Accent: "#315486"}})
 	replies <- response{200, string(paletteJSON)}
 	until(t, posts, func() bool { return a.stagePalette.jobs[key] == nil })
 	if a.resolveStageInk(a.pl.Current(), white).bg.A != 0 || !a.songStagePalette(key).Cover {

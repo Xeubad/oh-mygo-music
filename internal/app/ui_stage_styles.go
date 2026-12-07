@@ -25,6 +25,19 @@ var stageStyles = []struct{ id, label string }{
 	{"tilt", N("Tilt")},
 	{"spotlight", N("Spotlight")},
 	{"wave", N("Sound Wave")},
+	{"still", N("Still")},
+	{"cappella", N("Cappella")},
+	{"claddagh", N("Claddagh")},
+	{"pendolo", N("Pendolo")},
+	{"monet", N("Monet")},
+	{"diorama", N("Diorama")},
+	{"sonnet", N("Sonnet")},
+	{"tempera", N("Tempera")},
+	{"lumiere", N("Lumiere")},
+	{"hanabi", N("Hanabi")},
+	{"nebbia", N("Nebbia")},
+	{"metaphor", N("Metaphor")},
+	{"machi", N("Machi")},
 }
 
 var stageIntensities = []struct{ id, label string }{
@@ -68,15 +81,20 @@ func (a *app) stageStyleButton(c *ui.Context) {
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 	})
 	b.Menu(func(m *ui.Menu) {
-		for _, s := range stageStyles {
-			if m.Item(T(s.label)).Checked(selected.id == s.id).Chosen() && a.settings.StageStyle != s.id {
-				a.settings.StageStyle = s.id
-				if err := a.settings.save(); err != nil {
-					a.toast = T("Could not save display preferences")
+		choices := func(menu *ui.Menu, styles []struct{ id, label string }) {
+			for _, s := range styles {
+				if menu.Item(T(s.label)).Checked(selected.id == s.id).Chosen() && a.settings.StageStyle != s.id {
+					a.settings.StageStyle = s.id
+					if err := a.settings.save(); err != nil {
+						a.toast = T("Could not save display preferences")
+					}
 				}
 			}
 		}
+		choices(m, stageStyles[:7])
+		m.Submenu(T("More lyric styles"), func(menu *ui.Menu) { choices(menu, stageStyles[7:]) })
 		m.Separator()
+		a.webStageMenu(c, m)
 		m.Submenu(T("Song Colors"), func(menu *ui.Menu) { a.stagePaletteMenu(menu) })
 		m.Separator()
 		intensity := a.settings.StageIntensity

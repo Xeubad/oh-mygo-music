@@ -19,6 +19,7 @@ import (
 type songStagePalette struct {
 	Version int             `json:"version"`
 	Colors  ai.StagePalette `json:"colors"`
+	Theme   *ai.StageTheme  `json:"theme,omitempty"`
 	Cover   bool            `json:"cover,omitempty"`
 }
 
@@ -111,7 +112,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	song := a.stageSong(tr)
 	entry := a.songStagePalette(song)
 	job := a.stagePalette.jobs[song]
-	exists := entry.Version == 1 && entry.Colors.Valid()
+	exists := entry.valid()
 	if menu.Item(T("Use Cover Colors")).Radio(!exists || entry.Cover).Chosen() {
 		if job != nil {
 			job.useWhenReady = false
@@ -195,7 +196,7 @@ func (a *app) generateStagePalette(tr *music.Track) {
 				}
 				return
 			}
-			saveErr := a.storeStagePalette(song, songStagePalette{Version: 1, Colors: colors, Cover: !job.useWhenReady})
+			saveErr := a.storeStagePalette(song, songStagePalette{Version: 2, Colors: colors.Dark, Theme: &colors, Cover: !job.useWhenReady})
 			if current {
 				switch {
 				case saveErr != nil && !job.useWhenReady:
@@ -264,7 +265,7 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 		return base
 	}
 	entry := a.songStagePalette(a.stageSong(tr))
-	if entry.Version != 1 || entry.Cover || !entry.Colors.Valid() {
+	if !entry.valid() || entry.Cover {
 		return base
 	}
 	if entry.Colors != a.stagePalette.lastColors {
@@ -272,4 +273,72 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 		a.stagePalette.lastInk = readableStageInk(entry.Colors)
 	}
 	return a.stagePalette.lastInk
+}
+
+func (e songStagePalette) valid() bool {
+	return e.Version == 1 && e.Colors.Valid() || e.Version == 2 && e.Theme.Valid()
+}
+
+func readableOn(bg, fg ui.Color) ui.Color {
+	l := stageLuminance(bg)
+	end := white
+	if l > 0.179 {
+		end = ui.RGB(0, 0, 0)
+	}
+	for {
+		f := stageLuminance(fg)
+		if (max(l, f)+0.05)/(min(l, f)+0.05) >= 4.5 {
+			return fg
+		}
+		next := fg.Mix(end, 0.16)
+		if next == fg {
+			return end
+		}
+		fg = next
+	}
+}
+
+func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]any {
+	p := entry.Colors
+	if entry.Theme.Valid() {
+		if key.light {
+			p = entry.Theme.Light
+		} else {
+			p = entry.Theme.Dark
+		}
+	}
+	if !p.Valid() || key.light && !entry.Theme.Valid() {
+		tint := ui.Hex("#6377a2")
+		if key.art != nil && !key.art.failed {
+			tint = key.art.tint
+		}
+		if entry.Colors.Valid() {
+			tint = ui.Hex(entry.Colors.Accent)
+		}
+		if key.light {
+			p = ai.StagePalette{Background: stageCSSColor(tint.Mix(white, .89)), Primary: "#192432", Secondary: "#435469", Accent: stageCSSColor(tint)}
+		} else {
+			p = ai.StagePalette{Background: stageCSSColor(tint.Mix(ui.Hex("#080c16"), .86)), Primary: "#f0f1ef", Secondary: "#c6ceda", Accent: stageCSSColor(tint.Mix(ui.Hex("#ffdf98"), .55))}
+		}
+	}
+	bg := ui.Hex(p.Background)
+	ink := stageInk{bg: bg, primary: readableOn(bg, ui.Hex(p.Primary)), secondary: readableOn(bg, ui.Hex(p.Secondary)), accent: readableOn(bg, ui.Hex(p.Accent))}
+	a.stagePalette.ink = ink
+	intensity := "normal"
+	switch key.intensity {
+	case "gentle":
+		intensity = "calm"
+	case "lively":
+		intensity = "chaotic"
+	}
+	t := map[string]any{"name": "Oh MyGo", "fontStyle": "serif", "animationIntensity": intensity, "backgroundColor": p.Background, "primaryColor": stageCSSColor(ink.primary), "secondaryColor": stageCSSColor(ink.secondary), "accentColor": stageCSSColor(ink.accent)}
+	if entry.Theme.Valid() {
+		words := make([]ai.StageWordColor, 0, len(entry.Theme.WordColors))
+		for _, w := range entry.Theme.WordColors {
+			w.Color = stageCSSColor(readableOn(bg, ui.Hex(w.Color)))
+			words = append(words, w)
+		}
+		t["wordColors"], t["lyricsIcons"] = words, entry.Theme.Icons
+	}
+	return t
 }

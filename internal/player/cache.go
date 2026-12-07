@@ -26,6 +26,19 @@ type Cache struct {
 	limit int64 // in bytes; 0 keeps nothing
 }
 
+// OpenStageAudio 只开放已经完整缓存且匹配录音的文件，不为可视化另发音源请求。
+func (c *Cache) OpenStageAudio(t music.Track, recording string) *os.File {
+	f, stream, ok := c.find(t.Source, t.ID, "")
+	if !ok {
+		return nil
+	}
+	if recording != "" && stream.PlaybackID != recording {
+		f.Close()
+		return nil
+	}
+	return f
+}
+
 // NewCache returns a cache in dir of limit bytes.
 func NewCache(dir string, limit int64) *Cache {
 	return &Cache{dir: dir, limit: limit}

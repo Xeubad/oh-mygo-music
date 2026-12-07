@@ -13,6 +13,9 @@ import (
 const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
+	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || !usesFoliaStage(a.settings.StageStyle) || c.WindowHidden()) {
+		a.leaveWebStage()
+	}
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal

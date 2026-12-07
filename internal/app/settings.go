@@ -119,9 +119,13 @@ type settings struct {
 	ShareServerURL string `json:"shareServerUrl,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
-	StageStyle        string                      `json:"stageStyle,omitempty"`
-	StageIntensity    string                      `json:"stageIntensity,omitempty"`
-	SongStagePalettes map[string]songStagePalette `json:"songStagePalettes,omitempty"`
+	StageStyle         string                      `json:"stageStyle,omitempty"`
+	StageBackground    string                      `json:"stageBackground,omitempty"`
+	StageBackgroundURL string                      `json:"stageBackgroundURL,omitempty"`
+	StageBeatMode      string                      `json:"stageBeatMode,omitempty"`
+	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
+	StageIntensity     string                      `json:"stageIntensity,omitempty"`
+	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing
@@ -381,6 +385,10 @@ func (s settings) save() error {
 	if err != nil {
 		return err
 	}
+	return atomicWrite(path, b)
+}
+
+func atomicWrite(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

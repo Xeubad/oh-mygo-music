@@ -269,6 +269,9 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	accent := tint.Mix(white, 0.45)
 	if a.npPane == paneStage {
 		a.stagePalette.ink = a.resolveStageInk(tr, accent)
+		if a.webStageVisible() && a.stageWeb.ink.bg.A != 0 {
+			a.stagePalette.ink = a.stageWeb.ink
+		}
 		accent = a.stagePalette.ink.accent
 	}
 
@@ -307,12 +310,15 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				TransformOrigin((from.X+from.W/2)/w, (from.Y+from.H/2)/h).Scale(s, s)
 		}
 		bloom.Children(func() {
+			if a.webStageVisible() {
+				return
+			}
 			if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
 				// 无视频时根节点已经铺好实底，省去一遍全屏混合。
 				if a.mvShown(c) && a.mv.hasPicture(tr) {
 					ui.Box(c.Key("song-stage-color")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Background(bg.Alpha(0.90))
+					return
 				}
-				return
 			}
 			if readingStage {
 				if shown != nil && a.settings.CoverBackdrop {
@@ -497,6 +503,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		return
 	}
 	{
+		webStage := a.npPane == paneStage && a.mountWebStage(c, tr, art)
 		// 墙铺满整窗，关闭条改由 wallPane 在墙之后画；其余页签里它占住顶部一行。
 		if a.npPane != paneWall {
 			a.npClose(c, pointerIn, false)
@@ -510,7 +517,11 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 				a.stageLanguageButton(c)
 				a.lyricTimingButton(c, tr)
 			})
-			a.stage(c, tr, accent)
+			if !webStage {
+				a.stage(c, tr, accent)
+			} else {
+				ui.Box(c.Key("stage")).Grow(1).PassThrough()
+			}
 			a.stageBar(c, tr, art, accent)
 			return
 		}
@@ -1065,7 +1076,11 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	if ink.bg.A != 0 {
 		fill = ink.accent
 	}
-	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
+	bar := ui.Column(c).Padding(0, 48, 28, 48).Gap(10)
+	if a.webStageVisible() {
+		bar.Background(ink.bg.Alpha(0.94))
+	}
+	bar.Children(func() {
 		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -1081,11 +1096,11 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 						ui.Text(c, tr.Name).FontSize(14).FontWeight(700).TextColor(ink.primary).SingleLine()
 						a.artistLinks(c, tr, ink.secondary, ink.primary).FontSize(12).SingleLine()
 					})
-					a.likeButton(c.Key("like"), tr, 17, white.Alpha(0.6))
-					a.songMenu(c.Key("more"), tr, 17, white.Alpha(0.6)).Margin(0, 0, 0, -10)
+					a.likeButton(c.Key("like"), tr, 17, ink.secondary)
+					a.songMenu(c.Key("more"), tr, 17, ink.secondary).Margin(0, 0, 0, -10)
 				})
 			})
-			a.npRise(ui.Row(c), 3).Children(func() { a.transport(c, white, white.Alpha(0.45), accent, 22) })
+			a.npRise(ui.Row(c), 3).Children(func() { a.transport(c, ink.primary, ink.secondary, accent, 22) })
 			a.npRise(ui.Row(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(8), 4).Children(func() {
 				fb := pl.Feedback()
 				a.syncPlaybackDetailsState(tr, fb)
@@ -1108,10 +1123,10 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 					}
 				}
 				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(ink.secondary)
-				a.speedButton(c, "stage", white.Alpha(0.65), true, false)
-				a.voiceButton(c, "stage", white.Alpha(0.65), true, false)
-				a.sleepTimerButton(c, "stage", white.Alpha(0.65), true, false)
-				a.volumeButton(c, white.Alpha(0.65))
+				a.speedButton(c, "stage", ink.secondary, true, false)
+				a.voiceButton(c, "stage", ink.secondary, true, false)
+				a.sleepTimerButton(c, "stage", ink.secondary, true, false)
+				a.volumeButton(c, ink.secondary)
 			})
 		})
 	})

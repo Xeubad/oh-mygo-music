@@ -198,6 +198,7 @@ type app struct {
 	stageLayouts  stageLayoutCache
 	fumePage      fumePage
 	stagePalette  stagePaletteState
+	stageWeb      stageWebHost
 	sharing       *shareDraft
 	queueOpen     bool
 	queueButton   ui.Handle
@@ -568,6 +569,7 @@ func Run() error {
 			a.volume = 0.8
 		}
 		a.setPlayerVolume(a.volume)
+		a.registerStageProtocol()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Hidden:        a.startupTray,
@@ -608,8 +610,8 @@ func Run() error {
 		})
 		a.win.OnHide(a.syncDock)
 		// 窗口隐藏或最小化时，识曲面板所依赖的可见状态与设备都该停下。
-		a.win.OnHide(func() { a.stopRecognition() })
-		a.win.OnMinimize(func() { a.stopRecognition() })
+		a.win.OnHide(func() { a.stopRecognition(); a.leaveWebStage() })
+		a.win.OnMinimize(func() { a.stopRecognition(); a.leaveWebStage() })
 		// Hidden, it draws nothing for a while: what the heap took for
 		// the pages it showed goes back to the system, which Go would
 		// keep for minutes.
@@ -649,6 +651,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if stop := a.stageWeb.beats.cancel; stop != nil {
+			stop()
+		}
+		a.leaveWebStage()
 		a.stopRecognition()
 		a.closeMV()
 		a.cancelSleepTimer()

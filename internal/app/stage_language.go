@@ -41,6 +41,7 @@ func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Lin
 			switch language {
 			case "original":
 				line.Translation = ""
+				line.Romanization = ""
 			case "translation":
 				if strings.TrimSpace(line.Translation) != "" {
 					line.Text = line.Translation
@@ -49,6 +50,8 @@ func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Lin
 					line.WordsSource = false
 				}
 				line.Translation = ""
+				line.Romanization = ""
+				line.BackgroundVocals = nil
 			}
 			// 来源可能把假名和组合音标拆成两个时间点。显示单元合并完整字素，保留原首尾时间。
 			if joins := stageJoinedWords(line.Words); joins != nil {
