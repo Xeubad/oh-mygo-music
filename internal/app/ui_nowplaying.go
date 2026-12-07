@@ -409,7 +409,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 	switch episode := tr.ShowID != ""; {
 	case episode && a.npPane == paneWall:
 		a.npPane = paneQueue
-	case episode && (a.npPane == paneLyrics || a.npPane == paneStage):
+	case episode && a.npPane == paneStage:
+		a.npPane = paneShow
+		if a.captionsOn() {
+			a.npPane = paneCaptions
+		}
+	// 播客单集：来源自己有逐句歌词就用它，没有才退回简介/本地转写。
+	case episode && a.npPane == paneLyrics && !a.trackLib(tr).can("lyrics"):
 		a.npPane = paneShow
 		if a.captionsOn() {
 			a.npPane = paneCaptions
@@ -762,6 +768,11 @@ func (a *app) npTabs() []npTab {
 	var tabs []npTab
 	if tr != nil && tr.ShowID != "" {
 		tabs = []npTab{{paneShow, T("About")}}
+		// 来源自己给了逐句歌词（如番茄听书），就多一个歌词页签；
+		// 没有的来源维持原样，只显示简介与本地转写。
+		if a.trackLib(tr).can("lyrics") {
+			tabs = append(tabs, npTab{paneLyrics, T("Lyrics")})
+		}
 		if a.captionsShown() {
 			tabs = append(tabs, npTab{paneCaptions, T("Captions")})
 		}
