@@ -59,7 +59,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	track := song("same", "Evening Tide", "Wind")
 	track.Source = "fake"
 	a.pl.Cue([]music.Track{track})
-	a.pl.SetLyrics(lyrics.Build("[00:01]"+strings.Repeat("夜", 400), "[00:01]private translation"))
+	a.pl.SetLyrics(lyrics.Build("[00:01]风吹过", "[00:01]private translation"))
 	a.pl.Seek(2 * time.Second)
 	a.nowPlaying, a.npPane = true, paneStage
 	tt := ui.NewTester(a.view, 900, 640)
@@ -121,7 +121,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 		t.Fatal("cache leaked model input")
 	}
 	a.pl.Cue([]music.Track{track})
-	a.pl.SetLyrics(lyrics.Build("[00:01]"+strings.Repeat("夜", 400), "[00:01]private translation"))
+	a.pl.SetLyrics(lyrics.Build("[00:01]风吹过", "[00:01]private translation"))
 	tt.Frame()
 	choose("Use Saved Colors")
 	if a.resolveStageInk(a.pl.Current(), white).bg.A != 255 || count.Load() != 1 {
@@ -130,7 +130,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	choose("Include Lyric Excerpt")
 	choose("Regenerate Song Colors")
 	data = requestBody()
-	if data["excerpt"] != strings.Repeat("夜", 300) || len(data) != 3 {
+	if data["excerpt"] != "风吹过" || len(data) != 3 {
 		t.Fatalf("unexpected excerpt %v", data)
 	}
 	replies <- response{200, `{"background":"red"}`}
@@ -151,6 +151,13 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 
 // 同色、极亮和极暗返回都要在最亮的合成背景上可读，存盘失败仍能在本次会话使用。
 func TestStagePaletteContrastAndWriteFailure(t *testing.T) {
+	long := lyrics.Build("[00:01]"+strings.Repeat("夜", 400), "")
+	if got := stageExcerpt(long); got != strings.Repeat("夜", 300) {
+		t.Fatal("excerpt exceeded 300 characters")
+	}
+	if got := stageExcerpt(lyrics.Build(strings.Repeat("[00:01]夜\n", 12), "")); strings.Count(got, "\n") != 7 {
+		t.Fatal("excerpt exceeded eight lines")
+	}
 	for _, s := range []string{"#ffffff", "#000000", "#808080", "#05cc8d"} {
 		ink := readableStageInk(ai.StagePalette{Background: s, Primary: s, Secondary: s, Accent: s})
 		for _, bg := range []ui.Color{ink.bg, ink.bg.Alpha(.90).Over(white), ink.bg.Alpha(.90).Over(ui.RGB(0, 0, 0))} {

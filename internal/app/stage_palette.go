@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -26,7 +25,8 @@ type songStagePalette struct {
 type stageSong struct {
 	key string
 	// 无稳定来源身份时仅按本次播放项区分，绝不写入设置。
-	item *music.Track
+	entry uint64
+	item  *music.Track
 }
 type stagePaletteJob struct{ useWhenReady bool }
 type stagePaletteState struct {
@@ -48,6 +48,9 @@ func (a *app) stageSong(tr *music.Track) stageSong {
 		digest := sha256.Sum256([]byte(key))
 		return stageSong{key: hex.EncodeToString(digest[:])}
 	}
+	if order, at := a.pl.PlayOrder(); tr == a.pl.Current() && at >= 0 && at < len(order) {
+		return stageSong{entry: a.pl.QueueEntryID(order[at])}
+	}
 	return stageSong{item: tr}
 }
 
@@ -68,7 +71,6 @@ func (a *app) storeStagePalette(song stageSong, entry songStagePalette) error {
 		}
 		return nil
 	}
-	a.settings.SongStagePalettes = maps.Clone(a.settings.SongStagePalettes)
 	if a.settings.SongStagePalettes == nil {
 		a.settings.SongStagePalettes = make(map[string]songStagePalette)
 	}
@@ -196,6 +198,8 @@ func (a *app) generateStagePalette(tr *music.Track) {
 			saveErr := a.storeStagePalette(song, songStagePalette{Version: 1, Colors: colors, Cover: !job.useWhenReady})
 			if current {
 				switch {
+				case saveErr != nil && !job.useWhenReady:
+					a.toast = T("Song colors are available for this session only")
 				case saveErr != nil:
 					a.toast = T("Colors applied for this session; could not save")
 				case !job.useWhenReady:
