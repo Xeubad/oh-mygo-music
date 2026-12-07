@@ -91,6 +91,33 @@ func (c *wallCamera) flingFrom(vx, vy float64) {
 	c.fling = &wallFling{vx, vy}
 }
 
+// clampTo 把镜头关在墙的范围内：到最后一首歌就停，不滑进空白；墙开头
+// 允许回看半屏，第一张卡居中的镜头不会被拉到左上角。弹簧目标一起收，
+// 到位后停稳，不会每帧被重新推出去。
+func (c *wallCamera) clampTo(minX, maxX, minY, maxY float64) {
+	clamp := func(v, lo, hi float64) float64 { return math.Min(math.Max(v, lo), hi) }
+	if x := clamp(c.x, minX, maxX); x != c.x {
+		c.x, c.vx = x, 0
+		// 撞到墙边的那一轴停下，另一半的甩动继续走。
+		if c.fling != nil && (x == minX && c.fling.vx > 0 || x == maxX && c.fling.vx < 0) {
+			c.fling.vx = 0
+		}
+	}
+	if y := clamp(c.y, minY, maxY); y != c.y {
+		c.y, c.vy = y, 0
+		if c.fling != nil && (y == minY && c.fling.vy > 0 || y == maxY && c.fling.vy < 0) {
+			c.fling.vy = 0
+		}
+	}
+	if c.fling != nil && c.fling.vx == 0 && c.fling.vy == 0 {
+		c.fling = nil
+	}
+	if c.target != nil {
+		c.target.X = clamp(c.target.X, minX, maxX)
+		c.target.Y = clamp(c.target.Y, minY, maxY)
+	}
+}
+
 // step 推进 dt 秒；返回这一帧镜头是否动了。
 func (c *wallCamera) step(dt float64) bool {
 	left := math.Min(math.Max(dt, 0), wallMaxFrameDT)

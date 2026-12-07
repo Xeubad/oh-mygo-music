@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -57,14 +58,18 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	t.Helper()
 	const top = 64
 	ws := &a.wallState
-	n := len(a.pl.Queue())
+	queue := a.pl.Queue()
+	order, at := a.pl.PlayOrder()
+	vis := a.wallVisible(queue, order, at)
+	n := len(vis)
 	cols, rows := wallPeriod(n)
 	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	for by := -3; by <= 3; by++ {
 		for bx := -3; bx <= 3; bx++ {
 			cells := wallBlockCells(bx, by, ws)
 			for s := range cells {
-				if wallSongAt(bx, by, s, n, cols, rows) != song {
+				k := wallSongAt(bx, by, s, n, cols, rows)
+				if k < 0 || vis[k] != song {
 					continue
 				}
 				w := wallWorld(bx, by, cells[s], p, gap)
@@ -742,14 +747,17 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	if got := ws.expID; got != id {
 		t.Fatalf("the card switched to entry %d after Play Next, want %d", got, id)
 	}
-	n := len(a.pl.Queue())
+	queue := a.pl.Queue()
+	order, at := a.pl.PlayOrder()
+	vis := a.wallVisible(queue, order, at)
+	n := len(vis)
 	cols, rows := wallPeriod(n)
 	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
-	if got := a.wallRefID(here, n, cols, rows); got != id {
+	if got := a.wallRefID(here, vis, n, cols, rows); got != id {
 		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
 	}
-	if got := a.pl.Queue()[wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n, cols, rows)].Name; got != "歌005" {
-		t.Errorf("the big card now shows %s, want 歌005", got)
+	if k := wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n, cols, rows); k < 0 || queue[order[vis[k]]].Name != "歌005" {
+		t.Errorf("the big card no longer shows 歌005")
 	}
 }
 
@@ -1332,6 +1340,303 @@ func TestWallNextFrames(t *testing.T) {
 		tt.Frame()
 	}
 	saveFrame(t, dir, "wall-next-return-settled.png", tt.Image())
+}
+
+// 墙滚到右下角时向电台续取：新歌接在队列后面，墙跟着变长；普通队列
+// 没有电台可续，到边就是到头。
+func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 40)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i))
+	}
+	a.pl.Cue(tracks)
+	asked := 0
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+		asked++
+		more := make([]music.Track, 8)
+		for i := range more {
+			id := 40 + asked*8 + i
+			more[i] = song(fmt.Sprintf("s%d", id), fmt.Sprintf("歌%03d", id))
+		}
+		got(more)
+	})
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 40 {
+		t.Fatalf("the wall asked for more before reaching its end: %d songs", got)
+	}
+	// 一路滚到墙的右下角，续取的歌随后接在队列末尾。
+	tt.Wheel(600, 400, -4000, 0)
+	tt.Wheel(600, 400, 0, 4000)
+	tt.Frame()
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 48 {
+		t.Fatalf("the wall did not ask for more at its edge: %d songs", got)
+	}
+	// 墙上每一格都是不同的队列项，新歌没有把旧歌重铺一遍。
+	n := len(a.pl.Queue())
+	cols, rows := wallPeriod(n)
+	seen := map[int]bool{}
+	for by := range rows {
+		for bx := range cols {
+			for s := range wallSlots {
+				pos := wallSongAt(bx, by, s, n, cols, rows)
+				if pos < 0 {
+					continue
+				}
+				if seen[pos] {
+					t.Fatalf("song %d is on the wall twice", pos+1)
+				}
+				seen[pos] = true
+			}
+		}
+	}
+	if len(seen) != n {
+		t.Errorf("the wall shows %d of %d songs", len(seen), n)
+	}
+}
+
+// 普通队列没有电台续取：滚到墙边也不会有新歌进来。
+func TestWallDoesNotFeedAPlainQueue(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	tt.Wheel(600, 400, -4000, 0)
+	tt.Wheel(600, 400, 0, 4000)
+	tt.Frame()
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 40 {
+		t.Errorf("a plain queue grew to %d songs at the wall's end", got)
+	}
+}
+
+// wallShown is the play positions the wall actually lays out.
+func wallShown(a *app) []int {
+	queue := a.pl.Queue()
+	order, at := a.pl.PlayOrder()
+	return a.wallVisible(queue, order, at)
+}
+
+// 队列里两条同一录音时，墙只画一条；点它展开的是那一条，移除后另一条接上来。
+func TestWallShowsOneCopyOfARecording(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{
+		song("a1", "同一首", "歌手"),
+		song("a2", "同一首", "歌手"),
+		song("b1", "另一首", "歌手"),
+	})
+	a.pl.Hold(18 * time.Second)
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetMenuPresentation(ui.PopoverMenus)
+		a.view(c)
+	}, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if got := wallShown(a); !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("the wall lays out %v, want the recording once and 另一首", got)
+	}
+	// 点「另一首」展开的是它自己的队列项，不是被去重藏起来的那条。
+	r := wallRectInView(t, a, 2)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(2); got != want {
+		t.Fatalf("the click opened entry %d, want %d", got, want)
+	}
+	// 移除墙上那唯一一张「同一首」；同一录音的第二份接上来，队列本身不被改写。
+	if err := tt.RightClick("同一首"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(T("Remove from Queue")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if q := a.pl.Queue(); len(q) != 2 || q[0].ID != "a2" {
+		t.Fatalf("removing the cover left %v, want a2 and b1", q)
+	}
+	if got := len(wallShown(a)); got != 2 {
+		t.Errorf("the wall shows %d songs after the removal, want 2", got)
+	}
+}
+
+// 电台续取带回同一录音的另一份时不上墙，新歌照常接上；全是重复时退避，
+// 不每帧伸手要。
+func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 40)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
+	}
+	a.pl.Cue(tracks)
+	asked := 0
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+		asked++
+		more := make([]music.Track, 16)
+		if asked == 1 {
+			for i := range 8 {
+				// 与队列里已有的歌同录音，来源条目不同：播放器照常追加，墙不画。
+				more[i] = song(fmt.Sprintf("dup%d-%d", asked, i), fmt.Sprintf("歌%03d", i), "歌手")
+			}
+			for i := 8; i < 16; i++ {
+				more[i] = song(fmt.Sprintf("new%d-%d", asked, i), fmt.Sprintf("新歌%d-%d", asked, i), "歌手")
+			}
+		} else {
+			// 之后全是重复录音，墙没有可铺的新东西。
+			for i := range 16 {
+				more[i] = song(fmt.Sprintf("dup%d-%d", asked, i), fmt.Sprintf("歌%03d", i%8), "歌手")
+			}
+		}
+		got(more)
+	})
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// 滚到墙的右下角：第一批 8 条重复进队列但不上墙，8 条新歌上墙。
+	tt.Wheel(600, 400, -4000, 0)
+	tt.Wheel(600, 400, 0, 4000)
+	tt.Frame()
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 56 {
+		t.Fatalf("the first batch left %d queue entries, want 56", got)
+	}
+	vis := wallShown(a)
+	if len(vis) != 48 {
+		t.Fatalf("the wall lays out %d songs, want 48", len(vis))
+	}
+	order, _ := a.pl.PlayOrder()
+	if got := a.pl.Queue()[order[vis[len(vis)-1]]].Name; got != "新歌1-15" {
+		t.Errorf("the wall ends at %s, want the new song", got)
+	}
+
+	// 还在末尾，节流过后再要一次；这批全是重复，墙不再变长，也不连着要。
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if asked != 2 {
+		t.Fatalf("the wall asked %d times, want a second try after the throttle", asked)
+	}
+	if got := len(wallShown(a)); got != 48 {
+		t.Fatalf("duplicate recordings grew the wall to %d songs", got)
+	}
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	tt.Advance(30 * time.Second)
+	tt.Frame()
+	if asked != 2 {
+		t.Errorf("the wall kept asking with nothing new: %d times", asked)
+	}
+}
+
+// 聚合漫游入口同样适用：缓冲里与队列同录音的歌被混排过滤，新歌才接上墙。
+func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 40)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
+	}
+	a.pl.Cue(tracks)
+	buf := make([]music.Track, 16)
+	for i := range 8 {
+		buf[i] = song(fmt.Sprintf("dup%d", i), fmt.Sprintf("歌%03d", i), "歌手")
+		buf[i].Source = "fake"
+	}
+	for i := 8; i < 16; i++ {
+		buf[i] = song(fmt.Sprintf("new%d", i), fmt.Sprintf("新歌%d", i), "歌手")
+		buf[i].Source = "fake"
+	}
+	a.roam = roamState{
+		picks:   map[string]string{"fake": "station"},
+		weights: map[string]int{"fake": 1},
+		buf:     map[string][]music.Track{"fake": buf},
+		seen:    map[string]bool{},
+	}
+	a.pl.AttachRadio(roamRadioName(), a.radioFeed(roamRadioName()))
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Wheel(600, 400, -4000, 0)
+	tt.Wheel(600, 400, 0, 4000)
+	tt.Frame()
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 48 {
+		t.Fatalf("the roam feed left %d songs, want 48", got)
+	}
+	if got := len(wallShown(a)); got != 48 {
+		t.Errorf("the wall lays out %d songs, want 48", got)
+	}
+}
+
+// 同源同 ID 的 Live 重复项只画一份；播放第二份时它顶替第一份，墙打开的就是
+// 正在播的那一份，点另一首展开的也是它自己的队列项。
+func TestWallShowsOneCopyOfARepeatedLive(t *testing.T) {
+	a := newTestApp()
+	live := song("live", "同一首（Live）", "歌手")
+	live.Source = "fake"
+	b := song("b", "另一首", "歌手")
+	b.Source = "fake"
+	a.pl.Cue([]music.Track{live, live, b})
+	a.pl.Jump(1)
+	a.pl.Hold(18 * time.Second)
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if got := wallShown(a); !slices.Equal(got, []int{1, 2}) {
+		t.Fatalf("the wall lays out %v, want the playing copy and 另一首", got)
+	}
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(1); got != want {
+		t.Fatalf("the wall opened entry %d, want the playing %d", got, want)
+	}
+	r := wallRectInView(t, a, 2)
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(2); got != want {
+		t.Fatalf("the click opened entry %d, want %d", got, want)
+	}
+}
+
+// 电台回包为空时不连着要：等够退避时间再试。
+func TestWallDoesNotKeepAskingAnEmptyRadio(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 40)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
+	}
+	a.pl.Cue(tracks)
+	asked := 0
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+		asked++
+		got(nil)
+	})
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Wheel(600, 400, -4000, 0)
+	tt.Wheel(600, 400, 0, 4000)
+	tt.Frame()
+	tt.Frame()
+	if asked != 1 {
+		t.Fatalf("the wall asked %d times, want 1", asked)
+	}
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	tt.Advance(30 * time.Second)
+	tt.Frame()
+	if asked != 1 {
+		t.Errorf("the wall re-asked an empty radio %d times", asked)
+	}
 }
 
 // solidBitmap is a cover of col, lighter toward its foot.

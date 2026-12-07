@@ -397,6 +397,22 @@ func (p *Player) refill() {
 	if p.feed == nil || p.feeding || p.at < len(p.order)-2 {
 		return
 	}
+	p.fetchFeed()
+}
+
+// FeedMore asks the radio for a batch now, as the wall does when the camera
+// reaches the last cover, rather than waiting for playback to near the end.
+// Reports whether there was a radio to ask.
+func (p *Player) FeedMore() bool {
+	if p.feed == nil || p.feeding {
+		return false
+	}
+	p.fetchFeed()
+	return true
+}
+
+// fetchFeed asks the feed for more and appends what it gives.
+func (p *Player) fetchFeed() {
 	p.feeding = true
 	gen := p.radioGen
 	p.feed(func(more []music.Track) {
