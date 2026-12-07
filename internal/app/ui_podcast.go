@@ -66,11 +66,27 @@ func (a *app) loadEpisodes(lib *library, id string) {
 	}()
 }
 
-// playEpisodes plays the episodes loaded, from the first that can play.
-func (a *app) playEpisodes(d *showData) {
-	if len(d.episodes) > 0 {
-		a.pl.PlayQueue(d.episodes, 0)
+// resumeIndex finds the episode the source marked to resume from, or -1.
+func resumeIndex(episodes []music.Track) int {
+	for i := range episodes {
+		if episodes[i].StartAt > 0 {
+			return i
+		}
 	}
+	return -1
+}
+
+// playEpisodes plays the episodes loaded, from the source's resume point when
+// there is one, otherwise from the first that can play.
+func (a *app) playEpisodes(d *showData) {
+	if len(d.episodes) == 0 {
+		return
+	}
+	start := resumeIndex(d.episodes)
+	if start < 0 {
+		start = 0
+	}
+	a.pl.PlayQueue(d.episodes, start)
 }
 
 // playShow plays a show's episodes from its first, from its card, once it and
@@ -175,7 +191,12 @@ func (a *app) showPage(c *ui.Context) {
 				}
 				ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
 					a.resourceCommentsButton(c, "show", show.ID, show.Name)
-					if pillButton(c.Key("play"), iconPlay, T("Play"), p.accent, p.onAccent).Clicked() {
+					// 有续播章时大按钮直接写章节名，点一下从上次的位置开始。
+					playLabel := T("Play")
+					if i := resumeIndex(d.episodes); i >= 0 {
+						playLabel = d.episodes[i].Name
+					}
+					if pillButton(c.Key("play"), iconPlay, playLabel, p.accent, p.onAccent).Clicked() {
 						a.playEpisodes(d)
 					}
 					if a.can("subscribeShow") {
