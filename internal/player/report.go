@@ -52,7 +52,12 @@ func (p *Player) beginReport() {
 	if p.track == nil {
 		return
 	}
-	p.report.follow(*p.track, p.Position())
+	// 起播瞬间输出还停在定位前，报告的位置不能低于这次播放的起点。
+	pos := p.Position()
+	if pos < p.playFrom {
+		pos = p.playFrom
+	}
+	p.report.follow(*p.track, pos)
 	p.sampleReport()
 }
 

@@ -149,3 +149,26 @@ func TestReportPauseDoesNotSettle(t *testing.T) {
 		t.Errorf("settled %+v on a pause", ends)
 	}
 }
+
+// 续播起播后马上切歌，报告位置不能退回 0，否则续播点会被清掉。
+func TestResumeReportsItsStart(t *testing.T) {
+	p, ch, _, q := servedQueue(t, "a", "b")
+	p.Transitions = func() TransitionSettings { return TransitionSettings{} }
+	q[0].Duration = 5000
+	q[0].StartAt = 2000
+	p.PlayQueue(q, 0)
+	settle(t, ch, p)
+	// 记录从真正起播才开始，等它跟上；马上切歌时它也必须已经拿着起点。
+	deadline := time.After(2 * time.Second)
+	for p.report.last == 0 {
+		select {
+		case fn := <-ch:
+			fn()
+		case <-deadline:
+			t.Fatal("playback never reported")
+		}
+	}
+	if p.report.last < 2*time.Second {
+		t.Fatalf("reporting from %v (playFrom %v, pos %v) after resuming at 2s", p.report.last, p.playFrom, p.Position())
+	}
+}

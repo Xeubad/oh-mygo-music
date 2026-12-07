@@ -68,6 +68,8 @@ type Player struct {
 	volume      float64
 	// speed 是内容时间的播放倍率；1 为原速。output 层会把设备时间换算回内容时间。
 	speed float64
+	// playFrom 是本次播放请求的起点（含续播 StartAt）；播放头追上它之前不做退让。
+	playFrom time.Duration
 
 	// A radio goes on with the tracks its feed gives, as the queue nears
 	// its end, for as long as nothing else is played.
@@ -776,6 +778,8 @@ const seekGap = 30 * time.Millisecond
 // cutting from one sound to the other with a click.
 func (p *Player) Seek(t time.Duration) {
 	p.commitTransitions()
+	// 听众自己选了位置，报告不再拿起播点兜底。
+	p.playFrom = 0
 	if p.playback != nil {
 		// 定位延续本次播放；过渡路径也必须先清除完成标记，避免续播又回到曲首。
 		p.playback.completed = false
@@ -1087,6 +1091,8 @@ func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *
 	p.awaiting = false
 	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
 	p.pending = from
+	// 起播瞬间输出还没定位，结算要用请求的位置兜底，别把续播点写成 0。
+	p.playFrom = from
 	if !playback.recorded {
 		p.recorded = ""
 	}
