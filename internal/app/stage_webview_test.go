@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,11 +58,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 				a.settings.StageStyle = "fume"
 				a.pl.Seek(15900 * time.Millisecond)
 				// Windows 有意不重建隐藏窗口。用同一 UI 主线程上的 Tester 驱动生产快照。
-				driver := ui.NewTester(func(c *ui.Context) {
-					if a.stageWeb.ready {
-						a.updateWebStage(c, a.pl.Current(), nil)
-					}
-				}, 1200, 800)
+				driver := ui.NewTesterWith(a.view, 1200, 800, ui.TesterOptions{Dark: true})
 				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func(c *ui.Context) {
 					// 隐藏窗口不产生原生输入，在与真实播放页相同的桥上驱动快照。
 					if a.stageWeb.view != nil {
@@ -95,6 +92,38 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						time.Sleep(70 * time.Millisecond)
+					}
+					mygo.RunOnMain(func() {
+						driver.Move(580, 200)
+						settled(driver)
+						rect, ok := driver.Find("Stage Style")
+						if !ok || driver.WebViewAt(rect.X+rect.W/2, rect.Y+rect.H/2) != nil {
+							result = fmt.Errorf("stage webview covered native style menu")
+							return
+						}
+						if err := driver.Click("Stage Style"); err != nil {
+							result = err
+							return
+						}
+						if err := driver.ChooseMenuItem("More lyric styles", "Monet"); err != nil {
+							result = err
+							return
+						}
+						driver.Frame()
+					})
+					if result != nil {
+						return
+					}
+					for {
+						val, e := view.Page().EvalContext(ctx, `!!document.querySelector('[data-visualizer-style=monet]:not([inert])')`)
+						if val == true {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("native style change did not reach renderer: %v", e)
+							return
+						}
+						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() { a.stageWeb.settingsOpen = true; driver.Frame() })
 					for {
@@ -173,6 +202,18 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 			}
 			if os.Getenv("MM_STAGE_PERF") != "" {
 				width, height = 1750, 1160
+			}
+			if raw := os.Getenv("MM_STAGE_WIDTH"); raw != "" {
+				var err error
+				width, err = strconv.Atoi(raw)
+				if err == nil {
+					height, err = strconv.Atoi(os.Getenv("MM_STAGE_HEIGHT"))
+				}
+				if err != nil || width < 300 || height < 300 {
+					result = fmt.Errorf("invalid capture dimensions")
+					mygo.App.Quit()
+					return
+				}
 			}
 			win := mygo.NewWindow(mygo.WindowOptions{Title: "Stage frame test", Hidden: true, Width: width, Height: height,
 				Content: ui.View(func(c *ui.Context) {
@@ -387,28 +428,26 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						scene["bg"] = "latent"
 					}
 					if os.Getenv("MM_STAGE_SIZES") == "1" && mode == "fume" {
-						for _, size := range [][2]int{{900, 640}, {1200, 800}, {1750, 1160}} {
-							win.SetSize(size[0], size[1])
-							for _, scale := range []float64{1, 1.25, 1.5} {
-								page.SetZoomFactor(scale)
-								for _, phase := range []string{"normal", "reduced"} {
-									scene["reduced"] = phase == "reduced"
-									snapshot, _ := json.Marshal(scene)
-									if _, err := page.EvalContext(ctx, "ohStage.update("+string(snapshot)+`,{epoch:1,pos:15.9,rate:1,playing:false})`); err != nil {
-										result = err
-										return
-									}
-									time.Sleep(350 * time.Millisecond)
-									data, err := view.CapturePage()
-									if err != nil {
-										result = err
-										return
-									}
-									file := fmt.Sprintf("%s-%dx%d-%d-%s.png", mode, size[0], size[1], int(scale*100), phase)
-									if err = os.WriteFile(filepath.Join(dir, file), data, 0644); err != nil {
-										result = err
-										return
-									}
+						// 隐藏的原生窗口不会布局响应 SetSize，尺寸必须在进程创建时设置。
+						for _, scale := range []float64{1, 1.25, 1.5} {
+							page.SetZoomFactor(scale)
+							for _, phase := range []string{"normal", "reduced"} {
+								scene["reduced"] = phase == "reduced"
+								snapshot, _ := json.Marshal(scene)
+								if _, err := page.EvalContext(ctx, "ohStage.update("+string(snapshot)+`,{epoch:1,pos:15.9,rate:1,playing:false})`); err != nil {
+									result = err
+									return
+								}
+								time.Sleep(350 * time.Millisecond)
+								data, err := view.CapturePage()
+								if err != nil {
+									result = err
+									return
+								}
+								file := fmt.Sprintf("%s-%dx%d-%d-%s.png", mode, width, height, int(scale*100), phase)
+								if err = os.WriteFile(filepath.Join(dir, file), data, 0644); err != nil {
+									result = err
+									return
 								}
 							}
 						}
