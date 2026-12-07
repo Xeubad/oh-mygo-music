@@ -71,14 +71,14 @@ func TestFoliaStageFrames(t *testing.T) {
 	if err := tt.ChooseMenuItem(T("Song Colors"), T("Use Cover Colors")); err != nil {
 		t.Fatal(err)
 	}
-	tt.CloseMenu()
 	track := a.pl.Current()
 	track.Album.ImageURL = "preview-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(ui.RGB(35, 117, 133), ui.RGB(206, 125, 81)))
 	song := a.stageSong(track)
 	entry := a.songStagePalette(song)
-	entry.Cover = true
-	a.storeStagePalette(song, entry)
+	if !entry.Cover {
+		t.Fatal("cover choice was not applied")
+	}
 	tt.Frame()
 	saveFrame(t, dir, "folio-cadenza-cover.png", tt.Image())
 	entry.Cover = false

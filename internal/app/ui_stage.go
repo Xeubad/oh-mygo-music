@@ -362,6 +362,11 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 			color = primary
 		}
 	}
+	// 极短词至少在自己的拍点出现；长快句不会因入场淡化尚未完成而漏读。
+	if pos >= word.Start && pos < word.End && word.End-word.Start < 180*time.Millisecond {
+		opacity = 1
+		blur = 0
+	}
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x*motion, y*motion).Rotate(rotate*motion).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
 		if glow > 0.01 {
