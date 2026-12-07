@@ -1,0 +1,509 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// 用真实但隐藏的系统 WebView 取像素；普通 ui.Tester 只会画出网页所在的洞。
+func TestFoliaEmbeddedFrames(t *testing.T) {
+	dir := framesDir(t)
+	if os.Getenv("MM_WEBVIEW_FRAMES") != "1" {
+		t.Skip("set MM_WEBVIEW_FRAMES=1 to capture the system webview")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var webpageURL string
+	if os.Getenv("MM_STAGE_BACKGROUNDS") == "1" {
+		fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<body style="background:#264878;color:white;font:32px sans-serif">Local stage background</body>`)
+		}))
+		defer fixture.Close()
+		key, err := x509.MarshalPKIXPublicKey(fixture.Certificate().PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(key)
+		// 仅放行当前测试进程刚生成的环回证书；产品不会更改浏览器信任配置。
+		const flags = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+		t.Setenv(flags, strings.TrimSpace(os.Getenv(flags)+" --ignore-certificate-errors-spki-list="+base64.StdEncoding.EncodeToString(digest[:])))
+		webpageURL = fixture.URL
+	}
+	var result error
+	onMainThread(func() {
+		a, fixture := stagePreviewSong()
+		a.registerStageProtocol()
+		if os.Getenv("MM_STAGE_HOST") == "1" {
+			mygo.App.WhenReady(func() {
+				a.settings.StageStyle = "fume"
+				a.pl.Seek(15900 * time.Millisecond)
+				// Windows 有意不重建隐藏窗口。用同一 UI 主线程上的 Tester 驱动生产快照。
+				driver := ui.NewTester(func(c *ui.Context) {
+					if a.stageWeb.ready {
+						a.updateWebStage(c, a.pl.Current(), nil)
+					}
+				}, 1200, 800)
+				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func(c *ui.Context) {
+					// 隐藏窗口不产生原生输入，在与真实播放页相同的桥上驱动快照。
+					if a.stageWeb.view != nil {
+						ui.WebView(c, a.stageWeb.view).Fill()
+						if a.stageWeb.ready {
+							a.updateWebStage(c, a.pl.Current(), nil)
+						}
+					}
+				})})
+				a.stageWeb.open = true
+				a.openWebStage()
+				if a.stageWeb.failed {
+					result = fmt.Errorf("could not create embedded stage")
+					mygo.App.Quit()
+					return
+				}
+				view := a.stageWeb.view
+				a.win.Invalidate()
+				go func() {
+					defer mygo.App.Quit()
+					ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+					defer cancel()
+					for {
+						mygo.RunOnMain(func() { driver.Frame() })
+						val, err := view.Page().EvalContext(ctx, `window.ohStage?.index()`)
+						if val == float64(2) {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("real player bridge did not receive lyrics: %v, %v", val, err)
+							return
+						}
+						time.Sleep(70 * time.Millisecond)
+					}
+					mygo.RunOnMain(func() { a.stageWeb.settingsOpen = true; driver.Frame() })
+					for {
+						val, err := view.Page().EvalContext(ctx, `!!document.querySelector('aside.options nav button')`)
+						if val == true {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("style settings did not open: %v", err)
+							return
+						}
+						time.Sleep(40 * time.Millisecond)
+					}
+					if _, err := view.Page().EvalContext(ctx, `document.querySelector('aside.options nav button:last-child').click()`); err != nil {
+						result = err
+						return
+					}
+					_, err := view.Page().EvalContext(ctx, `fetch('../action/'+location.hash.slice(1),{method:'POST',body:JSON.stringify({action:'seek',instance:Number(new URLSearchParams(location.search).get('instance')),epoch:1,value:8})}).then(r=>r.status)`)
+					if err != nil {
+						result = err
+						return
+					}
+					for {
+						mygo.RunOnMain(func() { driver.Frame() })
+						pos, err := view.Page().EvalContext(ctx, `window.ohStage.position()`)
+						if pos == float64(8) {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("seek did not return through the host: %v, %v", pos, err)
+							return
+						}
+						time.Sleep(40 * time.Millisecond)
+					}
+				}()
+			})
+			if err := mygo.App.Run(); err != nil {
+				result = err
+			}
+			return
+		}
+		origin := stageOrigin
+		if source := os.Getenv("MM_STAGE_REFERENCE"); source != "" {
+			if _, err := os.Stat(filepath.Join(source, "mygo", "index.html")); err != nil {
+				result = err
+				return
+			}
+			origin = "stagebaseline://localhost"
+			if err := mygo.Protocol.HandleFunc("stagebaseline", func(w http.ResponseWriter, r *http.Request) {
+				switch filepath.Ext(r.URL.Path) {
+				case ".js":
+					w.Header().Set("Content-Type", "text/javascript")
+				case ".css":
+					w.Header().Set("Content-Type", "text/css")
+				case ".woff2":
+					w.Header().Set("Content-Type", "font/woff2")
+				case ".html":
+					w.Header().Set("Content-Type", "text/html")
+				}
+				data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(strings.TrimPrefix(r.URL.Path, "/"))))
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write(data)
+			}); err != nil {
+				result = err
+				return
+			}
+		}
+		mygo.App.WhenReady(func() {
+			var view *mygo.WebView
+			width, height := 1200, 800
+			if os.Getenv("MM_STAGE_MOTION") == "1" {
+				width, height = 900, 640
+			}
+			if os.Getenv("MM_STAGE_PERF") != "" {
+				width, height = 1750, 1160
+			}
+			win := mygo.NewWindow(mygo.WindowOptions{Title: "Stage frame test", Hidden: true, Width: width, Height: height,
+				Content: ui.View(func(c *ui.Context) {
+					if view != nil {
+						ui.WebView(c, view).Fill()
+					}
+				})})
+			if win == nil {
+				result = fmt.Errorf("no hidden host")
+				mygo.App.Quit()
+				return
+			}
+			var err error
+			view, err = win.NewWebView(mygo.WebViewOptions{URL: origin + "/mygo/index.html?obs=1", Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff}})
+			if err != nil {
+				result = err
+				mygo.App.Quit()
+				return
+			}
+			win.Invalidate()
+			go func() {
+				defer mygo.App.Quit()
+				page := view.Page()
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+				defer cancel()
+				startup := time.Now().Add(20 * time.Second)
+				for {
+					value, err := page.EvalContext(ctx, `Boolean(window.ohStage)`)
+					if err == nil && value == true {
+						break
+					}
+					if time.Now().After(startup) || ctx.Err() != nil {
+						info, _ := page.EvalContext(ctx, `[location.href,document.title,document.body.innerText.slice(0,150),document.readyState]`)
+						result = fmt.Errorf("renderer startup: %v, %v, %v", value, err, info)
+						return
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				song := a.pl.Current()
+				scene := map[string]any{"epoch": 1, "seed": "tide", "mode": "fume", "bg": "latent", "title": song.Name, "artist": song.ArtistNames(), "duration": 42, "light": false, "subtitle": true, "lang": "zh-CN", "lines": webLines(fixture), "fontScale": 1,
+					"theme": map[string]any{"name": "Tide", "fontStyle": "serif", "backgroundColor": "#152333", "primaryColor": "#fff5da", "secondaryColor": "#a4c3d4", "accentColor": "#f8ba62", "animationIntensity": "normal"}}
+				if os.Getenv("MM_STAGE_COVER") == "1" {
+					var encoded bytes.Buffer
+					if err := png.Encode(&encoded, coverImage(ui.Hex("#a04e37"), ui.Hex("#2f799e"))); err != nil {
+						result = err
+						return
+					}
+					scene["cover"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
+				}
+				for _, style := range stageStyles {
+					if !usesFoliaStage(style.id) {
+						continue
+					}
+					mode := style.id
+					if mode == "" {
+						mode = "classic"
+					}
+					if filter := os.Getenv("MM_STAGE_MODES"); filter != "" && !slices.Contains(strings.Split(filter, ","), mode) {
+						continue
+					}
+					if origin != stageOrigin && !(mode == "classic" || mode == "fume" || mode == "cadenza" || mode == "partita") {
+						continue
+					}
+					scene["mode"] = mode
+					raw, _ := json.Marshal(scene)
+					if _, err := page.EvalContext(ctx, "ohStage.update("+string(raw)+`,{epoch:1,pos:15.9,rate:1,playing:false})`); err != nil {
+						result = fmt.Errorf("%s: %w", mode, err)
+						return
+					}
+					deadline := time.Now().Add(12 * time.Second)
+					for {
+						// 确认旧层离场，重型场景还须在自己的样式层完成画布初始化。
+						val, err := page.EvalContext(ctx, `(()=>{const layers=[...document.querySelectorAll('[data-visualizer-style]')];const layer=layers[0];return layers.length===1 && layer.dataset.visualizerStyle==='`+mode+`' && layer.childElementCount>0 && (!['machi','metaphor','lumiere','hanabi','sonnet','tempera','nebbia','diorama','fume','cadenza'].includes('`+mode+`') || !!layer.querySelector('canvas'));})()`)
+						if err != nil {
+							result = err
+							return
+						}
+						if val == true {
+							break
+						}
+						if time.Now().After(deadline) {
+							diagnostic, _ := page.EvalContext(ctx, `JSON.stringify({layers:[...document.querySelectorAll('[data-visualizer-style]')].map(el=>[el.dataset.visualizerStyle,el.querySelectorAll('canvas').length]),text:document.body.innerText,reason:document.documentElement.dataset.stageError,log:window.stageDiagnostics})`)
+							result = fmt.Errorf("%s empty renderer %v", mode, diagnostic)
+							return
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+					time.Sleep(600 * time.Millisecond)
+					png, err := view.CapturePage()
+					if err != nil || len(png) < 500 {
+						result = fmt.Errorf("%s capture %d bytes: %v", mode, len(png), err)
+						return
+					}
+					if err = os.WriteFile(filepath.Join(dir, mode+".png"), png, 0644); err != nil {
+						result = err
+						return
+					}
+					if os.Getenv("MM_STAGE_SPECIAL") == "1" && mode == "cadenza" {
+						lines := webLines(fixture)
+						empty := []stageWebLine{}
+						type sample struct {
+							name    string
+							lines   []stageWebLine
+							loading bool
+						}
+						presets := []sample{
+							{"verse", lines, false}, {"instrumental", empty, false}, {"loading", empty, true},
+						}
+						chorus := slices.Clone(lines)
+						chorus[2].Chorus = true
+						presets = append(presets, sample{"chorus", chorus, false})
+						rapid := []stageWebLine{{Text: "风", Start: 16, End: 16.08, Timed: true, Words: []stageWebWord{{"风", 16, 16.08}}}, {Text: "潮", Start: 16.08, End: 16.22, Timed: true, Words: []stageWebWord{{"潮", 16.08, 16.22}}}}
+						presets = append(presets, sample{"rapid", rapid, false})
+						for _, preset := range presets {
+							scene["lines"], scene["loading"] = preset.lines, preset.loading
+							data, _ := json.Marshal(scene)
+							at := 15.9
+							if preset.name == "rapid" {
+								at = 16.04
+							}
+							_, err := page.EvalContext(ctx, fmt.Sprintf("ohStage.update(%s,{epoch:1,pos:%f,rate:1,playing:false})", data, at))
+							if err != nil {
+								result = err
+								return
+							}
+							time.Sleep(500 * time.Millisecond)
+							pixels, err := view.CapturePage()
+							if err != nil {
+								result = err
+								return
+							}
+							if err = os.WriteFile(filepath.Join(dir, "cadenza-"+preset.name+".png"), pixels, 0644); err != nil {
+								result = err
+								return
+							}
+						}
+						scene["lines"], scene["loading"] = lines, false
+					}
+					if os.Getenv("MM_STAGE_PERF") != "" {
+						_, err := page.EvalContext(ctx, `ohStage.update(null,{epoch:1,pos:13,rate:1,playing:true})`)
+						if err != nil {
+							result = err
+							return
+						}
+						metrics, err := page.EvalContext(ctx, `new Promise(resolve=>{let times=[],last=0;const start=performance.now();function tick(now){if(last && now-start>350)times.push(now-last);last=now;if(times.length<120){requestAnimationFrame(tick);return}times.sort((a,b)=>a-b);let gl=document.createElement('canvas').getContext('webgl');let ext=gl?.getExtension('WEBGL_debug_renderer_info');resolve({p50:times[60],p95:times[114],p99:times[118],renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'unknown',width:innerWidth,height:innerHeight,dpi:devicePixelRatio})}requestAnimationFrame(tick)})`)
+						if err != nil {
+							result = err
+							return
+						}
+						_, err = page.EvalContext(ctx, `ohStage.update(null,{epoch:1,pos:15.9,rate:1,playing:false})`)
+						if err != nil {
+							result = err
+							return
+						}
+						b, _ := json.MarshalIndent(metrics, "", "  ")
+						if err = os.WriteFile(filepath.Join(dir, mode+"-performance.json"), b, 0644); err != nil {
+							result = err
+							return
+						}
+					}
+					if os.Getenv("MM_STAGE_BACKGROUNDS") == "1" && mode == "classic" {
+						for _, bg := range stageBackgrounds {
+							scene["bg"] = bg.id
+							if bg.id == "url" {
+								scene["url"] = webpageURL
+							}
+							raw, _ := json.Marshal(scene)
+							_, err := page.EvalContext(ctx, "ohStage.update("+string(raw)+`,{epoch:1,pos:15.9,rate:1,playing:true})`)
+							if err != nil {
+								result = err
+								return
+							}
+							until := time.Now().Add(6 * time.Second)
+							for {
+								ok, e := page.EvalContext(ctx, `[...document.querySelectorAll('[data-visualizer-background]')].some(el=>el.dataset.visualizerBackground==='`+bg.id+`' && !el.inert)`)
+								if e != nil {
+									result = e
+									return
+								}
+								if ok == true {
+									break
+								}
+								if time.Now().After(until) {
+									result = fmt.Errorf("background did not switch to %s", bg.id)
+									return
+								}
+								time.Sleep(60 * time.Millisecond)
+							}
+							time.Sleep(750 * time.Millisecond)
+							if bg.id == "url" {
+								got, err := page.EvalContext(ctx, `document.querySelector('[data-visualizer-background=url] iframe')?.sandbox.value`)
+								if err != nil || got != "allow-scripts" {
+									result = fmt.Errorf("background iframe sandbox: %v, %v", got, err)
+									return
+								}
+							}
+							data, err := view.CapturePage()
+							if err != nil {
+								result = err
+								return
+							}
+							if err = os.WriteFile(filepath.Join(dir, "background-"+bg.id+".png"), data, 0644); err != nil {
+								result = err
+								return
+							}
+						}
+						_, err := page.EvalContext(ctx, `ohStage.update(null,{epoch:1,pos:15.9,rate:1,playing:false})`)
+						if err != nil {
+							result = err
+							return
+						}
+						scene["bg"] = "latent"
+					}
+					if os.Getenv("MM_STAGE_SIZES") == "1" && mode == "fume" {
+						for _, size := range [][2]int{{900, 640}, {1200, 800}, {1750, 1160}} {
+							win.SetSize(size[0], size[1])
+							for _, scale := range []float64{1, 1.25, 1.5} {
+								page.SetZoomFactor(scale)
+								for _, phase := range []string{"normal", "reduced"} {
+									scene["reduced"] = phase == "reduced"
+									snapshot, _ := json.Marshal(scene)
+									if _, err := page.EvalContext(ctx, "ohStage.update("+string(snapshot)+`,{epoch:1,pos:15.9,rate:1,playing:false})`); err != nil {
+										result = err
+										return
+									}
+									time.Sleep(350 * time.Millisecond)
+									data, err := view.CapturePage()
+									if err != nil {
+										result = err
+										return
+									}
+									file := fmt.Sprintf("%s-%dx%d-%d-%s.png", mode, size[0], size[1], int(scale*100), phase)
+									if err = os.WriteFile(filepath.Join(dir, file), data, 0644); err != nil {
+										result = err
+										return
+									}
+								}
+							}
+						}
+					}
+					if os.Getenv("MM_STAGE_MOTION") == "1" {
+						if err := captureStageMotion(ctx, page, view, dir, mode, scene); err != nil {
+							result = err
+							return
+						}
+					}
+				}
+				time.Sleep(800 * time.Millisecond)
+				before, _ := page.EvalContext(ctx, `ohStage.frames()`)
+				p1, _ := view.CapturePage()
+				time.Sleep(10 * time.Second)
+				after, _ := page.EvalContext(ctx, `ohStage.frames()`)
+				p2, _ := view.CapturePage()
+				if before != after || len(p1) == 0 || !bytes.Equal(p1, p2) {
+					result = fmt.Errorf("paused renderer kept drawing: %v to %v", before, after)
+					return
+				}
+			}()
+		})
+		if err := mygo.App.Run(); err != nil {
+			result = err
+		}
+	})
+	if result != nil {
+		t.Fatal(result)
+	}
+}
+
+func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.WebView, dir, mode string, scene map[string]any) error {
+	folder := filepath.Join(dir, mode)
+	if err := os.MkdirAll(folder, 0755); err != nil {
+		return err
+	}
+	claim := map[string]bool{"classic": true, "fume": true, "cadenza": true, "partita": true}[mode]
+	frames := 18
+	if claim {
+		frames = 72
+	}
+	start := 13.0
+	// 另开一段从预卷到换句，锚点之间由原版动画循环真实连续播放。
+	if _, err := page.EvalContext(ctx, fmt.Sprintf("ohStage.update(null,{epoch:1,pos:%f,rate:1,playing:true})", start-.35)); err != nil {
+		return err
+	}
+	time.Sleep(350 * time.Millisecond)
+	started := time.Now()
+	var timeline []float64
+	for i := 0; i < frames; i++ {
+		target := started.Add(time.Duration(i) * time.Second / 12)
+		if d := time.Until(target); d > 0 {
+			time.Sleep(d)
+		}
+		current, err := page.EvalContext(ctx, `ohStage.position()`)
+		if err != nil {
+			return err
+		}
+		seconds, ok := current.(float64)
+		if !ok {
+			return fmt.Errorf("invalid clock %v", current)
+		}
+		timeline = append(timeline, seconds)
+		png, err := view.CapturePage()
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(folder, fmt.Sprintf("frame-%03d.png", i)), png, 0644); err != nil {
+			return err
+		}
+		if seconds-start >= float64(frames)/12 {
+			break
+		}
+	}
+	times, _ := json.Marshal(timeline)
+	if err := os.WriteFile(filepath.Join(folder, "timeline.json"), times, 0644); err != nil {
+		return err
+	}
+	for _, ms := range []int{12900, 13009, 13010, 13011, 14600, 15900, 17789, 17790, 17791, 18190, 26000, 33849, 33850, 34700, 36100, 39100} {
+		if !claim && ms != 15900 {
+			continue
+		}
+		_, err := page.EvalContext(ctx, fmt.Sprintf("ohStage.update(null,{epoch:1,pos:%.3f,rate:1,playing:false})", float64(ms)/1000))
+		if err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+		png, err := view.CapturePage()
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(folder, fmt.Sprintf("at-%05d.png", ms)), png, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
