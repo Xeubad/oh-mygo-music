@@ -230,6 +230,10 @@ func (a *app) commentsPane(c *ui.Context, tr *music.Track) {
 
 // commentBox is where the listener writes a comment.
 func (a *app) commentBox(c *ui.Context, cs *commentState) {
+	// 只读书评的音源没有发言接口，不显示输入框。
+	if cs.kind != "" && !canPostCommentOf(cs.lib) {
+		return
+	}
 	bg, fg := white.Alpha(0.14), white
 	if cs.kind != "" {
 		bg, fg = a.pal.hover.Over(a.pal.bg), a.pal.text
@@ -312,7 +316,7 @@ func (a *app) commentRow(c *ui.Context, cs *commentState, cm *music.Comment, now
 func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
 	can := cs.lib.can("likeComment")
 	if cs.kind != "" {
-		can = resourceCommenter(cs.lib) != nil
+		can = resourceCommenter(cs.lib) != nil && canLikeCommentOf(cs.lib)
 	}
 	if !can && cm.Likes == 0 {
 		return

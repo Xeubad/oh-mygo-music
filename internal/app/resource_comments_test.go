@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -122,11 +124,29 @@ func TestResourceCommentsBackShortcut(t *testing.T) {
 	}
 }
 
-// 旧插件虽然有宿主桥接方法，缺少实际评论导出时仍隐藏入口。
+// 旧插件虽然有宿主桥接方法，缺少读评论导出时仍隐藏入口。
 func TestResourceCommentsLegacyPlugin(t *testing.T) {
 	lib := &library{src: &plugin.Plugin{}}
 	if resourceCommenter(lib) != nil {
-		t.Fatal("legacy plugin exposed comments without its three exports")
+		t.Fatal("legacy plugin exposed comments without its commentsOf export")
+	}
+}
+
+// 只导出读评论的插件露出书评入口，但不露出点赞和发言。
+func TestResourceCommentsReadOnlyPlugin(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"readonly","name":"只读"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "index.js"), []byte(`export function commentsOf() { return {comments: []}; }`), 0o644)
+	p, err := plugin.Load(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := &library{src: p}
+	if resourceCommenter(lib) == nil {
+		t.Fatal("read-only comments should show the entry")
+	}
+	if canLikeCommentOf(lib) || canPostCommentOf(lib) {
+		t.Fatal("read-only comments should hide like and post")
 	}
 }
 

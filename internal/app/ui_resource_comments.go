@@ -21,11 +21,28 @@ func resourceCommenter(lib *library) music.ResourceCommenter {
 		return nil
 	}
 	source, _ := lib.src.(music.ResourceCommenter)
-	// 插件桥接统一实现接口，仍须核验实际导出，避免旧插件露出无效入口。
-	if p := pluginOf(lib); p != nil && (!p.Can("commentsOf") || !p.Can("likeCommentOf") || !p.Can("postCommentOf")) {
+	// 插件桥接统一实现接口，仍须核验实际导出：只要读评论能用就先露出入口，
+	// 点赞和发言按各自导出的能力单独隐藏，避免只读音源连带看不到书评。
+	if p := pluginOf(lib); p != nil && !p.Can("commentsOf") {
 		return nil
 	}
 	return source
+}
+
+// canLikeCommentOf 与 canPostCommentOf 只限制写操作；
+// 非插件音源没有导出表，按接口存在处理，沿用原有行为。
+func canLikeCommentOf(lib *library) bool {
+	if p := pluginOf(lib); p != nil {
+		return p.Can("likeCommentOf")
+	}
+	return true
+}
+
+func canPostCommentOf(lib *library) bool {
+	if p := pluginOf(lib); p != nil {
+		return p.Can("postCommentOf")
+	}
+	return true
 }
 
 func (a *app) resourceCommentsButton(c *ui.Context, kind, id, title string) {
@@ -96,7 +113,7 @@ func (a *app) loadResourceComments(cs *commentState) {
 func (a *app) toggleResourceCommentLike(cs *commentState, commentID string) {
 	source := resourceCommenter(cs.lib)
 	cm := cs.find(commentID)
-	if source == nil || cm == nil || cs.liking[commentID] || !a.resourceCommentsCurrent(cs) {
+	if source == nil || cm == nil || cs.liking[commentID] || !canLikeCommentOf(cs.lib) || !a.resourceCommentsCurrent(cs) {
 		return
 	}
 	if cs.lib.signedOut() {
@@ -126,7 +143,7 @@ func (a *app) toggleResourceCommentLike(cs *commentState, commentID string) {
 func (a *app) postResourceComment(cs *commentState) {
 	source := resourceCommenter(cs.lib)
 	text := strings.TrimSpace(cs.draft)
-	if source == nil || text == "" || cs.posting || !a.resourceCommentsCurrent(cs) {
+	if source == nil || text == "" || cs.posting || !canPostCommentOf(cs.lib) || !a.resourceCommentsCurrent(cs) {
 		return
 	}
 	if cs.lib.signedOut() {
