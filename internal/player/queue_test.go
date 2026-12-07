@@ -95,6 +95,204 @@ func TestQueuedActionsKeepTheirPositionAcrossEdits(t *testing.T) {
 	}
 }
 
+// 开启切歌时重排只打乱当前之后的待播，正在播的和已播过的次序不动。
+func TestReshuffleOnSwitchKeepsHistory(t *testing.T) {
+	p := New(func(func()) {})
+	var tracks []music.Track
+	for i := range 8 {
+		tracks = append(tracks, music.Track{ID: string(rune('a' + i))})
+	}
+	p.Cue(tracks)
+	p.at = 2
+	p.track = &p.queue[2]
+	p.SetReshuffleOnSwitch(true)
+	if !p.ReshuffleOnSwitch() || p.Current().ID != "c" {
+		t.Fatalf("switching on changed the song to %v", p.Current())
+	}
+	order, at := p.PlayOrder()
+	if at != 2 {
+		t.Fatalf("the song playing moved to %d", at)
+	}
+	for k := 0; k <= at; k++ {
+		if order[k] != k {
+			t.Fatalf("the played order %v changed", order[:at+1])
+		}
+	}
+	seen := make([]bool, len(tracks))
+	for k := at + 1; k < len(order); k++ {
+		index := order[k]
+		if index <= at || seen[index] {
+			t.Fatalf("the up-next order %v is not a permutation of the rest", order[at+1:])
+		}
+		seen[index] = true
+	}
+}
+
+// 手动下一首随机挑一首待播并重排其余；上一首仍回到刚播过的那首。
+func TestManualNextRerollsAndPrevReturns(t *testing.T) {
+	p := New(func(func()) {})
+	var tracks []music.Track
+	for i := range 8 {
+		tracks = append(tracks, music.Track{ID: string(rune('a' + i))})
+	}
+	p.Cue(tracks)
+	p.at = 2
+	p.track = &p.queue[2]
+	p.SetReshuffleOnSwitch(true)
+	before := p.Current().ID
+	p.Next()
+	if p.at != 3 {
+		t.Fatalf("next moved to %d", p.at)
+	}
+	if got := p.Current().ID; got < "d" || got > "h" {
+		t.Fatalf("next picked %s, want one of the songs after the current one", got)
+	}
+	p.Prev()
+	if p.at != 2 || p.Current().ID != before {
+		t.Fatalf("previous returned to %v at %d, want %s at 2", p.Current(), p.at, before)
+	}
+}
+
+// 自然播完不重排，仍按墙上当时显示的下一首走。
+func TestAutoNextFollowsTheShownOrder(t *testing.T) {
+	p := New(func(func()) {})
+	var tracks []music.Track
+	for i := range 8 {
+		tracks = append(tracks, music.Track{ID: string(rune('a' + i))})
+	}
+	p.Cue(tracks)
+	p.at = 2
+	p.track = &p.queue[2]
+	p.SetReshuffleOnSwitch(true)
+	order, at := p.PlayOrder()
+	want := p.queue[order[at+1]].ID
+	p.next()
+	if p.at != at+1 || p.Current().ID != want {
+		t.Fatalf("automatic next played %s, want the shown %s", p.Current().ID, want)
+	}
+}
+
+// 手点封面先播选中的那首，再重排它后面的待播；上一首是刚才的歌。
+func TestJumpRerollsAfterThePick(t *testing.T) {
+	p := New(func(func()) {})
+	var tracks []music.Track
+	for i := range 8 {
+		tracks = append(tracks, music.Track{ID: string(rune('a' + i))})
+	}
+	p.Cue(tracks)
+	p.at = 2
+	p.track = &p.queue[2]
+	p.SetReshuffleOnSwitch(true)
+	before := p.Current().ID
+	p.Jump(6)
+	if p.at != 3 || p.Current().ID != "g" {
+		t.Fatalf("jump played %v at %d, want g at 3", p.Current(), p.at)
+	}
+	order, _ := p.PlayOrder()
+	for k := 0; k <= 2; k++ {
+		if order[k] != k {
+			t.Fatalf("the played order %v changed", order[:3])
+		}
+	}
+	p.Prev()
+	if p.Current().ID != before {
+		t.Fatalf("previous went to %s, want %s", p.Current().ID, before)
+	}
+}
+
+// 开了切歌时重排，「下一首播放」插进来的歌仍先播：打开开关和按下一首
+// 都不能把它随机掉。
+func TestReshuffleKeepsPlayNextFirst(t *testing.T) {
+	p := New(func(func()) {})
+	var tracks []music.Track
+	for i := range 8 {
+		tracks = append(tracks, music.Track{ID: string(rune('a' + i))})
+	}
+	p.Cue(tracks)
+	p.at = 2
+	p.track = &p.queue[2]
+	p.PlayNext(music.Track{ID: "queued"})
+	p.SetReshuffleOnSwitch(true)
+	p.Next()
+	if p.Current().ID != "queued" {
+		t.Fatalf("next played %s, want the queued song", p.Current().ID)
+	}
+	p.Next()
+	if p.at != 4 {
+		t.Fatalf("the next song did not follow the queued one: at %d", p.at)
+	}
+}
+
+// 刷新漫游只替换电台自己的待播项：当前歌、播放历史和手动插队都留下，
+// 替换后队列按播放顺序重建，当前仍在原来的播放位置。
+func TestReplaceRadioPendingKeepsCurrentHistoryAndManual(t *testing.T) {
+	p := New(func(func()) {})
+	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}})
+	p.order = []int{2, 0, 1}
+	p.at = 1
+	p.track = &p.queue[0]
+	p.radioIDs = map[uint64]bool{}
+	for _, id := range p.queueIDs {
+		p.radioIDs[id] = true
+	}
+	p.PlayNext(music.Track{ID: "manual"})
+	order, at := p.PlayOrder()
+	oldIDs := make([]uint64, len(order))
+	for k, index := range order {
+		oldIDs[k] = p.QueueEntryID(index)
+	}
+	manualID := p.QueueEntryID(1)
+	if p.Queue()[1].ID != "manual" || at != 1 {
+		t.Fatalf("queued %v at %d", p.Queue(), at)
+	}
+
+	p.ReplaceRadioPending([]music.Track{{ID: "n1"}, {ID: "n2"}})
+
+	var names []string
+	order, at = p.PlayOrder()
+	for _, index := range order {
+		names = append(names, p.Queue()[index].ID)
+	}
+	if !reflect.DeepEqual(names, []string{"c", "a", "manual", "n1", "n2"}) || at != 1 {
+		t.Fatalf("after replacing: %v at %d", names, at)
+	}
+	if p.Current().ID != "a" {
+		t.Fatalf("the song playing became %s", p.Current().ID)
+	}
+	for k := 0; k < 3; k++ {
+		if p.QueueEntryID(k) != oldIDs[k] {
+			t.Errorf("kept entry %d changed id %d to %d", k, oldIDs[k], p.QueueEntryID(k))
+		}
+	}
+	if p.radioIDs[manualID] {
+		t.Error("the hand-queued entry was marked as the radio's")
+	}
+	for _, k := range []int{0, 1, 3, 4} {
+		if !p.radioIDs[p.QueueEntryID(k)] {
+			t.Errorf("entry %d is not marked as the radio's", k)
+		}
+	}
+}
+
+// 旧电台推荐全部换掉；没有可播的新歌时不动队列。
+func TestReplaceRadioPendingDropsOldBatchOrNothing(t *testing.T) {
+	p := New(func(func()) {})
+	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}})
+	p.track = &p.queue[0]
+	p.radioIDs = map[uint64]bool{}
+	for _, id := range p.queueIDs {
+		p.radioIDs[id] = true
+	}
+	p.ReplaceRadioPending([]music.Track{{ID: "x", Unavailable: true}})
+	if len(p.Queue()) != 3 || p.Current().ID != "a" {
+		t.Fatalf("an empty batch changed the queue: %v", p.Queue())
+	}
+	p.ReplaceRadioPending([]music.Track{{ID: "n1"}})
+	if got := len(p.Queue()); got != 2 || p.Queue()[1].ID != "n1" {
+		t.Fatalf("replaced with %v, want a and n1", p.Queue())
+	}
+}
+
 // 来源仍持有旧队列时，移除待播项不重启当前歌，并在自然切歌时接管后继。
 func TestRemoveQueuedOverridesRemoteQueueWithoutRestart(t *testing.T) {
 	rig := newRemoteRig(t, 3)
@@ -203,7 +401,7 @@ func TestRemoveQueuedCurrentContinuesPlaying(t *testing.T) {
 func TestPlayNextKeepsCurrentAndRemainingOrder(t *testing.T) {
 	for _, shuffled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordered", true: "shuffled"}[shuffled], func(t *testing.T) {
-			p := &Player{at: -1}
+			p := New(func(func()) {})
 			p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}})
 			p.at = 1
 			want := []string{"a", "b", "picked", "c", "d"}
@@ -267,7 +465,7 @@ func TestPlayNextStartsOrAdvancesToInsertedTrack(t *testing.T) {
 
 // 重复入队是独立位置；插入不能把旧位置的失败记录或已播身份错误转移给新项。
 func TestPlayNextKeepsFailedPositionsDistinct(t *testing.T) {
-	p := &Player{at: -1}
+	p := New(func(func()) {})
 	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "b", PlaybackID: "played-b"}})
 	p.playback = &playbackAttempt{failed: map[int]bool{2: true}, recoveryUsed: true}
 	p.PlayNext(p.Queue()[2])

@@ -9,7 +9,6 @@ import (
 
 const (
 	roamSourceID = "mix"
-	roamBatch    = 8 // 每次混排的目标首数，够播放器撑到下一次续取
 )
 
 // roamRadioName 是聚合漫游在播放器里的电台名；重启后靠它认出并重建续取。
@@ -155,13 +154,19 @@ func (a *app) roamErr(libID string, err error) {
 // roamMix 按固定来源顺序和权重交错取歌，跳过重复与队列里已有的同一录音。
 // 重复不占配额：某个来源跳过一首，还会从它自己的缓冲里再补一首。
 func (a *app) roamMix(libs []*library) []music.Track {
+	return a.roamMixKnown(libs, a.pl.Queue())
+}
+
+// roamMixKnown 和 roamMix 一样混排，但只避开 known 里的录音。
+// 刷新时传当前歌和播放历史，旧待播项马上要被替换，不该占掉新一批的名额。
+func (a *app) roamMixKnown(libs []*library, known []music.Track) []music.Track {
 	s := &a.roam
 	if s.seen == nil {
 		s.seen = map[string]bool{}
 	}
-	known := a.pl.Queue()
+	batch := a.settings.roamBatchOf()
 	var out []music.Track
-	for len(out) < roamBatch {
+	for len(out) < batch {
 		progressed := false
 		for _, lib := range libs {
 			quota := min(max(s.weights[lib.id], 1), 3)
@@ -277,15 +282,44 @@ func (a *app) roamPrefetch() {
 	})
 }
 
-// refreshRoam 丢掉未播的缓冲，重新取一批；只影响下一批续取。
+// refreshRoam 重新取一批推荐，回来时只替换尚未播放的漫游推荐：
+// 当前歌、播放历史和手动插队都保留；一首都没取到就维持原队。
 func (a *app) refreshRoam() {
 	if !a.roamLive() {
 		return
 	}
+	a.ensureRoam()
+	libs := a.roamSelected()
+	if len(libs) == 0 {
+		return
+	}
+	// 新一轮先作废旧的回包，避免上一批迟到的结果又接进队列。
+	a.roam.epoch++
+	epoch := a.roam.epoch
 	a.roam.buf = map[string][]music.Track{}
 	a.roam.errs = map[string]string{}
-	a.roamPrefetch()
-	a.toast = T("Ready with the next batch")
+	// 只避开当前歌与播放历史；旧的待播推荐马上就要被替换，不占新一批名额。
+	order, at := a.pl.PlayOrder()
+	queue := a.pl.Queue()
+	keep := make([]music.Track, 0, at+1)
+	for k := 0; k <= at && k < len(order); k++ {
+		keep = append(keep, queue[order[k]])
+	}
+	a.roamCollect(libs, func(results []roamFetch) {
+		if epoch != a.roam.epoch || !a.roamLive() {
+			return
+		}
+		for _, f := range results {
+			a.roamTake(f)
+		}
+		tracks := a.roamMixKnown(libs, keep)
+		if len(tracks) == 0 {
+			a.toast = T("No playable recommendations right now")
+			return
+		}
+		a.pl.ReplaceRadioPending(tracks)
+		a.toast = Tf("%d songs refreshed", len(tracks))
+	})
 }
 
 // retryRoam 先清错误；没在漫游就重新开始，在漫游就补一批。

@@ -786,6 +786,79 @@ func TestWallReturnWaitsForIdle(t *testing.T) {
 	}
 }
 
+// 墙按播放器的实际播放顺序铺：洗牌后当前歌在第一位，计数跟着变。
+func TestWallUsesThePlayOrder(t *testing.T) {
+	a, tt := wallApp(t, 20, 5)
+	a.pl.ToggleShuffle()
+	tt.Frame()
+	label := Tf("%d of %d · %d to come", 1, 20, 19)
+	if _, ok := tt.Find(label); !ok {
+		t.Fatalf("the wall did not follow the play order: %q", tt.Texts())
+	}
+	for range 10 {
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+	}
+	// 大卡的身份胶囊按播放顺序编号，当前歌现在是第 1 首。
+	if _, ok := tt.Find(fmt.Sprintf("%s · 01", T("Now Playing"))); !ok {
+		t.Fatalf("the big card still shows another position: %q", tt.Texts())
+	}
+}
+
+// 右下角的「切歌时重排」打开就重排待播并记进设置；当前歌和已播不动。
+func TestWallReshuffleToggleKeepsCurrent(t *testing.T) {
+	a, tt := wallApp(t, 20, 5)
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	before := a.pl.Current().ID
+	if err := tt.Click(T("Reshuffle on Song Change")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.pl.ReshuffleOnSwitch() || !a.settings.WallReshuffle {
+		t.Fatal("the wall switch did not turn rerolling on")
+	}
+	if a.pl.Current().ID != before {
+		t.Fatal("turning rerolling on changed the song")
+	}
+	order, at := a.pl.PlayOrder()
+	if at != 5 {
+		t.Fatalf("the song playing moved to %d", at)
+	}
+	for k := 0; k <= at; k++ {
+		if order[k] != k {
+			t.Fatalf("the played order %v changed", order[:at+1])
+		}
+	}
+	b, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got settings
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.WallReshuffle {
+		t.Error("the wall switch was not written to the settings")
+	}
+
+	// 关掉只停重排，保留当下顺序。
+	keptOrder, _ := a.pl.PlayOrder()
+	kept := append([]int(nil), keptOrder...)
+	if err := tt.Click(T("Reshuffle on Song Change")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pl.ReshuffleOnSwitch() {
+		t.Fatal("the switch stayed on")
+	}
+	now, _ := a.pl.PlayOrder()
+	for k := range kept {
+		if now[k] != kept[k] {
+			t.Fatalf("turning rerolling off reordered the queue: %v, was %v", now, kept)
+		}
+	}
+}
+
 // 大卡上的三点直接弹出曲目菜单。以前在点击回调里另建按钮，菜单挂到
 // 一个没画出来的元素上，点了没有反应。
 func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
@@ -809,12 +882,15 @@ func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
 			tt.Frame()
 			if menu := tt.Menu(); len(menu) == 0 {
 				t.Fatalf("the %s card's More opened no menu", c.name)
+			} else if !hasMenuItem(menu, T("Remove from Queue")) {
+				t.Fatalf("the %s card's More has no removing from the queue: %q", c.name, menu)
 			}
 		})
 	}
 }
 
-// A cover's right click opens the same song menu the list shows.
+// A cover's right click opens the song menu, with removing its queue position
+// added on the wall.
 func TestWallRightClickMenu(t *testing.T) {
 	a, tt := wallApp(t, 20, 0)
 	a.npPane = paneQueue
@@ -827,14 +903,62 @@ func TestWallRightClickMenu(t *testing.T) {
 	if len(inList) == 0 {
 		t.Fatal("the list opened no menu")
 	}
+	if hasMenuItem(inList, T("Remove from Queue")) {
+		t.Error("the list's menu offers removing from the queue")
+	}
 	a.npPane = paneWall
 	tt.Frame()
 	if err := tt.RightClick("歌003"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if onWall := tt.Menu(); fmt.Sprint(onWall) != fmt.Sprint(inList) {
-		t.Errorf("the wall menu %q differs from the list's %q", onWall, inList)
+	onWall := tt.Menu()
+	if !hasMenuItem(onWall, T("Remove from Queue")) {
+		t.Errorf("the wall menu %q has no removing from the queue", onWall)
+	}
+	for _, item := range inList {
+		if !hasMenuItem(onWall, item) {
+			t.Errorf("the wall menu %q lost the list's %q", onWall, item)
+		}
+	}
+}
+
+// hasMenuItem tells whether a menu's labels include label.
+func hasMenuItem(items []string, label string) bool {
+	for _, item := range items {
+		if item == label {
+			return true
+		}
+	}
+	return false
+}
+
+// 墙上的右键菜单只移除点中的那个队列位置，播放不受影响。
+func TestWallMenuRemovesTheClickedEntry(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "第一首"), song("2", "第二首"), song("3", "第三首")})
+	a.pl.Hold(18 * time.Second)
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetMenuPresentation(ui.PopoverMenus)
+		a.view(c)
+	}, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.RightClick("第二首"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(T("Remove from Queue")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.pl.Queue()) != 2 || a.pl.Queue()[1].ID != "3" {
+		t.Fatalf("the wall removed the wrong entry: %v", a.pl.Queue())
+	}
+	if a.pl.Current().ID != "1" || a.pl.Position() != 18*time.Second {
+		t.Fatal("removing a cover interrupted playback")
 	}
 }
 

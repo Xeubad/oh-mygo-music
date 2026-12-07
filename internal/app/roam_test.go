@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"mygo-music/internal/music"
@@ -35,6 +36,68 @@ func TestRoamMixInterleavesByWeight(t *testing.T) {
 	for i := range want {
 		if names[i] != want[i] {
 			t.Fatalf("mixed %v, want %v", names, want)
+		}
+	}
+}
+
+// 混排按设置的首数取歌：默认 8，可选 16 / 24 / 40。
+func TestRoamMixUsesBatchSetting(t *testing.T) {
+	a := newTestApp()
+	mix := func(batch int) int {
+		a.settings.RoamBatch = batch
+		buf := make([]music.Track, 60)
+		for i := range buf {
+			buf[i] = roamSong(fmt.Sprintf("s%d", i), "fake", fmt.Sprintf("S%02d", i))
+		}
+		a.roam = roamState{weights: map[string]int{"fake": 1}, buf: map[string][]music.Track{"fake": buf}}
+		return len(a.roamMix([]*library{a.library}))
+	}
+	for _, c := range []struct{ set, want int }{{0, 8}, {8, 8}, {16, 16}, {24, 24}, {40, 40}, {17, 8}} {
+		if got := mix(c.set); got != c.want {
+			t.Errorf("RoamBatch %d mixed %d songs, want %d", c.set, got, c.want)
+		}
+	}
+}
+
+// 刷新漫游只替换待播的漫游推荐：当前歌和手动插队留下，旧推荐换掉。
+func TestRefreshRoamReplacesPendingOnly(t *testing.T) {
+	a := newTestApp()
+	var fresh []music.Track
+	for i := range 16 {
+		fresh = append(fresh, roamSong(fmt.Sprintf("n%d", i), "fake", fmt.Sprintf("N%02d", i)))
+	}
+	fake(a).stationNext = func(string) ([]music.Track, error) { return fresh, nil }
+	tracks := []music.Track{
+		roamSong("a", "fake", "A"), roamSong("b", "fake", "B"),
+		roamSong("c", "fake", "C"), roamSong("d", "fake", "D"),
+	}
+	a.pl.PlayRadio(roamRadioName(), tracks, func(got func([]music.Track)) { got(nil) })
+	a.pl.PlayNext(roamSong("manual", "fake", "Manual"))
+	a.roam.picks = map[string]string{"fake": "fm"}
+	a.roam.weights = map[string]int{"fake": 1}
+	a.settings.RoamBatch = 16
+	ch := posts(a)
+	a.refreshRoam()
+	until(t, ch, func() bool { return len(a.pl.Queue()) == 18 })
+
+	if a.pl.Current().ID != "a" {
+		t.Fatalf("refreshing interrupted the song playing: %s", a.pl.Current().ID)
+	}
+	if a.pl.Queue()[1].ID != "manual" {
+		t.Fatalf("the hand-queued entry moved or went: %v", a.pl.Queue())
+	}
+	seen := map[string]bool{}
+	for _, tr := range a.pl.Queue() {
+		seen[tr.ID] = true
+	}
+	for _, old := range []string{"b", "c", "d"} {
+		if seen[old] {
+			t.Errorf("the old recommendation %s was kept", old)
+		}
+	}
+	for i := range 16 {
+		if id := fmt.Sprintf("n%d", i); !seen[id] {
+			t.Errorf("the refreshed recommendation %s is missing", id)
 		}
 	}
 }

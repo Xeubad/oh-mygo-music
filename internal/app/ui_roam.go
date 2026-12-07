@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -11,13 +12,13 @@ import (
 // roamState 是聚合漫游页上的选择：每个来源用哪个站点、每轮取几首，以及取数与混排的临时状态。
 // 播放仍由播放器的电台队列承担，这里只保存页面配置和展示状态。
 type roamState struct {
-	picks    map[string]string // 来源 -> 站点 ID；有值即参与
-	weights  map[string]int    // 每个来源每轮取几首，1–3
-	closed   map[string]bool   // 用户主动关掉的来源，站点晚到也不自动补回
-	config   bool              // 来源配置弹层打开
-	starting bool              // 正在等第一批推荐
-	started  bool              // 首批已开播
-	epoch    uint64            // 本轮启动，丢弃上一轮迟到的回包
+	picks    map[string]string        // 来源 -> 站点 ID；有值即参与
+	weights  map[string]int           // 每个来源每轮取几首，1–3
+	closed   map[string]bool          // 用户主动关掉的来源，站点晚到也不自动补回
+	config   bool                     // 来源配置弹层打开
+	starting bool                     // 正在等第一批推荐
+	started  bool                     // 首批已开播
+	epoch    uint64                   // 本轮启动，丢弃上一轮迟到的回包
 	buf      map[string][]music.Track // 各来源尚未用完的批次
 	seen     map[string]bool          // 已入队的曲目键，避免续取重复
 	errs     map[string]string        // 各来源最近一次失败，只影响该行
@@ -312,6 +313,17 @@ func (a *app) roamConfigView(c *ui.Context) {
 			ui.Text(c, T("Changing sources won't interrupt the song playing; it applies to the next songs.")).
 				FontSize(11.5).TextColor(p.muted)
 		}
+		// 每次刷新的首数：歌多时封面墙更满，不再是几首来回铺。
+		ui.Text(c, T("Songs per Refresh")).FontSize(12).TextColor(p.muted)
+		ui.Row(c).Wrap().Gap(8).Children(func() {
+			for _, n := range roamBatchOptions {
+				n := n
+				if a.sourceChip(c, fmt.Sprintf("roam-batch-%d", n), Tf("%d songs", n), a.settings.roamBatchOf() == n) {
+					a.settings.RoamBatch = n
+					a.settings.save()
+				}
+			}
+		})
 		// 内容少时不撑满：按来源数估一个高度，来源多时再在固定高度里滚动。
 		listHeight := float32(min(460, max(180, 40+len(a.roamSources())*150)))
 		ui.Scroll(c.Key("roam-config-list")).Height(listHeight).Children(func() {

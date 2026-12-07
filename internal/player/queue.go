@@ -7,6 +7,8 @@ import (
 )
 
 func (p *Player) resetQueueIDs() {
+	p.radioIDs = nil // 换了一整队，旧的电台归属作废
+	p.pinnedIDs = nil
 	p.queueIDs = make([]uint64, len(p.queue))
 	for index := range p.queueIDs {
 		p.nextQueueID++
@@ -58,8 +60,11 @@ func (p *Player) RemoveQueued(id uint64) {
 	}
 	current := position == p.at
 	p.cancelTransitionPreparation()
+	removed := p.QueueEntryID(index)
 	p.queue = slices.Delete(slices.Clone(p.queue), index, index+1)
 	p.queueIDs = slices.Delete(p.queueIDs, index, index+1)
+	delete(p.radioIDs, removed)
+	delete(p.pinnedIDs, removed)
 	p.order = slices.Delete(slices.Clone(p.order), position, position+1)
 	for order, queued := range p.order {
 		if queued > index {
@@ -130,6 +135,10 @@ func (p *Player) PlayNext(track music.Track) {
 	p.queue = slices.Insert(p.queue, insert, track)
 	p.nextQueueID++
 	p.queueIDs = slices.Insert(p.queueIDs, insert, p.nextQueueID)
+	if p.pinnedIDs == nil {
+		p.pinnedIDs = map[uint64]bool{}
+	}
+	p.pinnedIDs[p.nextQueueID] = true
 	for index, queued := range p.order {
 		if queued >= insert {
 			p.order[index]++
@@ -187,4 +196,89 @@ func (p *Player) PlayNextAll(tracks []music.Track) {
 	for i := len(playable) - 1; i >= 0; i-- {
 		p.PlayNext(playable[i])
 	}
+}
+
+// ReplaceRadioPending replaces the radio's not-yet-played positions with
+// tracks, keeping the song playing, what already played, and anything the
+// listener queued by hand. The queue is rebuilt in play order, so positions
+// the views hold keep meaning the same song.
+func (p *Player) ReplaceRadioPending(tracks []music.Track) {
+	if p.at < 0 || p.at >= len(p.order) || len(p.queue) == 0 {
+		return
+	}
+	var playable []music.Track
+	for _, tr := range tracks {
+		if !tr.Unavailable {
+			playable = append(playable, tr)
+		}
+	}
+	if len(playable) == 0 {
+		return
+	}
+	p.commitTransitions()
+	p.cancelTransitionPreparation()
+	p.dropAhead()
+	p.ensureQueueIDs()
+
+	type kept struct {
+		track music.Track
+		id    uint64
+		old   int
+		radio bool
+	}
+	keep := make([]kept, 0, len(p.queue))
+	for k, index := range p.order {
+		id := p.queueIDs[index]
+		radio := k <= p.at || p.radioIDs[id]
+		if k > p.at && radio {
+			// 旧的电台推荐由新一批替换。
+			continue
+		}
+		keep = append(keep, kept{p.queue[index], id, index, k <= p.at})
+	}
+	oldToNew := make(map[int]int, len(keep))
+	p.queue = p.queue[:0]
+	p.queueIDs = p.queueIDs[:0]
+	p.radioIDs = map[uint64]bool{}
+	for _, e := range keep {
+		oldToNew[e.old] = len(p.queue)
+		p.queue = append(p.queue, e.track)
+		p.queueIDs = append(p.queueIDs, e.id)
+		if e.radio {
+			p.radioIDs[e.id] = true
+		}
+	}
+	for _, tr := range playable {
+		p.nextQueueID++
+		p.queue = append(p.queue, tr)
+		p.queueIDs = append(p.queueIDs, p.nextQueueID)
+		p.radioIDs[p.nextQueueID] = true
+	}
+	// 重建后按播放顺序排，当前仍在原来的播放位置 at。
+	p.order = make([]int, len(p.queue))
+	for i := range p.order {
+		p.order[i] = i
+	}
+	if p.playback != nil && len(p.playback.failed) > 0 {
+		failed := make(map[int]bool, len(p.playback.failed))
+		for old, value := range p.playback.failed {
+			if index, ok := oldToNew[old]; ok {
+				failed[index] = value
+			}
+		}
+		p.playback.failed = failed
+	}
+	// 队列切片可能换了底层数组，当前曲目的指针要跟着重新指。
+	p.track = &p.queue[p.at]
+	resume := p.awaiting && p.at+1 < len(p.order)
+	p.awaiting = false
+	if p.remote != nil {
+		p.remote.queueChanged = true
+	}
+	if resume {
+		p.load(p.at + 1)
+		return
+	}
+	p.prepareTransition()
+	p.sync()
 }

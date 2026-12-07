@@ -64,7 +64,7 @@ type Player struct {
 	Progress func(track music.Track, position time.Duration)
 
 	// progressAt 是距上次向音源回传位置累计的播放时长。
-	progressAt time.Duration
+	progressAt  time.Duration
 	queue       []music.Track
 	queueIDs    []uint64
 	nextQueueID uint64
@@ -72,7 +72,15 @@ type Player struct {
 	at          int   // where in order the current track is, -1 for none
 	shuffle     bool
 	repeat      RepeatMode
-	volume      float64
+	// reshuffleSwitch 让手动切歌时重排待播：当前和已播的次序不动，只换后面。
+	reshuffleSwitch bool
+	// radioIDs 是电台自己放进队列的位置；换一批推荐时只替换这些，
+	// 手动插队的曲目和有意义的播放历史都留着。
+	radioIDs map[uint64]bool
+	// pinnedIDs 是「下一首播放」插进来的位置；切歌时重排不能把它们
+	// 打散，否则用户明确排好的下一首会被随机掉。
+	pinnedIDs map[uint64]bool
+	volume    float64
 	// speed 是内容时间的播放倍率；1 为原速。output 层会把设备时间换算回内容时间。
 	speed float64
 	// playFrom 是本次播放请求的起点（含续播 StartAt）；播放头追上它之前不做退让。
@@ -322,6 +330,14 @@ func (p *Player) PlayRadio(name string, tracks []music.Track, feed func(got func
 func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
+	// 现有队列都算这台电台的，换一批时可以被替换。
+	p.ensureQueueIDs()
+	if p.radioIDs == nil {
+		p.radioIDs = map[uint64]bool{}
+	}
+	for _, id := range p.queueIDs {
+		p.radioIDs[id] = true
+	}
 	p.refill()
 	p.syncSystemMedia()
 }
@@ -370,6 +386,7 @@ func (p *Player) EndRadio() {
 func (p *Player) endRadio() {
 	p.radioGen++
 	p.radio, p.feed, p.feeding, p.awaiting = "", nil, false, false
+	p.radioIDs = nil
 }
 
 // Radio returns the name of the radio playing, or "".
@@ -429,6 +446,9 @@ func (p *Player) appendTracks(tracks []music.Track) {
 			p.queue = append(p.queue, t)
 			p.nextQueueID++
 			p.queueIDs = append(p.queueIDs, p.nextQueueID)
+			if p.radioIDs != nil {
+				p.radioIDs[p.nextQueueID] = true
+			}
 		}
 	}
 }
@@ -462,6 +482,68 @@ func (p *Player) ToggleShuffle() {
 		p.at = cur
 	}
 	p.prepareTransition()
+}
+
+// ReshuffleOnSwitch reports whether a manual song change rerolls what comes
+// after the current one.
+func (p *Player) ReshuffleOnSwitch() bool { return p.reshuffleSwitch }
+
+// SetReshuffleOnSwitch turns that on or off. Turning it on rerolls the songs
+// after the one playing at once; turning it off leaves the order as it is.
+func (p *Player) SetReshuffleOnSwitch(on bool) {
+	if p.reshuffleSwitch == on {
+		return
+	}
+	p.reshuffleSwitch = on
+	if !on || p.at < 0 {
+		return
+	}
+	p.commitTransitions()
+	p.cancelTransitionPreparation()
+	// 只换当前之后的次序：正在播的和已经播过的都留在原位。
+	p.reshuffleAfter(p.at)
+	p.prepareTransition()
+	p.sync()
+}
+
+// reshuffleAfter shuffles the play order after position pos, keeping the
+// song there, everything before it, and a run of "play next" picks right
+// after it where they are.
+func (p *Player) reshuffleAfter(pos int) {
+	p.ensureQueueIDs()
+	start := pos + 1
+	for start < len(p.order) && p.pinnedIDs[p.queueIDs[p.order[start]]] {
+		start++
+	}
+	if start+1 >= len(p.order) {
+		return
+	}
+	rand.Shuffle(len(p.order)-start, func(i, j int) {
+		i += start
+		j += start
+		p.order[i], p.order[j] = p.order[j], p.order[i]
+	})
+}
+
+// pickAheadNext moves a random up-next entry right after the current one,
+// then rerolls the rest: a manual Next picks a random song instead of the
+// displayed next, and the wall shows the rerolled order. A song queued with
+// Play Next plays first, as asked.
+func (p *Player) pickAheadNext() {
+	p.ensureQueueIDs()
+	if p.at < 0 || p.at+1 >= len(p.order) {
+		return
+	}
+	if p.pinnedIDs[p.queueIDs[p.order[p.at+1]]] {
+		return
+	}
+	k := p.at + 1 + rand.IntN(len(p.order)-p.at-1)
+	if k != p.at+1 {
+		v := p.order[k]
+		copy(p.order[p.at+2:k+1], p.order[p.at+1:k])
+		p.order[p.at+1] = v
+	}
+	p.reshuffleAfter(p.at + 1)
 }
 
 func (p *Player) CycleRepeat() {
@@ -596,6 +678,11 @@ func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
 
 func (p *Player) Next() {
 	p.commitTransitions()
+	// 手动切歌才随机挑下一首；自然播完仍按墙上显示的次序走。
+	if p.reshuffleSwitch && p.at >= 0 && p.at+1 < len(p.order) {
+		p.cancelTransitionPreparation()
+		p.pickAheadNext()
+	}
 	p.next()
 }
 
@@ -637,6 +724,17 @@ func (p *Player) Jump(i int) {
 	p.commitTransitions()
 	for k, v := range p.order {
 		if v == i {
+			if p.reshuffleSwitch && p.at >= 0 && k != p.at {
+				// 选中的歌先播，随后重排它后面的待播；已播前缀和上一首不动。
+				p.cancelTransitionPreparation()
+				if k > p.at {
+					v := p.order[k]
+					copy(p.order[p.at+2:k+1], p.order[p.at+1:k])
+					p.order[p.at+1] = v
+					k = p.at + 1
+				}
+				p.reshuffleAfter(k)
+			}
 			p.loadSkipping(k, 0, stay, true, 0)
 			return
 		}

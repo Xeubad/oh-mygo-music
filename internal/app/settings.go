@@ -63,6 +63,9 @@ type settings struct {
 	RoamPicks   map[string]string `json:"roamPicks,omitempty"`
 	RoamWeights map[string]int    `json:"roamWeights,omitempty"`
 	RoamClosed  map[string]bool   `json:"roamClosed,omitempty"`
+	// RoamBatch 是聚合漫游每次刷新取几首：8 / 16 / 24 / 40，0 表示默认 8。
+	// 歌多时封面墙更满，不再是几首来回铺。
+	RoamBatch int `json:"roamBatch,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -213,6 +216,9 @@ type settings struct {
 	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
 	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
 	WallMode bool `json:"wallMode,omitempty"`
+	// WallReshuffle 让墙模式下手动切歌时重排待播：当前和已播的次序不动，
+	// 只换后面，墙不会一直是同一批封面。
+	WallReshuffle bool `json:"wallReshuffle,omitempty"`
 
 	path string // where they were loaded from, and are saved to
 }
@@ -289,6 +295,12 @@ func loadSettings() settings {
 			if s.MVQuality != 480 && s.MVQuality != 720 && s.MVQuality != 1080 {
 				s.MVQuality = 1080
 			}
+			// 漫游批量只认 8 / 16 / 24 / 40，其他值回落到默认。
+			switch s.RoamBatch {
+			case 0, 8, 16, 24, 40:
+			default:
+				s.RoamBatch = 0
+			}
 			if s.MVSource != string(mv.SourceNetease) && s.MVSource != string(mv.SourceBilibili) {
 				s.MVSource = string(mv.SourceNetease)
 			}
@@ -329,6 +341,19 @@ func (s settings) tintLevelOrMedium() string {
 		return "medium"
 	}
 	return s.WallTintLevel
+}
+
+// roamBatchOptions 是每次刷新可选的首数；默认 8 首，歌多时墙更满。
+var roamBatchOptions = []int{8, 16, 24, 40}
+
+// roamBatchOf 是聚合漫游每次取几首；没设过或存了别的值时按默认 8。
+func (s settings) roamBatchOf() int {
+	for _, n := range roamBatchOptions {
+		if s.RoamBatch == n {
+			return n
+		}
+	}
+	return 8
 }
 
 // wallTintAlphaOf 是普通封面叠的染色强度；空值按中档，和 MyMusic 的默认一致。

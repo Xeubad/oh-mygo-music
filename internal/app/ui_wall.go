@@ -304,21 +304,27 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	a.npClose(c, pointerIn, true)
 	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() { a.paneTabs(c) })
 	// 页签下面一行是队列位置：第几首、共几首、后面还有几首。它浮在墙上，
-	// 不占卡片的位置。
+	// 不占卡片的位置。位置按播放器的实际播放顺序，重排后也跟着变。
 	if order, at := a.pl.PlayOrder(); at >= 0 && at < len(order) {
-		n, idx := len(a.pl.Queue()), order[at]
-		label := Tf("%d of %d · %d to come", idx+1, n, max(n-idx-1, 0))
+		n := len(order)
+		label := Tf("%d of %d · %d to come", at+1, n, max(n-at-1, 0))
 		ui.Row(c.Key("wall-count")).Absolute().Top(topBar(c)+npTabsHeight+2).Left(npSideX(w)).
 			Height(22).Padding(0, 10).Radius(11).Background(ui.RGBA(0, 0, 0, 0.35)).
 			AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(white.Alpha(0.62)).SingleLine()
 		})
 	}
-	// 右下角两枚玻璃圆钮：回到正在播放、墙设置。
+	// 右下角三枚玻璃圆钮：回到正在播放、切歌时重排、墙设置。
 	a.npRise(reveal(ui.Row(c.Key("wall-tools")).Absolute().Bottom(24).Right(24).Gap(10).
 		AlignItems(ui.Center), pointerIn), 0).Children(func() {
 		if b := a.wallToolButton(c, "wall-locate", iconTarget, T("Back to Now Playing")); b.Clicked() {
 			a.wallState.followNow = true
+		}
+		if b := a.wallReshuffleButton(c); b.Clicked() {
+			on := !a.pl.ReshuffleOnSwitch()
+			a.pl.SetReshuffleOnSwitch(on)
+			a.settings.WallReshuffle = on
+			a.settings.save()
 		}
 		if b := a.wallToolButton(c, "wall-settings", iconSettings, T("Wall Settings")); b.Clicked() {
 			a.wallToggleSettings()
@@ -364,6 +370,25 @@ func (a *app) wallToolButton(c *ui.Context, key string, icon *ui.SVG, label stri
 	return b
 }
 
+// wallReshuffleButton 是右下角的「切歌时重排」开关：开启时用强调色填满，
+// 一眼能看出墙会不会在手动切歌后换一批待播。
+func (a *app) wallReshuffleButton(c *ui.Context) ui.Element {
+	pal := a.wallState.pal
+	on := a.pl.ReshuffleOnSwitch()
+	base, ink := ui.RGBA(8, 12, 16, 0.55), pal.ink
+	if on {
+		base, ink = pal.accent, pal.accentInk
+	}
+	b := ui.ButtonBase(c.Key("wall-reshuffle")).Size(42, 42).Radius(21).
+		Border(1, white.Alpha(0.14)).Background(base).Center().
+		Label(T("Reshuffle on Song Change")).FocusRing(false)
+	b.Background(wallButtonFace(b, "face", base))
+	b.Children(func() {
+		ui.Icon(c, iconShuffle).Size(19, 19).TextColor(ink)
+	})
+	return b
+}
+
 // wallScrollDelta 是滚轮推动镜头的量：上滚看上、下滚看下，Shift+滚轮
 // 改为上滚看左、下滚看右，和系统的滚动方向一致。触控板本来就带横向
 // 分量时保持原样，跟手。
@@ -401,6 +426,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	}
 
 	queue := pl.Queue()
+	order, at := pl.PlayOrder()
 	n := len(queue)
 	// 整套配色跟着正在播放的封面走；封面还没到就用中性色，到了再渐变。
 	tint := ui.Hex(wallNeutralTint)
@@ -452,13 +478,14 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			}
 		}
 	}
+	// 墙上的顺序就是播放顺序：格子里的第 k 位对应 order[k] 那个队列位置。
 	playing := -1
-	if order, at := pl.PlayOrder(); at >= 0 && at < len(order) {
-		playing = order[at]
+	if at >= 0 && at < len(order) {
+		playing = at
 	}
 	var playingID uint64
 	if playing >= 0 {
-		playingID = pl.QueueEntryID(playing)
+		playingID = pl.QueueEntryID(order[playing])
 	}
 	// Esc 从预览回到当前歌：找最近的副本，走同一条展开动画，不经过空态。
 	if ws.followNow {
@@ -696,7 +723,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		// 大卡最后画：重排途中周围卡片可能压到它，MyMusic 里大卡始终在最上层。
 		var big struct {
 			tr         *music.Track
-			idx        int
+			pos        int    // 在播放顺序里的位置，序号和「第几首」都按它
+			entry      uint64 // 稳定的队列项身份，移除与选播都按它
 			ref        wallRef
 			r, final   wallRect
 			playing    bool
@@ -710,10 +738,11 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 				cells := ws.cellsAt(bx, by)
 				target := wallBlockCells(bx, by, ws)
 				for s, cell := range cells {
-					song := wallSongAt(bx, by, s, n, cols, rows)
-					if song < 0 {
+					pos := wallSongAt(bx, by, s, n, cols, rows)
+					if pos < 0 {
 						continue
 					}
+					qidx := order[pos]
 					world := wallWorldF(bx, by, cell, p, gap)
 					r := wallRect{
 						float32(float64(world.X) - ws.cam.x),
@@ -726,9 +755,10 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 					ref := wallRef{bx, by, s, true}
 					if ws.expanded && bx == ws.expBX && by == ws.expBY && s == ws.expSlot {
 						// 内容按终态大卡排版，整体缩进当前卡框，扩张时不换行、不闪空。
-						big.tr, big.idx, big.ref, big.r = &queue[song], song, ref, r
+						big.tr, big.pos, big.entry = &queue[qidx], pos, pl.QueueEntryID(qidx)
+						big.ref, big.r = ref, r
 						big.final = wallWorldF(bx, by, wallCellsF(target)[s], p, gap)
-						big.playing = song == playing
+						big.playing = pos == playing
 						big.lyricAlpha = lyricAlpha
 						big.radius = wallRadius(cell, p)
 						big.alpha = ws.cardFade()
@@ -743,13 +773,14 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 					if hvMoving {
 						c.Invalidate()
 					}
-					a.wallPoster(c, &queue[song], song, ref, r, target[s], song == playing,
-						hv, wallRadius(cell, p), ws.posterDimMul(ref))
+					a.wallPoster(c, &queue[qidx], pos, ref, r, target[s], pos == playing,
+						hv, wallRadius(cell, p), ws.posterDimMul(ref), pl.QueueEntryID(qidx))
 				}
 			}
 		}
 		if big.show {
-			a.wallBigCard(c, big.tr, big.idx, big.ref, big.r, big.final, big.playing, big.lyricAlpha, big.radius, big.alpha)
+			a.wallBigCard(c, big.tr, big.pos, big.entry, big.ref, big.r, big.final,
+				big.playing, big.lyricAlpha, big.radius, big.alpha)
 		}
 	})
 }
@@ -796,16 +827,18 @@ func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) 
 	return from, from != target
 }
 
-// wallRefID 是海报位对应队列项的稳定身份。
+// wallRefID 是海报位对应队列项的稳定身份；墙按播放顺序铺，格子先换成
+// 播放位置，再换成队列下标。
 func (a *app) wallRefID(ref wallRef, n, cols, rows int) uint64 {
 	if !ref.ok {
 		return 0
 	}
-	idx := wallSongAt(ref.bx, ref.by, ref.slot, n, cols, rows)
-	if idx < 0 {
+	pos := wallSongAt(ref.bx, ref.by, ref.slot, n, cols, rows)
+	order, _ := a.pl.PlayOrder()
+	if pos < 0 || pos >= len(order) {
 		return 0
 	}
-	return a.pl.QueueEntryID(idx)
+	return a.pl.QueueEntryID(order[pos])
 }
 
 // wallHasEntry 报告展开的队列项是否还在墙里。
@@ -830,13 +863,15 @@ func (a *app) wallRefOfEntry(id uint64, ws *wallState, n, cols, rows int, p, gap
 		return here, true
 	}
 	old := wallWorldF(ws.expBX, ws.expBY, ws.cellsAt(ws.expBX, ws.expBY)[ws.expSlot], p, gap)
+	order, _ := a.pl.PlayOrder()
 	var best wallRef
 	bestD := float64(math.Inf(1))
 	for by := range rows {
 		for bx := range cols {
 			cells := wallSlotCells(bx, by)
 			for s := range cells {
-				if idx := wallSongAt(bx, by, s, n, cols, rows); idx < 0 || a.pl.QueueEntryID(idx) != id {
+				pos := wallSongAt(bx, by, s, n, cols, rows)
+				if pos < 0 || pos >= len(order) || a.pl.QueueEntryID(order[pos]) != id {
 					continue
 				}
 				r := wallWorld(bx, by, cells[s], p, gap)
@@ -874,8 +909,9 @@ func wallScrim(c *ui.Context, radius float32, stops []ui.GradientStop) {
 
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
-// 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度。
-func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r wallRect, cell wallCell, playing bool, hover, radius, dimMul float32) {
+// 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度；pos 是
+// 播放顺序里的位置，序号按它显示；entry 是这一格的队列项身份。
+func (a *app) wallPoster(c *ui.Context, tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing bool, hover, radius, dimMul float32, entry uint64) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	titleLH, artistLH := float32(1.33), float32(1.33)
@@ -888,7 +924,7 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	pal := a.wallState.pal
 	card := ui.Box(c.Key(key)).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
-		Label(tr.Name).ContextMenu(a.songItems(tr, ""))
+		Label(tr.Name).ContextMenu(a.wallSongItems(tr, entry))
 	card.Children(func() {
 		px := wallCoverPixels(max(r.W, r.H))
 		wallCover(c, bitmap(a.art.get(sized(tr.Album.ImageURL, px), false)), radius)
@@ -931,7 +967,7 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, idx int, ref wallRef, r
 			ui.Row(c.Key("badge")).Absolute().Top(badgeTop).Left(badgeTop).Height(badgeH).
 				MinWidth(badgeMin).Padding(0, 8).Radius(badgeR).
 				Background(pal.chip.Alpha(0.8)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("%02d", idx+1)).FontSize(badgeSize).FontWeight(700).
+				ui.Text(c, fmt.Sprintf("%02d", pos+1)).FontSize(badgeSize).FontWeight(700).
 					TextColor(pal.chipInk)
 			})
 		}
@@ -953,6 +989,18 @@ func (a *app) wallSourceName(tr *music.Track) string {
 		return lib.name()
 	}
 	return ""
+}
+
+// wallSongItems 是墙上的曲目菜单：在通用条目后多一项「从队列移除」。
+// entry 是这一格对应的队列位置，队列里重复同一首歌时也只删点中的那份。
+func (a *app) wallSongItems(tr *music.Track, entry uint64) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		a.songItems(tr, "")(m)
+		m.Separator()
+		if m.Item(T("Remove from Queue")).Chosen() {
+			a.pl.RemoveQueued(entry)
+		}
+	}
 }
 
 // wallPlayingMark 是当前副本右上角的静态播放标记：播放中三根竖条，
@@ -994,7 +1042,7 @@ func wallButtonFace(b ui.Element, key string, base ui.Color) ui.Color {
 // 歌是预览，点卡内播放才切歌。r 是这一刻的矩形，final 是落定后的矩形：
 // 内容按 final 排版再等比缩进 r（宽高取较小比例），展开途中文字不折行。
 // lyricAlpha 是歌词自己的淡入进度，卡框落定后才从 0 开始。
-func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
+func (a *app) wallBigCard(c *ui.Context, tr *music.Track, pos int, entry uint64, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
 	pl := a.pl
 	pad, titleSize, artistSize := float32(24), float32(46), float32(18)
 	if final.W >= 520 {
@@ -1062,9 +1110,9 @@ func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, 
 				Translate(0, 12*(1-alpha))
 			inner.Children(func() {
 				if playing {
-					a.wallBigPlaying(c, tr, idx, final, pad, radius, lyricAlpha)
+					a.wallBigPlaying(c, tr, pos, entry, final, pad, radius, lyricAlpha)
 				} else {
-					a.wallBigPreview(c, tr, idx, final, pad, titleSize, artistSize)
+					a.wallBigPreview(c, tr, pos, entry, final, pad, titleSize, artistSize)
 				}
 			})
 		})
@@ -1073,7 +1121,7 @@ func (a *app) wallBigCard(c *ui.Context, tr *music.Track, idx int, ref wallRef, 
 
 // wallBigPreview 是别的歌的预览卡：来源胶囊在顶上，大标题、歌手和三个
 // 操作贴在底部，和 MyMusic 的展开卡一致。
-func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, titleSize, artistSize float32) {
+func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, pos int, entry uint64, r wallRect, pad, titleSize, artistSize float32) {
 	pl := a.pl
 	large := r.W >= 520
 	h, titleLH, arLH, btnText := float32(56), float32(1.22), float32(1.44), float32(16)
@@ -1086,9 +1134,9 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 	}
 	ui.Row(c).Absolute().Left(pad).Top(pad).Height(capH).Padding(0, 12).Radius(capRadius).
 		Background(a.wallState.pal.chip.Alpha(0.86)).AlignItems(ui.Center).Children(func() {
-		label := fmt.Sprintf("%02d", idx+1)
+		label := fmt.Sprintf("%02d", pos+1)
 		if src := a.wallSourceName(tr); src != "" {
-			label = Tf("Track %d · %s", idx+1, src)
+			label = Tf("Track %d · %s", pos+1, src)
 		}
 		ui.Text(c, label).FontSize(capSize).FontWeight(600).
 			TextColor(a.wallState.pal.chipInk).SingleLine()
@@ -1112,7 +1160,7 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 				})
 			})
 			if play.Clicked() {
-				pl.Jump(idx)
+				pl.JumpQueued(entry)
 				a.toast = Tf("Playing %s", tr.Name)
 			}
 			next := ui.ButtonBase(c.Key("wall-card-next")).Width(nextW).Height(h).Radius(h / 2).
@@ -1122,13 +1170,11 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 				ui.Text(c, T("Play Next")).FontSize(btnText).FontWeight(600).TextColor(pal.deepInk)
 			})
 			if next.Clicked() {
-				if idx >= 0 && idx < len(pl.Queue()) {
-					pl.PlayNext(pl.Queue()[idx])
-					// 选完下一首不立刻换卡：指针静置一会儿再回到当前播放，
-					// 期间一动就顺延。
-					a.wallState.followAt = a.wallState.now.Add(wallFollowIdle)
-					a.toast = Tf("Queued %s to play next", tr.Name)
-				}
+				pl.PlayNext(*tr)
+				// 选完下一首不立刻换卡：指针静置一会儿再回到当前播放，
+				// 期间一动就顺延。
+				a.wallState.followAt = a.wallState.now.Add(wallFollowIdle)
+				a.toast = Tf("Queued %s to play next", tr.Name)
 			}
 			more := ui.ButtonBase(c.Key("wall-card-more")).Size(moreW, h).Radius(h / 2).
 				Background(pal.chip.Alpha(0.9)).Center().Label(T("More")).FocusRing(false)
@@ -1137,14 +1183,14 @@ func (a *app) wallBigPreview(c *ui.Context, tr *music.Track, idx int, r wallRect
 				ui.Icon(c, iconMore).Size(22, 22).TextColor(pal.chipInk)
 			})
 			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
-			more.Menu(a.songItems(tr, ""))
+			more.Menu(a.wallSongItems(tr, entry))
 		})
 	})
 }
 
 // wallBigPlaying 是正在播放的卡：身份、歌词、进度和播控都在封面上。
 // 歌词等卡框落定后单独淡入并上移 12 DIP，不跟卡片一起缩放变形。
-func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect, pad, radius float32, lyricAlpha float32) {
+func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, pos int, entry uint64, r wallRect, pad, radius float32, lyricAlpha float32) {
 	pl := a.pl
 	large := r.W >= 520
 	state := T("Now Playing")
@@ -1174,7 +1220,7 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 	ui.Column(c).Absolute().Left(pad).Right(pad).Top(pad).AlignItems(ui.Start).Children(func() {
 		ui.Row(c).Height(capH).Padding(0, 12).Radius(capRadius).Background(pal.chip.Alpha(0.86)).
 			AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s · %02d", state, idx+1)).FontSize(capSize).FontWeight(600).
+			ui.Text(c, fmt.Sprintf("%s · %02d", state, pos+1)).FontSize(capSize).FontWeight(600).
 				TextColor(pal.chipInk).SingleLine()
 		})
 		ui.Text(c, tr.Name).FontSize(idSize).LineHeight(idLH).FontWeight(700).TextColor(pal.ink).
@@ -1188,12 +1234,12 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 	// 歌词在中部固定区域垂直居中；换句时旧句 160ms 淡出、新句淡入。
 	lines, _ := pl.Lyrics()
 	lines = a.displayedLyrics(tr, lines)
-	pos := a.lyricPosition()
-	cur := lyrics.Index(lines, pos)
+	lyricPos := a.lyricPosition()
+	cur := lyrics.Index(lines, lyricPos)
 	// 预约下一句到点的刷新；首句还没到时 cur == -1，cur+1 正好指向它，
 	// 墙静止也能到点开始显示，不用一直刷帧。
 	if pl.Playing() && cur+1 < len(lines) {
-		c.After(lines[cur+1].At - pos + 20*time.Millisecond)
+		c.After(lines[cur+1].At - lyricPos + 20*time.Millisecond)
 	}
 	ws := &a.wallState
 	swap := wallEaseOut(float32(ws.now.Sub(ws.lyricSwap).Seconds() / 0.16))
@@ -1261,7 +1307,7 @@ func (a *app) wallBigPlaying(c *ui.Context, tr *music.Track, idx int, r wallRect
 				ui.Icon(c, iconMore).Size(side*0.45, side*0.45).TextColor(pal.chipInk)
 			})
 			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
-			more.Menu(a.songItems(tr, ""))
+			more.Menu(a.wallSongItems(tr, entry))
 		})
 	})
 }
