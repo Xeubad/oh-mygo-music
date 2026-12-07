@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	_ "image/png"
+	"log"
 	"math"
 	"os/exec"
 	"runtime/debug"
@@ -234,11 +235,15 @@ func (c *artCache) load(key string, l *artLoad) {
 		defer func() { <-c.sem }()
 		s.once.Do(func() { s.data, s.err = music.Fetch(s.url) })
 		if l.err = s.err; l.err != nil {
+			log.Printf("cover: 获取失败 %s: %v", s.url, l.err)
 			return
 		}
 		l.pixels = coverPixels(s.data)
 		took := c.pixels.take(l.pixels)
 		l.bmp, l.img, l.size, l.err = artOf(s.data, px)
+		if l.err != nil {
+			log.Printf("cover: 解码失败 %s: %v", s.url, l.err)
+		}
 		c.pixels.give(took)
 		if l.err == nil {
 			l.tint = dominantColor(l.img)
@@ -434,9 +439,11 @@ func coverData(b []byte) []byte {
 	// 番茄等书源的封面是 HEIC（HEVC 封在 HEIF 里），Go 的解码器不认识，
 	// 而播放这些书源本来就依赖 ffmpeg：借用它转出第一帧 JPEG。
 	if isHEIF(b) {
-		if jpg, err := heifToJPEG(b); err == nil {
+		jpg, err := heifToJPEG(b)
+		if err == nil {
 			return jpg
 		}
+		log.Printf("cover: HEIC 转 JPEG 失败: %v", err)
 	}
 	return b
 }
