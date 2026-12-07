@@ -17,6 +17,7 @@ type showData struct {
 	episodes    []music.Track
 	related     []music.Show // 首屏附带的「猜你喜欢」
 	page        paged
+	refreshing  bool // the first page is being re-read after a chapter switch
 	subscribing bool // a subscription or its end is on its way
 	thenPlay    bool // its card's play button waits for it to load
 }
@@ -69,7 +70,7 @@ func (a *app) loadEpisodes(lib *library, id string) {
 // resumeIndex finds the episode the source marked to resume from, or -1.
 func resumeIndex(episodes []music.Track) int {
 	for i := range episodes {
-		if episodes[i].StartAt > 0 {
+		if episodes[i].Resume || episodes[i].StartAt > 0 {
 			return i
 		}
 	}
@@ -86,7 +87,70 @@ func (a *app) playEpisodes(d *showData) {
 	if start < 0 {
 		start = 0
 	}
-	a.pl.PlayQueue(d.episodes, start)
+	episodes := d.episodes
+	// 点的就是正在播的那一章：接着当前秒数放，不退回本章开头。
+	if cur := a.pl.Current(); cur != nil && sameTrack(cur, &d.episodes[start]) {
+		if at := a.pl.Position().Milliseconds(); at > 0 {
+			episodes = append([]music.Track(nil), d.episodes...)
+			episodes[start].StartAt = at
+			episodes[start].Resume = true
+		}
+	}
+	a.pl.PlayQueue(episodes, start)
+}
+
+// refreshShowOf re-reads a visited show page after playback moves to another
+// episode, so "last heard" and the resume button are not a snapshot from when
+// the page opened.
+func (a *app) refreshShowOf(track music.Track) {
+	if track.ShowID == "" {
+		return
+	}
+	a.post(func() {
+		for _, lib := range a.libs {
+			if lib.id != track.Source {
+				continue
+			}
+			if d := lib.shows[track.ShowID]; d != nil && d.page.loaded {
+				a.refreshShow(lib, track.ShowID)
+			}
+			return
+		}
+	})
+}
+
+// refreshShow replaces a show's first page with a fresh read, keeping the pages
+// already loaded after it.
+func (a *app) refreshShow(lib *library, id string) {
+	d := lib.shows[id]
+	if d == nil || !d.page.loaded || d.page.loading || d.refreshing {
+		return
+	}
+	d.refreshing = true
+	epoch := lib.pageEpoch
+	go func() {
+		page, err := answered(lib.src.Show(id, 0))
+		a.post(func() {
+			if !a.libraryCurrent(lib, epoch) || lib.shows[id] != d {
+				return
+			}
+			d.refreshing = false
+			if err != nil {
+				return
+			}
+			show := page.Show
+			d.show = &show
+			var rest []music.Track
+			if len(d.episodes) > len(page.Episodes) {
+				rest = d.episodes[len(page.Episodes):]
+			}
+			d.episodes = append(append([]music.Track(nil), page.Episodes...), rest...)
+			d.page.more = page.More
+			if len(page.Related) > 0 {
+				d.related = page.Related
+			}
+		})
+	}()
 }
 
 // playShow plays a show's episodes from its first, from its card, once it and

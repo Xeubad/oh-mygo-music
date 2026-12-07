@@ -55,6 +55,8 @@ type Player struct {
 	SleepEnded func()
 	// Record 报告某个源是否要被通知播放，听众的设置说了算；nil 表示都通知。
 	Record func(source string) bool
+	// PlayedDone 在某首歌已经告知音源开播后调用，用来刷新书页这类派生数据。
+	PlayedDone func(track music.Track)
 	// Reported 听见一首歌停下来：heard 是实听时长，finished 是自然播完。
 	Reported func(PlayEnd)
 	// Progress, if set, hears where playback stands every progressEvery while
@@ -1057,7 +1059,13 @@ func (p *Player) record() {
 	p.beginReport()
 	if src, ok := p.sourceOf(p.track).(music.Recorder); ok && (p.Record == nil || p.Record(p.track.Source)) {
 		t := *p.track
-		go src.Played(t)
+		done := p.PlayedDone
+		go func() {
+			src.Played(t)
+			if done != nil {
+				done(t)
+			}
+		}()
 	}
 }
 

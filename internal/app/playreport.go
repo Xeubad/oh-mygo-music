@@ -23,6 +23,7 @@ func (a *app) homeStale(source string) {
 // setupPlayReport 把一次播放的结束交给音源回传平台（听歌打卡）。
 // 总开关和按源关闭都在这里判一次，player 只负责计时和结算。
 func (a *app) setupPlayReport() {
+	a.pl.PlayedDone = func(track music.Track) { a.refreshShowOf(track) }
 	a.pl.Record = func(source string) bool {
 		if a.settings.PlayReportOff {
 			return false
@@ -42,6 +43,7 @@ func (a *app) setupPlayReport() {
 		go func() {
 			reporter.Stopped(end.Track, end.Heard, end.Duration, end.Position, end.Finished)
 			a.homeStale(end.Track.Source)
+			a.refreshShowOf(end.Track)
 		}()
 	}
 	a.pl.Progress = func(track music.Track, position time.Duration) {

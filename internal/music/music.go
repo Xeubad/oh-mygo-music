@@ -46,6 +46,9 @@ type Track struct {
 	// StartAt is where to start the track, in milliseconds, for a source
 	// that keeps how far the listener got: zero plays it from the beginning.
 	StartAt int64 `json:"startAt,omitempty"`
+	// Resume marks the track a source would continue from even at its start,
+	// so a show page can label its play button with that episode.
+	Resume bool `json:"resume,omitempty"`
 	// Unavailable says the listener can't play it, for a source that knows.
 	Unavailable bool `json:"unavailable,omitempty"`
 	// 该队列位置成功开播的版本；不改原始 ID，也不传播到重复入队的其他位置。
