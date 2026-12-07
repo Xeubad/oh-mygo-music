@@ -90,6 +90,8 @@ func captionsTestApp(t *testing.T, installed bool) *app {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.Captions = true
+	// 单集来源没有逐句歌词，Now Playing 才会退回简介/字幕页签。
+	a.library.caps["lyrics"] = false
 	a.pl.Cue([]music.Track{{ID: "7", Source: "fake", Name: "510 泰国侨批沉浮录", ShowID: "42", Duration: 600000, Description: "下南洋"}})
 	a.nowPlaying = true
 	return a

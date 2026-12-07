@@ -236,14 +236,14 @@ func (c *artCache) load(key string, l *artLoad) {
 		defer func() { <-c.sem }()
 		s.once.Do(func() { s.data, s.err = music.Fetch(s.url) })
 		if l.err = s.err; l.err != nil {
-			log.Printf("cover: 获取失败 %s: %v", s.url, l.err)
+			log.Printf("cover: fetch failed %s: %v", s.url, l.err)
 			return
 		}
 		l.pixels = coverPixels(s.data)
 		took := c.pixels.take(l.pixels)
 		l.bmp, l.img, l.size, l.err = artOf(s.data, px)
 		if l.err != nil {
-			log.Printf("cover: 解码失败 %s: %v", s.url, l.err)
+			log.Printf("cover: decode failed %s: %v", s.url, l.err)
 		}
 		c.pixels.give(took)
 		if l.err == nil {
@@ -444,7 +444,7 @@ func coverData(b []byte) []byte {
 		if err == nil {
 			return jpg
 		}
-		log.Printf("cover: HEIC 转 JPEG 失败: %v", err)
+		log.Printf("cover: HEIC to JPEG failed: %v", err)
 	}
 	return b
 }
