@@ -6,18 +6,48 @@ import (
 	"mygo-music/internal/music"
 )
 
-// voiceSetting 返回当前音源声明的音色设置；没有就隐藏入口。
-func (a *app) voiceSetting() (music.Setting, string, bool) {
+// toneKey 是音色设置的键：播放某本书时按书记，换书不会互相覆盖。
+func toneKey(showID string) string {
+	if showID == "" {
+		return "tone"
+	}
+	return "tone:" + showID
+}
+
+// playingShowID 是当前播放章节所属的书；歌曲或没在播时为空。
+func (a *app) playingShowID() string {
+	if a.pl == nil {
+		return ""
+	}
+	if tr := a.pl.Current(); tr != nil {
+		return tr.ShowID
+	}
+	return ""
+}
+
+// voiceSetting 返回当前音源声明的音色设置，以及这本书生效的值和它的键。
+func (a *app) voiceSetting() (music.Setting, string, string, bool) {
 	lib := a.library
 	if lib == nil || lib.src == nil {
-		return music.Setting{}, "", false
+		return music.Setting{}, "", "", false
 	}
 	for _, setting := range lib.src.Info().Settings {
-		if setting.Key == "tone" && setting.Type == "select" && len(setting.Options) > 0 {
-			return setting, lib.src.Setting(setting.Key), true
+		if setting.Key != "tone" || setting.Type != "select" || len(setting.Options) == 0 {
+			continue
 		}
+		key := toneKey(a.playingShowID())
+		current := lib.src.Setting(key)
+		// 这本书还没单独选过，就显示全局默认，和真正会用的音色一致。
+		if current == "" {
+			current = lib.src.Setting("tone")
+		}
+		// "auto" 是书级「跟随默认」的哨兵值，界面上对应空值（自动）。
+		if current == "auto" {
+			current = ""
+		}
+		return setting, current, key, true
 	}
-	return music.Setting{}, "", false
+	return music.Setting{}, "", "", false
 }
 
 func voiceOptionLabel(setting music.Setting, value string) string {
@@ -29,13 +59,21 @@ func voiceOptionLabel(setting music.Setting, value string) string {
 	return value
 }
 
-// changeTone 写入音色后重载当前章：插件按音色分缓存，旧音频不会自动换声。
-func (a *app) changeTone(setting music.Setting, value string) {
+// changeTone 写入这本书的音色后重载当前章：插件按音色分缓存，旧音频不会自动换声。
+func (a *app) changeTone(setting music.Setting, key, value string) {
 	lib := a.library
-	if lib == nil || value == lib.src.Setting(setting.Key) {
+	if lib == nil {
 		return
 	}
-	a.saveSetting(lib, setting.Key, value, func(err error) {
+	stored := value
+	if stored == "" {
+		// 书级「自动」要压过全局非默认值，用哨兵值表示明确选择。
+		stored = "auto"
+	}
+	if stored == lib.src.Setting(key) {
+		return
+	}
+	a.saveSetting(lib, key, stored, func(err error) {
 		if err == nil && a.pl != nil && a.pl.Current().Source == lib.id {
 			a.pl.Reload()
 		}
@@ -44,7 +82,7 @@ func (a *app) changeTone(setting music.Setting, value string) {
 
 // voiceButton 是播放页的音色抽屉；只在音源声明了音色选项时出现。
 func (a *app) voiceButton(c *ui.Context, kind string, color ui.Color, dark, centerAnchor bool) {
-	setting, current, ok := a.voiceSetting()
+	setting, current, key, ok := a.voiceSetting()
 	if !ok {
 		return
 	}
@@ -63,14 +101,14 @@ func (a *app) voiceButton(c *ui.Context, kind string, color ui.Color, dark, cent
 	open := a.voiceOpen && a.voiceAnchor == kind
 	wasOpen := open
 	ui.PopoverBase(c.Key("voice-popover"), button, &open, func(panel ui.Element) {
-		a.voicePopover(c, panel, button, setting, current, dark, centerAnchor)
+		a.voicePopover(c, panel, button, setting, current, key, dark, centerAnchor)
 	})
 	if wasOpen && !open {
 		a.voiceOpen = false
 	}
 }
 
-func (a *app) voicePopover(c *ui.Context, panel, anchor ui.Element, setting music.Setting, current string, dark, centerAnchor bool) {
+func (a *app) voicePopover(c *ui.Context, panel, anchor ui.Element, setting music.Setting, current, key string, dark, centerAnchor bool) {
 	pop := popoverColors(dark)
 	ink, muted, hover := a.pal.text, a.pal.muted, a.pal.hover
 	if dark && !a.pal.dark {
@@ -107,7 +145,7 @@ func (a *app) voicePopover(c *ui.Context, panel, anchor ui.Element, setting musi
 		})
 		if row.Clicked() {
 			a.voiceOpen = false
-			a.changeTone(setting, option.Value)
+			a.changeTone(setting, key, option.Value)
 		}
 	}
 }
