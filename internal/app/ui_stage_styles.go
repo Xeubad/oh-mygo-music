@@ -21,6 +21,7 @@ var stageStyles = []struct{ id, label string }{
 	{"", N("Flow")},
 	{"partita", N("Steps")},
 	{"cadenza", N("Mindscape")},
+	{"fume", N("Fume")},
 	{"tilt", N("Tilt")},
 	{"spotlight", N("Spotlight")},
 	{"wave", N("Sound Wave")},

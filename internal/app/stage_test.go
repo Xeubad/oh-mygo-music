@@ -99,7 +99,7 @@ func TestStageStyleMenu(t *testing.T) {
 	a.pl.Seek(2 * time.Second)
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
-	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Tilt", "tilt"}, {"Flow", ""}} {
+	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Tilt", "tilt"}, {"Flow", ""}} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
@@ -110,6 +110,21 @@ func TestStageStyleMenu(t *testing.T) {
 		if a.settings.StageStyle != c.want {
 			t.Errorf("chose %s: style %q, want %q", c.item, a.settings.StageStyle, c.want)
 		}
+	}
+}
+
+// 浮名在倒拖时恢复同一个字素边界；组合音标与家庭 emoji 不能被拆成几笔。
+func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
+	lines := []lyrics.Line{{At: time.Second, End: 5 * time.Second, WordsSource: true, Text: "e\u0301👩‍👧风",
+		Words: []lyrics.Word{{Text: "e\u0301", Start: time.Second, End: 2 * time.Second}, {Text: "👩‍👧风", Start: 2 * time.Second, End: 5 * time.Second}}}}
+	page := newFumePage(lines, 900, 480, 1)
+	block := page.typeFor(0, &lines[0], "")
+	before, camera := block.reading(1500 * time.Millisecond)
+	middle, _ := block.reading(2200 * time.Millisecond)
+	block.reading(4900 * time.Millisecond)
+	after, returned := block.reading(1500 * time.Millisecond)
+	if before != 2 || middle != 7 || after != before || returned != camera {
+		t.Fatalf("printed offsets %d, %d, %d; camera %+v → %+v", before, middle, after, camera, returned)
 	}
 }
 

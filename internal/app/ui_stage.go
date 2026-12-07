@@ -134,6 +134,8 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		}
 		if c.Preferences().ReduceMotion {
 			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
+		} else if a.settings.StageStyle == "fume" && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
+			c.After(time.Second / 30)
 		} else {
 			stageNextFrame(c, lines, cur, pos, lead, pl.Speed())
 		}
@@ -149,7 +151,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		}
 		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().PassThrough(), dim).Children(func() {
 			// The line before goes as the new one comes.
-			if cur > 0 && !c.Preferences().ReduceMotion {
+			if cur > 0 && !c.Preferences().ReduceMotion && a.settings.StageStyle != "fume" {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
 					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
@@ -161,6 +163,8 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 			case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
 				// A long break before the next line.
 				a.interlude(c, tr, accent, pos, lines[cur].End, lines[cur+1].At)
+			case a.settings.StageStyle == "fume":
+				a.fumeStage(c, lines, cur, pos, w, max(1, h-66), accent)
 			default:
 				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
 				if a.settings.StageStyle == "cadenza" && cur+1 < len(lines) {

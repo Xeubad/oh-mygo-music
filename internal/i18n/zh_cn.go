@@ -879,6 +879,7 @@ var zhCN = map[string]string{
 	"Cassette":          "磁带",
 	"Steps":             "云阶",
 	"Mindscape":         "心象",
+	"Fume":              "浮名",
 	"Tilt":              "倾诉",
 	"Spotlight":         "聚光",
 	"Sound Wave":        "声波",
