@@ -19,6 +19,7 @@ type stageLineLayout struct {
 	size   float32
 	shapes []wordShape
 	rows   []partitaRow
+	cloud  []cloudWord
 }
 
 type stageLayoutCache struct {
@@ -37,7 +38,9 @@ func (a *app) lineLayout(c *ui.Context, l *lyrics.Line, f, w, h float32) *stageL
 	layout := &cache.lines[cache.next]
 	cache.next = (cache.next + 1) % len(cache.lines)
 	*layout = stageLineLayout{key: key, size: f}
-	if key.style == "partita" {
+	if key.style == "cadenza" {
+		layout.cloud = prepareCadenza(l, f, w, max(1, h-66), a.stageDisplay.textLang)
+	} else if key.style == "partita" {
 		layout.size *= 0.8
 		if wordsLength(l.Words) > 40 {
 			layout.size *= 0.8

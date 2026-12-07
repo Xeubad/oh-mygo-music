@@ -13,6 +13,7 @@ import (
 type stageLyricCache struct {
 	lyricDisplayCache
 	language string
+	textLang string
 }
 
 var stageLanguages = []struct{ id, label string }{
@@ -49,6 +50,7 @@ func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Lin
 		*cache = stageLyricCache{
 			lyricDisplayCache: lyricDisplayCache{source: &source[0], count: len(source), key: key, options: options, shown: shown},
 			language:          language,
+			textLang:          lyrics.Lang(shown),
 		}
 	}
 	return cache.shown

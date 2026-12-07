@@ -141,7 +141,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 
 	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
 	// their translations in the app's language.
-	lang := lyrics.Lang(lines)
+	lang := a.stageDisplay.textLang
 	box.Children(func() {
 		defer a.stageQuiet(c, dim, f, w)
 		if quiet && dim > 0.98 {
@@ -163,6 +163,9 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 				a.interlude(c, tr, accent, pos, lines[cur].End, lines[cur+1].At)
 			default:
 				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
+				if a.settings.StageStyle == "cadenza" && cur+1 < len(lines) {
+					a.lineLayout(c, &lines[cur+1], f, w, h)
+				}
 			}
 
 			// The translation, and the line coming next, along the foot.
@@ -239,6 +242,15 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
 func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
+	if a.settings.StageStyle == "cadenza" {
+		layout := a.lineLayout(c, l, f, w, h)
+		motion := a.stageMotion(c)
+		ui.Box(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().Label(l.Text).PassThrough().
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				drawCadenza(p, r, layout.cloud, pos, l.WordsSource, fade, motion, white, accent)
+			})
+		return
+	}
 	if len(l.Words) == 0 {
 		ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(32, 64).Opacity(fade).PassThrough().Children(func() {
 			ui.Text(c, l.Text).FontSize(f).FontWeight(700).TextAlign(ui.Center).TextColor(white)

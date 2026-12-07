@@ -878,6 +878,7 @@ var zhCN = map[string]string{
 	"Vinyl":             "黑胶唱片",
 	"Cassette":          "磁带",
 	"Steps":             "云阶",
+	"Mindscape":         "心象",
 	"Tilt":              "倾诉",
 	"Spotlight":         "聚光",
 	"Sound Wave":        "声波",
