@@ -461,13 +461,12 @@ func isHEIF(b []byte) bool {
 	return false
 }
 
-// heifToJPEG decodes a HEIF cover's first frame to JPEG with ffmpeg, whose
-// absence leaves the caller with the error of decoding it as it came.
+// heifToJPEG decodes a HEIF cover's first frame to JPEG. The system's own
+// HEIF decoder is tried first (Windows ships one with the HEIF extension),
+// and ffmpeg is the fallback: some builds lack HEIC support entirely.
 func heifToJPEG(b []byte) ([]byte, error) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return nil, err
-	}
-	// ffmpeg 的 HEIF 解析要回退读取，管道输入会报 partial file；先落临时文件。
+	// 两个后端都按路径读文件：ffmpeg 的 HEIF 解析要回退读取，管道输入会报
+	// partial file；系统缩略图接口也只收路径。先落临时文件。
 	f, err := os.CreateTemp("", "cover-*.heic")
 	if err != nil {
 		return nil, err
@@ -481,8 +480,22 @@ func heifToJPEG(b []byte) ([]byte, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
+	if jpg, err := systemHEIF(name); err == nil {
+		return jpg, nil
+	} else {
+		log.Printf("cover: system HEIF decode failed: %v", err)
+	}
+	return ffmpegHEIF(name)
+}
+
+// ffmpegHEIF decodes the HEIF file at path to JPEG with ffmpeg, whose
+// absence leaves the caller with the error of decoding it as it came.
+func ffmpegHEIF(path string) ([]byte, error) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
-		"-i", name, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+		"-i", path, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
 	hideConsole(cmd)
 	return cmd.Output()
 }
