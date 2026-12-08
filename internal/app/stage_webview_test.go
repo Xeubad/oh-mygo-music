@@ -523,6 +523,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						result = err
 						return
 					}
+					if origin == stageOrigin && mode == "classic" {
+						if result = checkStaticCommonBackground(ctx, page, view, scene); result != nil {
+							return
+						}
+					}
 					if origin == stageOrigin && (mode == "fume" || mode == "cadenza") {
 						if err := checkStageReading(ctx, page, mode, scene); err != nil {
 							result = err
@@ -678,26 +683,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					}
 					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume"}, mode) {
 						// 逐个测四个主打主题，防止只有循环最后一项接受暂停验收。
-						time.Sleep(800 * time.Millisecond)
-						before, err := page.EvalContext(ctx, `ohStage.frames()`)
-						if err != nil {
-							result = err
-							return
-						}
-						p1, err := view.CapturePage()
-						if err != nil {
-							result = err
-							return
-						}
-						time.Sleep(10 * time.Second)
-						after, err := page.EvalContext(ctx, `ohStage.frames()`)
-						if err != nil {
-							result = err
-							return
-						}
-						p2, err := view.CapturePage()
-						if err != nil || before != after || len(p1) == 0 || !bytes.Equal(p1, p2) {
-							result = fmt.Errorf("%s paused renderer kept drawing: %v to %v, capture %v", mode, before, after, err)
+						if result = checkStagePause(ctx, page, view, mode); result != nil {
 							return
 						}
 					}
@@ -711,6 +697,82 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 	if result != nil {
 		t.Fatal(result)
 	}
+}
+
+func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.WebView, label string) error {
+	time.Sleep(800 * time.Millisecond)
+	before, err := page.EvalContext(ctx, `ohStage.frames()`)
+	if err != nil {
+		return err
+	}
+	first, err := view.CapturePage()
+	if err != nil {
+		return err
+	}
+	time.Sleep(10 * time.Second)
+	after, err := page.EvalContext(ctx, `ohStage.frames()`)
+	if err != nil {
+		return err
+	}
+	second, err := view.CapturePage()
+	if err != nil || before != after || len(first) == 0 || !bytes.Equal(first, second) {
+		return fmt.Errorf("%s paused renderer kept drawing: %v to %v, capture %v", label, before, after, err)
+	}
+	return nil
+}
+
+// 静态通用背景以前会同时丢失图形和暗角；在页面上逐项确认两层独立显隐。
+func checkStaticCommonBackground(ctx context.Context, page *mygo.Page, view *mygo.WebView, scene map[string]any) error {
+	common := make(map[string]any, len(scene))
+	for k, v := range scene {
+		common[k] = v
+	}
+	// 宿主只在换歌、换词等场景发送歌词。调背景时不重新触发异步分词和排版。
+	delete(common, "lines")
+	common["bg"], common["reduced"] = "common", true
+	clock := `,{epoch:1,pos:15.9,rate:1,playing:false})`
+	for _, settings := range []struct{ hideShapes, hideVignette bool }{{true, false}, {false, true}, {true, true}, {}} {
+		common["bgTuning"] = map[string]bool{"disableGeometricBackground": settings.hideShapes, "disableVignette": settings.hideVignette}
+		data, err := json.Marshal(common)
+		if err != nil {
+			return err
+		}
+		if _, err := page.EvalContext(ctx, "ohStage.update("+string(data)+clock); err != nil {
+			return err
+		}
+		probe := fmt.Sprintf(`(() => {
+			const layer=document.querySelector('[data-visualizer-background=common]:not([inert])');
+			if (!layer) return false;
+			const shapes=layer.querySelector('[data-common-shapes]');
+			const vignette=[...layer.querySelectorAll('[style*="radial-gradient"]')].find(el=>
+				!el.hasAttribute('data-common-shapes') && el.style.backgroundImage.includes('40%%'));
+			const visible=el => !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).backgroundImage !== 'none';
+			return visible(shapes)===%t && visible(vignette)===%t;
+		})()`, !settings.hideShapes, !settings.hideVignette)
+		until := time.Now().Add(4 * time.Second)
+		for {
+			ok, err := page.EvalContext(ctx, probe)
+			if err != nil {
+				return err
+			}
+			if ok == true {
+				break
+			}
+			if time.Now().After(until) {
+				return fmt.Errorf("static common background did not honor hideShapes=%t, hideVignette=%t", settings.hideShapes, settings.hideVignette)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	if err := checkStagePause(ctx, page, view, "static common background"); err != nil {
+		return err
+	}
+	data, err := json.Marshal(scene)
+	if err != nil {
+		return err
+	}
+	_, err = page.EvalContext(ctx, "ohStage.update("+string(data)+clock)
+	return err
 }
 
 // 用真实舞台检查同一词里的字素推进和降低动效的排版，正向与倒拖使用相同时间锚点。
