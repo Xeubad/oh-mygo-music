@@ -2,8 +2,7 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
-	"More lyric styles": "更多歌词样式",
-	"Beat effects":      "智能动感", "Cached analysis only": "仅使用已存分析", "Analyze available audio": "分析本地可读音频",
+	"Beat effects": "智能动感", "Cached analysis only": "仅使用已存分析", "Analyze available audio": "分析本地可读音频",
 	"Download analysis models (133 MB)": "下载分析模型（133 MB）", "Beat analysis enabled": "已启用节拍分析",
 	"Could not download or verify beat models": "节拍模型下载或校验失败", "Audio analysis unavailable for this track or device": "当前歌曲或设备无法进行节拍分析",
 	"Style settings": "样式设置",

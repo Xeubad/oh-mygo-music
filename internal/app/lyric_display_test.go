@@ -19,7 +19,7 @@ func TestLyricDisplayGlassPillFeedbackSettles(t *testing.T) {
 	a.nowPlaying, a.npPane = true, paneLyrics
 	settled(tester)
 	hoverChangesGlass(t, tester, "Lyrics Display")
-	pressThenSettle(t, tester, "Lyrics Display")
+	pressThenSettle(t, a, tester, "Lyrics Display")
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("idle Lyrics Display requested %d frames per second after hover/press", count)
 	}

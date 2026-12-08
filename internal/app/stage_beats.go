@@ -126,19 +126,15 @@ func (a *app) prepareStageModels(download bool) {
 }
 
 func (a *app) stageBeatMenu(m *ui.Menu) {
-	m.Submenu(T("Beat effects"), func(n *ui.Menu) {
-		for _, opt := range []struct{ id, label string }{{"", N("Off")}, {"cached", N("Cached analysis only")}, {"on", N("Analyze available audio")}} {
-			if n.Item(T(opt.label)).Radio(a.settings.StageBeatMode == opt.id).Disabled(opt.id == "on" && !a.stageWeb.beats.ready.Load()).Chosen() {
-				a.settings.StageBeatMode = opt.id
-				if err := a.settings.save(); err != nil {
-					a.toast = T("Could not save display preferences")
-				}
-			}
+	for _, opt := range []struct{ id, label string }{{"", N("Off")}, {"cached", N("Cached analysis only")}, {"on", N("Analyze available audio")}} {
+		if m.Item(T(opt.label)).Radio(a.settings.StageBeatMode == opt.id).Disabled(opt.id == "on" && !a.stageWeb.beats.ready.Load()).Chosen() {
+			a.settings.StageBeatMode = opt.id
+			a.saveStageDisplay()
 		}
-		if !a.stageWeb.beats.ready.Load() && n.Item(T("Download analysis models (133 MB)")).Disabled(a.stageWeb.beats.cancel != nil).Chosen() {
-			a.prepareStageModels(true)
-		}
-	})
+	}
+	if !a.stageWeb.beats.ready.Load() && m.Item(T("Download analysis models (133 MB)")).Disabled(a.stageWeb.beats.cancel != nil).Chosen() {
+		a.prepareStageModels(true)
+	}
 }
 
 func (a *app) setStageAnalysisTrack(tr *music.Track, epoch uint64) {

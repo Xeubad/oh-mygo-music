@@ -72,42 +72,9 @@ func (a *app) stageStyleButton(c *ui.Context) {
 		ui.Text(c, T(selected.label)).FontSize(13).FontWeight(600).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 	})
-	b.Menu(func(m *ui.Menu) {
-		choices := func(menu *ui.Menu, styles []struct{ id, label string }) {
-			for _, s := range styles {
-				if menu.Item(T(s.label)).Checked(selected.id == s.id).Chosen() && a.settings.StageStyle != s.id {
-					a.settings.StageStyle = s.id
-					if err := a.settings.save(); err != nil {
-						a.toast = T("Could not save display preferences")
-					}
-				}
-			}
-		}
-		choices(m, stageStyles[:4])
-		m.Submenu(T("More lyric styles"), func(menu *ui.Menu) { choices(menu, stageStyles[4:]) })
-		m.Separator()
-		a.webStageMenu(c, m)
-		m.Submenu(T("Song Colors"), func(menu *ui.Menu) { a.stagePaletteMenu(menu) })
-		m.Separator()
-		intensity := a.settings.StageIntensity
-		if intensity == "" {
-			intensity = "standard"
-		}
-		m.Item(T("Motion Intensity")).Disabled(true)
-		for _, option := range stageIntensities {
-			if m.Item(T(option.label)).Radio(intensity == option.id).Chosen() {
-				a.settings.StageIntensity = option.id
-				if err := a.settings.save(); err != nil {
-					a.toast = T("Could not save display preferences")
-				}
-			}
-		}
-		m.Separator()
-		if m.Item(T("Sparks")).Checked(a.settings.StageSparks).Chosen() {
-			a.settings.StageSparks = !a.settings.StageSparks
-			a.settings.save()
-		}
-	})
+	if b.Clicked() {
+		a.stagePanelOpen = true
+	}
 }
 
 // sparkTime is how long a word's sparks fly.

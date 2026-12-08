@@ -35,6 +35,33 @@ func stagePreviewSong() (*app, []lyrics.Line) {
 	return a, lines
 }
 
+// 导出浅色桌面和紧凑深色桌面中的律动面板，供核对预览卡片、滚动区与底部设置。
+func TestStagePanelFrames(t *testing.T) {
+	dir := framesDir(t)
+	previous := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(previous) })
+	for _, sample := range []struct {
+		label         string
+		width, height int
+		dark          bool
+	}{{"light", 1166, 756, false}, {"compact-dark", 900, 620, true}} {
+		a, _ := stagePreviewSong()
+		a.settings.StageStyle = "cadenza"
+		a.pl.Seek(15900 * time.Millisecond)
+		a.webStageTheme(stageWebKey{light: !sample.dark}, songStagePalette{})
+		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.ink = true, true, a.stagePalette.ink
+		tt := ui.NewTesterWith(a.view, sample.width, sample.height, ui.TesterOptions{Dark: sample.dark})
+		tt.Move(float32(sample.width)/2, 180)
+		settled(tt)
+		if err := tt.Click(T("Stage Style")); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+		saveFrame(t, dir, "stage-panel-"+sample.label+".png", tt.Image())
+	}
+}
+
 // 导出正常播放的原尺寸关键帧、句末全篇总览和紧凑双语画面，供实际目视比较。
 func TestFoliaStageFrames(t *testing.T) {
 	dir := framesDir(t)
@@ -68,9 +95,13 @@ func TestFoliaStageFrames(t *testing.T) {
 	if err := tt.Click(T("Stage Style")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem(T("Song Colors"), T("Use Cover Colors")); err != nil {
+	if err := tt.Click(T("Song Colors")); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.ChooseMenuItem(T("Use Cover Colors")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
 	track := a.pl.Current()
 	track.Album.ImageURL = "preview-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(ui.RGB(35, 117, 133), ui.RGB(206, 125, 81)))
@@ -151,9 +182,10 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem(style); err != nil {
+		if err := tt.Click(style); err != nil {
 			t.Fatal(err)
 		}
+		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 		if _, ok := tt.Find(lines[2].Text); !ok {
 			t.Fatalf("%s missed active line", style)

@@ -14,7 +14,7 @@ import (
 	"mygo-music/internal/player"
 )
 
-// 从菜单切换新增样式和强度后，保存重载仍保留选择、火花和原歌词时间。
+// 在面板切换样式和强度后，保存重载仍保留选择、火花和原歌词时间。
 func TestStageChoicesSurviveRestart(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
@@ -22,15 +22,15 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	a.nowPlaying, a.npPane = true, paneStage
 	tester.Move(600, 400)
 	tester.Advance(time.Second)
-	for _, choice := range []string{"Fume", "Gentle", "Flow", "Lively", "Balanced"} {
-		if err := tester.Click("Stage Style"); err != nil {
-			t.Fatal(err)
-		}
-		if err := tester.ChooseMenuItem(choice); err != nil {
+	if err := tester.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range []string{"Fume", "Gentle", "Lively"} {
+		if err := tester.Click(choice); err != nil {
 			t.Fatal(err)
 		}
 		tester.Frame()
-		wantIntensity := map[string]string{"Gentle": "gentle", "Lively": "lively", "Balanced": "standard"}[choice]
+		wantIntensity := map[string]string{"Gentle": "gentle", "Lively": "lively"}[choice]
 		if wantIntensity != "" && a.settings.StageIntensity != wantIntensity {
 			t.Fatalf("chose %s: intensity %q, want %q", choice, a.settings.StageIntensity, wantIntensity)
 		}
@@ -43,14 +43,14 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(data, &restarted.settings); err != nil {
 		t.Fatal(err)
 	}
-	if restarted.settings.StageStyle != "" || !restarted.settings.StageSparks {
+	if restarted.settings.StageStyle != "fume" || !restarted.settings.StageSparks {
 		t.Fatalf("lost choices after restart: %+v", restarted.settings)
 	}
 	var stored map[string]any
 	if err := json.Unmarshal(data, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored["stageIntensity"] != "standard" {
+	if stored["stageIntensity"] != "lively" {
 		t.Fatalf("lost intensity: %s", data)
 	}
 	if lines, _ := a.pl.Lyrics(); lines[1].At != 10*time.Second || lines[1].Words[0].Start != 10*time.Second {
@@ -91,25 +91,45 @@ func TestStageBoundaryWaitTracksLyrics(t *testing.T) {
 	}
 }
 
-// Choosing a style from the stage's menu sets its lyrics in it, and
-// choosing Flow goes back to the classic.
-func TestStageStyleMenu(t *testing.T) {
+// 样式即时切换，滚动到底仍可选，Escape 只收起面板。
+func TestStageStylePanel(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.pl.Seek(2 * time.Second)
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Stage background"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Common"); err != nil || a.settings.StageBackground != "common" {
+		t.Fatalf("background option did not apply: %q, %v", a.settings.StageBackground, err)
+	}
+	if err := tt.Click("Beat effects"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
+		t.Fatalf("beat option did not apply: %q, %v", a.settings.StageBeatMode, err)
+	}
 	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Flow", ""}} {
-		if err := tt.Click("Stage Style"); err != nil {
+		if err := tt.Click(c.item); err != nil {
 			t.Fatal(err)
-		}
-		if err := tt.ChooseMenuItem(c.item); err != nil {
-			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
 		tt.Frame()
 		if a.settings.StageStyle != c.want {
 			t.Errorf("chose %s: style %q, want %q", c.item, a.settings.StageStyle, c.want)
 		}
+	}
+	tt.Scroll(600, 350, 0, 800)
+	settled(tt)
+	if err := tt.Click("Machi"); err != nil || a.settings.StageStyle != "machi" {
+		t.Fatalf("scroll did not reach the last style: %q, %v", a.settings.StageStyle, err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.stagePanelOpen || !a.nowPlaying {
+		t.Fatal("Escape did not close just the style panel")
 	}
 }
 
@@ -130,18 +150,18 @@ func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 
 // Sparks in the stage's menu turns the sparks on, and again off, whatever
 // the style.
-func TestStageSparksMenu(t *testing.T) {
+func TestStageSparksControl(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.settings.StageStyle = ""
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []bool{true, false} {
-		if err := tt.Click("Stage Style"); err != nil {
+		if err := tt.Click("Sparks"); err != nil {
 			t.Fatal(err)
-		}
-		if err := tt.ChooseMenuItem("Sparks"); err != nil {
-			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
 		tt.Frame()
 		if a.settings.StageSparks != want || a.settings.StageStyle != "" {

@@ -137,6 +137,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	if strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
 		if menu.Item(T("Configure AI Connection")).Chosen() {
 			a.settingsPage, a.settingsQuery = "ai", ""
+			a.stagePanelOpen = false
 			a.openSettings()
 		}
 		return

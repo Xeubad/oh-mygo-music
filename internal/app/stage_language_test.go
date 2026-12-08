@@ -24,7 +24,7 @@ func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 	settled(tester)
 	for _, label := range []string{"Stage Style", "Stage Language"} {
 		hoverChangesGlass(t, tester, label)
-		pressThenSettle(t, tester, label)
+		pressThenSettle(t, a, tester, label)
 	}
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("idle stage glass controls requested %d frames per second after hover/press", count)
@@ -39,7 +39,7 @@ func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 	hoverChangesGlass(t, tester, "Stage Style")
-	pressThenSettle(t, tester, "Stage Style")
+	pressThenSettle(t, a, tester, "Stage Style")
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("reduced-motion stage glass requested %d frames per second at rest", count)
 	}
@@ -52,7 +52,7 @@ func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a.nowPlaying, a.npPane = true, paneStage
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
 	settled(tester)
-	pressThenSettle(t, tester, "Stage Style")
+	pressThenSettle(t, a, tester, "Stage Style")
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("opaque stage glass requested %d frames per second at rest", count)
 	}
@@ -86,11 +86,8 @@ func glassOnly(box ui.Rect) ui.Rect {
 	return ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
 }
 
-// pressThenSettle presses a control and checks it answers: these pills open
-// their menu on press, and the menu covers the material, so the glass growth is
-// not what is observed here. The check is that the press reaches the control
-// and that nothing keeps animating afterwards.
-func pressThenSettle(t *testing.T, tester *ui.Tester, label string) {
+// 两个胶囊都能打开各自的界面，退出后材质不再连续请求帧。
+func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
 	t.Helper()
 	box, ok := tester.Find(T(label))
 	if !ok {
@@ -99,12 +96,18 @@ func pressThenSettle(t *testing.T, tester *ui.Tester, label string) {
 	tester.Move(box.X+box.W/2, box.Y+box.H/2)
 	settled(tester)
 	tester.Press(box.X+box.W/2, box.Y+box.H/2)
-	tester.Frame()
-	if len(tester.Menu()) == 0 {
-		t.Fatalf("pressing %s opened no menu, so the control did not take the press", label)
-	}
 	tester.Release(box.X+box.W/2, box.Y+box.H/2)
-	tester.CloseMenu()
+	if label == "Stage Style" {
+		if !a.stagePanelOpen {
+			t.Fatal("style pill did not open the panel")
+		}
+		tester.Key(0, ui.KeyEscape)
+	} else {
+		if len(tester.Menu()) == 0 {
+			t.Fatalf("pressing %s opened no menu", label)
+		}
+		tester.CloseMenu()
+	}
 	settled(tester)
 	if tester.FramePending() {
 		t.Fatalf("%s kept asking for frames after the press ended", label)

@@ -514,38 +514,25 @@ var stageBackgrounds = []struct{ id, label string }{
 	{"latent", N("Latent")}, {"common", N("Common")}, {"monet", N("Monet")}, {"nomand", N("Nomand")}, {"sora", N("Sora")}, {"url", N("Embedded webpage")},
 }
 
-func (a *app) webStageMenu(c *ui.Context, m *ui.Menu) {
-	if m.Item(T("Style settings")).Disabled(!a.stageWeb.ready).Chosen() {
-		a.stageWeb.settingsOpen = true
+func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
+	bg := a.settings.StageBackground
+	if bg == "" {
+		bg = "latent"
 	}
-	a.stageBeatMenu(m)
-	m.Submenu(T("Stage background"), func(menu *ui.Menu) {
-		bg := a.settings.StageBackground
-		if bg == "" {
-			bg = "latent"
+	for _, item := range stageBackgrounds {
+		if menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").Chosen() {
+			a.settings.StageBackground = item.id
+			a.saveStageDisplay()
 		}
-		for _, item := range stageBackgrounds {
-			if menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").Chosen() {
-				a.settings.StageBackground = item.id
-				if a.settings.save() != nil {
-					a.toast = T("Could not save display preferences")
-				}
-			}
+	}
+	if menu.Item(T("Use HTTPS address from clipboard")).Chosen() {
+		raw := strings.TrimSpace(c.Services().ReadClipboard())
+		u, err := url.Parse(raw)
+		if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			a.toast = T("Copy an HTTPS webpage address first")
+			return
 		}
-		if menu.Item(T("Use HTTPS address from clipboard")).Chosen() {
-			raw := strings.TrimSpace(c.Services().ReadClipboard())
-			u, err := url.Parse(raw)
-			if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-				a.toast = T("Copy an HTTPS webpage address first")
-				return
-			}
-			a.settings.StageBackgroundURL, a.settings.StageBackground = raw, "url"
-			if a.settings.save() != nil {
-				a.toast = T("Could not save display preferences")
-			}
-		}
-	})
-	if a.stageWeb.failed && m.Item(T("Retry full lyric stage")).Chosen() {
-		a.stageWeb.failed = false
+		a.settings.StageBackgroundURL, a.settings.StageBackground = raw, "url"
+		a.saveStageDisplay()
 	}
 }

@@ -56,6 +56,8 @@ Oh MyGo Music 的流光与云阶参考了 Folia 的 `classic` 与 `partita`。20
 
 上述 Go 绘制路径用于兼容回退。完整舞台由本地 WebView 加载 `internal/stageweb/stage.zip`，主播放界面、快捷键和音频仍由 MyGo 负责。2026 年 12 月 7 日的适配保留上游 18 个渲染器和 6 个背景，替换播放器外壳，接入本地时钟、封面、暂停帧控制和可选节拍分析，并修订浮名在暂停定位时的相机落点。验收歌曲 `stagePreviewSong` 使用本项目原创歌词。
 
+`internal/app/stagepreviews/` 的样式缩略图来自 `TestFoliaEmbeddedFrames` 对上述嵌入渲染器和原创验收歌词的取帧。
+
 | 随包组件或数据 | 来源和许可 |
 |---|---|
 | 视觉样式、背景、镜头、分词与节拍运行时 | chthollyphile 与 Folia 贡献者。源目录 `src/components/visualizer`、`src/utils/lyrics`、`src/services/analysis`、`src/services/beatFx`，AGPL-3.0。固定上游版本、构建脚本、变更和宿主入口见 `internal/stageweb/build.py`、`internal/stageweb/frontend`。[固定源码](https://github.com/chthollyphile/folia-major/tree/2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b) |

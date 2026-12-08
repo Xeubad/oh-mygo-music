@@ -115,7 +115,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = err
 							return
 						}
-						if err := driver.ChooseMenuItem("More lyric styles", "Monet"); err != nil {
+						if driver.WebViewAt(580, 200) != nil {
+							result = fmt.Errorf("stage webpage still takes input behind the style panel")
+							return
+						}
+						if err := driver.Click("Monet"); err != nil {
 							result = err
 							return
 						}
@@ -135,7 +139,10 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(40 * time.Millisecond)
 					}
-					mygo.RunOnMain(func() { a.stageWeb.settingsOpen = true; driver.Frame() })
+					mygo.RunOnMain(func() { result = driver.Click("Style settings") })
+					if result != nil {
+						return
+					}
 					for {
 						val, err := view.Page().EvalContext(ctx, `!!document.querySelector('aside.options nav button')`)
 						if val == true {

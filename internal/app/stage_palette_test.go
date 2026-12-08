@@ -65,12 +65,15 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	tt := ui.NewTester(a.view, 900, 640)
 	tt.Move(450, 320)
 	settled(tt)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
 	choose := func(label string) {
 		t.Helper()
-		if err := tt.Click("Stage Style"); err != nil {
+		if err := tt.Click("Song Colors"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem("Song Colors", label); err != nil {
+		if err := tt.ChooseMenuItem(label); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
