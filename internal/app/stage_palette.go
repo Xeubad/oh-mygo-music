@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -429,6 +430,64 @@ func (e songStagePalette) hasColors() bool {
 		return e.Theme.Valid() && e.Colors.Valid()
 	}
 	return false
+}
+
+// shareStageLook 一次分享要带的舞台外观：样式、明暗、配色与两份参数。
+// 取值口径与舞台窗口保持一致，否则分享和桌面看到的不是同一份数据。
+type shareStageLook struct {
+	Style      string
+	Appearance string
+	Bg         string
+	Theme      json.RawMessage
+	Tuning     json.RawMessage
+	BgTuning   json.RawMessage
+}
+
+func (a *app) shareStageFor(tr *music.Track) shareStageLook {
+	style := a.stageStyleFor(tr)
+	bg := a.stageBackgroundFor(tr)
+	// 嵌入网页背景是一个私人地址，分享出去等于公开，分享页沙箱里也多半加载不出来。
+	if bg == "url" {
+		bg = "latent"
+	}
+	entry := a.songStagePalette(a.stageSong(tr))
+	if entry.Cover || !entry.hasColors() {
+		entry = songStagePalette{}
+	}
+	look := shareStageLook{Style: style, Bg: bg, Appearance: "dark", Theme: a.shareStageTheme(tr, entry)}
+	if !a.pal.dark {
+		look.Appearance = "light"
+	}
+	// 参数按样式分开存；只带当前样式和当前背景两份，其余样式在分享页用默认值。
+	if raw := a.settings.StageTunings[style]; len(raw) > 0 {
+		look.Tuning = raw
+	}
+	if raw := a.settings.StageTunings["bg:"+bg]; len(raw) > 0 {
+		look.BgTuning = raw
+	}
+	return look
+}
+
+// shareStageTheme 生成明暗两套配色，分享页按接收者的明暗偏好自己选一套。
+func (a *app) shareStageTheme(tr *music.Track, entry songStagePalette) json.RawMessage {
+	art := a.npArt
+	if tr != a.pl.Current() {
+		// 分享的不是当前曲时封面取色对不上，退回默认 tint 比用错颜色好。
+		art = nil
+	}
+	palette := func(light bool) map[string]string {
+		_, p := stageThemeInk(stageWebKey{light: light, art: art}, entry)
+		return map[string]string{"background": p.Background, "primary": p.Primary, "secondary": p.Secondary, "accent": p.Accent}
+	}
+	theme := map[string]any{"light": palette(true), "dark": palette(false)}
+	if entry.Theme.Valid() {
+		theme["wordColors"], theme["lyricsIcons"] = entry.Theme.WordColors, entry.Theme.Icons
+	}
+	data, err := json.Marshal(theme)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // stageStylePick 说 id 是不是清单里的样式；classic 是 Flow 的空 ID 别名。

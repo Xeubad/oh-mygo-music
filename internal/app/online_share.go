@@ -411,6 +411,10 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		SourceURL:           sharecard.PageURL(draft.track.URL),
 		Lyrics:              []shareLyricLine{},
 	}
+	// 舞台外观跟着作品走：听众在桌面调好的样式、配色和参数，分享页照同一份复现。
+	stage := a.shareStageFor(&draft.track)
+	metadata.StageStyle, metadata.StageAppearance, metadata.StageBg = stage.Style, stage.Appearance, stage.Bg
+	metadata.StageTheme, metadata.StageTuning, metadata.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
 	// 只附带本曲已加载且用户启用的真实热评，不能把上一首的评论写入分享快照。
 	if a.settings.HotComments && a.comments.track == draft.track.Source+"\x00"+draft.track.ID {
 		for _, comment := range a.comments.topComments() {

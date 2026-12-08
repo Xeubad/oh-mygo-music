@@ -84,6 +84,13 @@ type shareMetadata struct {
 	ClipEndMs           int64             `json:"clipEndMs"`
 	SourceURL           string            `json:"sourceUrl,omitempty"`
 	CoverHash           string            `json:"coverHash,omitempty"`
+	// 舞台外观随作品一起上传，分享页才能复现听众调好的样子。
+	StageStyle      string          `json:"stageStyle,omitempty"`
+	StageAppearance string          `json:"stageAppearance,omitempty"`
+	StageTheme      json.RawMessage `json:"stageTheme,omitempty"`
+	StageBg         string          `json:"stageBg,omitempty"`
+	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
+	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
 }
 
 type shareLyricLine struct {

@@ -406,3 +406,58 @@ func TestShareCardPublishesListeningLinkFromTheSelectedDownload(t *testing.T) {
 		t.Fatalf("published card choices %+v", received)
 	}
 }
+
+// 分享要带上听众调好的舞台外观：样式、背景、明暗、明暗两套配色和两份参数。
+func TestOnlineShareCarriesStageAppearance(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageStyle = "fume"
+	a.settings.StageBackground = "monet"
+	a.settings.StageTunings = map[string]json.RawMessage{
+		"fume":     json.RawMessage(`{"cameraSpeed":1.2}`),
+		"bg:monet": json.RawMessage(`{"blur":8}`),
+	}
+	draft := &shareDraft{
+		track:      music.Track{ID: "stage-look", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageStyle != "fume" || metadata.StageBg != "monet" {
+		t.Fatalf("stage choice missing: %q %q", metadata.StageStyle, metadata.StageBg)
+	}
+	if metadata.StageAppearance != "dark" && metadata.StageAppearance != "light" {
+		t.Fatalf("stage appearance missing: %q", metadata.StageAppearance)
+	}
+	if string(metadata.StageTuning) != `{"cameraSpeed":1.2}` || string(metadata.StageBgTuning) != `{"blur":8}` {
+		t.Fatalf("stage tuning missing: %s %s", metadata.StageTuning, metadata.StageBgTuning)
+	}
+	var theme map[string]map[string]string
+	if err := json.Unmarshal(metadata.StageTheme, &theme); err != nil {
+		t.Fatalf("stage theme unreadable: %v", err)
+	}
+	for _, mode := range []string{"light", "dark"} {
+		if theme[mode]["background"] == "" || theme[mode]["primary"] == "" || theme[mode]["accent"] == "" {
+			t.Fatalf("stage theme missing %s palette: %s", mode, metadata.StageTheme)
+		}
+	}
+}
+
+// 嵌入网页背景是听众的私人地址，分享时退回 latent，不能把它公开出去。
+func TestOnlineShareDropsEmbeddedPageBackground(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageBackground = "url"
+	a.settings.StageBackgroundURL = "https://private.example/board"
+	draft := &shareDraft{
+		track:      music.Track{ID: "stage-url", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageBg != "latent" {
+		t.Fatalf("share leaked embedded page background: %q", metadata.StageBg)
+	}
+}
