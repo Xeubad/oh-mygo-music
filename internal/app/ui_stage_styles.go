@@ -13,18 +13,13 @@ import (
 )
 
 // The stage sets its lyrics in one of the styles of Folia's visualizers
-// (github.com/chthollyphile/folia-major): Flow, its classic (ui_stage.go);
-// Steps, which stacks a line in staggered rows, each springing in as it is
-// sung; and Tilt, which breaks a line into a few large lines, one of them
-// leaning, its characters swelling as they are sung.
+// (github.com/chthollyphile/folia-major). Flow is the classic style in
+// ui_stage.go; the others are rendered by the embedded stage.
 var stageStyles = []struct{ id, label string }{
 	{"", N("Flow")},
 	{"partita", N("Steps")},
 	{"cadenza", N("Mindscape")},
 	{"fume", N("Fume")},
-	{"tilt", N("Tilt")},
-	{"spotlight", N("Spotlight")},
-	{"wave", N("Sound Wave")},
 	{"still", N("Still")},
 	{"cappella", N("Cappella")},
 	{"claddagh", N("Claddagh")},
@@ -91,8 +86,8 @@ func (a *app) stageStyleButton(c *ui.Context) {
 				}
 			}
 		}
-		choices(m, stageStyles[:7])
-		m.Submenu(T("More lyric styles"), func(menu *ui.Menu) { choices(menu, stageStyles[7:]) })
+		choices(m, stageStyles[:4])
+		m.Submenu(T("More lyric styles"), func(menu *ui.Menu) { choices(menu, stageStyles[4:]) })
 		m.Separator()
 		a.webStageMenu(c, m)
 		m.Submenu(T("Song Colors"), func(menu *ui.Menu) { a.stagePaletteMenu(menu) })
@@ -310,209 +305,6 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w
 						a.stageWord(c.Key(i), w, shapes[i], pos, f, accent, !l.WordsSource)
 					}
 				})
-		}
-	})
-}
-
-// tiltLead is how long before its first word 倾诉 shows a part of a line.
-const tiltLead = 250 * time.Millisecond
-
-// tiltPart is a part of a line on 倾诉, its words [from, to): set
-// upright, or leaning, larger when it is a short end of a line.
-type tiltPart struct {
-	from, to   int
-	lean, tail bool
-}
-
-// tiltParts breaks l into the parts 倾诉 sets it in: from one to four,
-// more the longer it is, splitting it where its words break nearest an
-// even share of its characters, and one part in about three leaning.
-// fits says whether the widest of some parts is as wide as can show:
-// while it is not, the line breaks into more, up to four.
-func tiltParts(l *lyrics.Line, fits func([]tiltPart) bool) []tiltPart {
-	units := stageUnits(l.Words)
-	if len(units) == 0 {
-		return nil
-	}
-	seed := float64(l.At/time.Millisecond) / 1000
-	chars := wordsLength(l.Words)
-	score := math.Log(float64(chars)+4) / math.Log(24) * float64(lineRandom(seed, 1)*0.6+0.7) * 0.75
-	n := 4
-	for i, at := range []float64{0.45, 1.05, 1.7} {
-		if score < at {
-			n = i + 1
-			break
-		}
-	}
-	var parts []tiltPart
-	for {
-		parts = splitParts(l.Words, units, min(n, len(units)))
-		var lean []int
-		for i := range parts {
-			if lineRandom(seed, 100+float64(i)) < 0.35 {
-				lean = append(lean, i)
-			}
-		}
-		if len(lean) > 0 {
-			parts[lean[int(lineRandom(seed, 200)*float32(len(lean)))]].lean = true
-		}
-		if n >= 4 || n >= len(units) || fits(parts) {
-			break
-		}
-		n++
-	}
-	if k := len(parts); k > 1 && !parts[k-1].lean {
-		last, before := wordsLength(l.Words[parts[k-1].from:parts[k-1].to]), wordsLength(l.Words[parts[k-2].from:parts[k-2].to])
-		parts[k-1].tail = last <= 2 && last*2 <= before
-	}
-	return parts
-}
-
-// splitParts splits words into n parts at the ends of units, each break
-// where the share of characters before it is nearest k/n, rather after
-// punctuation than a space.
-func splitParts(words []lyrics.Word, units [][2]int, n int) []tiltPart {
-	total := float32(wordsLength(words))
-	before := make([]float32, len(units)+1) // characters before each unit
-	for i, u := range units {
-		before[i+1] = before[i] + float32(wordsLength(words[u[0]:u[1]]))
-	}
-	parts := make([]tiltPart, 0, n)
-	from := 0 // the unit the next part starts at
-	for k := 1; k < n; k++ {
-		at, best := -1, float32(0)
-		for cut := from + 1; cut <= len(units)-(n-k); cut++ {
-			d := float32(math.Abs(float64(before[cut] - total*float32(k)/float32(n))))
-			if last, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(words[units[cut-1][1]-1].Text)); unicode.IsPunct(last) {
-				d -= total * 0.15
-			}
-			if at < 0 || d < best {
-				at, best = cut, d
-			}
-		}
-		parts = append(parts, tiltPart{from: units[from][0], to: units[at-1][1]})
-		from = at
-	}
-	return append(parts, tiltPart{from: units[from][0], to: units[len(units)-1][1]})
-}
-
-// tiltLine shows l on 倾诉 as it is at pos, its parts one under another in
-// the middle of the stage, w wide: each rises in as it is due, its
-// characters fading in one after another, swelling as each is sung and
-// staying a little larger. The leaning part is lighter, spaced wider, in
-// the accent, its characters up and down by turns. The whole line is at
-// opacity fade, rising a little as it goes; with sparks, each word throws
-// them as it is sung.
-func tiltLine(c *ui.Context, l *lyrics.Line, pos time.Duration, w, fade float32, primary, accent ui.Color, sparks bool, motion float32) {
-	size := min(w*0.06875, 90)
-	avail := w * 0.85
-	style := func(p tiltPart) (weight int, spacing float32) {
-		if p.lean {
-			return 300, 0.15
-		}
-		return 400, 0.08
-	}
-	width := func(p tiltPart) float32 {
-		weight, spacing := style(p)
-		text := ""
-		for _, w := range l.Words[p.from:p.to] {
-			text += w.Text
-		}
-		text = strings.TrimSpace(text)
-		tw, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
-		return tw + float32(utf8.RuneCountInString(text))*size*spacing
-	}
-	widest := func(parts []tiltPart) float32 {
-		m := float32(0)
-		for _, p := range parts {
-			m = max(m, width(p))
-		}
-		return m
-	}
-	parts := tiltParts(l, func(parts []tiltPart) bool { return widest(parts) <= avail })
-	if m := widest(parts); m > avail {
-		size *= max(0.5, avail/m)
-	}
-
-	ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(14).
-		Translate(0, -12*(1-fade)*motion).Opacity(fade).PassThrough().Children(func() {
-		for pi, part := range parts {
-			tiltPartView(c.Key(pi), l.Words[part.from:part.to], part, pos, size, primary, accent, sparks, pi == len(parts)-1, motion)
-		}
-	})
-}
-
-// tiltPartView shows a part of a line on 倾诉, its words, as they are at
-// pos, last when the part ends the line.
-func tiltPartView(c *ui.Context, words []lyrics.Word, part tiltPart, pos time.Duration, size float32, primary, accent ui.Color, sparks, last bool, motion float32) {
-	ease := func(t float32) float32 { t = clamp01(t); return 1 - (1-t)*(1-t) }
-	since := float32((pos - (words[0].Start - tiltLead)).Seconds())
-	weight, spacing, gap, color, pulse := 400, float32(0.08), float32(0.25), primary, float32(0.15)
-	in := ease(since / 0.55)
-	rise, scale, stagger := 20*(1-in), float32(1), float32(0.04)
-	if part.lean {
-		weight, spacing, gap, color, pulse = 300, 0.15, 0.35, accent, 0.18
-		in = ease(since / 0.6)
-		rise, scale, stagger = 24*(1-in), 0.92+0.08*in, 0.05
-	} else if part.tail {
-		size *= 1.18
-	}
-	if motion == 0 {
-		in = 1
-	}
-	row := ui.Row(c).AlignItems(ui.Center).Translate(0, rise*motion).Scale(1+(scale-1)*motion, 1+(scale-1)*motion).Opacity(in)
-	row.Children(func() {
-		k := 0 // characters so far, not counting spaces
-		for wi, word := range words {
-			text := strings.TrimRightFunc(word.Text, unicode.IsSpace)
-			n := utf8.RuneCountInString(text)
-			each := (word.End - word.Start) / time.Duration(max(n, 1))
-			i := 0
-			for _, r := range text {
-				if unicode.IsSpace(r) {
-					ui.Box(c.Key([2]int{wi, i})).Width(size * gap)
-					i++
-					continue
-				}
-				// Swelling as it is sung, for at least a fifth of a second
-				// and at most nine tenths, then settling a little larger.
-				start := word.Start + time.Duration(i)*each
-				d := float32(min(max(each.Seconds(), 0.2), 0.9))
-				t := float32((pos - start).Seconds())
-				swell := float32(0)
-				switch {
-				case t < 0:
-				case t <= d:
-					swell = float32(math.Sin(float64(t / d * math.Pi)))
-				default:
-					swell = 0.25 * clamp01((t-d)/(d*1.2))
-				}
-				s := 1 + swell*pulse*motion
-				shown := ease((since - float32(k)*stagger) / 0.5)
-				if motion == 0 {
-					shown = 1
-				}
-				ch := ui.Text(c.Key([2]int{wi, i}), string(r)).FontSize(size).FontWeight(weight).NoWrap().
-					TextColor(color).MarginEnd(size*spacing).Opacity(shown).Scale(s, s)
-				if part.lean {
-					// Up and down by turns, from twice as far.
-					y := size / 6 * (2 - shown)
-					if k%2 == 0 {
-						y = -y
-					}
-					ch.Italic().LineHeight(1.25).Translate(0, y*motion)
-				} else {
-					ch.LineHeight(1.35)
-				}
-				if sparks && i == 0 {
-					stageSparks(ch, t, float64(word.Start/time.Millisecond), last && wi == len(words)-1, accent)
-				}
-				i++
-				k++
-			}
-			if text != word.Text && wi < len(words)-1 {
-				ui.Box(c.Key([2]int{wi, -1})).Width(size * gap)
-			}
 		}
 	})
 }

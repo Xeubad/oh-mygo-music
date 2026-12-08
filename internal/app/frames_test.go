@@ -278,14 +278,14 @@ func TestStageStylesFrame(t *testing.T) {
 		saveFrame(t, dir, "stage-"+name+"-reduced.png", tester.Image())
 	}
 	a.pl.Hold(7 * time.Second)
-	for _, style := range []string{"spotlight", "wave"} {
+	for _, style := range []string{"cadenza", "fume"} {
 		a.settings.StageStyle = style
 		tester.Frame()
 		saveFrame(t, dir, "interlude-"+style+".png", tester.Image())
 	}
 	a.pl.Hold(2 * time.Second)
 	tester.SetPreferences(ui.Preferences{})
-	for _, style := range []string{"spotlight", "wave"} {
+	for _, style := range []string{"", "cadenza"} {
 		a.settings.StageStyle = style
 		for _, intensity := range []string{"gentle", "standard", "lively"} {
 			a.settings.StageIntensity = intensity

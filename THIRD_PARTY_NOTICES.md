@@ -45,11 +45,11 @@
 
 ## Folia 歌词舞台
 
-Oh MyGo Music 的流光、云阶与倾诉参考了 Folia 的 `classic`、`partita`、`tilt`。2026 年 12 月 7 日参照 chthollyphile 与 Folia 贡献者发布的 v0.8.2（`2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b`）改进流光、云阶，并以 MyGo 原生文字与绘图实现心象、浮名和手动单曲配色。Folia 源码按 GNU Affero General Public License v3.0 发布。[标签源码与许可](https://github.com/chthollyphile/folia-major/blob/v0.8.2/LICENSE)
+Oh MyGo Music 的流光与云阶参考了 Folia 的 `classic` 与 `partita`。2026 年 12 月 7 日参照 chthollyphile 与 Folia 贡献者发布的 v0.8.2（`2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b`）改进流光、云阶，并以 MyGo 原生文字与绘图实现心象、浮名和手动单曲配色。Folia 源码按 GNU Affero General Public License v3.0 发布。[标签源码与许可](https://github.com/chthollyphile/folia-major/blob/v0.8.2/LICENSE)
 
 | Folia 参考文件 | 本项目实现 |
 |---|---|
-| [`classic`、`partita`、`tilt`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer) | `internal/app/ui_stage.go`、`ui_stage_styles.go`、`stage_layout.go` |
+| [`classic`、`partita`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer) | `internal/app/ui_stage.go`、`ui_stage_styles.go`、`stage_layout.go` |
 | [`cadenza`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer/cadenza) | `internal/app/ui_stage_cadenza.go` |
 | [`fume`](https://github.com/chthollyphile/folia-major/tree/v0.8.2/src/components/visualizer/fume) | `internal/app/ui_stage_fume.go` |
 | [`useThemeController.ts`](https://github.com/chthollyphile/folia-major/blob/v0.8.2/src/hooks/useThemeController.ts) | `internal/app/stage_palette.go`、`internal/ai/palette.go` |

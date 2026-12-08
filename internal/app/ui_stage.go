@@ -130,11 +130,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 	// Under a hot comment there is nothing to move: the quiet asks for
 	// the frame where it ends.
 	if pl.Playing() && !c.WindowHidden() && !(quiet && dim > 0.98) {
-		// Tilt shows a part of a line a little before it is sung.
 		lead := 80 * time.Millisecond
-		if a.settings.StageStyle == "tilt" {
-			lead = tiltLead
-		}
 		if c.Preferences().ReduceMotion {
 			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
 		} else if (a.settings.StageStyle == "fume" || a.settings.StageStyle == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
@@ -280,12 +276,6 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 	switch a.settings.StageStyle {
 	case "partita":
 		a.partitaLine(c, l, pos, f, w, h, fade, accent)
-		return
-	case "tilt":
-		tiltLine(c, l, pos, w, fade, a.stagePalette.ink.primary, accent, a.settings.StageSparks && a.stageMotion(c) > 0, a.stageMotion(c))
-		return
-	case "spotlight", "wave":
-		a.stageFocusLine(c, l, pos, f, fade, accent)
 		return
 	}
 	seed := float64(l.At / time.Millisecond)

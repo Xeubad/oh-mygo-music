@@ -22,7 +22,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	a.nowPlaying, a.npPane = true, paneStage
 	tester.Move(600, 400)
 	tester.Advance(time.Second)
-	for _, choice := range []string{"Spotlight", "Gentle", "Sound Wave", "Lively", "Balanced"} {
+	for _, choice := range []string{"Fume", "Gentle", "Flow", "Lively", "Balanced"} {
 		if err := tester.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(data, &restarted.settings); err != nil {
 		t.Fatal(err)
 	}
-	if restarted.settings.StageStyle != "wave" || !restarted.settings.StageSparks {
+	if restarted.settings.StageStyle != "" || !restarted.settings.StageSparks {
 		t.Fatalf("lost choices after restart: %+v", restarted.settings)
 	}
 	var stored map[string]any
@@ -58,7 +58,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	}
 }
 
-// 五种律动使用简体与译文的统一播放显示，声波强度只影响动效。
+// 基础律动使用简体与译文的统一播放显示。
 func TestStageStylesUseDisplayedLyrics(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.settings.LyricsScript = "simplified"
@@ -68,7 +68,7 @@ func TestStageStylesUseDisplayedLyrics(t *testing.T) {
 	a.pl.Hold(2 * time.Second)
 	a.nowPlaying, a.npPane = true, paneStage
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	for _, style := range []string{"", "partita", "tilt", "spotlight", "wave"} {
+	for _, style := range []string{"", "partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
 		tester.Frame()
 		if !tester.HasText("我们一起看风景") || !tester.HasText("让我们一起看风景") {
@@ -99,7 +99,7 @@ func TestStageStyleMenu(t *testing.T) {
 	a.pl.Seek(2 * time.Second)
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
-	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Tilt", "tilt"}, {"Flow", ""}} {
+	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Flow", ""}} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 func TestStageSparksMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
-	a.settings.StageStyle = "tilt"
+	a.settings.StageStyle = ""
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
 	for _, want := range []bool{true, false} {
@@ -144,8 +144,17 @@ func TestStageSparksMenu(t *testing.T) {
 			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
 		tt.Frame()
-		if a.settings.StageSparks != want || a.settings.StageStyle != "tilt" {
-			t.Errorf("sparks %v in %q, want %v in tilt", a.settings.StageSparks, a.settings.StageStyle, want)
+		if a.settings.StageSparks != want || a.settings.StageStyle != "" {
+			t.Errorf("sparks %v in %q, want %v in Flow", a.settings.StageSparks, a.settings.StageStyle, want)
+		}
+	}
+}
+
+// 已下架的倾诉、聚光和声波配置统一回退到流光。
+func TestRemovedStageStylesFallBackToFlow(t *testing.T) {
+	for _, style := range []string{"tilt", "spotlight", "wave"} {
+		if got := stageStyleChoice(style).id; got != "" {
+			t.Errorf("removed style %q fell back to %q, want Flow", style, got)
 		}
 	}
 }
@@ -219,26 +228,5 @@ func TestStageUnits(t *testing.T) {
 				break
 			}
 		}
-	}
-}
-
-// Tilt splits a line into parts that follow one another, none empty, and
-// rather after punctuation than nearest the middle.
-func TestTiltSplitsAtPunctuation(t *testing.T) {
-	ws := words("夜", "空", "中", "最", "亮", "的", "星，", "能", "否", "听", "清")
-	units := stageUnits(ws)
-	for n := 1; n <= min(4, len(units)); n++ {
-		parts := splitParts(ws, units, n)
-		if len(parts) != n || parts[0].from != 0 || parts[n-1].to != len(ws) {
-			t.Fatalf("%d parts: %+v", n, parts)
-		}
-		for i := 1; i < n; i++ {
-			if parts[i].from != parts[i-1].to || parts[i].from >= parts[i].to {
-				t.Fatalf("%d parts: %+v", n, parts)
-			}
-		}
-	}
-	if parts := splitParts(ws, units, 2); parts[0].to != 7 {
-		t.Errorf("split at %d, not after 星，", parts[0].to)
 	}
 }

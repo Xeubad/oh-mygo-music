@@ -107,8 +107,6 @@ type stageWebUpdate struct {
 	clock stageWebClock
 }
 
-func usesFoliaStage(style string) bool { return style != "spotlight" && style != "wave" }
-
 func (a *app) registerStageProtocol() {
 	a.initStageModels()
 	assets, err := stageweb.Assets()
@@ -349,7 +347,7 @@ func (a *app) openWebStage() {
 }
 
 func (a *app) webStageVisible() bool {
-	return a.stageWeb.open && a.stageWeb.ready && a.npPane == paneStage && usesFoliaStage(a.settings.StageStyle)
+	return a.stageWeb.open && a.stageWeb.ready && a.npPane == paneStage
 }
 
 func webLines(source []lyrics.Line) []stageWebLine {
@@ -377,7 +375,7 @@ func stageCSSColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R,
 
 func (a *app) mountWebStage(c *ui.Context, tr *music.Track, art *artwork) bool {
 	s := &a.stageWeb
-	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying || !usesFoliaStage(a.settings.StageStyle) {
+	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying {
 		return false
 	}
 	if !s.open {
@@ -518,9 +516,6 @@ var stageBackgrounds = []struct{ id, label string }{
 }
 
 func (a *app) webStageMenu(c *ui.Context, m *ui.Menu) {
-	if !usesFoliaStage(a.settings.StageStyle) {
-		return
-	}
 	if m.Item(T("Style settings")).Disabled(!a.stageWeb.ready).Chosen() {
 		a.stageWeb.settingsOpen = true
 	}

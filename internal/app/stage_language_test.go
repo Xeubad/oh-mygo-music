@@ -288,12 +288,12 @@ func TestStageLanguageFrames(t *testing.T) {
 		saveFrame(t, directory, "stage-language-"+name+".png", tester.Image())
 	}
 	a.settings.StageLanguage = "translation"
-	for _, style := range []string{"partita", "tilt", "spotlight", "wave"} {
+	for _, style := range []string{"partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
 		tester.Frame()
 		saveFrame(t, directory, "stage-translation-"+style+".png", tester.Image())
 	}
-	a.settings.StageStyle = "spotlight"
+	a.settings.StageStyle = "fume"
 	compact := ui.NewTester(a.view, 900, 640)
 	compact.SetDark(true)
 	compact.SetPreferences(ui.Preferences{ReduceMotion: true})

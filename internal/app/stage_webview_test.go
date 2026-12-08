@@ -268,9 +268,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					scene["cover"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
 				}
 				for _, style := range stageStyles {
-					if !usesFoliaStage(style.id) {
-						continue
-					}
 					mode := style.id
 					if mode == "" {
 						mode = "classic"

@@ -13,7 +13,7 @@ import (
 const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
-	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || !usesFoliaStage(a.settings.StageStyle) || c.WindowHidden()) {
+	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
 		a.leaveWebStage()
 	}
 	t := *c.Theme()
