@@ -180,3 +180,23 @@ func TestStageAutoConfigSwitchOff(t *testing.T) {
 		t.Fatal("queued analysis while the switch was off")
 	}
 }
+
+// 设置 MM_FRAMES 后，保存带 AI 自动配置开关的舞台面板。
+func TestStageAutoPanelFrame(t *testing.T) {
+	dir := framesDir(t)
+	a := newTestApp()
+	a.settings.AIBaseURL, a.settings.AIModel = "https://example.com/v1", "fixture"
+	a.settings.StageAutoConfig = true
+	tr := song("1", "Frame")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	a.nowPlaying, a.npPane = true, paneStage
+	tt := ui.NewTester(a.view, 900, 640)
+	tt.Move(450, 320)
+	settled(tt)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	saveFrame(t, dir, "stage-ai-panel.png", tt.Image())
+}
