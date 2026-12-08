@@ -1,4 +1,4 @@
-import { frameCount, sleepStage, wakeStage } from './frames';
+import { afterStagePaint, frameCount, sleepStage, wakeStage } from './frames';
 import { snapshotSoftwareBackdrop } from './backdrop';
 import 'pixi.js/unsafe-eval';
 import React from 'react';
@@ -17,6 +17,9 @@ import { applyAutoWordSegmentation, loadIcuFolia } from '../src/utils/lyrics/icu
 import { findLatestActiveLineIndex } from '../src/utils/appPlaybackHelpers';
 import type { Line, Theme, VisualizerMode, VisualizerBackgroundMode } from '../src/types';
 import './stage.css';
+import '../src/components/modal/settings/kit/kit.css';
+import { StagePresentationContext } from './presentation';
+import type { VisualizerBackgroundActions, VisualizerBackgroundConfig } from '../src/components/visualizer/backgrounds/definition';
 import { getVisualizerRegistryEntry } from '../src/components/visualizer/registry';
 import { getVisualizerBackgroundRegistryEntry } from '../src/components/visualizer/backgrounds/registry';
 import { getBackgroundTunings } from '../src/components/visualizer/tuningRegistry';
@@ -60,7 +63,7 @@ type Scene = {
   title: string; artist: string; album: string; cover: string; lines?: (Line & {sourceWordTiming?:boolean})[]; duration: number;
   theme: Theme; light: boolean; reduced: boolean; lang: string; subtitle: boolean;
   tuning?: Record<string, unknown>; bgTuning?: Record<string, unknown>; fontScale: number; loading: boolean;
-  settings?: boolean; controls?: boolean;
+  settings?: boolean; controls?: boolean; awaitingFirstFrame?: boolean; settingsAccent?: string;
   beatMode?:string; analysisKey?:string; audio?:string; modelsReady?:boolean;
 };
 type Clock = { epoch: number; pos: number; media?:number; mix?:number; rate: number; playing: boolean; levels?: number[] };
@@ -87,6 +90,22 @@ let beats:typeof import('./beats')|undefined;
 let outgoing:{scene:Scene;lines:Line[];pos:number;at:number}|undefined;
 const outgoingTime=motionValue(0),mixProgress=motionValue(0);
 
+let presentation = '';
+let pendingPresentation = '';
+function reportPresented(mode: VisualizerMode) {
+  if (!scene?.awaitingFirstFrame || scene.mode !== mode) return;
+  const key = `${scene.epoch}:${mode}`;
+  if (key === presentation || key === pendingPresentation) return;
+  pendingPresentation = key;
+  afterStagePaint(() => {
+    if (pendingPresentation !== key || !scene || `${scene.epoch}:${scene.mode}` !== key) return;
+    pendingPresentation = '';
+    presentation = key;
+    wakeStage(!!clock?.playing);
+    void tell('presented', mode);
+  });
+}
+
 function paint() {
   if (!scene || !clock) return;
   const t = scene.theme;
@@ -99,7 +118,10 @@ function paint() {
   const b = getBackgroundTunings().find(b => b.mode === scene!.bg);
   const bgTuning = b && scene.bgTuning ? b.storage.read(scene.bgTuning) : b?.defaults;
   const assets=useVisualizerAssetStore.getState();
-  const background = { mode: scene.bg, transparent:!!backdrop, customImage: assets.monetBackgroundImage, common: { useCoverColorBg: true }, ...(b ? { [b.mode]:{tuning:bgTuning} } : {}), url: {
+  const common = { useCoverColorBg: true, opacity: 0.75, ...scene.bgTuning };
+  const background: VisualizerBackgroundConfig = {
+    mode: scene.bg, transparent:!!backdrop, customImage: assets.monetBackgroundImage,
+    common: scene.bg === 'common' ? common : { useCoverColorBg: true }, ...(b ? { [b.mode]:{tuning:bgTuning} } : {}), url: {
     selectedId: url ? 'custom' : null, items: url ? [{ id: 'custom', url, note: '' }] : [],
   }};
   const persist = (target: string, patch: object) => {
@@ -113,6 +135,33 @@ function paint() {
     void tell('tuning', { target, value: scene[key] });
     paint();
   };
+  const updateCommon = (patch: NonNullable<VisualizerBackgroundConfig['common']>) => {
+    if (!scene?.settings || scene.bg !== 'common') return;
+    scene.bgTuning = { ...common, ...patch };
+    void tell('tuning', { target: 'bg:common', value: scene.bgTuning });
+    paint();
+  };
+  const changeURL = (address: string) => void tell('background-url', address);
+  const backgroundActions: VisualizerBackgroundActions = {
+    common: {
+      onCoverColorChange: useCoverColorBg => updateCommon({useCoverColorBg}),
+      onOpacityChange: opacity => updateCommon({opacity}),
+      onDisableGeometricChange: disableGeometricBackground => updateCommon({disableGeometricBackground}),
+      onDisableVignetteChange: disableVignette => updateCommon({disableVignette}),
+    },
+    url: {
+      onAdd: item => changeURL(item.url),
+      onUpdate: (_, patch) => { if (patch.url !== undefined) changeURL(patch.url); },
+      onDelete: () => changeURL(''),
+      onSelect: id => { if (id === null) changeURL(''); },
+    },
+    customImage: {
+      onUpload: useVisualizerSettingsStore.getState().handleUploadMonetBackgroundImage,
+      onClear: useVisualizerSettingsStore.getState().handleClearMonetBackgroundImage,
+      isLoading: assets.isLoadingMonetBackgroundImage,
+    },
+    ...(b ? {[b.mode]: {onTuningChange: (patch: object) => persist('bg:' + b.mode, patch)}} : {}),
+  };
   const settingsProps = { t: i18n.t.bind(i18n), isDaylight: scene.light, theme:t,
     controlCardBg: scene.light ? 'bg-black/5' : 'bg-white/5', rangeInputClass: 'w-full', settings:useVisualizerSettingsStore.getState() };
   const cn = scene.lang.startsWith('zh');
@@ -120,7 +169,7 @@ function paint() {
   const handoff=old && clock.mix!==undefined ? { progress:mixProgress, seed:scene.seed, songTitle:scene.title,songArtist:scene.artist,songAlbum:scene.album,coverUrl:scene.cover,theme:t,lines,currentTime,currentLineIndex:shown } : undefined;
   const withBackdrop=backdrop && !['still','metaphor','machi'].includes(scene.mode);
   root.render(<>{withBackdrop && <div className="frozen-background">{backdrop!.map((s,i)=>s&&<img key={i} src={s.src} style={{opacity:s.opacity,mixBlendMode:s.mix as React.CSSProperties['mixBlendMode']}} />)}</div>}
-    <VisualizerRenderer mode={scene.mode} currentTime={handoff?outgoingTime:currentTime} currentLineIndex={handoff?findLatestActiveLineIndex(old!.lines,outgoingTime.get()):shown}
+    <StagePresentationContext.Provider value={reportPresented}><VisualizerRenderer mode={scene.mode} currentTime={handoff?outgoingTime:currentTime} currentLineIndex={handoff?findLatestActiveLineIndex(old!.lines,outgoingTime.get()):shown}
     duration={scene.duration} lines={handoff?old!.lines:lines} theme={handoff?old!.scene.theme:t} subtitleTheme={t} audioPower={power} audioBands={bands}
     seed={handoff?old!.scene.seed:scene.seed} songTitle={handoff?old!.scene.title:scene.title} songArtist={handoff?old!.scene.artist:scene.artist} songAlbum={scene.album} songHandoff={handoff}
     coverUrl={scene.cover || undefined} isDaylight={scene.light} paused={!clock.playing}
@@ -131,22 +180,19 @@ function paint() {
     background={background} onVisualizerTuningChange={patch => persist(scene!.mode,patch)}
     monetPortraitImage={assets.monetPortraitImage} cappellaCustomEmojiImages={assets.cappellaCustomEmojiImages}
     cappellaCustomAvatarImages={assets.cappellaCustomAvatarImages}
-    onLyricLineSeek={seconds => { void tell('seek', seconds); }} />
+    onLyricLineSeek={seconds => { void tell('seek', seconds); }} /></StagePresentationContext.Provider>
     {!lines.length && <div className="empty">{scene.loading ? (cn?'正在载入歌词…':'Loading lyrics…') : (cn?'暂无歌词，欣赏音乐吧':'No lyrics. Enjoy the music.')}</div>}
-    {scene.settings && <aside className="options" aria-label={cn?'样式设置':'Style settings'}>
+    {scene.settings && <aside className="options" data-light={scene.light} style={{'--st-accent':scene.settingsAccent} as React.CSSProperties} aria-label={cn?'样式设置':'Style settings'}>
       <nav>
-        <button onClick={()=>{workspace='style';paint();}}>{cn?'歌词样式':'Lyrics'}</button>
-        <button onClick={()=>{workspace='background';paint();}}>{cn?'背景':'Background'}</button>
+        <button aria-pressed={workspace === 'style'} onClick={()=>{workspace='style';paint();}}>{cn?'歌词样式':'Lyrics'}</button>
+        <button aria-pressed={workspace === 'background'} onClick={()=>{workspace='background';paint();}}>{cn?'背景':'Background'}</button>
         <button onClick={()=>void tell('settings-close')}>{cn?'完成':'Done'}</button>
       </nav>
       <React.Suspense fallback={null}>
       {workspace === 'style' ? getVisualizerRegistryEntry(scene.mode).renderSettingsPanel?.({
         ...settingsProps,tuning:values,onTuningChange:p=>persist(scene!.mode,p),
       }) : getVisualizerBackgroundRegistryEntry(scene.bg).renderSettingsPanel?.({
-        ...settingsProps,config:background,actions:{customImage:{
-          onUpload: settingsProps.settings.handleUploadMonetBackgroundImage, onClear:settingsProps.settings.handleClearMonetBackgroundImage,
-          isLoading:assets.isLoadingMonetBackgroundImage,
-        },[scene.bg]:{onTuningChange:(p:object)=>persist('bg:'+scene!.bg,p)}},
+        ...settingsProps,config:background,actions:backgroundActions,
       })}
       </React.Suspense>
     </aside>}<AssetSources /></>);
@@ -173,7 +219,9 @@ function setClock(next: Clock, force = false) {
   if (!scene || next.epoch !== scene.epoch) return;
   const toggled = clock?.playing !== next.playing;
   const repositioned = !clock || Math.abs(currentTime.get()-next.pos) > 0.12;
-  if (toggled || force || repositioned) wakeStage(next.playing);
+  if (toggled || force || repositioned) {
+    wakeStage(next.playing, !!scene.awaitingFirstFrame && presentation !== `${scene.epoch}:${scene.mode}`);
+  }
   clock = next;
   origin = performance.now();
   const s = next.levels || [];
@@ -230,6 +278,7 @@ function update(next: Scene | null, anchor: Clock) {
 function hide() {
   revision++;
   backgroundKey='';backdrop=undefined;
+  presentation = pendingPresentation = '';
   beats?.clearBeatStage();outgoing=undefined;
   scene = null; clock = null; lines = []; shown = -2;
   if (frame) cancelAnimationFrame(frame);
@@ -256,6 +305,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
+  if (e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('.options')) return;
   if (e.code === 'Space' || e.key === 'Escape') {
     e.preventDefault(); e.stopPropagation(); void tell(e.code === 'Space' ? 'toggle' : 'back');
   }

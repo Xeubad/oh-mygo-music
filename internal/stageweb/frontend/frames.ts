@@ -32,12 +32,16 @@ window.cancelAnimationFrame = id => {
   waiting.delete(id);
   if (!waiting.size && handle) { cancel(handle); handle = 0; }
 };
-export function wakeStage(playing: boolean) {
+// 只在渲染器已经画出内容后等待合成，停帧调度器不能拦住这次交接。
+export function afterStagePaint(done: () => void) {
+  request(() => request(done));
+}
+export function wakeStage(playing: boolean, preparing = false) {
   clearTimeout(settle);
   sleeping = false;
   delete document.documentElement.dataset.held;
   schedule();
-  if (!playing) settle = setTimeout(sleepStage, 450);
+  if (!playing && !preparing) settle = setTimeout(sleepStage, 450);
 }
 export function sleepStage() {
   clearTimeout(settle);

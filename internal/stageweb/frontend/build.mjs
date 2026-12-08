@@ -42,6 +42,34 @@ const stageBuild = {
       export const usePlayerChrome = () => chrome;`;
   },
   transform(code, id) {
+    if (!reference && id.endsWith('/styleTransition/VisualizerStyleTransition.tsx')) {
+      // 复用慢速主题的认领／绘制信号，简单主题在实际挂载后即可交给宿主。
+      return `import { StagePresentationContext } from '../../../../mygo/presentation';\n` + code
+        .replace('const claimed = useRef(false);', 'const claimed = useRef(false);\n    const presented = useContext(StagePresentationContext);')
+        .replace('if (startsRef.current) onStart(key);', 'if (startsRef.current) onStart(key);\n            if (!leaving) presented?.(style.value);')
+        .replace('}), [onStart, key]);', '}), [onStart, key, leaving, presented, style.value]);')
+        .replace('if (!claimed.current && startsRef.current) onStart(key);\n    }, [onStart, key]);',
+          'if (!claimed.current) {\n            if (startsRef.current) onStart(key);\n            if (!leaving) presented?.(style.value);\n        }\n    }, [onStart, key, leaving, presented, style.value]);');
+    }
+    if (!reference && id.endsWith('/cadenza/VisualizerCadenza.tsx')) {
+      // 降低动效时保留字的布局与跟唱颜色，关闭入场旋转、漂移和放大。
+      return code.replace('        currentTime,', '        staticMode = false,\n        currentTime,')
+        .replace('const verticalLift = Math.sin', 'const verticalLift = staticMode ? 0 : Math.sin')
+        .replace('lineEnvelope.opacity.toString()', "staticMode ? '1' : lineEnvelope.opacity.toString()")
+        .replace('lineEnvelope.blur > 0.05', '!staticMode && lineEnvelope.blur > 0.05')
+        .replace('scale(${lineEnvelope.scale})', 'scale(${staticMode ? 1 : lineEnvelope.scale})')
+        .replace('const targetScale = status', 'const targetScale = staticMode ? placement.scale : status')
+        .replace('const targetRotation = status', 'const targetRotation = staticMode ? 0 : status')
+        .replace('const localFloatX = Math.sin', 'const localFloatX = staticMode ? 0 : Math.sin')
+        .replace('const localFloatY = Math.cos', 'const localFloatY = staticMode ? 0 : Math.cos')
+        .replaceAll("status === 'passed' ? placement.passedDrift", "!staticMode && status === 'passed' ? placement.passedDrift")
+        .replaceAll("status === 'waiting' ? placement.entryOffset", "!staticMode && status === 'waiting' ? placement.entryOffset")
+        .replace("status === 'waiting' && !isInstantWordReveal ? 10 : 0", "!staticMode && status === 'waiting' && !isInstantWordReveal ? 10 : 0")
+        .replace('const transformTransitionAmount = 1', 'const transformTransitionAmount = staticMode ? 1 : 1')
+        .replace('const visualTransitionAmount = 1', 'const visualTransitionAmount = staticMode ? 1 : 1')
+        .replace('if (activeLine.isChorus) {', 'if (!staticMode && activeLine.isChorus) {')
+        .replace('    }, [\n        audioPower,\n        currentTime,', '    }, [\n        staticMode,\n        audioPower,\n        currentTime,');
+    }
     if (!reference && id.includes('/visualizer/fume/')) {
       // 让 Chrome 软件后端直接使用 Skia 位图，避免逐帧通过 SwiftShader 往返合成文字。
       code=code.replaceAll("getContext('2d')", "getContext('2d', globalThis.mygoSoftwareStage ? {willReadFrequently:true} : undefined)");

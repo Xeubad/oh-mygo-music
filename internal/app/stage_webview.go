@@ -207,6 +207,15 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		return
 	}
 	switch action {
+	case "presented":
+		if s.presented || string(value) != strconv.Quote(s.last.style) {
+			return
+		}
+		s.presented = true
+		if s.deadline != nil {
+			s.deadline.Stop()
+			s.deadline = nil
+		}
 	case "seek":
 		var seconds float64
 		if json.Unmarshal(value, &seconds) == nil && seconds >= 0 && seconds <= a.pl.Duration().Seconds() {
@@ -226,6 +235,11 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		a.toast = T("Audio analysis unavailable for this track or device")
 	case "settings-close":
 		s.settingsOpen = false
+	case "background-url":
+		var address string
+		if s.settingsOpen && s.last.bg == "url" && json.Unmarshal(value, &address) == nil {
+			a.setStageBackgroundURL(address)
+		}
 	case "tuning":
 		var patch struct {
 			Target string
@@ -237,14 +251,16 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		if patch.Target != s.last.style && patch.Target != "bg:"+s.last.bg {
 			return
 		}
-		if a.settings.StageTunings == nil {
-			a.settings.StageTunings = make(map[string]json.RawMessage)
-		}
-		a.settings.StageTunings[patch.Target] = patch.Value
-		if a.settings.save() != nil {
-			a.toast = T("Could not save display preferences")
-		}
+		a.saveStageTuning(patch.Target, patch.Value)
 	}
+}
+
+func (a *app) saveStageTuning(target string, value json.RawMessage) {
+	if a.settings.StageTunings == nil {
+		a.settings.StageTunings = make(map[string]json.RawMessage)
+	}
+	a.settings.StageTunings[target] = value
+	a.saveStageDisplay()
 }
 
 func (a *app) webStageFailure() {
@@ -321,9 +337,6 @@ func (a *app) openWebStage() {
 		})
 	})
 	go func(out <-chan stageWebUpdate) {
-		// 这里等两帧才撤加载页：update 已执行只代表脚本收到场景，
-		// 第二次 requestAnimationFrame 返回时浏览器已经实际呈现首帧。
-		framed := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -341,36 +354,6 @@ func (a *app) openWebStage() {
 						}
 					})
 					return
-				}
-				if !framed {
-					// 隐藏窗口可能永远不触发绘制帧；超时只作兜底，可见窗口
-					// 通常会在下一两次刷新后先完成两帧握手。
-					if _, err := page.EvalContext(ctx, `new Promise(resolve => {
-						let done = false;
-						const finish = () => { if (!done) { done = true; resolve(true); } };
-						requestAnimationFrame(() => requestAnimationFrame(finish));
-						setTimeout(finish, 250);
-					})`); err != nil {
-						if ctx.Err() == nil {
-							a.post(func() {
-								if s.view == view {
-									a.webStageFailure()
-								}
-							})
-						}
-						return
-					}
-					framed = true
-					a.post(func() {
-						if s.view != view || s.failed {
-							return
-						}
-						s.presented = true
-						if s.deadline != nil {
-							s.deadline.Stop()
-							s.deadline = nil
-						}
-					})
 				}
 			}
 		}
@@ -510,7 +493,8 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 		s.ink = a.stagePalette.ink
 		update.scene = map[string]any{"epoch": s.epoch, "seed": s.songSeed, "mode": style, "bg": bg, "url": key.url, "lang": key.locale, "cover": coverURL,
 			"title": key.title, "artist": key.artist, "album": key.album, "duration": key.duration.Seconds(), "reduced": key.reduced, "theme": theme, "light": key.light,
-			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded, "controls": key.controls}
+			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
+			"settingsAccent": stageCSSColor(a.pal.accent)}
 		if key.tuning != "" {
 			update.scene["tuning"] = json.RawMessage(key.tuning)
 		}
@@ -550,13 +534,22 @@ func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
 		}
 	}
 	if menu.Item(T("Use HTTPS address from clipboard")).Chosen() {
-		raw := strings.TrimSpace(c.Services().ReadClipboard())
-		u, err := url.Parse(raw)
-		if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-			a.toast = T("Copy an HTTPS webpage address first")
-			return
-		}
-		a.settings.StageBackgroundURL = raw
-		a.saveStageChoice("", "url")
+		a.setStageBackgroundURL(c.Services().ReadClipboard())
 	}
+}
+
+func (a *app) setStageBackgroundURL(raw string) {
+	address := strings.TrimSpace(raw)
+	if address == "" && a.stageWeb.settingsOpen {
+		a.settings.StageBackgroundURL = ""
+		a.saveStageDisplay()
+		return
+	}
+	u, err := url.Parse(address)
+	if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		a.toast = T("Use a valid HTTPS webpage address")
+		return
+	}
+	a.settings.StageBackgroundURL = address
+	a.saveStageChoice("", "url")
 }

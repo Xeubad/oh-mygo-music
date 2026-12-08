@@ -61,7 +61,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 		if os.Getenv("MM_STAGE_HOST") == "1" {
 			out := audio.NewPlayer(&silence{})
 			out.SetVolume(0)
-			out.Play()
 			a.pl.Attach(out)
 			out.Seek(15900 * time.Millisecond)
 			defer out.Close()
@@ -106,8 +105,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(70 * time.Millisecond)
 					}
-					// 首帧遮罩要等网页实际呈现后才撤；隐藏窗口没有真实刷新，
-					// 生产代码会由短超时完成握手，这里按同一门闩验收。
+					// 通过与生产相同的渲染器信号撤下遮罩。
 					var presented bool
 					for !presented {
 						mygo.RunOnMain(func() {
@@ -213,6 +211,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = fmt.Errorf("stage webpage still takes input behind the style panel")
 							return
 						}
+						driver.Scroll(595, 345, 0, 250)
+						settled(driver)
 						if err := driver.Click("Monet"); err != nil {
 							result = err
 							return
@@ -239,7 +239,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(40 * time.Millisecond)
 					}
-					mygo.RunOnMain(func() { result = driver.Click("Style settings") })
+					mygo.RunOnMain(func() {
+						a.saveStageChoice("", "common")
+						driver.Frame()
+						result = driver.Click("Style settings")
+					})
 					if result != nil {
 						return
 					}
@@ -253,6 +257,48 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						time.Sleep(40 * time.Millisecond)
+					}
+					if _, err := view.Page().EvalContext(ctx, `document.querySelector('aside.options nav button:nth-child(2)').click()`); err != nil {
+						result = err
+						return
+					}
+					// 真正点击上游通用背景的开关，确认设置经过本地桥保存。
+					for {
+						val, err := view.Page().EvalContext(ctx, `(() => { const control = document.querySelector('aside.options [role=switch]'); if (!control) return false; control.click(); return true; })()`)
+						if val == true {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("common background controls did not render: %v", err)
+							return
+						}
+						time.Sleep(35 * time.Millisecond)
+					}
+					for {
+						var saved bool
+						mygo.RunOnMain(func() {
+							driver.Frame()
+							var tuning struct{ DisableVignette bool }
+							_ = json.Unmarshal(a.settings.StageTunings["bg:common"], &tuning)
+							saved = tuning.DisableVignette
+						})
+						if saved {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("common background switch did not reach settings")
+							return
+						}
+						time.Sleep(35 * time.Millisecond)
+					}
+					if png, err := view.CapturePage(); err == nil && len(png) > 0 {
+						if err := os.WriteFile(filepath.Join(dir, "stage-background-settings-light.png"), png, 0644); err != nil {
+							result = err
+							return
+						}
+					} else {
+						result = fmt.Errorf("empty background settings screenshot: %v", err)
+						return
 					}
 					if _, err := view.Page().EvalContext(ctx, `document.querySelector('aside.options nav button:last-child').click()`); err != nil {
 						result = err
@@ -477,6 +523,12 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						result = err
 						return
 					}
+					if origin == stageOrigin && (mode == "fume" || mode == "cadenza") {
+						if err := checkStageReading(ctx, page, mode, scene); err != nil {
+							result = err
+							return
+						}
+					}
 					if os.Getenv("MM_STAGE_SPECIAL") == "1" && mode == "cadenza" {
 						lines := webLines(fixture)
 						empty := []stageWebLine{}
@@ -624,16 +676,31 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 					}
-				}
-				time.Sleep(800 * time.Millisecond)
-				before, _ := page.EvalContext(ctx, `ohStage.frames()`)
-				p1, _ := view.CapturePage()
-				time.Sleep(10 * time.Second)
-				after, _ := page.EvalContext(ctx, `ohStage.frames()`)
-				p2, _ := view.CapturePage()
-				if before != after || len(p1) == 0 || !bytes.Equal(p1, p2) {
-					result = fmt.Errorf("paused renderer kept drawing: %v to %v", before, after)
-					return
+					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume"}, mode) {
+						// 逐个测四个主打主题，防止只有循环最后一项接受暂停验收。
+						time.Sleep(800 * time.Millisecond)
+						before, err := page.EvalContext(ctx, `ohStage.frames()`)
+						if err != nil {
+							result = err
+							return
+						}
+						p1, err := view.CapturePage()
+						if err != nil {
+							result = err
+							return
+						}
+						time.Sleep(10 * time.Second)
+						after, err := page.EvalContext(ctx, `ohStage.frames()`)
+						if err != nil {
+							result = err
+							return
+						}
+						p2, err := view.CapturePage()
+						if err != nil || before != after || len(p1) == 0 || !bytes.Equal(p1, p2) {
+							result = fmt.Errorf("%s paused renderer kept drawing: %v to %v, capture %v", mode, before, after, err)
+							return
+						}
+					}
 				}
 			}()
 		})
@@ -644,6 +711,84 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 	if result != nil {
 		t.Fatal(result)
 	}
+}
+
+// 用真实舞台检查同一词里的字素推进和降低动效的排版，正向与倒拖使用相同时间锚点。
+func checkStageReading(ctx context.Context, page *mygo.Page, mode string, scene map[string]any) error {
+	const sample = "潮声入梦"
+	if mode == "fume" {
+		software, err := page.EvalContext(ctx, `document.documentElement.dataset.software === '1'`)
+		if err != nil {
+			return err
+		}
+		if software != true {
+			if os.Getenv("MM_STAGE_REQUIRE_SOFTWARE") == "1" {
+				return fmt.Errorf("software rendering was requested but WebView used hardware")
+			}
+			return nil
+		}
+	}
+	testScene := make(map[string]any, len(scene))
+	for key, value := range scene {
+		testScene[key] = value
+	}
+	testScene["reduced"] = true
+	testScene["lines"] = []stageWebLine{{Text: sample, Start: 13, End: 17, Timed: true,
+		Words: []stageWebWord{{Text: sample, Start: 13, End: 17}}},
+		{Text: "天色微明", Start: 24, End: 29, Timed: true, Words: []stageWebWord{{Text: "天色微明", Start: 24, End: 29}}}}
+	data, err := json.Marshal(testScene)
+	if err != nil {
+		return err
+	}
+	var position string
+	for i, step := range []struct {
+		sec  float64
+		word string
+	}{{13.25, "潮"}, {14.25, "声"}, {13.25, "潮"}} {
+		next := "null"
+		if i == 0 {
+			next = string(data)
+		}
+		if _, err := page.EvalContext(ctx, fmt.Sprintf("ohStage.update(%s,{epoch:1,pos:%f,rate:1,playing:false})", next, step.sec)); err != nil {
+			return err
+		}
+		var script string
+		if mode == "fume" {
+			script = `(() => {const box=[...document.querySelectorAll('[data-visualizer-style=fume] div')].find(e=>e.textContent==='潮声入梦' && e.children.length===4 && e.firstElementChild?.tagName==='SPAN');
+				const stamp=box?.parentElement.querySelector('i');const active=box && [...box.children].find(e=>e.style.color==='rgb(248, 186, 98)');
+				return active && stamp?.style.display==='block' && stamp.offsetLeft===box.offsetLeft+active.offsetLeft ? active.textContent : '';})()`
+		} else {
+			script = `(() => {const node=[...document.querySelectorAll('[data-visualizer-style=cadenza] [aria-hidden=true]')].find(e=>e.style.willChange==='transform' && e.innerText.includes('潮'));
+				return node && node.style.transform.includes('rotate(0deg)') ? node.style.transform : '';})()`
+		}
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			raw, err := page.EvalContext(ctx, script)
+			if err != nil {
+				return err
+			}
+			value, _ := raw.(string)
+			if mode == "fume" && value == step.word || mode == "cadenza" && value != "" {
+				if mode == "cadenza" {
+					if position != "" && position != value {
+						return fmt.Errorf("reduced-motion word moved within the line at %.2f: %q to %q", step.sec, position, value)
+					}
+					position = value
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("%s reading at %.2f: got %q, expected %s", mode, step.sec, value, step.word)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}
+	data, err = json.Marshal(scene)
+	if err != nil {
+		return err
+	}
+	_, err = page.EvalContext(ctx, "ohStage.update("+string(data)+`,{epoch:1,pos:15.9,rate:1,playing:false})`)
+	return err
 }
 
 func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.WebView, dir, mode string, scene map[string]any) error {

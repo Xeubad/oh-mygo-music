@@ -1,3 +1,4 @@
+import { buildWordGraphemeTimings } from '../src/utils/lyrics/graphemeTiming';
 import type { FumeArticleLayout } from '../src/components/visualizer/fume/fumeTypes';
 
 // 软件合成时把静态版面交给浏览器缓存。镜头坐标仍由 Folia 的相机计算，
@@ -17,32 +18,38 @@ export function softwareFume(canvas: HTMLCanvasElement, article: FumeArticleLayo
     Object.assign(box.style,{position:'absolute',left:block.x+'px',top:block.y+'px',width:block.width+'px',height:block.height+'px',
       fontSize:block.fontPx+'px',lineHeight:block.lineHeight+'px',fontWeight:block.variant==='hero'?'700':'500',
       color:theme.primaryColor,opacity:'0.17'});
-    const words=block.line.words.map(word=>{
-      const el=document.createElement('span');el.textContent=word.text;box.append(el);return el;
+    const glyphs = block.line.words.flatMap(word => buildWordGraphemeTimings(word)).map(timing => {
+      const node = document.createElement('span');
+      node.textContent = timing.char;
+      box.append(node);
+      return {node, ...timing};
     });
-    if(!words.length)box.textContent=block.line.fullText;
+    if (!glyphs.length) box.textContent = block.line.fullText;
     page.append(box);
-    return {box,words,block};
+    return {box,glyphs,block};
   });
   page.append(stamp);
   parent.append(layer);canvas.style.visibility='hidden';
-  let previous=-2,previousWord=-2;
+  let previous=-2,previousGlyph=-2;
   return {
     draw(camera:{x:number;y:number;scale:number},w:number,h:number,time:number,line:number,overview:boolean) {
       page.style.transform=`translate(${w/2}px,${h/2}px) scale(${camera.scale}) translate(${-camera.x}px,${-camera.y}px)`;
       if(previous!==line) {
         const prev=entries.find(e=>e.block.sourceLineIndex===previous);
-        if(prev){prev.box.style.opacity='0.22';for(const word of prev.words)word.style.color='';}
-        previousWord=-2;previous=line;
+        if(prev){prev.box.style.opacity='0.22';for (const {node} of prev.glyphs) node.style.color = '';}
+        previousGlyph=-2;previous=line;
       }
       const entry=entries.find(e=>e.block.sourceLineIndex===line);
       if(!entry){stamp.style.display='none';return}
       entry.box.style.opacity='1';
-      const index=entry.block.line.words.findIndex(word=>time>=word.startTime && time<word.endTime);
-      if(previousWord!==index){
-        for(let i=0;i<entry.words.length;i++)entry.words[i].style.color=i===index?theme.accentColor:i>index&&index>=0?theme.secondaryColor:theme.primaryColor;
-        previousWord=index;
-        const active=entry.words[index];
+      const index = entry.glyphs.findIndex(glyph => time >= glyph.startTime && time < glyph.endTime);
+      if(previousGlyph!==index){
+        // 同一个词的多个字复用原版字素时间，印章只跟正在唱的字移动。
+        for (const [i, glyph] of entry.glyphs.entries()) {
+          glyph.node.style.color = i === index ? theme.accentColor : time < glyph.startTime ? theme.secondaryColor : theme.primaryColor;
+        }
+        previousGlyph=index;
+        const active = entry.glyphs[index]?.node;
         if(active){
           Object.assign(stamp.style,{left:(entry.block.x+active.offsetLeft)+'px',top:(entry.block.y+active.offsetTop)+'px',width:active.offsetWidth+'px',height:entry.block.fontPx*.78+'px'});
         }
