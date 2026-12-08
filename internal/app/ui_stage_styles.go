@@ -34,6 +34,8 @@ var stageStyles = []struct{ id, label string }{
 	{"metaphor", N("Metaphor")},
 	{"machi", N("Machi")},
 	{"tilt", N("Tilt")},
+	// 模组样式由舞台里的模组注册，ID 是 `mod:<模组目录>:<它注册的名字>`。
+	{"mod:sample-aurora-visualizer:aurora-text", N("Aurora")},
 }
 
 var stageIntensities = []struct{ id, label string }{

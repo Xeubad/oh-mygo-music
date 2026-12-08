@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -275,6 +276,8 @@ func TestStageStylesFrame(t *testing.T) {
 		case "partita":
 			name = "steps"
 		}
+		// 模组样式的 ID 带冒号，Windows 上不能直接当文件名。
+		name = strings.ReplaceAll(name, ":", "-")
 		saveFrame(t, dir, "stage-"+name+"-reduced.png", tester.Image())
 	}
 	a.pl.Hold(7 * time.Second)
