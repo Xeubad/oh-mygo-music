@@ -61,6 +61,9 @@ func (a *app) lyricTimingButton(c *ui.Context, track *music.Track) {
 	if button.Clicked() {
 		*open = !*open
 	}
+	if a.npPane == paneStage && *open {
+		a.stageControls.popup = true
+	}
 	pop := popoverColors(true)
 	ui.PopoverBase(c.Key("lyric-timing-popover"), button, open, func(panel ui.Element) {
 		panel.AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(8, 0, 0, 0).

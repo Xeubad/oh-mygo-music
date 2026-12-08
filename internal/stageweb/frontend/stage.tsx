@@ -60,7 +60,7 @@ type Scene = {
   title: string; artist: string; album: string; cover: string; lines?: (Line & {sourceWordTiming?:boolean})[]; duration: number;
   theme: Theme; light: boolean; reduced: boolean; lang: string; subtitle: boolean;
   tuning?: Record<string, unknown>; bgTuning?: Record<string, unknown>; fontScale: number; loading: boolean;
-  settings?: boolean;
+  settings?: boolean; controls?: boolean;
   beatMode?:string; analysisKey?:string; audio?:string; modelsReady?:boolean;
 };
 type Clock = { epoch: number; pos: number; media?:number; mix?:number; rate: number; playing: boolean; levels?: number[] };
@@ -126,7 +126,7 @@ function paint() {
     coverUrl={scene.cover || undefined} isDaylight={scene.light} paused={!clock.playing}
     staticMode={scene.reduced} backgroundStaticMode={scene.reduced || software} animateStyleSwitch={!software}
     showText subtitleContentMode={scene.subtitle ? 'translation' : 'none'} hideTranslationSubtitle={!scene.subtitle}
-    showSubtitleTranslation={scene.subtitle} showHarmonySubtitle isPlayerChromeHidden={false}
+    showSubtitleTranslation={scene.subtitle} showHarmonySubtitle isPlayerChromeHidden={!scene.controls}
     lyricsFontScale={scene.fontScale || 1} visualizerTunings={values ? { [scene.mode]: values } : {}}
     background={background} onVisualizerTuningChange={patch => persist(scene!.mode,patch)}
     monetPortraitImage={assets.monetPortraitImage} cappellaCustomEmojiImages={assets.cappellaCustomEmojiImages}
@@ -240,8 +240,22 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && clock?.playing && !frame) tick();
 });
 window.addEventListener('error', e => { if(e.error) failure(e.error); });
+// 原生 WebView 自己接收指针事件，节流通知宿主唤出播控，静止时不轮询。
+let lastPointer = -Infinity;
+window.addEventListener('pointermove', () => {
+  const now = performance.now();
+  if (scene && now-lastPointer >= 200) {
+    lastPointer = now;
+    void tell('pointer');
+  }
+}, {passive:true});
 window.addEventListener('keydown', e => {
-  if (e.target instanceof HTMLInputElement || e.repeat) return;
+  if (e.repeat || e.isComposing) return;
+  if (e.key === 'F11') {
+    e.preventDefault(); e.stopPropagation(); void tell('fullscreen');
+    return;
+  }
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (e.code === 'Space' || e.key === 'Escape') {
     e.preventDefault(); e.stopPropagation(); void tell(e.code === 'Space' ? 'toggle' : 'back');
   }

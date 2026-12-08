@@ -3,6 +3,7 @@ package app
 import (
 	"embed"
 	"image/jpeg"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -64,7 +65,7 @@ func (a *app) stagePanel(c *ui.Context) {
 		if width >= 584 {
 			cols = 2
 		}
-		selected := stageStyleChoice(a.settings.StageStyle)
+		selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
 		previews := stagePreviews()
 		ui.Scroll(c.Key("stage-styles")).Grow(1).Basis(0).MinHeight(0).Gap(8).Padding(1, 5, 1, 1).Children(func() {
 			for first := 0; first < len(stageStyles); first += cols {
@@ -92,6 +93,8 @@ func (a *app) stagePanel(c *ui.Context) {
 						})
 						if card.Clicked() && !picked {
 							a.settings.StageStyle = style.id
+							// 手动改样式即锁定这首歌：AI 结果保留，但不再自动覆盖。
+							a.lockStageConfig(a.stageSong(a.pl.Current()))
 							a.saveStageDisplay()
 						}
 					}
@@ -108,12 +111,15 @@ func (a *app) stagePanel(c *ui.Context) {
 func (a *app) stagePanelOptions(c *ui.Context) {
 	p := a.pal
 	ui.Row(c.Key("stage-settings")).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-		pillButton(c.Key("background"), iconDown, T("Stage background"), p.sidebar, p.text).
-			Label(T("Stage background")).Menu(func(menu *ui.Menu) { a.stageBackgroundMenu(c, menu) })
-		pillButton(c.Key("colors"), iconDown, T("Song Colors"), p.sidebar, p.text).
-			Label(T("Song Colors")).Menu(a.stagePaletteMenu)
-		pillButton(c.Key("beats"), iconDown, T("Beat effects"), p.sidebar, p.text).
-			Label(T("Beat effects")).Menu(a.stageBeatMenu)
+		a.stageControlMenu(
+			pillButton(c.Key("background"), iconDown, T("Stage background"), p.sidebar, p.text).Label(T("Stage background")),
+			func(menu *ui.Menu) { a.stageBackgroundMenu(c, menu) })
+		a.stageControlMenu(
+			pillButton(c.Key("colors"), iconDown, T("AI Stage"), p.sidebar, p.text).Label(T("AI Stage")),
+			a.stagePaletteMenu)
+		a.stageControlMenu(
+			pillButton(c.Key("beats"), iconDown, T("Beat effects"), p.sidebar, p.text).Label(T("Beat effects")),
+			a.stageBeatMenu)
 		if a.stageWeb.failed {
 			if pillButton(c.Key("retry"), nil, T("Retry full lyric stage"), p.sidebar, p.text).
 				Label(T("Retry full lyric stage")).Clicked() {
@@ -149,4 +155,14 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			ui.Text(c, T("Sparks")).FontSize(12).TextColor(p.text)
 		}
 	})
+	// 只有配置了 AI 连接才提供自动配置开关；关掉不影响已生成的结果。
+	if strings.TrimSpace(a.settings.AIBaseURL) != "" && strings.TrimSpace(a.settings.AIModel) != "" {
+		ui.Row(c.Key("auto-options")).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Box(c).Grow(1)
+			if ui.Switch(c.Key("stage-auto"), &a.settings.StageAutoConfig).Label(T("AI auto stage")).Changed() {
+				a.saveStageDisplay()
+			}
+			ui.Text(c, T("AI auto stage")).FontSize(12).TextColor(p.text)
+		})
+	}
 }

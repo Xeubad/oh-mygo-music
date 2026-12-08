@@ -116,7 +116,7 @@ func (a *app) stageLanguageButton(c *ui.Context) {
 		ui.Text(c, T(label)).FontSize(13).FontWeight(600).TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))
 	})
-	button.Menu(func(menu *ui.Menu) {
+	a.stageControlMenu(button, func(menu *ui.Menu) {
 		for _, option := range stageLanguages {
 			item := menu.Item(T(option.label)).Radio(selected == option.id)
 			if option.id == "translation" {

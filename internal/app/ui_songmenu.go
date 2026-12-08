@@ -53,9 +53,12 @@ func (a *app) songMenu(c *ui.Context, tr *music.Track, size float32, color ui.Co
 
 // songMoreButton 的三点入口和曲目的右键一致，弹原生菜单，不打开侧栏。
 func (a *app) songMoreButton(c *ui.Context, tr *music.Track, pid string, size float32, color ui.Color, label string) ui.Element {
-	return iconButton(c, iconMore, size, color, label).Menu(a.songItems(tr, pid))
+	button := iconButton(c, iconMore, size, color, label)
+	if a.nowPlaying && a.npPane == paneStage {
+		return a.stageControlMenu(button, a.songItems(tr, pid))
+	}
+	return button.Menu(a.songItems(tr, pid))
 }
-
 
 // songItems builds the right-click menu of tr: copying its title, its title with its
 // artists, or the link to its page, downloading it, opening its artists',

@@ -70,7 +70,7 @@ type stageWebKey struct {
 	theme                                               *ai.StageTheme
 	colors                                              ai.StagePalette
 	art                                                 *artwork
-	reduced, light, loaded                              bool
+	reduced, light, loaded, controls                    bool
 	duration                                            time.Duration
 	title, artist, album                                string
 }
@@ -215,11 +215,11 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 			a.seekLyric(time.Duration(seconds * float64(time.Second)))
 		}
 	case "back":
-		if s.settingsOpen {
-			s.settingsOpen = false
-		} else {
-			a.nowPlaying = false
-		}
+		a.stageBack()
+	case "fullscreen":
+		a.toggleStageFullScreen()
+	case "pointer":
+		a.stageControls.wake, a.stageControls.keyboard = true, false
 	case "toggle":
 		a.pl.TogglePlay()
 	case "events":
@@ -390,11 +390,11 @@ func (a *app) mountWebStage(c *ui.Context, tr *music.Track) bool {
 	if s.view == nil {
 		return false
 	}
-	// 网页从标题栏下方铺到窗口底部，顶部拖动区始终留给原生窗口。
-	web := ui.WebView(c.Key("folia-stage"), s.view).Absolute().Top(topBar(c)).Bottom(0).Left(0).Right(0)
-	// 网页下方留有透明命中带，拖动区不被 WebView 的原生输入面遮住。
-	ui.Box(c.Key("stage-top-drag")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).
-		DragWindow()
+	// 画面铺到窗口四边，标题栏仅保留透明的原生拖动命中区。
+	web := ui.WebView(c.Key("folia-stage"), s.view).Absolute().Top(0).Bottom(0).Left(0).Right(0)
+	if !a.stageControls.fullScreen {
+		ui.Box(c.Key("stage-top-drag")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow()
+	}
 	if !s.ready {
 		return false
 	}
@@ -428,20 +428,17 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 	if entry.Cover || !entry.valid() {
 		entry = songStagePalette{}
 	}
-	style := a.settings.StageStyle
-	if style == "" {
-		style = "classic"
-	}
-	key := stageWebKey{style: style, bg: a.settings.StageBackground, url: a.settings.StageBackgroundURL, language: a.settings.StageLanguage,
+	style := a.stageStyleFor(tr)
+	key := stageWebKey{style: style, bg: a.stageBackgroundFor(tr), url: a.settings.StageBackgroundURL, language: a.settings.StageLanguage,
 		intensity: a.settings.StageIntensity, tuning: string(a.settings.StageTunings[style]), locale: i18n.Language(),
-		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: !c.Theme().Dark, loaded: loaded,
+		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: !c.Theme().Dark, loaded: loaded, controls: a.stageControls.shown,
 		duration: a.pl.Duration(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name}
 	if key.bg == "" {
 		key.bg = "latent"
 	}
 	key.bgTuning = string(a.settings.StageTunings["bg:"+key.bg])
 	key.settingsOpen = s.settingsOpen
-	key.beatMode, key.modelsReady = a.settings.StageBeatMode, s.beats.ready.Load()
+	key.beatMode, key.modelsReady = a.stageBeatsFor(tr), s.beats.ready.Load()
 	if newSong || key.beatMode != s.last.beatMode || key.modelsReady != s.last.modelsReady {
 		a.setStageAnalysisTrack(tr, s.epoch)
 	}
@@ -482,7 +479,7 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 		s.ink = a.stagePalette.ink
 		update.scene = map[string]any{"epoch": s.epoch, "seed": s.songSeed, "mode": style, "bg": bg, "url": key.url, "lang": key.locale, "cover": coverURL,
 			"title": key.title, "artist": key.artist, "album": key.album, "duration": key.duration.Seconds(), "reduced": key.reduced, "theme": theme, "light": key.light,
-			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded}
+			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded, "controls": key.controls}
 		if key.tuning != "" {
 			update.scene["tuning"] = json.RawMessage(key.tuning)
 		}
@@ -515,13 +512,12 @@ var stageBackgrounds = []struct{ id, label string }{
 }
 
 func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
-	bg := a.settings.StageBackground
-	if bg == "" {
-		bg = "latent"
-	}
+	bg := a.stageBackgroundFor(a.pl.Current())
 	for _, item := range stageBackgrounds {
 		if menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").Chosen() {
 			a.settings.StageBackground = item.id
+			// 手动改背景即锁定这首歌：AI 结果保留，但不再自动覆盖。
+			a.lockStageConfig(a.stageSong(a.pl.Current()))
 			a.saveStageDisplay()
 		}
 	}

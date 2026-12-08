@@ -24,6 +24,7 @@ func (a *app) view(c *ui.Context) {
 	c.SetTheme(&t)
 
 	a.checkSleepTimer()
+	a.updateStageAutoConfig()
 	a.shortcuts(c)
 	if a.nowPlaying {
 		a.queueOpen = false
@@ -41,6 +42,7 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
+	a.updateStageControls(c, root)
 	if !c.Focused(a.searchBox) && !a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
@@ -128,6 +130,9 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
+	if a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil {
+		c.OnShortcut(0, ui.KeyF11, a.toggleStageFullScreen)
+	}
 	if a.stagePanelOpen || (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
 		return
 	}
@@ -143,6 +148,10 @@ func (a *app) shortcuts(c *ui.Context) {
 	})
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
+			if a.npPane == paneStage {
+				a.stageBack()
+				return
+			}
 			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
 			if a.wallState.settingsOpen {
 				a.wallCloseSettings()

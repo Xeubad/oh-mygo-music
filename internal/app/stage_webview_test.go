@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -56,9 +57,14 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 		a, fixture := stagePreviewSong()
 		a.registerStageProtocol()
 		if os.Getenv("MM_STAGE_HOST") == "1" {
+			out := audio.NewPlayer(&silence{})
+			out.SetVolume(0)
+			out.Play()
+			a.pl.Attach(out)
+			out.Seek(15900 * time.Millisecond)
+			defer out.Close()
 			mygo.App.WhenReady(func() {
 				a.settings.StageStyle = "fume"
-				a.pl.Seek(15900 * time.Millisecond)
 				// Windows 有意不重建隐藏窗口。用同一 UI 主线程上的 Tester 驱动生产快照。
 				driver := ui.NewTester(a.view, 1200, 800)
 				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func(c *ui.Context) {
@@ -96,10 +102,79 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(70 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
+						// 隐藏控件时上下边缘都应透出真实网页，标题栏仅保留输入命中区。
+						settled(driver)
+						if _, ok := driver.Find("Progress"); ok || driver.WebViewAt(580, 790) == nil {
+							result = fmt.Errorf("stage playback controls were not initially hidden")
+							return
+						}
+						frame := driver.Image()
+						if frame.RGBAAt(300, 5).A != 0 || frame.RGBAAt(300, 790).A != 0 {
+							result = fmt.Errorf("stage did not cover the top and bottom edges")
+						}
+					})
+					if result != nil {
+						return
+					}
+					// 事件从网页一侧发出，确认原生宿主确实会收到移动并唤出播控。
+					if _, err := view.Page().EvalContext(ctx, `window.dispatchEvent(new PointerEvent('pointermove',{clientX:580,clientY:200}))`); err != nil {
+						result = err
+						return
+					}
+					for {
+						var shown bool
+						mygo.RunOnMain(func() { driver.Frame(); shown = a.stageControls.shown })
+						if shown {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("pointer movement inside the webpage did not reveal native controls")
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					var beforeMove time.Time
+					mygo.RunOnMain(func() {
+						beforeMove = a.stageControls.until
+						driver.Advance(time.Second)
+					})
+					// 控件已经显示后，网页内继续移动也必须续期，不能每两秒闪退一次。
+					if _, err := view.Page().EvalContext(ctx, `new Promise(resolve=>setTimeout(()=>{window.dispatchEvent(new PointerEvent('pointermove',{clientX:600,clientY:210}));resolve(true)},250))`); err != nil {
+						result = err
+						return
+					}
+					for {
+						var extended bool
+						mygo.RunOnMain(func() { driver.Frame(); extended = a.stageControls.until.After(beforeMove) })
+						if extended {
+							break
+						}
+						if ctx.Err() != nil {
+							result = fmt.Errorf("continued webpage movement did not extend native controls")
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					mygo.RunOnMain(func() {
 						driver.Move(580, 200)
 						settled(driver)
 						if driver.WebViewAt(580, 10) != nil {
 							result = fmt.Errorf("stage webview covered the window drag strip")
+							return
+						}
+						progress, ok := driver.Find("Progress")
+						if !ok || driver.WebViewAt(progress.X+progress.W/2, progress.Y+progress.H/2) != nil {
+							result = fmt.Errorf("stage webview covered the native progress bar after hovering")
+							return
+						}
+						play, ok := driver.Find("Play/Pause")
+						if !ok || driver.WebViewAt(play.X+play.W/2, play.Y+play.H/2) != nil {
+							result = fmt.Errorf("stage webview covered the native play button after hovering")
+							return
+						}
+						wasPlaying := a.pl.Playing()
+						if err := driver.Click("Play/Pause"); err != nil || a.pl.Playing() == wasPlaying {
+							result = fmt.Errorf("native play control did not toggle playback: %v, playing %v→%v", err, wasPlaying, a.pl.Playing())
 							return
 						}
 						rect, ok := driver.Find("Stage Style")
@@ -124,17 +199,23 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						driver.Frame()
+						if a.settings.StageStyle != "monet" {
+							result = fmt.Errorf("style panel left stage style at %q", a.settings.StageStyle)
+							return
+						}
 					})
 					if result != nil {
 						return
 					}
 					for {
+						mygo.RunOnMain(func() { driver.Frame() })
 						val, e := view.Page().EvalContext(ctx, `!!document.querySelector('[data-visualizer-style=monet]:not([inert])')`)
 						if val == true {
 							break
 						}
 						if ctx.Err() != nil {
-							result = fmt.Errorf("native style change did not reach renderer: %v", e)
+							info, _ := view.Page().EvalContext(ctx, `JSON.stringify([...document.querySelectorAll('[data-visualizer-style]')].map(e=>[e.dataset.visualizerStyle,e.inert]))`)
+							result = fmt.Errorf("native style change did not reach renderer: %v, setting %q, last %q, forced %v, layers %v", e, a.settings.StageStyle, a.stageWeb.last.style, a.stageWeb.force, info)
 							return
 						}
 						time.Sleep(40 * time.Millisecond)
@@ -176,18 +257,33 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
+						a.setStageFullScreen(true)
+						if !a.win.IsFullScreen() {
+							result = fmt.Errorf("stage did not enter the operating-system full screen")
+							return
+						}
+						a.setStageFullScreen(false)
+						if a.win.IsFullScreen() {
+							result = fmt.Errorf("stage did not restore the window after full screen")
+							return
+						}
 						driver.SetDark(true)
 						if a.npWindowTheme != mygo.ThemeDark {
 							result = fmt.Errorf("changing the desktop theme did not update the stage title bar")
 							return
 						}
 						driver.SetDark(false)
-						// 间奏热评出现时网页应让出正文，点击热评后恢复普通播放页的深色顶栏。
 						tr := a.pl.Current()
 						a.settings.HotComments = true
 						a.comments = commentState{track: tr.Source + "\x00" + tr.ID, lib: a.library, loaded: true,
 							list: []music.Comment{{ID: "one", Author: "Listener", Text: "A quiet moment by the sea.", Likes: 12}}}
-						a.pl.Hold(24 * time.Second)
+						a.pl.Seek(24 * time.Second)
+						a.quiet = quietState{}
+						lines, loaded := a.pl.Lyrics()
+						if cm, _ := a.quietComment(tr, lines, loaded, a.lyricPosition()); cm == nil {
+							result = fmt.Errorf("host comment fixture is inactive at %s, track %q, comments %q", a.lyricPosition(), a.lyricKey(tr), a.comments.track)
+							return
+						}
 						driver.SetPreferences(ui.Preferences{ReduceMotion: true})
 						settled(driver)
 						if driver.WebViewAt(580, 200) != nil {

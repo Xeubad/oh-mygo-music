@@ -64,7 +64,7 @@ func stageStyleChoice(id string) struct{ id, label string } {
 }
 
 func (a *app) stageStyleButton(c *ui.Context) {
-	selected := stageStyleChoice(a.settings.StageStyle)
+	selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
 	b := a.npStageGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
 		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style")))
 	fg := a.npStageControlText(b)

@@ -70,7 +70,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	}
 	choose := func(label string) {
 		t.Helper()
-		if err := tt.Click("Song Colors"); err != nil {
+		if err := tt.Click("AI Stage"); err != nil {
 			t.Fatal(err)
 		}
 		if err := tt.ChooseMenuItem(label); err != nil {
@@ -95,9 +95,9 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 		}
 		return nil
 	}
-	choose("Generate Song Colors")
+	choose("Generate Stage")
 	key := a.stageSong(a.pl.Current())
-	a.generateStagePalette(a.pl.Current())
+	a.generateStageConfig(a.pl.Current(), false)
 	data := requestBody()
 	if len(data) != 2 || data["title"] != track.Name || data["artist"] != "Wind" || count.Load() != 1 {
 		t.Fatalf("unexpected first request %v, count %d", data, count.Load())
@@ -109,8 +109,14 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	other := track
 	other.Source = "other"
 	a.pl.Cue([]music.Track{other})
-	paletteJSON, _ := json.Marshal(ai.StageTheme{Dark: testStagePalette, Light: ai.StagePalette{Background: "#faf9f5", Primary: "#212a36", Secondary: "#485061", Accent: "#315486"}})
-	replies <- response{200, string(paletteJSON)}
+	configJSON, _ := json.Marshal(ai.StageConfig{
+		StageTheme: ai.StageTheme{Dark: testStagePalette, Light: ai.StagePalette{Background: "#faf9f5", Primary: "#212a36", Secondary: "#485061", Accent: "#315486"}},
+		Style:      "classic",
+		Background: "latent",
+		Beats:      "off",
+		Reason:     "fixture",
+	})
+	replies <- response{200, string(configJSON)}
 	until(t, posts, func() bool { return a.stagePalette.jobs[key] == nil })
 	if a.resolveStageInk(a.pl.Current(), white).bg.A != 0 || !a.songStagePalette(key).Cover {
 		t.Fatalf("late result: different source ink %+v, original entry %+v", a.resolveStageInk(a.pl.Current(), white), a.songStagePalette(key))
@@ -131,17 +137,17 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 		t.Fatal("offline reuse failed")
 	}
 	choose("Include Lyric Excerpt")
-	choose("Regenerate Song Colors")
+	choose("Regenerate Stage")
 	data = requestBody()
 	if data["excerpt"] != "风吹过" || len(data) != 3 {
 		t.Fatalf("unexpected excerpt %v", data)
 	}
 	replies <- response{200, `{"background":"red"}`}
 	until(t, posts, func() bool { return a.stagePalette.jobs[key] == nil })
-	if a.toast != stagePaletteError(ai.ErrInvalidPalette) || a.songStagePalette(key).Colors != testStagePalette {
+	if a.toast != stagePaletteError(ai.ErrInvalidStageConfig) || a.songStagePalette(key).Colors != testStagePalette {
 		t.Fatal("invalid result displaced the saved palette")
 	}
-	choose("Regenerate Song Colors")
+	choose("Regenerate Stage")
 	if data = requestBody(); len(data) != 2 {
 		t.Fatal("one-shot excerpt permission persisted")
 	}

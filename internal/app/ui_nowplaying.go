@@ -275,7 +275,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := ui.Hex("#0b0b0d")
-	readingStage := a.npPane == paneStage && (a.settings.StageStyle == "fume" || a.settings.StageStyle == "cadenza") && !a.settings.Fog
+	readingStage := a.npPane == paneStage && (a.stageStyleFor(tr) == "fume" || a.stageStyleFor(tr) == "cadenza") && !a.settings.Fog
 	if readingStage {
 		bg = tint.Mix(bg, 0.84)
 	}
@@ -502,39 +502,17 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 	}
 	{
 		webStage := a.npPane == paneStage && a.mountWebStage(c, tr)
-		if webStage && a.stageChromeLight() {
-			// 网页背景可覆盖色板，给深色标签保留一段可读的浅色底。
-			bg := a.stagePalette.ink.bg
-			const height = float32(npTabsHeight + 44)
-			ui.Box(c.Key("stage-top-wash")).Absolute().Top(topBar(c)).Left(0).Right(0).Height(height).PassThrough().
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-						{Color: bg, At: 0},
-						{Color: bg, At: npTabsHeight / height},
-						{Color: bg.Alpha(0), At: 1},
-					}}, 0)
-				})
+		if a.npPane == paneStage {
+			if !webStage {
+				ui.Column(c.Key("native-stage")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+					Children(func() { a.stage(c, tr, accent) })
+			}
+			a.stageControlLayers(c, tr, art, accent, w)
+			return
 		}
-		// 墙铺满整窗，关闭条改由 wallPane 在墙之后画；其余页签里它占住顶部一行。
+		// 墙的关闭条在墙之后绘制，普通播放页保留顶部的布局占位。
 		if a.npPane != paneWall {
 			a.npClose(c, pointerIn, false)
-		}
-		if a.npPane == paneStage {
-			// The stage takes the whole view: the lyrics are the show, the
-			// controls a slim bar at the foot.
-			a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() {
-				a.paneTabs(c)
-				a.stageStyleButton(c)
-				a.stageLanguageButton(c)
-				a.lyricTimingButton(c, tr)
-			})
-			if !webStage {
-				a.stage(c, tr, accent)
-			} else {
-				ui.Box(c.Key("stage")).Grow(1).PassThrough()
-			}
-			a.stageBar(c, tr, art, accent)
-			return
 		}
 		if a.npPane == paneWall {
 			// The wall takes the whole view too, under the song playing.
@@ -779,7 +757,14 @@ func (a *app) npClose(c *ui.Context, pointerIn, overlay bool) {
 	if overlay {
 		row = row.Absolute().Top(0).Left(0).Right(0)
 	}
-	row = row.Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow()
+	height := topBar(c)
+	if a.npPane == paneStage {
+		height = a.stageControlTop(c)
+	}
+	row = row.Height(height).Justify(ui.Center).AlignItems(ui.Center)
+	if a.npPane != paneStage || !a.stageControls.fullScreen {
+		row.DragWindow()
+	}
 	a.npRise(row, 0).Children(func() {
 		reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
 			fg := white.Alpha(0.85)
@@ -801,8 +786,12 @@ func (a *app) npClose(c *ui.Context, pointerIn, overlay bool) {
 }
 
 func npTabsRow(c *ui.Context, w float32) ui.Element {
+	return npTabsRowAt(c, w, topBar(c))
+}
+
+func npTabsRowAt(c *ui.Context, w, top float32) ui.Element {
 	// 整行浮在正文之上：待播清单的二级菜单挂在页签下面，不能被后面的列表盖住。
-	return ui.Row(c.Key("tabs")).Absolute().Top(topBar(c)).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
+	return ui.Row(c.Key("tabs")).Absolute().Top(top).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
 }
 
 // reveal fades e in while the pointer is in the window, and out when it

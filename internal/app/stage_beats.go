@@ -126,9 +126,12 @@ func (a *app) prepareStageModels(download bool) {
 }
 
 func (a *app) stageBeatMenu(m *ui.Menu) {
+	mode := a.stageBeatsFor(a.pl.Current())
 	for _, opt := range []struct{ id, label string }{{"", N("Off")}, {"cached", N("Cached analysis only")}, {"on", N("Analyze available audio")}} {
-		if m.Item(T(opt.label)).Radio(a.settings.StageBeatMode == opt.id).Disabled(opt.id == "on" && !a.stageWeb.beats.ready.Load()).Chosen() {
+		if m.Item(T(opt.label)).Radio(mode == opt.id).Disabled(opt.id == "on" && !a.stageWeb.beats.ready.Load()).Chosen() {
 			a.settings.StageBeatMode = opt.id
+			// 手动改节拍即锁定这首歌：AI 结果保留，但不再自动覆盖。
+			a.lockStageConfig(a.stageSong(a.pl.Current()))
 			a.saveStageDisplay()
 		}
 	}

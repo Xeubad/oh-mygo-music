@@ -126,6 +126,9 @@ type settings struct {
 	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
+	// StageAutoConfig 让 AI 在歌曲开始播放时选样式、背景、节拍和配色；
+	// 默认关闭，配好 AI 连接后才显示入口。
+	StageAutoConfig bool `json:"stageAutoConfig,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing

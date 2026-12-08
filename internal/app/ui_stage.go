@@ -125,6 +125,8 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		return
 	}
 	// 歌词、译文、热评和前奏共用校准后的时间；音频进度条仍读播放器。
+	// AI 为这首歌选过样式时以它的选择为准，否则用全局设置。
+	style := a.stageStyleFor(tr)
 	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Under a hot comment there is nothing to move: the quiet asks for
@@ -133,7 +135,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		lead := 80 * time.Millisecond
 		if c.Preferences().ReduceMotion {
 			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
-		} else if (a.settings.StageStyle == "fume" || a.settings.StageStyle == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
+		} else if (style == "fume" || style == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
 			c.After(time.Second / 30)
 		} else {
 			stageNextFrame(c, lines, cur, pos, lead, pl.Speed())
@@ -150,7 +152,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 		}
 		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().PassThrough(), dim).Children(func() {
 			// The line before goes as the new one comes.
-			if cur > 0 && !c.Preferences().ReduceMotion && a.settings.StageStyle != "fume" && a.settings.StageStyle != "cadenza" {
+			if cur > 0 && !c.Preferences().ReduceMotion && style != "fume" && style != "cadenza" {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
 					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
@@ -162,10 +164,10 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 			case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
 				// A long break before the next line.
 				a.interlude(c, tr, accent, pos, lines[cur].End, lines[cur+1].At)
-			case a.settings.StageStyle == "fume":
+			case style == "fume":
 				a.fumeStage(c, lines, cur, pos, w, max(1, h-84), accent)
 			default:
-				if a.settings.StageStyle == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
+				if style == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
 					// 旧字群向上远离并先淡出，当前句保持在焦点位置。
 					k := clamp01(float32((pos - lines[cur].At).Seconds() / 0.22))
 					prev := a.lineLayout(c, &lines[cur-1], f, w, h)
@@ -175,7 +177,7 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 					})
 				}
 				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
-				if a.settings.StageStyle == "cadenza" && cur+1 < len(lines) {
+				if style == "cadenza" && cur+1 < len(lines) {
 					a.lineLayout(c, &lines[cur+1], f, w, h)
 				}
 			}
@@ -258,7 +260,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
 func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
-	if a.settings.StageStyle == "cadenza" {
+	if a.stageStyleFor(a.pl.Current()) == "cadenza" {
 		layout := a.lineLayout(c, l, f, w, h)
 		motion := a.stageMotion(c)
 		ui.Box(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().Label(l.Text).PassThrough().
@@ -273,7 +275,7 @@ func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, 
 		})
 		return
 	}
-	switch a.settings.StageStyle {
+	switch a.stageStyleFor(a.pl.Current()) {
 	case "partita":
 		a.partitaLine(c, l, pos, f, w, h, fade, accent)
 		return

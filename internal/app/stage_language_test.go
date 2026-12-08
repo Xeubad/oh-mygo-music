@@ -51,6 +51,7 @@ func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
 	a.nowPlaying, a.npPane = true, paneStage
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	tester.Move(4, 4)
 	settled(tester)
 	pressThenSettle(t, a, tester, "Stage Style")
 	if count := framesAt(a, tester, 0); count > 1 {

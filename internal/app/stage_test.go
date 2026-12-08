@@ -20,6 +20,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageSparks = true
 	a.nowPlaying, a.npPane = true, paneStage
+	tester.Frame()
 	tester.Move(600, 400)
 	tester.Advance(time.Second)
 	if err := tester.Click("Stage Style"); err != nil {
@@ -96,6 +97,7 @@ func TestStageStylePanel(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.pl.Seek(2 * time.Second)
+	tt.Frame()
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
 	if err := tt.Click("Stage Style"); err != nil {
@@ -154,6 +156,7 @@ func TestStageSparksControl(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.settings.StageStyle = ""
+	tt.Frame()
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
 	tt.Advance(time.Second) // Now Playing slides into place
 	if err := tt.Click("Stage Style"); err != nil {
