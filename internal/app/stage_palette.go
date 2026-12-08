@@ -116,7 +116,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	song := a.stageSong(tr)
 	entry := a.songStagePalette(song)
 	job := a.stagePalette.jobs[song]
-	exists := entry.valid()
+	exists := entry.hasColors()
 	if menu.Item(T("Use Cover Colors")).Radio(!exists || entry.Cover).Chosen() {
 		if job != nil {
 			job.useWhenReady = false
@@ -206,9 +206,10 @@ func (a *app) generateStagePalette(tr *music.Track) {
 				}
 				return
 			}
-			saveErr := a.storeStagePalette(song, songStagePalette{
-				Version: 2, Colors: theme.Dark, Theme: &theme, Cover: !job.useWhenReady,
-			})
+			// 生成期间也可能手选了样式或背景，按完成时的记录只更新配色。
+			entry := a.songStagePalette(song)
+			entry.Version, entry.Colors, entry.Theme, entry.Cover = 2, theme.Dark, &theme, !job.useWhenReady
+			saveErr := a.storeStagePalette(song, entry)
 			if !current {
 				return
 			}
@@ -279,7 +280,7 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 	}
 	entry := a.songStagePalette(a.stageSong(tr))
 	// 只锁定了样式和背景、没带配色的结果不应该覆盖当前的文字颜色。
-	if !entry.valid() || entry.Cover || !entry.Colors.Valid() {
+	if !entry.hasColors() || entry.Cover {
 		return base
 	}
 	if entry.Colors != a.stagePalette.lastColors {
@@ -293,10 +294,12 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 // 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageStyleFor(tr *music.Track) string {
 	song := a.stageSong(tr)
-	if entry := a.songStagePalette(song); entry.valid() && entry.Locked {
-		return a.stageStyleSetting()
+	entry := a.songStagePalette(song)
+	if entry.Locked && entry.Style != "" && stageStylePick(entry.Style) {
+		return entry.Style
 	}
-	if a.settings.StageRandom {
+	// 旧版只保存了锁，无法恢复当时选的样式，仍沿用全局默认。
+	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
 		return randomStageStyle(song)
 	}
 	return a.stageStyleSetting()
@@ -313,10 +316,12 @@ func (a *app) stageStyleSetting() string {
 // 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageBackgroundFor(tr *music.Track) string {
 	song := a.stageSong(tr)
-	if entry := a.songStagePalette(song); entry.valid() && entry.Locked {
-		return a.stageBackgroundSetting()
+	entry := a.songStagePalette(song)
+	if entry.Locked && entry.Background != "" && stageBackgroundPick(entry.Background) &&
+		(entry.Background != "url" || a.settings.StageBackgroundURL != "") {
+		return entry.Background
 	}
-	if a.settings.StageRandom {
+	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
 		return randomStageBackground(song)
 	}
 	return a.stageBackgroundSetting()
@@ -334,35 +339,46 @@ func (a *app) stageBeatsFor(*music.Track) string {
 	return a.settings.StageBeatMode
 }
 
-// lockStageConfig 标记这首歌由用户手动控制：随机不再覆盖样式和背景。
-// 没有 AI 结果的歌也建一条空记录，否则锁定标记没有地方放。
-func (a *app) lockStageConfig(song stageSong) {
-	entry := a.songStagePalette(song)
-	if entry.Locked {
+// saveStageChoice 同一首歌可分别指定样式和背景，另一项继续按舞台设置决定。
+func (a *app) saveStageChoice(style, background string) {
+	tr := a.pl.Current()
+	if tr == nil {
 		return
+	}
+	song := a.stageSong(tr)
+	entry := a.songStagePalette(song)
+	if style != "" {
+		entry.Style = style
+	}
+	if background != "" {
+		entry.Background = background
 	}
 	entry.Locked = true
 	if entry.Version == 0 {
 		entry.Version = 3
 	}
 	if err := a.storeStagePalette(song, entry); err != nil {
-		a.toast = T("Colors applied for this session; could not save")
+		a.toast = T("Could not save display preferences")
 	}
 }
 
-func (e songStagePalette) valid() bool {
+func (a *app) resetStageChoice() {
+	song := a.stageSong(a.pl.Current())
+	entry := a.songStagePalette(song)
+	entry.Style, entry.Background, entry.Locked = "", "", false
+	if err := a.storeStagePalette(song, entry); err != nil {
+		a.toast = T("Could not save display preferences")
+	}
+}
+
+func (e songStagePalette) hasColors() bool {
 	switch e.Version {
 	case 1:
 		return e.Colors.Valid()
 	case 2:
 		return e.Theme.Valid()
 	case 3:
-		// 只锁定样式和背景、没有配色的结果也有效；给了配色就必须合法。
-		if e.Theme != nil && !e.Theme.Valid() {
-			return false
-		}
-		return (e.Style == "" || stageStylePick(e.Style)) &&
-			(e.Background == "" || stageBackgroundPick(e.Background))
+		return e.Theme.Valid() && e.Colors.Valid()
 	}
 	return false
 }
@@ -377,10 +393,10 @@ func stageStylePick(id string) bool {
 	return false
 }
 
-// stageBackgroundPick 只接受内置背景；url 依赖用户自己的地址，不算模型可选。
+// stageBackgroundPick 只接受应用提供的背景类型。
 func stageBackgroundPick(id string) bool {
 	for _, b := range stageBackgrounds {
-		if b.id == id && id != "url" {
+		if b.id == id {
 			return true
 		}
 	}

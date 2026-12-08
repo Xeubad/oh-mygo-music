@@ -31,9 +31,9 @@ func randomStageChoice(song stageSong, salt string, n int) int {
 	return int(binary.BigEndian.Uint32(h[:4]) % uint32(n))
 }
 
-// randomStageStyle 从内置样式里选一个，classic 用空 ID 表示。
+// randomStageStyle 统一使用渲染器的 ID，与手动选择的结果可直接比较。
 func randomStageStyle(song stageSong) string {
-	return stageStyles[randomStageChoice(song, "style", len(stageStyles))].id
+	return stageStyleID(stageStyles[randomStageChoice(song, "style", len(stageStyles))].id)
 }
 
 // randomStageBackground 从内置背景里选一个；url 依赖用户自己的地址，

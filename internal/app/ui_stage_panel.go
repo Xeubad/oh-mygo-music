@@ -90,11 +90,8 @@ func (a *app) stagePanel(c *ui.Context) {
 								ui.Icon(c, iconCheck).Size(16, 16).Shrink(0).TextColor(p.accent)
 							}
 						})
-						if card.Clicked() && !picked {
-							a.settings.StageStyle = style.id
-							// 手动改样式即锁定这首歌：AI 结果保留，但不再自动覆盖。
-							a.lockStageConfig(a.stageSong(a.pl.Current()))
-							a.saveStageDisplay()
+						if card.Clicked() {
+							a.saveStageChoice(stageStyleID(style.id), "")
 						}
 					}
 					if cols == 2 && first+1 == len(stageStyles) {
@@ -162,6 +159,11 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 		}
 		ui.Text(c, T("Random stage")).FontSize(12).TextColor(p.text)
 	})
-	ui.Text(c, T("Each song keeps one random style and background; songs you change manually stay as you set them.")).
+	if entry := a.songStagePalette(a.stageSong(a.pl.Current())); entry.Locked {
+		if pillButton(c.Key("reset-song-stage"), nil, T("Reset this song's stage"), p.sidebar, p.text).Clicked() {
+			a.resetStageChoice()
+		}
+	}
+	ui.Text(c, T("Unchanged styles and backgrounds vary by song. Manual choices are saved for this song.")).
 		FontSize(11).TextColor(p.muted)
 }

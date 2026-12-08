@@ -44,7 +44,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(data, &restarted.settings); err != nil {
 		t.Fatal(err)
 	}
-	if restarted.settings.StageStyle != "fume" || !restarted.settings.StageSparks {
+	if restarted.songStagePalette(a.stageSong(a.pl.Current())).Style != "fume" || !restarted.settings.StageSparks {
 		t.Fatalf("lost choices after restart: %+v", restarted.settings)
 	}
 	var stored map[string]any
@@ -106,8 +106,8 @@ func TestStageStylePanel(t *testing.T) {
 	if err := tt.Click("Stage background"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Common"); err != nil || a.settings.StageBackground != "common" {
-		t.Fatalf("background option did not apply: %q, %v", a.settings.StageBackground, err)
+	if err := tt.ChooseMenuItem("Common"); err != nil || a.stageBackgroundFor(a.pl.Current()) != "common" {
+		t.Fatalf("background option did not apply: %q, %v", a.stageBackgroundFor(a.pl.Current()), err)
 	}
 	if err := tt.Click("Beat effects"); err != nil {
 		t.Fatal(err)
@@ -115,19 +115,19 @@ func TestStageStylePanel(t *testing.T) {
 	if err := tt.ChooseMenuItem("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
 		t.Fatalf("beat option did not apply: %q, %v", a.settings.StageBeatMode, err)
 	}
-	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Flow", ""}} {
+	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Flow", "classic"}} {
 		if err := tt.Click(c.item); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if a.settings.StageStyle != c.want {
-			t.Errorf("chose %s: style %q, want %q", c.item, a.settings.StageStyle, c.want)
+		if a.stageStyleFor(a.pl.Current()) != c.want {
+			t.Errorf("chose %s: style %q, want %q", c.item, a.stageStyleFor(a.pl.Current()), c.want)
 		}
 	}
 	tt.Scroll(600, 350, 0, 800)
 	settled(tt)
-	if err := tt.Click("Machi"); err != nil || a.settings.StageStyle != "machi" {
-		t.Fatalf("scroll did not reach the last style: %q, %v", a.settings.StageStyle, err)
+	if err := tt.Click("Machi"); err != nil || a.stageStyleFor(a.pl.Current()) != "machi" {
+		t.Fatalf("scroll did not reach the last style: %q, %v", a.stageStyleFor(a.pl.Current()), err)
 	}
 	tt.Key(0, ui.KeyEscape)
 	if a.stagePanelOpen || !a.nowPlaying {

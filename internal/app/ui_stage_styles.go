@@ -63,6 +63,13 @@ func stageStyleChoice(id string) struct{ id, label string } {
 	return stageStyles[0]
 }
 
+func stageStyleID(id string) string {
+	if id == "" {
+		return "classic"
+	}
+	return id
+}
+
 func (a *app) stageStyleButton(c *ui.Context) {
 	selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
 	b := a.npStageGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).

@@ -218,8 +218,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						driver.Frame()
-						if a.settings.StageStyle != "monet" {
-							result = fmt.Errorf("style panel left stage style at %q", a.settings.StageStyle)
+						if a.stageStyleFor(a.pl.Current()) != "monet" {
+							result = fmt.Errorf("style panel left stage style at %q", a.stageStyleFor(a.pl.Current()))
 							return
 						}
 					})
@@ -234,7 +234,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						if ctx.Err() != nil {
 							info, _ := view.Page().EvalContext(ctx, `JSON.stringify([...document.querySelectorAll('[data-visualizer-style]')].map(e=>[e.dataset.visualizerStyle,e.inert]))`)
-							result = fmt.Errorf("native style change did not reach renderer: %v, setting %q, last %q, forced %v, layers %v", e, a.settings.StageStyle, a.stageWeb.last.style, a.stageWeb.force, info)
+							result = fmt.Errorf("native style change did not reach renderer: %v, setting %q, last %q, forced %v, layers %v", e, a.stageStyleFor(a.pl.Current()), a.stageWeb.last.style, a.stageWeb.force, info)
 							return
 						}
 						time.Sleep(40 * time.Millisecond)

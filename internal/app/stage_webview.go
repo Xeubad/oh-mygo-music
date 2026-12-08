@@ -456,7 +456,7 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 		first = &lines[0]
 	}
 	entry := a.songStagePalette(song)
-	if entry.Cover || !entry.valid() {
+	if entry.Cover || !entry.hasColors() {
 		entry = songStagePalette{}
 	}
 	style := a.stageStyleFor(tr)
@@ -546,10 +546,7 @@ func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
 	bg := a.stageBackgroundFor(a.pl.Current())
 	for _, item := range stageBackgrounds {
 		if menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").Chosen() {
-			a.settings.StageBackground = item.id
-			// 手动改背景即锁定这首歌：AI 结果保留，但不再自动覆盖。
-			a.lockStageConfig(a.stageSong(a.pl.Current()))
-			a.saveStageDisplay()
+			a.saveStageChoice("", item.id)
 		}
 	}
 	if menu.Item(T("Use HTTPS address from clipboard")).Chosen() {
@@ -559,7 +556,7 @@ func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
 			a.toast = T("Copy an HTTPS webpage address first")
 			return
 		}
-		a.settings.StageBackgroundURL, a.settings.StageBackground = raw, "url"
-		a.saveStageDisplay()
+		a.settings.StageBackgroundURL = raw
+		a.saveStageChoice("", "url")
 	}
 }

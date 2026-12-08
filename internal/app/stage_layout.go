@@ -28,7 +28,7 @@ type stageLayoutCache struct {
 }
 
 func (a *app) lineLayout(c *ui.Context, l *lyrics.Line, f, w, h float32) *stageLineLayout {
-	key := stageLayoutKey{l, a.settings.StageStyle, w, h, c.Zoom()}
+	key := stageLayoutKey{l, a.stageStyleFor(a.pl.Current()), w, h, c.Zoom()}
 	cache := &a.stageLayouts
 	for i := range cache.lines {
 		if cache.lines[i].key == key {

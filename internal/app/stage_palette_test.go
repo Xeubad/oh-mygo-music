@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -63,13 +66,46 @@ func TestStageRandomIsStablePerSong(t *testing.T) {
 	if !stageStylePick(style) || !stageBackgroundPick(bg) || bg == "url" {
 		t.Fatalf("random choice outside catalog: %q %q", style, bg)
 	}
-	key := a.stageSong(&tr)
-	a.lockStageConfig(key)
-	if !a.songStagePalette(key).Locked {
-		t.Fatal("manual choice did not lock")
+}
+
+// 切换两首歌时只恢复各自的手动设置，异步生成配色也不能覆盖设置。
+func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
+	a := newTestApp()
+	posted := posts(a)
+	a.settings.StageRandom = true
+	first, second := song("1", "A"), song("2", "B")
+	first.Source, second.Source = "fake", "fake"
+	a.pl.Cue([]music.Track{first})
+	a.saveStageChoice("fume", "monet")
+	a.pl.Cue([]music.Track{second})
+	a.saveStageChoice("partita", "sora")
+	a.pl.Cue([]music.Track{first})
+	assertChoice := func(style, bg string) {
+		t.Helper()
+		if gotStyle, gotBG := a.stageStyleFor(a.pl.Current()), a.stageBackgroundFor(a.pl.Current()); gotStyle != style || gotBG != bg {
+			t.Fatalf("stage choices = %q %q, want %q %q", gotStyle, gotBG, style, bg)
+		}
 	}
-	a.settings.StageStyle, a.settings.StageBackground = "still", "sora"
-	if a.stageStyleFor(&tr) != "still" || a.stageBackgroundFor(&tr) != "sora" {
-		t.Fatal("locked song did not use manual settings")
+	assertChoice("fume", "monet")
+	if a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
+		t.Fatal("stage selection advertised saved colors before generating them")
 	}
+	theme, err := json.Marshal(ai.StageTheme{Light: testStagePalette, Dark: testStagePalette})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": ai.Message{Content: string(theme)}}}})
+	}))
+	defer service.Close()
+	a.settings.AIBaseURL, a.settings.AIModel = service.URL, "fixture"
+	a.generateStagePalette(a.pl.Current())
+	a.saveStageChoice("", "latent")
+	until(t, posted, func() bool { return len(a.stagePalette.jobs) == 0 })
+	assertChoice("fume", "latent")
+	if !a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
+		t.Fatal("could not apply generated theme")
+	}
+	a.pl.Cue([]music.Track{second})
+	assertChoice("partita", "sora")
 }
