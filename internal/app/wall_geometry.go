@@ -7,8 +7,12 @@ import (
 )
 
 // 封面墙的几何：一块 12×8 单元的海报拼贴，四套模板 × 四种镜像平铺成整面墙。
-// 队列按块依次铺开，铺到末尾为止；格子大小各异，当前歌在其中一块里放大到
-// 6×6，其余 11 张在块内让位。
+// 格子大小各异，当前歌在其中一块里放大到 6×6，其余 11 张在块内让位。
+//
+// 块在墙上是一圈套一圈的方环：第 0 圈只有中心那一块，第 r 圈是围着它的 8r
+// 块。队列按圈、圈内从左上角起顺时针铺开，所以墙往四周长，不是只往右往下；
+// 第 k 首永远落在同一格，队列变长时已经上墙的封面不会挪位，新歌占的是墙尽
+// 头那些空位。
 //
 // 纯函数，不依赖视图，方便单测和截图外的几何校验。
 
@@ -92,31 +96,89 @@ func wallCellBefore(a, b wallCell) bool {
 	return a.X < b.X
 }
 
-// wallPeriod 是队列在墙上铺开的块网格：偏横向，长队列也不会变成一条竖带。
-func wallPeriod(n int) (cols, rows int) {
-	blocks := max(1, (n+wallSlots-1)/wallSlots)
-	cols = max(1, int(ceilSqrt(float64(blocks)*2.2/1.5)))
-	// 块不够铺满一行时不留空列，小队列的墙不会多出一整列空白。
-	cols = min(cols, blocks)
-	rows = max(1, (blocks+cols-1)/cols)
-	return cols, rows
-}
-
-// ceilSqrt 是向上取整的平方根。
-func ceilSqrt(v float64) float64 {
-	if v <= 0 {
+// wallRingStart 是第 r 圈之前已经铺了几个块：(2r−1)²，中心圈是 0。
+func wallRingStart(r int) int {
+	if r <= 0 {
 		return 0
 	}
-	return math.Ceil(math.Sqrt(v))
+	return (2*r - 1) * (2*r - 1)
 }
 
-// wallBlockAt 把块序号换成网格坐标：除最后一行外每行铺满，最后一行的
-// 块靠右摆，墙的末尾落在右下角，滚到右下就是队列末尾。
-func wallBlockAt(block, blocks, cols int) (bx, by int) {
-	by = block / cols
-	rowStart := by * cols
-	rowBlocks := min(cols, blocks-rowStart)
-	return cols - rowBlocks + (block - rowStart), by
+// wallRingOf 是墙位序号 k 落在第几圈：解 (2r−1)² ≤ k/12 < (2r+1)²。
+func wallRingOf(k int) int {
+	if k < wallSlots {
+		return 0
+	}
+	block := k / wallSlots
+	// 开方落在完全平方数附近可能差一，两边各校一次，不靠浮点取整。
+	r := max(1, int((math.Sqrt(float64(block))+1)/2))
+	for r > 1 && wallRingStart(r) > block {
+		r--
+	}
+	for wallRingStart(r+1) <= block {
+		r++
+	}
+	return r
+}
+
+// wallCellOf 把墙位序号换成块坐标和块内位：圈内从左上角起，上边往右、右边
+// 往下、下边往左、左边往上，四个角各走一次，8r 个块正好走完一圈。
+func wallCellOf(k int) (bx, by, slot int) {
+	if k < 0 {
+		return 0, 0, 0
+	}
+	slot = k % wallSlots
+	r := wallRingOf(k)
+	if r == 0 {
+		return 0, 0, slot
+	}
+	i := k/wallSlots - wallRingStart(r) // 圈内第几个块
+	switch {
+	case i < 2*r: // 上边，从左往右
+		return i - r, -r, slot
+	case i < 4*r: // 右边，从上往下
+		return r, i - 3*r, slot
+	case i < 6*r: // 下边，从右往左
+		return 5*r - i, r, slot
+	default: // 左边，从下往上
+		return -r, 7*r - i, slot
+	}
+}
+
+// wallSlotIndex 是块 (bx,by) 第 slot 位的墙位序号，是 wallCellOf 的反函数。
+// 每块永远有确定的序号：序号不小于队列长度的格子就是空位，墙用它们提前占位。
+func wallSlotIndex(bx, by, slot int) int {
+	r := max(abs(bx), abs(by))
+	i := 0
+	switch {
+	case r == 0:
+	case by == -r: // 上边
+		i = bx + r
+	case bx == r: // 右边
+		i = 3*r + by
+	case by == r: // 下边
+		i = 5*r - bx
+	default: // 左边
+		i = 7*r - by
+	}
+	return (wallRingStart(r)+i)*wallSlots + slot
+}
+
+// wallExtent 是墙在块坐标里的半宽：队列铺到第 R 圈，四周再留一圈空位，镜头
+// 能滚到空位边上，看得见墙还长着。返回的是块坐标的边界 [−ext, ext]。
+func wallExtent(n int) int {
+	if n <= 0 {
+		return 1
+	}
+	return wallRingOf(n-1) + 1
+}
+
+// abs 是整数的绝对值。
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // wallSameSong 判断墙上的两项是不是同一份：有效且相同的 Source+ID 就是
@@ -174,24 +236,11 @@ func wallVisibleOrder(queue []music.Track, order []int, at int) []int {
 	return vis
 }
 
-// wallSongAt 是块 (bx,by) 第 slot 位坐的墙位序号：墙只铺可见序列本身，
-// 铺到末尾就留空，同一首歌不会在墙上再出现一次。序号到播放顺序的换算
-// 由 wallVisibleOrder 的结果完成。
-func wallSongAt(bx, by, slot, n, cols, rows int) int {
-	if n <= 0 || bx < 0 || by < 0 || bx >= cols || by >= rows {
-		return -1
-	}
-	blocks := (n + wallSlots - 1) / wallSlots
-	rowStart := by * cols
-	if rowStart >= blocks {
-		return -1
-	}
-	rowBlocks := min(cols, blocks-rowStart)
-	firstBX := cols - rowBlocks
-	if bx < firstBX {
-		return -1
-	}
-	k := (rowStart+bx-firstBX)*wallSlots + slot
+// wallSongAt 是块 (bx,by) 第 slot 位坐的墙位序号，铺到队列末尾之后就是
+// 空位：墙只铺可见序列本身，同一首歌不会在墙上再出现一次。序号到播放顺序
+// 的换算由 wallVisibleOrder 的结果完成。
+func wallSongAt(bx, by, slot, n int) int {
+	k := wallSlotIndex(bx, by, slot)
 	if k >= n {
 		return -1
 	}

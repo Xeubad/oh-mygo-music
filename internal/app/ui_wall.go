@@ -194,7 +194,7 @@ func (ws *wallState) startBlockAnim(bx, by int, from [wallSlots]wallCellF) {
 // 是整张墙上的绝对坐标，所以这里要和 wx/wy 比，不能和块内坐标比。
 // 动画中的卡片会略微越过块边界，所以连同相邻块一起找；命中取绘制顺序最上面
 // 的那张：普通卡按块 (by, bx) 与 slot 先后，大卡在所有卡之后画。
-func wallRefWorld(wx, wy float64, p, gap float32, n, cols, rows int, ws *wallState) wallRef {
+func wallRefWorld(wx, wy float64, p, gap float32, n int, ws *wallState) wallRef {
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
 	pbx, pby := int(math.Floor(wx/bw)), int(math.Floor(wy/bh))
 	var best wallRef
@@ -218,7 +218,8 @@ func wallRefWorld(wx, wy float64, p, gap float32, n, cols, rows int, ws *wallSta
 				bigSlot = ws.expSlot
 			}
 			for s, c := range cells {
-				if wallSongAt(bx, by, s, n, cols, rows) < 0 {
+				// 空位只是占着格子，点了不展开也不切歌。
+				if wallSongAt(bx, by, s, n) < 0 {
 					continue
 				}
 				r := wallWorldF(bx, by, c, p, gap)
@@ -238,26 +239,11 @@ func wallRefWorld(wx, wy float64, p, gap float32, n, cols, rows int, ws *wallSta
 	return best
 }
 
-// wallNearestCopy 找离墙面中心最近的、坐 song 的海报位。song 是可见序列里的下标。
-func wallNearestCopy(song int, ws *wallState, viewW, viewH float32, n, cols, rows int, p, gap float32) wallRef {
-	cx, cy := ws.cam.x+float64(viewW)/2, ws.cam.y+float64(viewH)/2
-	best, bestD := wallRef{}, math.Inf(1)
-	for by := range rows {
-		for bx := range cols {
-			cells := wallSlotCells(bx, by)
-			for s := range cells {
-				if wallSongAt(bx, by, s, n, cols, rows) != song {
-					continue
-				}
-				r := wallWorld(bx, by, cells[s], p, gap)
-				d := math.Hypot(float64(r.centerX())-cx, float64(r.centerY())-cy)
-				if d < bestD {
-					best, bestD = wallRef{bx, by, s, true}, d
-				}
-			}
-		}
-	}
-	return best
+// wallCellRef 是可见序列第 k 首坐的海报位。墙位和队列项一一对应，不用再满
+// 墙找最近的副本。
+func wallCellRef(k int) wallRef {
+	bx, by, slot := wallCellOf(k)
+	return wallRef{bx, by, slot, true}
 }
 
 // wallVisible 返回这一帧墙要铺的播放顺序。队列项和播放位置都没变就沿用
@@ -278,22 +264,31 @@ func (a *app) wallVisible(queue []music.Track, order []int, at int) []int {
 	return ws.vis
 }
 
-// wallEnd 管墙的末尾：镜头不越过最后一首歌，看到末尾那一块时向电台再
-// 要一批，墙就接着往下长。漫游和聚合漫游都是电台，走各自的续取。
-func (a *app) wallEnd(now time.Time, ws *wallState, n, cols, rows int, p, gap, w, h float32) {
-	blocks := max(1, (n+wallSlots-1)/wallSlots)
-	// 墙比窗口大时，镜头的右/下边界停在最后一块；开头留半屏余量，
-	// 第一张卡居中时不会被硬拉到左上角。
-	right := float32(cols*wallBlockW) * p
-	bottom := float32(rows*wallBlockH) * p
-	ws.cam.clampTo(-float64(w)/2, float64(right)-float64(w), -float64(h)/2, float64(bottom)-float64(h))
+// wallEnd 管墙的尽头：镜头能滚到墙外那一圈空位上，空位进入视野就向电台
+// 再要一批，新歌正好落进这些空格子。漫游和聚合漫游都是电台，走各自的续取。
+func (a *app) wallEnd(now time.Time, ws *wallState, n int, p, w, h float32) {
+	// 墙的块坐标边界是 [−ext, ext]，镜头停在边界内；墙比窗口小时两边各补
+	// 一半，镜头停在中间，不贴着左上角。
+	ext := float64(wallExtent(n))
+	minX, maxX := -ext*float64(wallBlockW)*float64(p), (ext+1)*float64(wallBlockW)*float64(p)
+	minY, maxY := -ext*float64(wallBlockH)*float64(p), (ext+1)*float64(wallBlockH)*float64(p)
+	center := func(lo, hi *float64, size float64) {
+		if *hi-*lo < size {
+			pad := (size - (*hi - *lo)) / 2
+			*lo, *hi = *lo-pad, *hi+pad
+		}
+	}
+	center(&minX, &maxX, float64(w))
+	center(&minY, &maxY, float64(h))
+	ws.cam.clampTo(minX, maxX-float64(w), minY, maxY-float64(h))
 
-	// 末尾那一块进入视野（留一格余量）就算到达边界。
-	lbx, lby := wallBlockAt(blocks-1, blocks, cols)
-	r := wallWorld(lbx, lby, wallCell{0, 0, wallBlockW, wallBlockH}, p, gap)
-	m := float64(p)
-	reach := float64(r.X) < ws.cam.x+float64(w)+m && float64(r.right()) > ws.cam.x-m &&
-		float64(r.Y) < ws.cam.y+float64(h)+m && float64(r.bottom()) > ws.cam.y-m
+	// 用户正看着空位（视野中心那一格还没坐歌）就算走到墙的尽头：续取的歌
+	// 正好落进眼前的空位，墙从这一圈接着往外长。看着封面时不续取，免得
+	// 队列在没人看的地方一直长。
+	cx, cy := ws.cam.x+float64(w)/2, ws.cam.y+float64(h)/2
+	bx := int(math.Floor(cx / (float64(wallBlockW) * float64(p))))
+	by := int(math.Floor(cy / (float64(wallBlockH) * float64(p))))
+	reach := wallSlotIndex(bx, by, 0) >= n
 	if !reach || a.pl.Radio() == "" {
 		// 离开末尾（或没有电台可续）：下次到边马上可以再要。
 		ws.feedAt, ws.feedWant = time.Time{}, 0
@@ -537,15 +532,12 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			Y: ws.zoomACam.Y*r + float64(ws.zoomAY)*(r-1),
 		})
 	}
-	cols, rows := wallPeriod(n)
-	// 墙铺到队列末尾为止：镜头停在末尾；看到末尾那一块时向电台再要
-	// 一批，墙就接着长，而不是把队列从头再铺一遍。
-	a.wallEnd(now, ws, n, cols, rows, p, gap, w, h)
+	// 墙铺到队列末尾为止，尽头那一圈是空位。
 	if zooming && now.Sub(ws.zoomAt) >= 240*time.Millisecond {
 		anchored := ws.zoomPoint
 		ws.zoomAt, ws.zoomPoint = time.Time{}, false
 		if ws.expanded && !anchored {
-			if ref, ok := a.wallRefOfEntry(ws.expID, ws, vis, n, cols, rows, p, gap); ok {
+			if ref, ok := a.wallRefOfEntry(ws.expID, vis); ok {
 				a.wallExpand(ref, w, h, p, gap, ws.expID, animate)
 			}
 		}
@@ -565,19 +557,17 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	if at >= 0 && at < len(order) {
 		playingID = pl.QueueEntryID(order[at])
 	}
-	// Esc 从预览回到当前歌：找最近的副本，走同一条展开动画，不经过空态。
+	// Esc 从预览回到当前歌：走同一条展开动画，不经过空态。
 	if ws.followNow {
 		ws.followNow = false
 		if playing >= 0 {
-			if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-				a.wallExpand(ref, w, h, p, gap, playingID, ws.expanded && animate)
-			}
+			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, ws.expanded && animate)
 		}
 	}
 	// 队列重排（例如「下一首播放」）后，大卡按身份挪到新格：格子换歌时
 	// 大卡不跟着换内容，整张卡从旧卡框滑到新位置。
 	if ws.expanded {
-		ref, ok := a.wallRefOfEntry(ws.expID, ws, vis, n, cols, rows, p, gap)
+		ref, ok := a.wallRefOfEntry(ws.expID, vis)
 		switch {
 		case ok && (ref.bx != ws.expBX || ref.by != ws.expBY || ref.slot != ws.expSlot):
 			a.wallExpand(ref, w, h, p, gap, ws.expID, animate)
@@ -585,9 +575,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			// 展开的那份被同一录音的当前播放挤下墙：收起，回到正在播的歌。
 			ws.expanded = false
 			if playing >= 0 {
-				if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-					a.wallExpand(ref, w, h, p, gap, playingID, false)
-				}
+				a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
 			}
 		}
 	}
@@ -596,10 +584,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	if playing >= 0 {
 		switch {
 		case !ws.expanded:
-			if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-				// 刚进墙时直接到位，不从旧视角飞过来。
-				a.wallExpand(ref, w, h, p, gap, playingID, false)
-			}
+			// 刚进墙时直接到位，不从旧视角飞过来。
+			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
 		case follow && playingID != ws.playingID:
 			ws.followAt = now.Add(wallFollowIdle)
 		}
@@ -615,9 +601,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		default:
 			ws.followAt = time.Time{}
 			if follow && playing >= 0 && (!ws.expanded || ws.expID != playingID) {
-				if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-					a.wallExpand(ref, w, h, p, gap, playingID, animate)
-				}
+				a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, animate)
 			}
 		}
 	}
@@ -625,11 +609,12 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	if ws.expanded && !a.wallHasEntry(ws.expID) {
 		ws.expanded = false
 		if playing >= 0 {
-			if ref := wallNearestCopy(playing, ws, w, h, n, cols, rows, p, gap); ref.ok {
-				a.wallExpand(ref, w, h, p, gap, playingID, false)
-			}
+			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
 		}
 	}
+	// 镜头和展开卡都定下来以后再收边界：看到尽头那些空位就向电台再要
+	// 一批，新歌落进空位，墙接着往外长，而不是把队列从头再铺一遍。
+	a.wallEnd(now, ws, n, p, w, h)
 	ws.playingID = playingID
 	// 预览卡变成正在播放（点了播放，或自动播到这张）时，卡内内容重新
 	// 进场一次：封面从清晰变成模糊、按钮换成播控，不硬切。
@@ -693,7 +678,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	ws.hover = wallRef{}
 	if !ws.cam.moving() && ws.drag == nil {
 		if px, py, over := area.PointerPosition(); over {
-			if ref := wallRefWorld(float64(px)+ws.cam.x, float64(py)+ws.cam.y, p, gap, n, cols, rows, ws); ref.ok {
+			if ref := wallRefWorld(float64(px)+ws.cam.x, float64(py)+ws.cam.y, p, gap, n, ws); ref.ok {
 				ws.hover = ref
 				area.Cursor(ui.CursorPointer)
 			}
@@ -725,7 +710,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			ws.drag = &wallDrag{
 				at: ui.Point{X: ev.X, Y: ev.Y}, cam: ws.cam.position(), time: ev.Time,
 				last: ui.Point{X: ev.X, Y: ev.Y}, lastAt: ev.Time,
-				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, n, cols, rows, ws),
+				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, n, ws),
 			}
 			return true
 		case ui.InputPointerMove:
@@ -774,10 +759,10 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 				return true
 			}
 			// 用按下时的点与镜头找目标：镜头在按压期间继续走，也不会点错卡片。
-			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, n, cols, rows, ws)
+			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, n, ws)
 			if up.ok && up == d.down {
 				if !ws.expanded || up.bx != ws.expBX || up.by != ws.expBY || up.slot != ws.expSlot {
-					if id := a.wallRefID(up, vis, n, cols, rows); id != 0 {
+					if id := a.wallRefID(up, vis, n); id != 0 {
 						a.wallExpand(up, w, h, p, gap, id, animate)
 					}
 				}
@@ -825,12 +810,6 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 				cells := ws.cellsAt(bx, by)
 				target := wallBlockCells(bx, by, ws)
 				for s, cell := range cells {
-					k := wallSongAt(bx, by, s, n, cols, rows)
-					if k < 0 {
-						continue
-					}
-					pos := vis[k] // 可见序号换成播放顺序位置
-					qidx := order[pos]
 					world := wallWorldF(bx, by, cell, p, gap)
 					r := wallRect{
 						float32(float64(world.X) - ws.cam.x),
@@ -841,6 +820,15 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						continue
 					}
 					ref := wallRef{bx, by, s, true}
+					k := wallSlotIndex(bx, by, s)
+					if k >= n {
+						// 空位：墙提前把格子占好，新歌就落在这里，墙的尽头
+						// 不会是一道硬边。
+						a.wallPlaceholder(c, ref, r, wallRadius(cell, p))
+						continue
+					}
+					pos := vis[k] // 可见序号换成播放顺序位置
+					qidx := order[pos]
 					if ws.expanded && bx == ws.expBX && by == ws.expBY && s == ws.expSlot {
 						// 内容按终态大卡排版，整体缩进当前卡框，扩张时不换行、不闪空。
 						big.tr, big.pos, big.entry = &queue[qidx], pos, pl.QueueEntryID(qidx)
@@ -917,11 +905,11 @@ func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) 
 
 // wallRefID 是海报位对应队列项的稳定身份；墙按可见顺序铺，格子先换成
 // 播放位置，再换成队列下标。
-func (a *app) wallRefID(ref wallRef, vis []int, n, cols, rows int) uint64 {
+func (a *app) wallRefID(ref wallRef, vis []int, n int) uint64 {
 	if !ref.ok {
 		return 0
 	}
-	k := wallSongAt(ref.bx, ref.by, ref.slot, n, cols, rows)
+	k := wallSongAt(ref.bx, ref.by, ref.slot, n)
 	if k < 0 || k >= len(vis) {
 		return 0
 	}
@@ -943,42 +931,22 @@ func (a *app) wallHasEntry(id uint64) bool {
 	return false
 }
 
-// wallRefOfEntry 找队列项 id 现在坐在哪一格。队列顺序变了以后，展开的大卡
-// 按身份跟过去，而不是让原来的格子换成另一首歌；原格还在就用原格，否则
-// 取离旧卡最近的一份，别横跨整面墙跳。
-func (a *app) wallRefOfEntry(id uint64, ws *wallState, vis []int, n, cols, rows int, p, gap float32) (wallRef, bool) {
+// wallRefOfEntry 找队列项 id 现在坐在哪一格。墙位和队列项一一对应，按
+// 身份查一遍就能跟过去，不会横跨整面墙跳。
+func (a *app) wallRefOfEntry(id uint64, vis []int) (wallRef, bool) {
 	if id == 0 {
 		return wallRef{}, false
 	}
-	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
-	if a.wallRefID(here, vis, n, cols, rows) == id {
-		return here, true
-	}
-	old := wallWorldF(ws.expBX, ws.expBY, ws.cellsAt(ws.expBX, ws.expBY)[ws.expSlot], p, gap)
 	order, _ := a.pl.PlayOrder()
-	var best wallRef
-	bestD := float64(math.Inf(1))
-	for by := range rows {
-		for bx := range cols {
-			cells := wallSlotCells(bx, by)
-			for s := range cells {
-				k := wallSongAt(bx, by, s, n, cols, rows)
-				if k < 0 || k >= len(vis) {
-					continue
-				}
-				pos := vis[k]
-				if pos >= len(order) || a.pl.QueueEntryID(order[pos]) != id {
-					continue
-				}
-				r := wallWorld(bx, by, cells[s], p, gap)
-				d := math.Hypot(float64(r.centerX()-old.centerX()), float64(r.centerY()-old.centerY()))
-				if d < bestD {
-					best, bestD = wallRef{bx, by, s, true}, d
-				}
-			}
+	for k, pos := range vis {
+		if pos < 0 || pos >= len(order) {
+			continue
+		}
+		if a.pl.QueueEntryID(order[pos]) == id {
+			return wallCellRef(k), true
 		}
 	}
-	return best, best.ok
+	return wallRef{}, false
 }
 
 // wallPosterScrim 和 wallPreviewScrim 是底部压暗：普通卡从四成高度开始，
@@ -1001,6 +969,14 @@ var (
 func wallScrim(c *ui.Context, radius float32, stops []ui.GradientStop) {
 	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
 		LinearGradient(ui.LinearGradient{Angle: 180, Stops: stops}).PassThrough()
+}
+
+// wallPlaceholder 是墙尽头的空位：一块压得很淡的玻璃，说明这里还会长歌，
+// 新歌就落在这几格里。它只是占位，不收指针，点了也不展开。
+func (a *app) wallPlaceholder(c *ui.Context, ref wallRef, r wallRect, radius float32) {
+	ui.Box(c.Key(fmt.Sprintf("wall-empty-%d-%d-%d", ref.bx, ref.by, ref.slot))).
+		Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
+		Background(white.Alpha(0.045)).Border(1, white.Alpha(0.06)).PassThrough()
 }
 
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。

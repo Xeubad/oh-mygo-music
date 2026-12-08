@@ -61,29 +61,23 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	queue := a.pl.Queue()
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(queue, order, at)
-	n := len(vis)
-	cols, rows := wallPeriod(n)
 	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
-	for by := -3; by <= 3; by++ {
-		for bx := -3; bx <= 3; bx++ {
-			cells := wallBlockCells(bx, by, ws)
-			for s := range cells {
-				k := wallSongAt(bx, by, s, n, cols, rows)
-				if k < 0 || vis[k] != song {
-					continue
-				}
-				w := wallWorld(bx, by, cells[s], p, gap)
-				r := ui.Rect{
-					X: float32(float64(w.X) - ws.cam.x),
-					Y: float32(float64(w.Y) - ws.cam.y),
-					W: w.W, H: w.H,
-				}
-				// 点中心要在窗口里；卡片可以有一部分被边缘裁掉。
-				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				if r.W < 460 && cx > 8 && cx < 1192 && cy > top+8 && cy < 792 {
-					return r
-				}
-			}
+	for k, pos := range vis {
+		if pos != song {
+			continue
+		}
+		ref := wallCellRef(k)
+		cells := wallBlockCells(ref.bx, ref.by, ws)
+		w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
+		r := ui.Rect{
+			X: float32(float64(w.X) - ws.cam.x),
+			Y: float32(float64(w.Y) - ws.cam.y),
+			W: w.W, H: w.H,
+		}
+		// 点中心要在窗口里；卡片可以有一部分被边缘裁掉。
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		if r.W < 460 && cx > 8 && cx < 1192 && cy > top+8 && cy < 792 {
+			return r
 		}
 	}
 	t.Fatalf("no copy of song %d in view", song+1)
@@ -102,6 +96,23 @@ func TestWallOpensOnTheSongPlaying(t *testing.T) {
 	}
 	if r.X < 0 || r.Y < 0 || r.X+r.W > 1200 || r.Y+r.H > 800 {
 		t.Errorf("the card is off screen: %v", r)
+	}
+}
+
+// 空位只是提前占好的格子：点它不展开任何卡，也不换歌。
+func TestWallEmptySlotsAreNotCovers(t *testing.T) {
+	a, tt := wallApp(t, 7, 0)
+	ws := &a.wallState
+	want := ws.expID
+	// 中心块第 11 格：只有 7 首时它还是空位。
+	ref := wallCellRef(10)
+	cells := wallBlockCells(ref.bx, ref.by, ws)
+	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
+	tt.ClickAt(float32(float64(w.X)-ws.cam.x)+w.W/2, float32(float64(w.Y)-ws.cam.y)+w.H/2)
+	tt.Frame()
+	if ws.expID != want {
+		t.Errorf("a click on an empty slot opened entry %d, want %d", ws.expID, want)
 	}
 }
 
@@ -445,13 +456,12 @@ func TestWallHitPrefersTheCardOnTop(t *testing.T) {
 		an.to[i] = an.from[i]
 	}
 	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
-	cols, rows := wallPeriod(300)
-	if ref := wallRefWorld(80, 80, 80, 8, 300, cols, rows, ws); ref.slot != 11 {
+	if ref := wallRefWorld(80, 80, 80, 8, 300, ws); ref.slot != 11 {
 		t.Fatalf("hit slot %d under overlapping covers, want the last drawn slot 11", ref.slot)
 	}
 	// 展开的大卡最后绘制，同一个点先归它。
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, 0, 0, 0
-	if ref := wallRefWorld(80, 80, 80, 8, 300, cols, rows, ws); !ref.ok || ref.slot != 0 {
+	if ref := wallRefWorld(80, 80, 80, 8, 300, ws); !ref.ok || ref.slot != 0 {
 		t.Fatalf("hit %+v, want the expanded card at slot 0", ref)
 	}
 }
@@ -470,8 +480,7 @@ func TestWallHitCoversOvershootAcrossBlocks(t *testing.T) {
 	an.from[4] = wallCellF{X: -0.1, Y: 3, W: 1, H: 1}
 	an.to[4] = an.from[4]
 	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
-	cols, rows := wallPeriod(300)
-	if ref := wallRefWorld(-2, 3.5*80, 80, 8, 300, cols, rows, ws); !ref.ok || ref.bx != 0 || ref.slot != 4 {
+	if ref := wallRefWorld(-2, 3.5*80, 80, 8, 300, ws); !ref.ok || ref.bx != 0 || ref.slot != 4 {
 		t.Fatalf("hit %+v, want the overshooting card in block (0,0)", ref)
 	}
 }
@@ -751,12 +760,11 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(queue, order, at)
 	n := len(vis)
-	cols, rows := wallPeriod(n)
 	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
-	if got := a.wallRefID(here, vis, n, cols, rows); got != id {
+	if got := a.wallRefID(here, vis, n); got != id {
 		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
 	}
-	if k := wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n, cols, rows); k < 0 || queue[order[vis[k]]].Name != "歌005" {
+	if k := wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n); k < 0 || queue[order[vis[k]]].Name != "歌005" {
 		t.Errorf("the big card no longer shows 歌005")
 	}
 }
@@ -1098,6 +1106,14 @@ func TestWallFrames(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		saveFrame(t, dir, fmt.Sprintf("wall-%d.png", n), tt.Image())
+		if n == 7 {
+			// 滚到墙外：尽头的空位提前占好格子，新歌就落在这里。
+			tt.Wheel(600, 400, -900, -700)
+			tt.Advance(200 * time.Millisecond)
+			tt.Frame()
+			saveFrame(t, dir, "wall-empty.png", tt.Image())
+			continue
+		}
 		if n == 300 {
 			// 展开另一张封面：记录弹簧长大的几帧和落定后的预览形态。
 			r := wallRectInView(t, a, 41)
@@ -1379,12 +1395,11 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 	}
 	// 墙上每一格都是不同的队列项，新歌没有把旧歌重铺一遍。
 	n := len(a.pl.Queue())
-	cols, rows := wallPeriod(n)
 	seen := map[int]bool{}
-	for by := range rows {
-		for bx := range cols {
+	for by := -3; by <= 3; by++ {
+		for bx := -3; bx <= 3; bx++ {
 			for s := range wallSlots {
-				pos := wallSongAt(bx, by, s, n, cols, rows)
+				pos := wallSongAt(bx, by, s, n)
 				if pos < 0 {
 					continue
 				}

@@ -89,74 +89,82 @@ func TestWallReflowCoversBlock(t *testing.T) {
 	}
 }
 
-// 墙只铺队列本身：每首歌只出现一次，队列铺完就留空，不再从头循环。
-func TestWallQueueMapping(t *testing.T) {
-	for n := 1; n <= 40; n++ {
-		c, r := wallPeriod(n)
-		seen := map[int]int{}
-		for bx := -3; bx <= 3; bx++ {
-			for by := -3; by <= 3; by++ {
-				for s := range wallSlots {
-					got := wallSongAt(bx, by, s, n, c, r)
-					if got < 0 {
-						continue
-					}
-					if got >= n {
-						t.Fatalf("n=%d block (%d,%d) slot %d is song %d", n, bx, by, s, got)
-					}
-					seen[got]++
+// 墙按方环铺开：每块 12 位各坐一首，既不漏格也不重复；墙位序号和块坐标
+// 互为反函数，铺到哪一圈都能算回来。
+func TestWallCellsTileTheRings(t *testing.T) {
+	seen := map[int]bool{}
+	for bx := -3; bx <= 3; bx++ {
+		for by := -3; by <= 3; by++ {
+			for s := range wallSlots {
+				k := wallSlotIndex(bx, by, s)
+				if gbx, gby, gs := wallCellOf(k); gbx != bx || gby != by || gs != s {
+					t.Fatalf("block (%d,%d) slot %d is wall cell %d, which maps back to (%d,%d,%d)", bx, by, s, k, gbx, gby, gs)
 				}
-			}
-		}
-		if len(seen) != n {
-			t.Fatalf("n=%d: the wall shows %d songs, want %d", n, len(seen), n)
-		}
-		for song, count := range seen {
-			if count != 1 {
-				t.Fatalf("n=%d: song %d is on the wall %d times", n, song, count)
+				if seen[k] {
+					t.Fatalf("wall cell %d is used twice", k)
+				}
+				seen[k] = true
 			}
 		}
 	}
-	// 300 首铺 7×4 块，按行的阅读顺序线性排：(1,0) 是第 13 首。
-	cols, rows := wallPeriod(300)
-	if cols != 7 || rows != 4 {
-		t.Fatalf("300 songs tile %d×%d blocks, want 7×4", cols, rows)
+	// 7×7 块正好是第 0 到第 3 圈，一格不多一格不少。
+	if want := wallRingStart(4) * wallSlots; len(seen) != want {
+		t.Fatalf("a %d×%d patch holds %d cells, want %d", 7, 7, len(seen), want)
 	}
-	if got := wallSongAt(1, 0, 0, 300, cols, rows); got != 12 {
-		t.Errorf("block (1,0) slot 0 is song %d, want 12", got)
-	}
-	if got := wallSongAt(0, 1, 0, 300, cols, rows); got != 84 {
-		t.Errorf("block (0,1) slot 0 is song %d, want 84", got)
-	}
-	// 墙外和队列末尾之后都没有歌。
-	if got := wallSongAt(-1, 0, 0, 300, cols, rows); got != -1 {
-		t.Errorf("a block left of the wall is song %d, want none", got)
-	}
-	if got := wallSongAt(0, 0, 5, 3, 1, 1); got != -1 {
-		t.Errorf("slot 5 of a 3-song wall is song %d, want none", got)
+	// 300 首铺到第 2 圈，四周再留一圈空位给续取的歌。
+	if got := wallExtent(300); got != 3 {
+		t.Errorf("300 songs keep %d blocks around the middle, want 3", got)
 	}
 }
 
-// 最后一行靠右摆：末尾那首歌落在墙的右下角，滚到右下就是队列末尾。
-func TestWallEndsAtTheBottomRight(t *testing.T) {
-	for _, n := range []int{1, 7, 13, 40, 48, 100, 300} {
-		cols, rows := wallPeriod(n)
-		blocks := (n + wallSlots - 1) / wallSlots
-		bx, by := wallBlockAt(blocks-1, blocks, cols)
-		if bx != cols-1 || by != rows-1 {
-			t.Errorf("n=%d: the last block is (%d,%d), want the bottom right (%d,%d)", n, bx, by, cols-1, rows-1)
-		}
-		pos := -1
-		for s := range wallSlots {
-			if got := wallSongAt(bx, by, s, n, cols, rows); got > pos {
-				pos = got
-			}
-		}
-		if pos != n-1 {
-			t.Errorf("n=%d: the last song %d sits at slot %d", n, n-1, pos)
-		}
+// 墙往四周长，不是只往右下：中心一块之后的块左右上下都有。
+func TestWallGrowsInAllDirections(t *testing.T) {
+	var left, right, up, down bool
+	for k := wallSlots; k < 200; k++ {
+		bx, by, _ := wallCellOf(k)
+		left, right = left || bx < 0, right || bx > 0
+		up, down = up || by < 0, down || by > 0
+	}
+	if !left || !right || !up || !down {
+		t.Fatalf("the wall grows left %v right %v up %v down %v", left, right, up, down)
 	}
 }
+
+// 队列变长时已经上墙的封面不挪位：同一格还是同一首，新歌只填空位。
+func TestWallKeepsCoversInPlaceAsTheQueueGrows(t *testing.T) {
+	cell := func(n, song int) ([2]int, int, bool) {
+		for bx := -3; bx <= 3; bx++ {
+			for by := -3; by <= 3; by++ {
+				for s := range wallSlots {
+					if wallSongAt(bx, by, s, n) == song {
+						return [2]int{bx, by}, s, true
+					}
+				}
+			}
+		}
+		return [2]int{}, 0, false
+	}
+	for song := range 40 {
+		before, slot, ok := cell(40, song)
+		if !ok {
+			t.Fatalf("song %d is not on the wall", song)
+		}
+		after, afterSlot, ok := cell(48, song)
+		if !ok || before != after || slot != afterSlot {
+			t.Fatalf("song %d moved from %v slot %d to %v slot %d when the queue grew",
+				song, before, slot, after, afterSlot)
+		}
+	}
+	// 末尾那首之后的格子是空位，新歌正好落在那里。
+	bx, by, s := wallCellOf(40)
+	if got := wallSongAt(bx, by, s, 40); got != -1 {
+		t.Errorf("the cell after 40 songs is song %d, want an empty slot", got)
+	}
+	if got := wallSongAt(bx, by, s, 41); got != 40 {
+		t.Errorf("the 41st song sits in slot %d, want the next empty cell", got)
+	}
+}
+
 
 // 墙只画同一段录音的一份；Live 等不同版本各留一份；正在播的那份顶替更早的重复项。
 func TestWallVisibleOrder(t *testing.T) {
