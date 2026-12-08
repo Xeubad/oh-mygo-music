@@ -405,7 +405,6 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		Quality:             draft.onlineQuality,
 		Template:            template,
 		CardSquare:          presentation.square,
-		DefaultView:         draft.onlineDefaultView,
 		Mode:                draft.onlineMode,
 		DurationMs:          draft.track.Length().Milliseconds(),
 		SelectedLineIndexes: selectedIndexes(draft.selected),

@@ -42,7 +42,6 @@ type shareDraft struct {
 	exporting               bool
 	status                  string
 	onlineMode              string
-	onlineDefaultView       string
 	cardOnline              bool
 	onlineQuality           string
 	onlineURL               string

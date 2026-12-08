@@ -75,7 +75,6 @@ type shareMetadata struct {
 	Quality             string            `json:"quality"`
 	Template            string            `json:"template"`
 	CardSquare          bool              `json:"cardSquare"`
-	DefaultView         string            `json:"defaultView,omitempty"`
 	Mode                string            `json:"mode"`
 	DurationMs          int64             `json:"durationMs"`
 	Lyrics              []shareLyricLine  `json:"lyrics"`
