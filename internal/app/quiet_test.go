@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 )
@@ -105,5 +106,28 @@ func TestQuietCard(t *testing.T) {
 		if a.npPane != paneComments {
 			t.Errorf("pane %d: the comment did not open the comments", pane)
 		}
+	}
+}
+
+// 热评盖住网页律动时，原生热评、顶部控件和播控应与同一套深浅底色搭配。
+func TestStageQuietFrames(t *testing.T) {
+	dir := framesDir(t)
+	previous := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(previous) })
+	for _, sample := range []struct {
+		name  string
+		light bool
+	}{{"light", true}, {"dark", false}} {
+		a, _, _ := quietApp(5 * time.Second)
+		a.nowPlaying, a.npPane = true, paneStage
+		a.webStageTheme(stageWebKey{light: sample.light, art: &artwork{tint: ui.Hex("#c7773c")}}, songStagePalette{})
+		// Tester 用真实网页舞台传给宿主的色板绘制原生层。
+		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.ink = true, true, a.stagePalette.ink
+		tt := ui.NewTesterWith(a.view, 1166, 756, ui.TesterOptions{Dark: !sample.light})
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Move(580, 200)
+		settled(tt)
+		saveFrame(t, dir, "stage-quiet-"+sample.name+".png", tt.Image())
 	}
 }

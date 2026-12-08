@@ -21,6 +21,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/music"
 )
 
 // 用真实但隐藏的系统 WebView 取像素；普通 ui.Tester 只会画出网页所在的洞。
@@ -58,7 +60,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 				a.settings.StageStyle = "fume"
 				a.pl.Seek(15900 * time.Millisecond)
 				// Windows 有意不重建隐藏窗口。用同一 UI 主线程上的 Tester 驱动生产快照。
-				driver := ui.NewTesterWith(a.view, 1200, 800, ui.TesterOptions{Dark: true})
+				driver := ui.NewTester(a.view, 1200, 800)
 				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func(c *ui.Context) {
 					// 隐藏窗口不产生原生输入，在与真实播放页相同的桥上驱动快照。
 					if a.stageWeb.view != nil {
@@ -103,6 +105,10 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						rect, ok := driver.Find("Stage Style")
 						if !ok || driver.WebViewAt(rect.X+rect.W/2, rect.Y+rect.H/2) != nil {
 							result = fmt.Errorf("stage webview covered native style menu")
+							return
+						}
+						if driver.WebViewAt(580, 200) == nil || a.npWindowTheme != mygo.ThemeLight {
+							result = fmt.Errorf("light stage did not keep the webpage interactive and use dark window buttons")
 							return
 						}
 						if err := driver.Click("Stage Style"); err != nil {
@@ -162,6 +168,43 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(40 * time.Millisecond)
 					}
+					mygo.RunOnMain(func() {
+						driver.SetDark(true)
+						if a.npWindowTheme != mygo.ThemeDark {
+							result = fmt.Errorf("changing the desktop theme did not update the stage title bar")
+							return
+						}
+						driver.SetDark(false)
+						// 间奏热评出现时网页应让出正文，点击热评后恢复普通播放页的深色顶栏。
+						tr := a.pl.Current()
+						a.settings.HotComments = true
+						a.comments = commentState{track: tr.Source + "\x00" + tr.ID, lib: a.library, loaded: true,
+							list: []music.Comment{{ID: "one", Author: "Listener", Text: "A quiet moment by the sea.", Likes: 12}}}
+						a.pl.Hold(24 * time.Second)
+						driver.SetPreferences(ui.Preferences{ReduceMotion: true})
+						settled(driver)
+						if driver.WebViewAt(580, 200) != nil {
+							result = fmt.Errorf("quiet comment did not hide the stage webpage")
+							return
+						}
+						var frame bytes.Buffer
+						if err := png.Encode(&frame, driver.Image()); err != nil {
+							result = err
+							return
+						}
+						if err := os.WriteFile(filepath.Join(dir, "stage-host-quiet-light.png"), frame.Bytes(), 0644); err != nil {
+							result = err
+							return
+						}
+						if err := driver.Click("View Comments"); err != nil {
+							result = err
+							return
+						}
+						driver.Frame()
+						if a.npPane != paneComments || a.npWindowTheme != mygo.ThemeDark {
+							result = fmt.Errorf("quiet comment did not switch to comments and restore dark title bar")
+						}
+					})
 				}()
 			})
 			if err := mygo.App.Run(); err != nil {

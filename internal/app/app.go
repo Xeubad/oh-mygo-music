@@ -179,8 +179,9 @@ type app struct {
 	recognitionClient  recognitionClient
 	recognitionCapture func(recSource) (audioCapture, error)
 
+	npWindowTheme mygo.ThemeSource // 播放页上一次设置的窗口按钮配色。
+
 	nowPlaying    bool
-	npOpen        bool    // Now Playing as it last showed: open or not
 	npT           float32 // how far open Now Playing last showed, 0 to 1
 	npShift       float32 // how far down it last showed, pulled
 	npPull        float32 // how far the pointer has pulled it down

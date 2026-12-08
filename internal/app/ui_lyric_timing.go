@@ -47,9 +47,11 @@ func (a *app) lyricTimingControls(c *ui.Context, track *music.Track, global bool
 }
 
 func (a *app) lyricTimingButton(c *ui.Context, track *music.Track) {
-	button := npGlassControl(ui.ButtonBase(c.Key("lyric-timing")).Padding(6, 12).FocusRing(false).
+	button := a.npStageGlassControl(ui.ButtonBase(c.Key("lyric-timing")).Padding(6, 12).FocusRing(false).
 		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing")))
-	button.Children(func() { ui.Text(c, T("Lyric Timing")).FontSize(12).FontWeight(600).TextColor(white.Alpha(.84)) })
+	button.Children(func() {
+		ui.Text(c, T("Lyric Timing")).FontSize(12).FontWeight(600).TextColor(a.npStageControlText(button))
+	})
 	open := ui.Local(button, "open", func() bool { return false })
 	key := a.lyricTimingKey(track)
 	previous := ui.Local(button, "song", func() string { return key })

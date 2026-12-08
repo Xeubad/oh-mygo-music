@@ -23,24 +23,18 @@ var npSpring = ui.SpringOptions{Duration: 340 * time.Millisecond}
 // motion: it fades, in place.
 var npFade = ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true}
 
-// npState tracks Now Playing opening and closing, and reports whether it is
-// open and whether it has come to rest, open or closed, as it last showed.
-// Call it once a build, before the window's content.
-func (a *app) npState(c *ui.Context) (open, settled bool) {
-	open = a.nowPlaying && a.pl.Current() != nil
-	if open != a.npOpen {
-		a.npOpen = open
-		// The window buttons light over its dark backdrop, and as the
-		// theme over the pages (Windows).
-		if a.win != nil {
-			buttons := mygo.ThemeSystem
-			if open {
-				buttons = mygo.ThemeDark
-			}
-			a.win.SetWindowButtonsTheme(buttons)
+func (a *app) syncNPWindowButtons(open bool) {
+	buttons := mygo.ThemeSystem
+	if open {
+		buttons = mygo.ThemeDark
+		if a.stageChromeLight() {
+			buttons = mygo.ThemeLight
 		}
 	}
-	return open, a.npAtRest(open)
+	if a.win != nil && a.npWindowTheme != buttons {
+		a.npWindowTheme = buttons
+		a.win.SetWindowButtonsTheme(buttons)
+	}
 }
 
 // npAtRest reports whether Now Playing showed at rest: all open, with
@@ -269,6 +263,10 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	accent := tint.Mix(white, 0.45)
 	if a.npPane == paneStage {
 		a.stagePalette.ink = a.resolveStageInk(tr, accent)
+		// 先更新色板，暂停时换歌或切配色也能在同一帧换底色和原生控件。
+		if a.webStageVisible() && a.stageWeb.view != nil && !c.WindowHidden() {
+			a.updateWebStage(c, tr, art)
+		}
 		if a.webStageVisible() && a.stageWeb.ink.bg.A != 0 {
 			a.stagePalette.ink = a.stageWeb.ink
 		}
@@ -503,7 +501,20 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		return
 	}
 	{
-		webStage := a.npPane == paneStage && a.mountWebStage(c, tr, art)
+		webStage := a.npPane == paneStage && a.mountWebStage(c, tr)
+		if webStage && a.stageChromeLight() {
+			// 网页背景可覆盖色板，给深色标签保留一段可读的浅色底。
+			bg := a.stagePalette.ink.bg
+			const height = float32(npTabsHeight + 44)
+			ui.Box(c.Key("stage-top-wash")).Absolute().Top(topBar(c)).Left(0).Right(0).Height(height).PassThrough().
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+						{Color: bg, At: 0},
+						{Color: bg, At: npTabsHeight / height},
+						{Color: bg.Alpha(0), At: 1},
+					}}, 0)
+				})
+		}
 		// 墙铺满整窗，关闭条改由 wallPane 在墙之后画；其余页签里它占住顶部一行。
 		if a.npPane != paneWall {
 			a.npClose(c, pointerIn, false)
@@ -771,7 +782,17 @@ func (a *app) npClose(c *ui.Context, pointerIn, overlay bool) {
 	row = row.Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow()
 	a.npRise(row, 0).Children(func() {
 		reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
-			closeBtn := npGlassControlDark(iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.85), T("Close")))
+			fg := white.Alpha(0.85)
+			light := a.stageChromeLight()
+			if light {
+				fg = a.stagePalette.ink.primary
+			}
+			closeBtn := iconButton(c.Key("close"), iconDown, 18, fg, T("Close"))
+			if light {
+				closeBtn = a.npStageGlassControl(closeBtn)
+			} else {
+				closeBtn = npGlassControlDark(closeBtn)
+			}
 			if closeBtn.Clicked() {
 				a.nowPlaying = false
 			}
@@ -867,6 +888,29 @@ func npGlassControlDark(e ui.Element) ui.Element {
 		Border(1, white.Alpha(0.14))
 }
 
+func (a *app) stageChromeLight() bool {
+	bg := a.stagePalette.ink.bg
+	return a.npPane == paneStage && bg.A != 0 && stageLuminance(bg) > 0.179
+}
+
+func (a *app) npStageGlassControl(e ui.Element) ui.Element {
+	e = npGlassControl(e)
+	if a.stageChromeLight() {
+		e.Border(1, a.stagePalette.ink.primary.Alpha(0.16))
+	}
+	return e
+}
+
+func (a *app) npStageControlText(e ui.Element) ui.Color {
+	if a.stageChromeLight() {
+		return a.stagePalette.ink.primary
+	}
+	if e.Hovered() {
+		return white
+	}
+	return white.Alpha(0.82)
+}
+
 // paneTabs 照 ToolNest segmentedControl 做：等宽段 + 弹簧滑移的白色高亮胶囊。
 // 高亮位置只由 npPane 的索引驱动，不绑定分段控件的可变选中值，避免二者打架。
 func (a *app) paneTabs(c *ui.Context) {
@@ -881,6 +925,8 @@ func (a *app) paneTabs(c *ui.Context) {
 	}
 
 	theme := c.Theme()
+	lightStage := a.stageChromeLight()
+	ink := a.stagePalette.ink
 	size := float32(13)
 	const inset = 2
 	segW := float32(58)
@@ -892,7 +938,9 @@ func (a *app) paneTabs(c *ui.Context) {
 	track := ui.Row(c.Key("np-tabs-pill")).Width(segW*float32(len(tabs)) + 2*inset).Height(30).
 		Shrink(0).Gap(0).Padding(inset).Radius(15).
 		Background(ui.Hex("#ffffff").Alpha(0.1)).FocusRing(false)
-	if theme.Dark {
+	if lightStage {
+		track.Background(ink.primary.Alpha(0.08))
+	} else if theme.Dark {
 		track.Background(ui.Hex("#000000").Alpha(0.16))
 	}
 	// 胶囊位置用弹簧滑移，切换页签时从旧位置平滑滑到新位置。
@@ -902,7 +950,7 @@ func (a *app) paneTabs(c *ui.Context) {
 		pill := ui.Rect{X: bounds.X + inset + position*segW, Y: bounds.Y + inset,
 			W: segW, H: bounds.H - 2*inset}
 		fill := ui.Hex("#ffffff").Alpha(0.92)
-		if theme.Dark {
+		if theme.Dark && !lightStage {
 			fill = ui.Hex("#ffffff").Alpha(0.22)
 		}
 		p.Fill(pill, fill, 13)
@@ -913,7 +961,12 @@ func (a *app) paneTabs(c *ui.Context) {
 			seg := ui.ButtonBase(c.Key(tab.pane)).Width(segW).Height(26).Shrink(0).
 				Radius(13).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
 			fg := white.Alpha(0.75)
-			if i == selected {
+			if lightStage {
+				fg = ink.secondary
+				if i == selected {
+					fg = readableOn(white, ink.primary)
+				}
+			} else if i == selected {
 				if theme.Dark {
 					fg = white
 				} else {
@@ -974,9 +1027,19 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 		modeW = max(modeW, tw+60) // 模式图标 14 + 两处间距 12 + 打勾 13 + 左右内边距 16，再留一点余量
 	}
 	ui.Overlay(c, func() {
+		iconInk, textInk, checkInk := white.Alpha(0.7), white.Alpha(0.86), white
+		edge, hover := white.Alpha(0.14), white.Alpha(0.14)
 		menu := ui.Column(c.Key("np-modes")).Absolute().Left(at.X-2).Top(at.Y+24).Width(modeW+8).
-			Padding(4).Gap(1).Radius(12).Material(forcedGlass{}).
-			Border(1, white.Alpha(0.14)).Shadow(0, 14, 34, -10, ui.RGBA(0, 0, 0, 0.45))
+			Padding(4).Gap(1).Radius(12).Shadow(0, 14, 34, -10, ui.RGBA(0, 0, 0, 0.45))
+		if a.stageChromeLight() {
+			ink := a.stagePalette.ink
+			iconInk, textInk, checkInk = ink.secondary, ink.primary, ink.primary
+			edge, hover = ink.primary.Alpha(0.14), ink.primary.Alpha(0.09)
+			menu.Background(ink.bg)
+		} else {
+			menu.Material(forcedGlass{})
+		}
+		menu.Border(1, edge)
 		menu.Children(func() {
 			for _, m := range []struct {
 				pane  int
@@ -991,16 +1054,16 @@ func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
 					AlignItems(ui.Center).Gap(6).FocusRing(false)
 				bg := ui.Transparent
 				if row.Hovered() {
-					bg = white.Alpha(0.14)
+					bg = hover
 				}
 				row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
 				chosen := a.npPane == pane
 				row.Children(func() {
 					// 两种模式都带自己的图标；打勾留在选中项的右边。
-					ui.Icon(c, icon).Size(14, 14).TextColor(white.Alpha(0.7))
-					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(white.Alpha(0.86)).SingleLine()
+					ui.Icon(c, icon).Size(14, 14).TextColor(iconInk)
+					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(textInk).SingleLine()
 					if chosen {
-						ui.Icon(c, iconCheck).Size(13, 13).TextColor(white)
+						ui.Icon(c, iconCheck).Size(13, 13).TextColor(checkInk)
 					}
 				})
 				if row.Clicked() {
@@ -1072,6 +1135,10 @@ func (a *app) radioChip(c *ui.Context, name string) {
 func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color) {
 	pl := a.pl
 	ink := a.stagePalette.ink
+	statusInk, outcomeInk, gold := white.Alpha(0.85), white.Alpha(0.75), ui.Hex("#f5d58a")
+	if a.stageChromeLight() {
+		statusInk, outcomeInk, gold = ink.secondary, ink.secondary, readableOn(ink.bg, ui.Hex("#875212"))
+	}
 	fill := white.Alpha(0.9)
 	if ink.bg.A != 0 {
 		fill = ink.accent
@@ -1106,18 +1173,18 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 				a.syncPlaybackDetailsState(tr, fb)
 				if fb.Failure != "" || fb.Stage != "" || pl.Loading() {
 					sub, isErr := a.playbackStatusText(fb)
-					fg, bg := white.Alpha(0.85), white.Alpha(0.12)
+					fg, bg := statusInk, statusInk.Alpha(0.14)
 					if isErr {
-						fg, bg = ui.Hex("#f5d58a"), ui.Hex("#f5d58a").Alpha(0.16)
+						fg, bg = gold, gold.Alpha(0.16)
 					}
 					a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, sub, false, true, true)
 					a.playbackSwitchButton(c, tr, fb, fg, bg)
 					a.alternativeButton(c, tr, fb, fg, bg)
 				} else if st := pl.Stream(); st != nil {
 					if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
-						fg, bg := white.Alpha(0.75), white.Alpha(0.1)
+						fg, bg := outcomeInk, outcomeInk.Alpha(0.13)
 						if st.Quality == "lossless" || st.Type == "flac" || st.Type == "wav" {
-							fg, bg = ui.Hex("#f5d58a"), ui.Transparent
+							fg, bg = gold, ui.Transparent
 						}
 						a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, outcome, false, true, true)
 					}

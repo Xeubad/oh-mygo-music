@@ -65,12 +65,9 @@ func stageStyleChoice(id string) struct{ id, label string } {
 
 func (a *app) stageStyleButton(c *ui.Context) {
 	selected := stageStyleChoice(a.settings.StageStyle)
-	b := npGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
+	b := a.npStageGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
 		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style")))
-	fg := white.Alpha(0.82)
-	if b.Hovered() {
-		fg = white
-	}
+	fg := a.npStageControlText(b)
 	b.Children(func() {
 		ui.Text(c, T(selected.label)).FontSize(13).FontWeight(600).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))

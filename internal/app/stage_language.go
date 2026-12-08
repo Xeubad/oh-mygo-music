@@ -109,12 +109,9 @@ func (a *app) stageLanguageButton(c *ui.Context) {
 			selected, label = option.id, option.label
 		}
 	}
-	button := npGlassControl(ui.ButtonBase(c.Key("stage-language")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
+	button := a.npStageGlassControl(ui.ButtonBase(c.Key("stage-language")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
 		FocusRing(false).Label(T("Stage Language")).Tooltip(T("Stage Language")))
-	foreground := white.Alpha(0.82)
-	if button.Hovered() {
-		foreground = white
-	}
+	foreground := a.npStageControlText(button)
 	button.Children(func() {
 		ui.Text(c, T(label)).FontSize(13).FontWeight(600).TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))
 		ui.Icon(c, iconDown).Size(12, 12).TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))

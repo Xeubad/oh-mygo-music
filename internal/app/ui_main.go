@@ -51,7 +51,8 @@ func (a *app) view(c *ui.Context) {
 		// button that had it.
 		c.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen, npSettled := a.npState(c)
+	npOpen := a.nowPlaying && a.pl.Current() != nil
+	npSettled := a.npAtRest(npOpen)
 	root.Children(func() {
 		if !(npOpen && npSettled) {
 			// 浏览页整窗底层绘出独立封面氛围，侧栏、主内容区与悬浮胶囊共享同一片通透底色。
@@ -89,6 +90,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		a.nowPlayingLayer(c, npOpen, npSettled)
+		a.syncNPWindowButtons(npOpen)
 		// 推荐条画在封面页之后：封面页打开时浏览页整个不再绘制，放在
 		// 浏览页里就永远看不到它。
 		a.aiSuggestOverlay(c, npOpen && npSettled)

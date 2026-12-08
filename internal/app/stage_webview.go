@@ -373,7 +373,7 @@ func webLines(source []lyrics.Line) []stageWebLine {
 
 func stageCSSColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
-func (a *app) mountWebStage(c *ui.Context, tr *music.Track, art *artwork) bool {
+func (a *app) mountWebStage(c *ui.Context, tr *music.Track) bool {
 	s := &a.stageWeb
 	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying {
 		return false
@@ -398,7 +398,6 @@ func (a *app) mountWebStage(c *ui.Context, tr *music.Track, art *artwork) bool {
 	if !s.ready {
 		return false
 	}
-	a.updateWebStage(c, tr, art)
 	lines, loaded := a.pl.Lyrics()
 	dim, _ := a.quietShown(c, web, tr, lines, loaded)
 	quietUnder(web, dim)
