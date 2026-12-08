@@ -444,6 +444,24 @@ func TestOnlineShareCarriesStageAppearance(t *testing.T) {
 	}
 }
 
+// 经典流光在桌面内部叫 classic，上传时必须换成分享契约的空 ID，否则服务端会丢掉整套外观。
+func TestOnlineShareCarriesDefaultStageAppearance(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageStyle = "classic"
+	a.settings.StageBackground = "latent"
+	draft := &shareDraft{
+		track:      music.Track{ID: "default-look", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageStyle != "" || metadata.StageBg != "latent" || len(metadata.StageTheme) == 0 {
+		t.Fatalf("default stage appearance uses the wrong contract IDs: style=%q bg=%q theme=%s", metadata.StageStyle, metadata.StageBg, metadata.StageTheme)
+	}
+}
+
 // 嵌入网页背景是听众的私人地址，分享时退回 latent，不能把它公开出去。
 func TestOnlineShareDropsEmbeddedPageBackground(t *testing.T) {
 	a := newTestApp()

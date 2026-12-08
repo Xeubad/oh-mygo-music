@@ -445,6 +445,10 @@ type shareStageLook struct {
 
 func (a *app) shareStageFor(tr *music.Track) shareStageLook {
 	style := a.stageStyleFor(tr)
+	// 桌面内部用 classic 表示经典流光，分享契约用空 ID 表示同一样式。
+	if style == "classic" {
+		style = ""
+	}
 	bg := a.stageBackgroundFor(tr)
 	// 嵌入网页背景是一个私人地址，分享出去等于公开，分享页沙箱里也多半加载不出来。
 	if bg == "url" {
