@@ -1132,10 +1132,12 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	if ink.bg.A != 0 {
 		fill = ink.accent
 	}
-	bar := ui.Column(c).Padding(0, 48, 28, 48).Gap(10)
-	if a.webStageVisible() {
-		bar.Background(ink.bg.Alpha(0.94))
+	bg := ink.bg
+	if bg.A == 0 {
+		bg = ui.Hex("#0b0b0d")
 	}
+	// 播控浮在正文上方，用实底挡住位于底部的译文，保持按钮和时间清晰。
+	bar := ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Background(bg)
 	bar.Children(func() {
 		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {

@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
 )
 
 // 律动初始藏起播控，画面上移动鼠标后显现，静止两秒后同时收起上下控件。
@@ -177,6 +179,9 @@ func TestStageControlsStayDuringSeek(t *testing.T) {
 // 导出铺满窗口时的律动：静止画面与鼠标唤出的上下浮层。
 func TestStageControlsFrames(t *testing.T) {
 	dir := framesDir(t)
+	previous := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(previous) })
 	a, _ := stagePreviewSong()
 	a.pl.Seek(15900 * time.Millisecond)
 	a.webStageTheme(stageWebKey{light: true}, songStagePalette{})

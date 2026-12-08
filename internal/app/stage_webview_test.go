@@ -32,6 +32,9 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 	if os.Getenv("MM_WEBVIEW_FRAMES") != "1" {
 		t.Skip("set MM_WEBVIEW_FRAMES=1 to capture the system webview")
 	}
+	// 隐藏宿主只用于验收，关闭浏览器的后台限流，避免冷启动脚本被挂起。
+	const flags = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+	t.Setenv(flags, strings.TrimSpace(os.Getenv(flags)+" --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"))
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +51,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 		}
 		digest := sha256.Sum256(key)
 		// 仅放行当前测试进程刚生成的环回证书；产品不会更改浏览器信任配置。
-		const flags = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
 		t.Setenv(flags, strings.TrimSpace(os.Getenv(flags)+" --ignore-certificate-errors-spki-list="+base64.StdEncoding.EncodeToString(digest[:])))
 		webpageURL = fixture.URL
 	}
@@ -96,7 +98,10 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							break
 						}
 						if ctx.Err() != nil {
-							result = fmt.Errorf("real player bridge did not receive lyrics: %v, %v", val, err)
+							diagnostic, stop := context.WithTimeout(context.Background(), 3*time.Second)
+							info, _ := view.Page().EvalContext(diagnostic, `JSON.stringify({url:location.href,ready:document.readyState,error:document.documentElement.dataset.stageError,bridge:typeof window.ohStage,fonts:document.fonts.status,text:document.body.innerText.slice(0,200)})`)
+							stop()
+							result = fmt.Errorf("real player bridge did not receive lyrics: %v, %v, page %v", val, err, info)
 							return
 						}
 						time.Sleep(70 * time.Millisecond)

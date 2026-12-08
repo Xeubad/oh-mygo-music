@@ -180,6 +180,8 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			tester := ui.NewTester(a.view, 1200, 800)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
+			tester.Move(600, 400) // 律动的校准入口随播控在鼠标移动后出现。
+			tester.Advance(250 * time.Millisecond)
 			if err := tester.Click("Lyric Timing"); err != nil {
 				t.Fatal(err)
 			}

@@ -141,6 +141,29 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	}
 }
 
+// 暂停律动在播控收起后应停止刷新，也把 After 定时唤醒计入预算。
+func TestStageControlsIdleFrameBudget(t *testing.T) {
+	a, _ := stagePreviewSong()
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		a.view(c)
+	}, 1200, 800)
+	tt.Move(500, 300)
+	settled(tt)
+	tt.Advance(3 * time.Second)
+	before := builds
+	for range 60 {
+		tt.Advance(time.Second / 60)
+		if tt.FramePending() {
+			tt.Frame()
+		}
+	}
+	if count := builds - before; count > 1 {
+		t.Fatalf("hidden, paused stage controls caused %d rebuilds per second", count)
+	}
+}
+
 // 暂停时打开校准浮层不能为预览引入持续重绘；先在歌词句内播放、暂停并排空待触发帧。
 func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	a, tt, _ := playingApp()

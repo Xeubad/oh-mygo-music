@@ -132,7 +132,7 @@ func stageControlFade(e ui.Element, shown bool) ui.Element {
 	if fade <= 0.001 {
 		e.Invisible()
 	} else {
-		// 淡出时立即让出原生输入，避免看不见的进度条挡住网页歌词。
+		// 淡入淡出期间保留原生命中区域，完全收起后再把操作交还网页。
 		e.HandleInput(func(ui.InputEvent) bool { return false })
 	}
 	return e
