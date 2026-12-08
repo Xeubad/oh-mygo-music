@@ -33,6 +33,7 @@ var stageStyles = []struct{ id, label string }{
 	{"nebbia", N("Nebbia")},
 	{"metaphor", N("Metaphor")},
 	{"machi", N("Machi")},
+	{"tilt", N("Tilt")},
 }
 
 var stageIntensities = []struct{ id, label string }{

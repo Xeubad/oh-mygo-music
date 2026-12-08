@@ -23,6 +23,7 @@ func stageSongSeed(song stageSong) string {
 
 // randomStageChoice 按种子确定性取一个下标：同一首歌每次播放结果相同，
 // 切走再切回来不会变。
+// 取模依赖清单长度，因此增删样式会让已有歌曲的随机结果整体重排一次。
 func randomStageChoice(song stageSong, salt string, n int) int {
 	if n <= 0 {
 		return -1
