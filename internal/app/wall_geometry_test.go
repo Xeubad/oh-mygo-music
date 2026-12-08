@@ -89,82 +89,114 @@ func TestWallReflowCoversBlock(t *testing.T) {
 	}
 }
 
-// 墙按方环铺开：每块 12 位各坐一首，既不漏格也不重复；墙位序号和块坐标
-// 互为反函数，铺到哪一圈都能算回来。
-func TestWallCellsTileTheRings(t *testing.T) {
-	seen := map[int]bool{}
-	for bx := -3; bx <= 3; bx++ {
-		for by := -3; by <= 3; by++ {
-			for s := range wallSlots {
-				k := wallSlotIndex(bx, by, s)
-				if gbx, gby, gs := wallCellOf(k); gbx != bx || gby != by || gs != s {
-					t.Fatalf("block (%d,%d) slot %d is wall cell %d, which maps back to (%d,%d,%d)", bx, by, s, k, gbx, gby, gs)
-				}
-				if seen[k] {
-					t.Fatalf("wall cell %d is used twice", k)
-				}
-				seen[k] = true
+// wallFilled 是按 n 首、镜头停在 (camX,camY) 时落好位的墙。
+func wallFilled(n int, camX, camY float64) *wallState {
+	ws := &wallState{}
+	ws.syncCells(n, camX, camY, 1200, 800, 80, 8)
+	return ws
+}
+
+// 落位不重不漏：每首占一格，每格只坐一首，两边的表互相对得上。
+func TestWallPlacementIsUnique(t *testing.T) {
+	for _, n := range []int{0, 1, 12, 40, 108, 300} {
+		ws := wallFilled(n, 0, 0)
+		if len(ws.cells) != n {
+			t.Fatalf("%d songs place %d cells", n, len(ws.cells))
+		}
+		seen := map[[3]int]bool{}
+		for k, ref := range ws.cells {
+			key := [3]int{ref.bx, ref.by, ref.slot}
+			if !ref.ok || seen[key] {
+				t.Fatalf("n=%d: cell %v holds more than one song", n, key)
+			}
+			seen[key] = true
+			if back, ok := ws.slotOf(ref); !ok || back != k {
+				t.Fatalf("n=%d: cell %v says slot %d, want %d", n, key, back, k)
 			}
 		}
 	}
-	// 7×7 块正好是第 0 到第 3 圈，一格不多一格不少。
-	if want := wallRingStart(4) * wallSlots; len(seen) != want {
-		t.Fatalf("a %d×%d patch holds %d cells, want %d", 7, 7, len(seen), want)
+}
+
+// 视野外的格子只是离得近，不等于看得见：补一首时先坐进视口里的空格，
+// 而不是离视野中心更近却整张画在框外的那格。
+func TestWallFillsTheViewportBeforeItsMargin(t *testing.T) {
+	const p, gap = 80, 8
+	// 1200×800 视口、镜头 (-880,-560)：视野是 x −880…320、y −560…240。
+	// 这 12 格已经坐满，剩下的空格里 (-1,0,6) 离视野中心更近，但它的矩形是
+	// (−320,240)，正好整张落在视口下边之外；(-1,−1,1) 在 (−640,−640)，虽然
+	// 离得远，却有一角露在视口左上。
+	occupied := []wallRef{
+		{-1, -1, 10, true}, {-1, -1, 5, true}, {-1, -1, 11, true}, {-1, -1, 6, true},
+		{-1, 0, 2, true}, {-1, -1, 7, true}, {-1, -1, 2, true}, {-1, 0, 1, true},
+		{-1, 0, 3, true}, {-1, -1, 3, true}, {-1, -1, 9, true}, {0, -1, 5, true},
 	}
-	// 300 首铺到第 2 圈，四周再留一圈空位给续取的歌。
-	if got := wallExtent(300); got != 3 {
-		t.Errorf("300 songs keep %d blocks around the middle, want 3", got)
+	ws := &wallState{}
+	for _, ref := range occupied {
+		ws.place(ref)
+	}
+	ws.syncCells(len(occupied)+1, -880, -560, 1200, 800, p, gap)
+	if got := ws.cellAt(len(occupied)); got != (wallRef{-1, -1, 1, true}) {
+		t.Fatalf("the added cover went to %v, want the visible gap (-1,-1,1)", got)
 	}
 }
 
-// 墙往四周长，不是只往右下：中心一块之后的块左右上下都有。
+// 视野里或紧挨着视野的空槽还没坐满就接着要；坐满了就停手。
+func TestWallGapNear(t *testing.T) {
+	// 队列为空时整面墙都是空槽。
+	if !(&wallState{}).wallGapNear(0, 0, 1200, 800, 80, 8) {
+		t.Error("an empty queue has nothing to show, so the wall should ask")
+	}
+	// 一首首补到视野里坐满，就不要了。
+	ws := &wallState{}
+	for n := 1; n <= 400 && ws.wallGapNear(0, 0, 1200, 800, 80, 8); n++ {
+		ws.syncCells(n, 0, 0, 1200, 800, 80, 8)
+	}
+	if ws.wallGapNear(0, 0, 1200, 800, 80, 8) {
+		t.Fatal("the wall still asks with every slot in view taken")
+	}
+	// 镜头滚到墙外，露出来的又是空槽。
+	if !ws.wallGapNear(4000, 4000, 1200, 800, 80, 8) {
+		t.Error("the empty wall beyond the covers does not count as its end")
+	}
+}
+
+// 墙往四周长，不是只往右下：镜头停在中间时，四个方向都会铺到。
 func TestWallGrowsInAllDirections(t *testing.T) {
+	ws := wallFilled(200, 0, 0)
 	var left, right, up, down bool
-	for k := wallSlots; k < 200; k++ {
-		bx, by, _ := wallCellOf(k)
-		left, right = left || bx < 0, right || bx > 0
-		up, down = up || by < 0, down || by > 0
+	for _, ref := range ws.cells {
+		left, right = left || ref.bx < 0, right || ref.bx > 0
+		up, down = up || ref.by < 0, down || ref.by > 0
 	}
 	if !left || !right || !up || !down {
 		t.Fatalf("the wall grows left %v right %v up %v down %v", left, right, up, down)
 	}
 }
 
-// 队列变长时已经上墙的封面不挪位：同一格还是同一首，新歌只填空位。
+// 队列变长时已经上墙的封面不挪位：新歌只填空槽，一个旧格子都不改。
 func TestWallKeepsCoversInPlaceAsTheQueueGrows(t *testing.T) {
-	cell := func(n, song int) ([2]int, int, bool) {
-		for bx := -3; bx <= 3; bx++ {
-			for by := -3; by <= 3; by++ {
-				for s := range wallSlots {
-					if wallSongAt(bx, by, s, n) == song {
-						return [2]int{bx, by}, s, true
-					}
-				}
-			}
-		}
-		return [2]int{}, 0, false
+	ws := wallFilled(40, 0, 0)
+	before := slices.Clone(ws.cells)
+	ws.syncCells(48, 0, 0, 1200, 800, 80, 8)
+	if len(ws.cells) != 48 {
+		t.Fatalf("the wall grew to %d cells, want 48", len(ws.cells))
 	}
-	for song := range 40 {
-		before, slot, ok := cell(40, song)
-		if !ok {
-			t.Fatalf("song %d is not on the wall", song)
-		}
-		after, afterSlot, ok := cell(48, song)
-		if !ok || before != after || slot != afterSlot {
-			t.Fatalf("song %d moved from %v slot %d to %v slot %d when the queue grew",
-				song, before, slot, after, afterSlot)
+	for k := range before {
+		if ws.cells[k] != before[k] {
+			t.Fatalf("song %d moved from %v to %v when the queue grew", k+1, before[k], ws.cells[k])
 		}
 	}
-	// 末尾那首之后的格子是空位，新歌正好落在那里。
-	bx, by, s := wallCellOf(40)
-	if got := wallSongAt(bx, by, s, 40); got != -1 {
-		t.Errorf("the cell after 40 songs is song %d, want an empty slot", got)
+	// 追加的 8 首都在空槽里，没有踩着旧卡。
+	taken := map[wallRef]bool{}
+	for _, ref := range before {
+		taken[ref] = true
 	}
-	if got := wallSongAt(bx, by, s, 41); got != 40 {
-		t.Errorf("the 41st song sits in slot %d, want the next empty cell", got)
+	for k := 40; k < 48; k++ {
+		if taken[ws.cells[k]] {
+			t.Fatalf("the new song %d landed on a cover already up", k+1)
+		}
 	}
 }
-
 
 // 墙只画同一段录音的一份；Live 等不同版本各留一份；正在播的那份顶替更早的重复项。
 func TestWallVisibleOrder(t *testing.T) {

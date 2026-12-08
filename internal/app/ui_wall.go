@@ -41,6 +41,13 @@ type wallState struct {
 
 	// anims 是正在重排的块：展开/换卡时旧块复原、新块让位，用弹簧过渡。
 	anims map[wallBlock]*wallBlockAnim
+
+	// cells 是墙位序号（可见序列下标）→ 真正坐的格子：渲染、点击和镜头都
+	// 按它取，不另算一套。队列变长时只在末尾追加，已经上墙的格子不动；新歌
+	// 先填视野里的空槽，视野里没空槽了再填视野附近最近的空槽。
+	cells []wallRef
+	// taken 是 cells 的反查（块坐标 + 块内位 → 墙位序号）：没有条目就是空槽。
+	taken map[[3]int]int
 	// now 是当前帧的时间，命中与动画都按它取几何。
 	now time.Time
 	// lyricAt 是这轮歌词开始淡入的时刻，lyricSeen 表示已经起过淡入。
@@ -194,7 +201,7 @@ func (ws *wallState) startBlockAnim(bx, by int, from [wallSlots]wallCellF) {
 // 是整张墙上的绝对坐标，所以这里要和 wx/wy 比，不能和块内坐标比。
 // 动画中的卡片会略微越过块边界，所以连同相邻块一起找；命中取绘制顺序最上面
 // 的那张：普通卡按块 (by, bx) 与 slot 先后，大卡在所有卡之后画。
-func wallRefWorld(wx, wy float64, p, gap float32, n int, ws *wallState) wallRef {
+func wallRefWorld(wx, wy float64, p, gap float32, ws *wallState) wallRef {
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
 	pbx, pby := int(math.Floor(wx/bw)), int(math.Floor(wy/bh))
 	var best wallRef
@@ -219,7 +226,7 @@ func wallRefWorld(wx, wy float64, p, gap float32, n int, ws *wallState) wallRef 
 			}
 			for s, c := range cells {
 				// 空位只是占着格子，点了不展开也不切歌。
-				if wallSongAt(bx, by, s, n) < 0 {
+				if _, used := ws.slotOf(wallRef{bx, by, s, true}); !used {
 					continue
 				}
 				r := wallWorldF(bx, by, c, p, gap)
@@ -239,11 +246,182 @@ func wallRefWorld(wx, wy float64, p, gap float32, n int, ws *wallState) wallRef 
 	return best
 }
 
-// wallCellRef 是可见序列第 k 首坐的海报位。墙位和队列项一一对应，不用再满
-// 墙找最近的副本。
-func wallCellRef(k int) wallRef {
-	bx, by, slot := wallCellOf(k)
-	return wallRef{bx, by, slot, true}
+// cellAt 是可见序列第 k 首这一帧真正坐的格子：渲染、点击和镜头都从这里取，
+// 谁也不另算一套，滑过的位置和点中的卡片永远是同一张。
+func (ws *wallState) cellAt(k int) wallRef {
+	if k < 0 || k >= len(ws.cells) {
+		return wallRef{}
+	}
+	return ws.cells[k]
+}
+
+// slotOf 是格子坐的墙位序号；没有条目就是还没坐歌的空槽。
+func (ws *wallState) slotOf(ref wallRef) (int, bool) {
+	if !ref.ok {
+		return 0, false
+	}
+	k, ok := ws.taken[[3]int{ref.bx, ref.by, ref.slot}]
+	return k, ok
+}
+
+// place 把第 k 首放进一个空槽，两边的表一起写。
+func (ws *wallState) place(ref wallRef) {
+	if ws.taken == nil {
+		ws.taken = map[[3]int]int{}
+	}
+	ws.cells = append(ws.cells, ref)
+	ws.taken[[3]int{ref.bx, ref.by, ref.slot}] = len(ws.cells) - 1
+}
+
+// syncCells 把落位跟到 n 首。已经上墙的格子一律不动，队列变长只在末尾追加；
+// 新歌先填视野里的空槽，视野里坐满了再填视野附近最近的空槽，正在看的地方
+// 补了歌就看得见，不会落到视野外的墙尽头。
+func (ws *wallState) syncCells(n int, camX, camY float64, viewW, viewH, p, gap float32) {
+	for len(ws.cells) > n {
+		ref := ws.cells[len(ws.cells)-1]
+		delete(ws.taken, [3]int{ref.bx, ref.by, ref.slot})
+		ws.cells = ws.cells[:len(ws.cells)-1]
+	}
+	if len(ws.cells) >= n {
+		return
+	}
+	pool := ws.viewGaps(camX, camY, viewW, viewH, p, gap)
+	for len(ws.cells) < n {
+		if len(pool) > 0 {
+			ws.place(pool[0])
+			pool = pool[1:]
+			continue
+		}
+		// shortcut: 每首从视野中心重新找起，队列上万首时偏慢；到那时再改成
+		// 从上一格接着往外找。
+		ws.place(ws.nearGap(camX, camY, viewW, viewH, p, gap))
+	}
+}
+
+// viewGaps 是视野（四周留一格余量）里还没坐歌的格子：先给和视口有面积重叠
+// 的那些，再给只有余量盖住的；同组里按到视野中心的远近排，等距按块和位的
+// 先后，同样的画面每次落位都一样。余量只是给新歌留个落脚处，不能抢在
+// 看得见的空格前面——离视野中心近不等于画在框里。
+func (ws *wallState) viewGaps(camX, camY float64, viewW, viewH, p, gap float32) []wallRef {
+	pad := float64(p)
+	x0, y0 := camX-pad, camY-pad
+	x1, y1 := camX+float64(viewW)+pad, camY+float64(viewH)+pad
+	cx, cy := camX+float64(viewW)/2, camY+float64(viewH)/2
+	// 不扣余量的视口：只有和它重叠出面积的格子才真的画在框里。
+	vx1, vy1 := camX+float64(viewW), camY+float64(viewH)
+	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
+	var refs []wallRef
+	var dist []float64
+	var seen []bool
+	for by := int(math.Floor(y0 / bh)); by <= int(math.Floor(y1/bh)); by++ {
+		for bx := int(math.Floor(x0 / bw)); bx <= int(math.Floor(x1/bw)); bx++ {
+			for s, c := range wallSlotCells(bx, by) {
+				ref := wallRef{bx, by, s, true}
+				if _, used := ws.slotOf(ref); used {
+					continue
+				}
+				r := wallWorld(bx, by, c, p, gap)
+				if float64(r.right()) < x0 || float64(r.X) > x1 ||
+					float64(r.bottom()) < y0 || float64(r.Y) > y1 {
+					continue
+				}
+				dx, dy := float64(r.centerX())-cx, float64(r.centerY())-cy
+				refs = append(refs, ref)
+				dist = append(dist, dx*dx+dy*dy)
+				seen = append(seen, float64(r.right()) > camX && float64(r.X) < vx1 &&
+					float64(r.bottom()) > camY && float64(r.Y) < vy1)
+			}
+		}
+	}
+	// 视野里就几十个格子，插入排序够用，也不额外分配。
+	for i := 1; i < len(refs); i++ {
+		for j := i; j > 0 && beforeGap(seen, dist, j, j-1); j-- {
+			refs[j], refs[j-1] = refs[j-1], refs[j]
+			dist[j], dist[j-1] = dist[j-1], dist[j]
+			seen[j], seen[j-1] = seen[j-1], seen[j]
+		}
+	}
+	return refs
+}
+
+// beforeGap 比的是第 i 个空槽该不该排到第 j 个前面：看得见的先于余量里的，
+// 同类再比离视野中心的远近。
+func beforeGap(seen []bool, dist []float64, i, j int) bool {
+	if seen[i] != seen[j] {
+		return seen[i]
+	}
+	return dist[i] < dist[j]
+}
+
+// nearGap 是视野外最近的空槽：从视野中心那一块起一圈圈往外找，第一圈找得到
+// 就在那一圈里挑最近的。视野里坐满、四周也坐满时继续往外，总能落到空处。
+func (ws *wallState) nearGap(camX, camY float64, viewW, viewH, p, gap float32) wallRef {
+	cx, cy := camX+float64(viewW)/2, camY+float64(viewH)/2
+	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
+	bx0, by0 := int(math.Floor(cx/bw)), int(math.Floor(cy/bh))
+	var best wallRef
+	bestD := math.Inf(1)
+	for r := 0; ; r++ {
+		for by := by0 - r; by <= by0+r; by++ {
+			for bx := bx0 - r; bx <= bx0+r; bx++ {
+				if max(abs(bx-bx0), abs(by-by0)) != r {
+					continue // 只看这一圈，里面的圈已经找过了
+				}
+				for s, c := range wallSlotCells(bx, by) {
+					ref := wallRef{bx, by, s, true}
+					if _, used := ws.slotOf(ref); used {
+						continue
+					}
+					world := wallWorld(bx, by, c, p, gap)
+					dx, dy := float64(world.centerX())-cx, float64(world.centerY())-cy
+					if d := dx*dx + dy*dy; d < bestD {
+						best, bestD = ref, d
+					}
+				}
+			}
+		}
+		if best.ok {
+			return best
+		}
+	}
+}
+
+// wallExtent 是墙在块坐标里的半宽：看到已坐的格子最外那一圈，再留一圈空槽，
+// 镜头能滚到空槽边上，看得见墙还长着。
+func (ws *wallState) wallExtent() int {
+	if len(ws.cells) == 0 {
+		return 1
+	}
+	ring := 0
+	for _, ref := range ws.cells {
+		ring = max(ring, abs(ref.bx), abs(ref.by))
+	}
+	return ring + 1
+}
+
+// wallGapNear 报告视野（四周留一格余量）里还有没有没坐歌的空槽：还有就别
+// 停，接着向电台要；看到的都是封面就不伸手，免得队列在没人看的地方长。
+func (ws *wallState) wallGapNear(camX, camY float64, viewW, viewH, p, gap float32) bool {
+	pad := float64(p)
+	x0, y0 := camX-pad, camY-pad
+	x1, y1 := camX+float64(viewW)+pad, camY+float64(viewH)+pad
+	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
+	for by := int(math.Floor(y0 / bh)); by <= int(math.Floor(y1/bh)); by++ {
+		for bx := int(math.Floor(x0 / bw)); bx <= int(math.Floor(x1/bw)); bx++ {
+			for s, c := range wallSlotCells(bx, by) {
+				if _, used := ws.slotOf(wallRef{bx, by, s, true}); used {
+					continue
+				}
+				r := wallWorld(bx, by, c, p, gap)
+				if float64(r.right()) < x0 || float64(r.X) > x1 ||
+					float64(r.bottom()) < y0 || float64(r.Y) > y1 {
+					continue
+				}
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // wallVisible 返回这一帧墙要铺的播放顺序。队列项和播放位置都没变就沿用
@@ -266,10 +444,13 @@ func (a *app) wallVisible(queue []music.Track, order []int, at int) []int {
 
 // wallEnd 管墙的尽头：镜头能滚到墙外那一圈空位上，空位进入视野就向电台
 // 再要一批，新歌正好落进这些空格子。漫游和聚合漫游都是电台，走各自的续取。
-func (a *app) wallEnd(now time.Time, ws *wallState, n int, p, w, h float32) {
+func (a *app) wallEnd(now time.Time, ws *wallState, n int, p, gap, w, h float32) {
+	// 先把落位跟到这一帧的队列：新歌按当前视野挑空槽，后面的空位判定和
+	// 渲染都读这张表，镜头边界也跟着已坐的格子走。
+	ws.syncCells(n, ws.cam.x, ws.cam.y, w, h, p, gap)
 	// 墙的块坐标边界是 [−ext, ext]，镜头停在边界内；墙比窗口小时两边各补
 	// 一半，镜头停在中间，不贴着左上角。
-	ext := float64(wallExtent(n))
+	ext := float64(ws.wallExtent())
 	minX, maxX := -ext*float64(wallBlockW)*float64(p), (ext+1)*float64(wallBlockW)*float64(p)
 	minY, maxY := -ext*float64(wallBlockH)*float64(p), (ext+1)*float64(wallBlockH)*float64(p)
 	center := func(lo, hi *float64, size float64) {
@@ -282,13 +463,11 @@ func (a *app) wallEnd(now time.Time, ws *wallState, n int, p, w, h float32) {
 	center(&minY, &maxY, float64(h))
 	ws.cam.clampTo(minX, maxX-float64(w), minY, maxY-float64(h))
 
-	// 用户正看着空位（视野中心那一格还没坐歌）就算走到墙的尽头：续取的歌
-	// 正好落进眼前的空位，墙从这一圈接着往外长。看着封面时不续取，免得
-	// 队列在没人看的地方一直长。
-	cx, cy := ws.cam.x+float64(w)/2, ws.cam.y+float64(h)/2
-	bx := int(math.Floor(cx / (float64(wallBlockW) * float64(p))))
-	by := int(math.Floor(cy / (float64(wallBlockH) * float64(p))))
-	reach := wallSlotIndex(bx, by, 0) >= n
+	// 视野里或紧挨着视野有空位就算走到墙的尽头：续取的歌正好落进这些空格子，
+	// 墙从这一圈接着往外长。只要求中心那一格空着的话，看着半满的块（视野里
+	// 明明有空位）就不续取，墙看着像长到一半停了。看到的都是封面时不续取，
+	// 免得队列在没人看的地方一直长。
+	reach := ws.wallGapNear(ws.cam.x, ws.cam.y, w, h, p, gap)
 	if !reach || a.pl.Radio() == "" {
 		// 离开末尾（或没有电台可续）：下次到边马上可以再要。
 		ws.feedAt, ws.feedWant = time.Time{}, 0
@@ -561,7 +740,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	if ws.followNow {
 		ws.followNow = false
 		if playing >= 0 {
-			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, ws.expanded && animate)
+			a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, ws.expanded && animate)
 		}
 	}
 	// 队列重排（例如「下一首播放」）后，大卡按身份挪到新格：格子换歌时
@@ -575,7 +754,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			// 展开的那份被同一录音的当前播放挤下墙：收起，回到正在播的歌。
 			ws.expanded = false
 			if playing >= 0 {
-				a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
+				a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, false)
 			}
 		}
 	}
@@ -585,7 +764,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		switch {
 		case !ws.expanded:
 			// 刚进墙时直接到位，不从旧视角飞过来。
-			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
+			a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, false)
 		case follow && playingID != ws.playingID:
 			ws.followAt = now.Add(wallFollowIdle)
 		}
@@ -601,7 +780,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		default:
 			ws.followAt = time.Time{}
 			if follow && playing >= 0 && (!ws.expanded || ws.expID != playingID) {
-				a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, animate)
+				a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, animate)
 			}
 		}
 	}
@@ -609,12 +788,12 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	if ws.expanded && !a.wallHasEntry(ws.expID) {
 		ws.expanded = false
 		if playing >= 0 {
-			a.wallExpand(wallCellRef(playing), w, h, p, gap, playingID, false)
+			a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, false)
 		}
 	}
 	// 镜头和展开卡都定下来以后再收边界：看到尽头那些空位就向电台再要
 	// 一批，新歌落进空位，墙接着往外长，而不是把队列从头再铺一遍。
-	a.wallEnd(now, ws, n, p, w, h)
+	a.wallEnd(now, ws, n, p, gap, w, h)
 	ws.playingID = playingID
 	// 预览卡变成正在播放（点了播放，或自动播到这张）时，卡内内容重新
 	// 进场一次：封面从清晰变成模糊、按钮换成播控，不硬切。
@@ -678,7 +857,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	ws.hover = wallRef{}
 	if !ws.cam.moving() && ws.drag == nil {
 		if px, py, over := area.PointerPosition(); over {
-			if ref := wallRefWorld(float64(px)+ws.cam.x, float64(py)+ws.cam.y, p, gap, n, ws); ref.ok {
+			if ref := wallRefWorld(float64(px)+ws.cam.x, float64(py)+ws.cam.y, p, gap, ws); ref.ok {
 				ws.hover = ref
 				area.Cursor(ui.CursorPointer)
 			}
@@ -710,7 +889,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			ws.drag = &wallDrag{
 				at: ui.Point{X: ev.X, Y: ev.Y}, cam: ws.cam.position(), time: ev.Time,
 				last: ui.Point{X: ev.X, Y: ev.Y}, lastAt: ev.Time,
-				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, n, ws),
+				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, ws),
 			}
 			return true
 		case ui.InputPointerMove:
@@ -759,10 +938,10 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 				return true
 			}
 			// 用按下时的点与镜头找目标：镜头在按压期间继续走，也不会点错卡片。
-			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, n, ws)
+			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, ws)
 			if up.ok && up == d.down {
 				if !ws.expanded || up.bx != ws.expBX || up.by != ws.expBY || up.slot != ws.expSlot {
-					if id := a.wallRefID(up, vis, n); id != 0 {
+					if id := a.wallRefID(up, vis); id != 0 {
 						a.wallExpand(up, w, h, p, gap, id, animate)
 					}
 				}
@@ -820,8 +999,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						continue
 					}
 					ref := wallRef{bx, by, s, true}
-					k := wallSlotIndex(bx, by, s)
-					if k >= n {
+					k, used := ws.slotOf(ref)
+					if !used {
 						// 空位：墙提前把格子占好，新歌就落在这里，墙的尽头
 						// 不会是一道硬边。
 						a.wallPlaceholder(c, ref, r, wallRadius(cell, p))
@@ -905,12 +1084,12 @@ func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) 
 
 // wallRefID 是海报位对应队列项的稳定身份；墙按可见顺序铺，格子先换成
 // 播放位置，再换成队列下标。
-func (a *app) wallRefID(ref wallRef, vis []int, n int) uint64 {
+func (a *app) wallRefID(ref wallRef, vis []int) uint64 {
 	if !ref.ok {
 		return 0
 	}
-	k := wallSongAt(ref.bx, ref.by, ref.slot, n)
-	if k < 0 || k >= len(vis) {
+	k, used := a.wallState.slotOf(ref)
+	if !used || k >= len(vis) {
 		return 0
 	}
 	order, _ := a.pl.PlayOrder()
@@ -943,7 +1122,7 @@ func (a *app) wallRefOfEntry(id uint64, vis []int) (wallRef, bool) {
 			continue
 		}
 		if a.pl.QueueEntryID(order[pos]) == id {
-			return wallCellRef(k), true
+			return a.wallState.cellAt(k), true
 		}
 	}
 	return wallRef{}, false

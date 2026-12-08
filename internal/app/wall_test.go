@@ -56,32 +56,88 @@ func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
 // 这里不再加顶部偏移，否则点到的是卡片下方的空白。
 func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	t.Helper()
-	const top = 64
 	ws := &a.wallState
-	queue := a.pl.Queue()
 	order, at := a.pl.PlayOrder()
-	vis := a.wallVisible(queue, order, at)
+	vis := a.wallVisible(a.pl.Queue(), order, at)
 	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	for k, pos := range vis {
-		if pos != song {
-			continue
-		}
-		ref := wallCellRef(k)
-		cells := wallBlockCells(ref.bx, ref.by, ws)
-		w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
-		r := ui.Rect{
-			X: float32(float64(w.X) - ws.cam.x),
-			Y: float32(float64(w.Y) - ws.cam.y),
-			W: w.W, H: w.H,
-		}
-		// 点中心要在窗口里；卡片可以有一部分被边缘裁掉。
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		if r.W < 460 && cx > 8 && cx < 1192 && cy > top+8 && cy < 792 {
-			return r
+		if pos == song {
+			if r := wallScreenRect(ws, k, p, gap); wallClickable(r) {
+				return r
+			}
 		}
 	}
 	t.Fatalf("no copy of song %d in view", song+1)
 	return ui.Rect{}
+}
+
+// wallScreenRect 是第 k 首的卡在窗口里的矩形，按它真正坐的格子算。
+func wallScreenRect(ws *wallState, k int, p, gap float32) ui.Rect {
+	ref := ws.cellAt(k)
+	cells := wallBlockCells(ref.bx, ref.by, ws)
+	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
+	return ui.Rect{
+		X: float32(float64(w.X) - ws.cam.x),
+		Y: float32(float64(w.Y) - ws.cam.y),
+		W: w.W, H: w.H,
+	}
+}
+
+// wallClickable 是这张卡的中能不能点：排除放大卡，且中心落在窗口里，
+// 卡片本身可以有一部分被边缘裁掉。
+func wallClickable(r ui.Rect) bool {
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	return r.W < 460 && cx > 8 && cx < 1192 && cy > 72 && cy < 792
+}
+
+// wallSongOnScreen 是从播放位置 from 起，第一张点得到的卡的播放位置；away
+// 为真时跳过《正在播放》所在的那一块。真实落位下哪一首在视野里不固定，
+// 测试得问墙要，不能假定第几首一定在中间。
+func wallSongOnScreen(t *testing.T, a *app, from int, away bool) int {
+	t.Helper()
+	ws := &a.wallState
+	order, at := a.pl.PlayOrder()
+	vis := a.wallVisible(a.pl.Queue(), order, at)
+	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	play := wallRef{}
+	for k, pos := range vis {
+		if pos == at {
+			play = ws.cellAt(k)
+		}
+	}
+	for k, pos := range vis {
+		if pos < from {
+			continue
+		}
+		ref := ws.cellAt(k)
+		if away && ref.bx == play.bx && ref.by == play.by {
+			continue
+		}
+		if wallClickable(wallScreenRect(ws, k, p, gap)) {
+			return pos
+		}
+	}
+	t.Fatalf("no card from song %d on screen", from+1)
+	return 0
+}
+
+// wallEmptySlot 是离墙中心最近的一个还没坐歌的格子。
+func wallEmptySlot(t *testing.T, ws *wallState) wallRef {
+	t.Helper()
+	for r := 0; r <= 2; r++ {
+		for by := -r; by <= r; by++ {
+			for bx := -r; bx <= r; bx++ {
+				for s := range wallSlots {
+					ref := wallRef{bx, by, s, true}
+					if _, used := ws.slotOf(ref); !used {
+						return ref
+					}
+				}
+			}
+		}
+	}
+	t.Fatal("every slot on the wall holds a song")
+	return wallRef{}
 }
 
 // The wall opens with the song playing as a 6×6 card in the middle.
@@ -104,8 +160,8 @@ func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	a, tt := wallApp(t, 7, 0)
 	ws := &a.wallState
 	want := ws.expID
-	// 中心块第 11 格：只有 7 首时它还是空位。
-	ref := wallCellRef(10)
+	// 只有 7 首，中心块里空着的那些格子都还没坐歌。
+	ref := wallEmptySlot(t, ws)
 	cells := wallBlockCells(ref.bx, ref.by, ws)
 	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
@@ -186,7 +242,7 @@ func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 // 右下角的准星把镜头带回正在播放的那张卡，和 Esc 走同一条路。
 func TestWallLocateButtonReturnsToTheSong(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
-	r := wallRectInView(t, a, 10)
+	r := wallRectInView(t, a, wallSongOnScreen(t, a, 1, false))
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
 	for range 40 {
@@ -208,10 +264,11 @@ func TestWallLocateButtonReturnsToTheSong(t *testing.T) {
 // 远处的块也能点：命中用和渲染同一套世界坐标，不只第一块管用。
 func TestWallClicksACoverInAnotherBlock(t *testing.T) {
 	a, tt := wallApp(t, 300, 40)
-	r := wallRectInView(t, a, 41)
+	song := wallSongOnScreen(t, a, 1, true)
+	r := wallRectInView(t, a, song)
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
-	if got, want := a.wallState.expID, a.pl.QueueEntryID(41); got != want {
+	if got, want := a.wallState.expID, a.pl.QueueEntryID(song); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
 	}
 }
@@ -456,12 +513,16 @@ func TestWallHitPrefersTheCardOnTop(t *testing.T) {
 		an.to[i] = an.from[i]
 	}
 	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
-	if ref := wallRefWorld(80, 80, 80, 8, 300, ws); ref.slot != 11 {
+	// 命中只认真正坐了歌的格子，先按普通落位把这一块占上。
+	for slot := range wallSlots {
+		ws.place(wallRef{bx: 0, by: 0, slot: slot, ok: true})
+	}
+	if ref := wallRefWorld(80, 80, 80, 8, ws); ref.slot != 11 {
 		t.Fatalf("hit slot %d under overlapping covers, want the last drawn slot 11", ref.slot)
 	}
 	// 展开的大卡最后绘制，同一个点先归它。
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, 0, 0, 0
-	if ref := wallRefWorld(80, 80, 80, 8, 300, ws); !ref.ok || ref.slot != 0 {
+	if ref := wallRefWorld(80, 80, 80, 8, ws); !ref.ok || ref.slot != 0 {
 		t.Fatalf("hit %+v, want the expanded card at slot 0", ref)
 	}
 }
@@ -480,7 +541,10 @@ func TestWallHitCoversOvershootAcrossBlocks(t *testing.T) {
 	an.from[4] = wallCellF{X: -0.1, Y: 3, W: 1, H: 1}
 	an.to[4] = an.from[4]
 	ws.anims = map[wallBlock]*wallBlockAnim{{0, 0}: an}
-	if ref := wallRefWorld(-2, 3.5*80, 80, 8, 300, ws); !ref.ok || ref.bx != 0 || ref.slot != 4 {
+	for slot := range wallSlots {
+		ws.place(wallRef{bx: 0, by: 0, slot: slot, ok: true})
+	}
+	if ref := wallRefWorld(-2, 3.5*80, 80, 8, ws); !ref.ok || ref.bx != 0 || ref.slot != 4 {
 		t.Fatalf("hit %+v, want the overshooting card in block (0,0)", ref)
 	}
 }
@@ -759,12 +823,11 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	queue := a.pl.Queue()
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(queue, order, at)
-	n := len(vis)
 	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
-	if got := a.wallRefID(here, vis, n); got != id {
+	if got := a.wallRefID(here, vis); got != id {
 		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
 	}
-	if k := wallSongAt(ws.expBX, ws.expBY, ws.expSlot, n); k < 0 || queue[order[vis[k]]].Name != "歌005" {
+	if k, ok := ws.slotOf(here); !ok || queue[order[vis[k]]].Name != "歌005" {
 		t.Errorf("the big card no longer shows 歌005")
 	}
 }
@@ -1358,11 +1421,12 @@ func TestWallNextFrames(t *testing.T) {
 	saveFrame(t, dir, "wall-next-return-settled.png", tt.Image())
 }
 
-// 墙滚到右下角时向电台续取：新歌接在队列后面，墙跟着变长；普通队列
-// 没有电台可续，到边就是到头。
+// 墙滚到尽头的空位上时向电台续取：新歌接在队列后面，墙跟着变长；看着
+// 全是封面时不伸手要。普通队列没有电台可续，到边就是到头。
 func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 	a := newTestApp()
-	tracks := make([]music.Track, 40)
+	// 中心一块加第 1 圈正好 108 首，坐满后视野里没有空位。
+	tracks := make([]music.Track, 108)
 	for i := range tracks {
 		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i))
 	}
@@ -1372,7 +1436,7 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 		asked++
 		more := make([]music.Track, 8)
 		for i := range more {
-			id := 40 + asked*8 + i
+			id := 108 + asked*8 + i
 			more[i] = song(fmt.Sprintf("s%d", id), fmt.Sprintf("歌%03d", id))
 		}
 		got(more)
@@ -1382,36 +1446,222 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if got := len(a.pl.Queue()); got != 40 {
-		t.Fatalf("the wall asked for more before reaching its end: %d songs", got)
+	if got := len(a.pl.Queue()); got != 108 {
+		t.Fatalf("the wall asked for more with no gap in view: %d songs", got)
 	}
-	// 一路滚到墙的右下角，续取的歌随后接在队列末尾。
+	// 滚到墙的尽头，第 2 圈的空位进入视野，续取的歌随后接在队列末尾。
 	tt.Wheel(600, 400, -4000, 0)
 	tt.Wheel(600, 400, 0, 4000)
 	tt.Frame()
 	tt.Frame()
-	if got := len(a.pl.Queue()); got != 48 {
+	if got := len(a.pl.Queue()); got != 116 {
 		t.Fatalf("the wall did not ask for more at its edge: %d songs", got)
 	}
-	// 墙上每一格都是不同的队列项，新歌没有把旧歌重铺一遍。
-	n := len(a.pl.Queue())
-	seen := map[int]bool{}
-	for by := -3; by <= 3; by++ {
-		for bx := -3; bx <= 3; bx++ {
-			for s := range wallSlots {
-				pos := wallSongAt(bx, by, s, n)
-				if pos < 0 {
-					continue
-				}
-				if seen[pos] {
-					t.Fatalf("song %d is on the wall twice", pos+1)
-				}
-				seen[pos] = true
-			}
+	// 每首歌正好占一格，新歌没有把旧歌重铺一遍。
+	ws := &a.wallState
+	order, at := a.pl.PlayOrder()
+	if want, got := len(a.wallVisible(a.pl.Queue(), order, at)), len(ws.cells); got != want {
+		t.Errorf("the wall placed %d of %d songs", got, want)
+	}
+	seen := map[[3]int]bool{}
+	for _, ref := range ws.cells {
+		key := [3]int{ref.bx, ref.by, ref.slot}
+		if seen[key] {
+			t.Fatalf("cell %v holds more than one song", key)
+		}
+		seen[key] = true
+	}
+}
+
+// 中心一块坐满、视野旁边还有空位时也向电台续取：新歌落进眼前那一圈的空位，
+// 已经上墙的封面原地不动；往别的方向看也照样补。
+func TestWallFeedsAroundTheGapInView(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 12)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i))
+	}
+	a.pl.Cue(tracks)
+	asked := 0
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+		asked++
+		more := make([]music.Track, 8)
+		for i := range more {
+			id := 12 + asked*8 + i
+			more[i] = song(fmt.Sprintf("s%d", id), fmt.Sprintf("歌%03d", id))
+		}
+		got(more)
+	})
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	// 中心一块的 12 首坐满了，但四邻还空着，视野里看得见空位。
+	if got := len(a.pl.Queue()); got != 20 {
+		t.Fatalf("the wall did not ask with gaps in view: %d songs", got)
+	}
+	// 新歌就铺在视野边上，不跳到更外面去。
+	ws := &a.wallState
+	if ref := ws.cellAt(19); max(abs(ref.bx), abs(ref.by)) > 1 {
+		t.Errorf("the new songs went to block (%d,%d), off the visible ring", ref.bx, ref.by)
+	}
+	// 还看得见空位就接着补；补进来的歌不挪已经上墙的卡。
+	stayed := wallSongOnScreen(t, a, 1, false)
+	moved := wallRectInView(t, a, stayed)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 28 {
+		t.Fatalf("the wall stopped asking while the gap was still in view: %d songs", got)
+	}
+	if now := wallRectInView(t, a, stayed); now != moved {
+		t.Errorf("the cover moved from %v to %v when the wall grew", moved, now)
+	}
+	// 换个方向看，空位照样算墙的尽头。
+	tt.Wheel(600, 400, 4000, 0)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if got := len(a.pl.Queue()); got != 36 {
+		t.Fatalf("looking the other way left %d songs, want the wall to keep filling", got)
+	}
+}
+
+// With MM_FRAMES set, saves one viewport before and after the wall fills the
+// gap around the card playing. The radio is a stand-in, not a real source.
+func TestWallGapFillFrames(t *testing.T) {
+	dir := framesDir(t)
+	a := newTestApp()
+	colors := []ui.Color{ui.RGB(220, 120, 160), ui.RGB(90, 140, 220), ui.RGB(240, 200, 110), ui.RGB(120, 200, 170), ui.RGB(170, 120, 230)}
+	cover := func(i int) string {
+		url := fmt.Sprintf("gap%d", i)
+		giveCover(a, url, coverImage(colors[i%len(colors)], colors[(i+2)%len(colors)]))
+		return url
+	}
+	tracks := make([]music.Track, 12)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
+		tracks[i].Album.ImageURL = cover(i)
+	}
+	a.pl.Cue(tracks)
+	a.nowPlaying, a.npPane = true, paneWall
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	// 镜头挪到中心块右边：视野里除了左边那一条卡，其余都是右邻那一块的空槽。
+	// 续取的新歌该填进这片空白，而不是回到墙中心去。
+	tt.Wheel(600, 400, -600, 0)
+	tt.Frame()
+	saveFrame(t, dir, "wall-gap-before.png", tt.Image())
+
+	// 接上电台（替身）：只回来 8 首，也要落在这一屏里。
+	for i := 12; i < 36; i++ {
+		cover(i)
+	}
+	asked := 0
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+		asked++
+		more := make([]music.Track, 8)
+		for i := range more {
+			id := 12 + (asked-1)*8 + i
+			more[i] = song(fmt.Sprintf("s%d", id), fmt.Sprintf("歌%03d", id), "歌手")
+			more[i].Album.ImageURL = fmt.Sprintf("gap%d", id)
+		}
+		got(more)
+	})
+	tt.Advance(time.Second)
+	tt.Frame()
+	// 续取的歌在下一帧才上墙：队列和播放顺序不是同一刻更新的。
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if asked == 0 {
+		t.Fatal("the wall did not ask for more with gaps in view")
+	}
+	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	ws := &a.wallState
+	shown, inView := wallShown(a), 0
+	for k := 12; k < len(shown); k++ {
+		ref := ws.cellAt(k)
+		cells := ws.cellsAt(ref.bx, ref.by)
+		w := wallWorldF(ref.bx, ref.by, cells[ref.slot], p, gap)
+		x, y := float64(w.X)-ws.cam.x, float64(w.Y)-ws.cam.y
+		if x+float64(w.W) > 0 && x < 1200 && y+float64(w.H) > 0 && y < 800 {
+			inView++
 		}
 	}
-	if len(seen) != n {
-		t.Errorf("the wall shows %d of %d songs", len(seen), n)
+	if inView == 0 {
+		t.Fatalf("none of the %d new covers landed in the viewport", len(shown)-12)
+	}
+	saveFrame(t, dir, "wall-gap-after.png", tt.Image())
+}
+
+// 镜头挪到哪一侧，续取的新歌就落进那一侧看得见的空槽，不是落在视野外；
+// 只回来一小批也看得见，已经上墙的封面原地不动。四个方向都试。
+func TestWallFillsVisibleGapsFirst(t *testing.T) {
+	for _, dir := range []struct {
+		name   string
+		dx, dy float32
+	}{{"right", -4000, 0}, {"left", 4000, 0}, {"down", 0, -4000}, {"up", 0, 4000}} {
+		t.Run(dir.name, func(t *testing.T) {
+			a := newTestApp()
+			tracks := make([]music.Track, 12)
+			for i := range tracks {
+				tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i))
+			}
+			a.pl.Cue(tracks)
+			a.nowPlaying, a.npPane = true, paneWall
+			tt := ui.NewTester(a.view, 1200, 800)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			// 中心块填满后固定环序下一次填的是左上那一块；镜头挪开之后再续取，
+			// 新歌得跟着眼睛走。
+			tt.Wheel(600, 400, dir.dx, dir.dy)
+			tt.Frame()
+			before := slices.Clone(a.wallState.cells)
+			asked := 0
+			a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) {
+				asked++
+				more := make([]music.Track, 8)
+				for i := range more {
+					id := 12 + (asked-1)*8 + i
+					more[i] = song(fmt.Sprintf("s%d", id), fmt.Sprintf("歌%03d", id))
+				}
+				got(more)
+			})
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Advance(100 * time.Millisecond)
+			tt.Frame()
+			shown := wallShown(a)
+			if len(shown) <= 12 {
+				t.Fatalf("the wall never grew: %d songs", len(shown))
+			}
+			// 追加只在末尾，旧卡一个格子都不改。
+			for k, ref := range before {
+				if got := a.wallState.cellAt(k); got != ref {
+					t.Fatalf("cover %d moved from %v to %v", k+1, ref, got)
+				}
+			}
+			// 新卡至少有一张落在当前视口里。
+			p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+			ws := &a.wallState
+			inView := 0
+			for k := 12; k < len(shown); k++ {
+				ref := ws.cellAt(k)
+				cells := ws.cellsAt(ref.bx, ref.by)
+				w := wallWorldF(ref.bx, ref.by, cells[ref.slot], p, gap)
+				x, y := float64(w.X)-ws.cam.x, float64(w.Y)-ws.cam.y
+				if x+float64(w.W) <= 0 || x >= 1200 || y+float64(w.H) <= 0 || y >= 800 {
+					continue
+				}
+				inView++
+			}
+			if inView == 0 {
+				t.Fatalf("none of the %d new covers landed in the viewport", len(shown)-12)
+			}
+		})
 	}
 }
 
@@ -1483,7 +1733,8 @@ func TestWallShowsOneCopyOfARecording(t *testing.T) {
 // 不每帧伸手要。
 func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 	a := newTestApp()
-	tracks := make([]music.Track, 40)
+	// 108 首坐满中心一块和第 1 圈：视野里没有空位，滚到尽头才要第一批。
+	tracks := make([]music.Track, 108)
 	for i := range tracks {
 		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
 	}
@@ -1514,17 +1765,17 @@ func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 
-	// 滚到墙的右下角：第一批 8 条重复进队列但不上墙，8 条新歌上墙。
+	// 滚到墙的尽头：第一批 8 条重复进队列但不上墙，8 条新歌上墙。
 	tt.Wheel(600, 400, -4000, 0)
 	tt.Wheel(600, 400, 0, 4000)
 	tt.Frame()
 	tt.Frame()
-	if got := len(a.pl.Queue()); got != 56 {
-		t.Fatalf("the first batch left %d queue entries, want 56", got)
+	if got := len(a.pl.Queue()); got != 124 {
+		t.Fatalf("the first batch left %d queue entries, want 124", got)
 	}
 	vis := wallShown(a)
-	if len(vis) != 48 {
-		t.Fatalf("the wall lays out %d songs, want 48", len(vis))
+	if len(vis) != 116 {
+		t.Fatalf("the wall lays out %d songs, want 116", len(vis))
 	}
 	order, _ := a.pl.PlayOrder()
 	if got := a.pl.Queue()[order[vis[len(vis)-1]]].Name; got != "新歌1-15" {
@@ -1537,7 +1788,7 @@ func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 	if asked != 2 {
 		t.Fatalf("the wall asked %d times, want a second try after the throttle", asked)
 	}
-	if got := len(wallShown(a)); got != 48 {
+	if got := len(wallShown(a)); got != 116 {
 		t.Fatalf("duplicate recordings grew the wall to %d songs", got)
 	}
 	tt.Advance(2 * time.Second)
@@ -1552,7 +1803,8 @@ func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 // 聚合漫游入口同样适用：缓冲里与队列同录音的歌被混排过滤，新歌才接上墙。
 func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 	a := newTestApp()
-	tracks := make([]music.Track, 40)
+	// 108 首坐满中心一块和第 1 圈：滚到尽头才轮到漫游续取。
+	tracks := make([]music.Track, 108)
 	for i := range tracks {
 		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
 	}
@@ -1582,11 +1834,12 @@ func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 	tt.Wheel(600, 400, 0, 4000)
 	tt.Frame()
 	tt.Frame()
-	if got := len(a.pl.Queue()); got != 48 {
-		t.Fatalf("the roam feed left %d songs, want 48", got)
+	// 缓冲里的 8 条重复被混排挡在队列外，只有 8 条新歌进来，全部上墙。
+	if got := len(a.pl.Queue()); got != 116 {
+		t.Fatalf("the roam feed left %d songs, want 116", got)
 	}
-	if got := len(wallShown(a)); got != 48 {
-		t.Errorf("the wall lays out %d songs, want 48", got)
+	if got := len(wallShown(a)); got != 116 {
+		t.Errorf("the wall lays out %d songs, want 116", got)
 	}
 }
 
@@ -1623,7 +1876,8 @@ func TestWallShowsOneCopyOfARepeatedLive(t *testing.T) {
 // 电台回包为空时不连着要：等够退避时间再试。
 func TestWallDoesNotKeepAskingAnEmptyRadio(t *testing.T) {
 	a := newTestApp()
-	tracks := make([]music.Track, 40)
+	// 108 首坐满中心一块和第 1 圈：那一声要，是滚到尽头的那一次。
+	tracks := make([]music.Track, 108)
 	for i := range tracks {
 		tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i), "歌手")
 	}
