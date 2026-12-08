@@ -3,7 +3,6 @@ package app
 import (
 	"embed"
 	"image/jpeg"
-	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -115,7 +114,7 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			pillButton(c.Key("background"), iconDown, T("Stage background"), p.sidebar, p.text).Label(T("Stage background")),
 			func(menu *ui.Menu) { a.stageBackgroundMenu(c, menu) })
 		a.stageControlMenu(
-			pillButton(c.Key("colors"), iconDown, T("AI Stage"), p.sidebar, p.text).Label(T("AI Stage")),
+			pillButton(c.Key("colors"), iconDown, T("Song Colors"), p.sidebar, p.text).Label(T("Song Colors")),
 			a.stagePaletteMenu)
 		a.stageControlMenu(
 			pillButton(c.Key("beats"), iconDown, T("Beat effects"), p.sidebar, p.text).Label(T("Beat effects")),
@@ -155,16 +154,14 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			ui.Text(c, T("Sparks")).FontSize(12).TextColor(p.text)
 		}
 	})
-	// 只有配置了 AI 连接才提供自动配置开关；关掉不影响已生成的结果。
-	if strings.TrimSpace(a.settings.AIBaseURL) != "" && strings.TrimSpace(a.settings.AIModel) != "" {
-		ui.Row(c.Key("auto-options")).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Box(c).Grow(1)
-			if ui.Switch(c.Key("stage-auto"), &a.settings.StageAutoConfig).Label(T("AI auto stage")).Changed() {
-				a.saveStageDisplay()
-			}
-			ui.Text(c, T("AI auto stage")).FontSize(12).TextColor(p.text)
-		})
-		ui.Text(c, T("Uses your model per song and preloads 10 songs when you open Up Next, which may incur charges.")).
-			FontSize(11).TextColor(p.muted)
-	}
+	// 随机开关不需要 AI 连接；手动生成配色仍取决于 AI 配置。
+	ui.Row(c.Key("auto-options")).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Box(c).Grow(1)
+		if ui.Switch(c.Key("stage-random"), &a.settings.StageRandom).Label(T("Random stage")).Changed() {
+			a.saveStageDisplay()
+		}
+		ui.Text(c, T("Random stage")).FontSize(12).TextColor(p.text)
+	})
+	ui.Text(c, T("Each song keeps one random style and background; songs you change manually stay as you set them.")).
+		FontSize(11).TextColor(p.muted)
 }

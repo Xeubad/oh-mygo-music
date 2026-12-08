@@ -21,12 +21,9 @@ type songStagePalette struct {
 	Colors  ai.StagePalette `json:"colors"`
 	Theme   *ai.StageTheme  `json:"theme,omitempty"`
 	Cover   bool            `json:"cover,omitempty"`
-	// v3：AI 为整首歌选的舞台配置。Locked 表示用户手动改过，
-	// 之后不再自动覆盖这首歌。
+	// v3：锁定的舞台配置。Locked 表示用户手动改过，随机不再覆盖这首歌。
 	Style      string `json:"style,omitempty"`
 	Background string `json:"background,omitempty"`
-	Beats      string `json:"beats,omitempty"`
-	Reason     string `json:"reason,omitempty"`
 	Locked     bool   `json:"locked,omitempty"`
 }
 
@@ -37,10 +34,6 @@ type stageSong struct {
 	item  *music.Track
 }
 type stagePaletteJob struct{ useWhenReady bool }
-type stagePaletteTask struct {
-	song  stageSong
-	track music.Track
-}
 type stagePaletteState struct {
 	jobs         map[stageSong]*stagePaletteJob
 	excerptFor   stageSong
@@ -49,12 +42,6 @@ type stagePaletteState struct {
 	ink          stageInk
 	lastColors   ai.StagePalette
 	lastInk      stageInk
-	// 自动配置：失败冷却是内存状态，重启清空；pending 串行处理，
-	// 一次只发一个模型请求。
-	failed   map[stageSong]time.Time
-	pending  []stagePaletteTask
-	autoFor  stageSong
-	aheadFor stageSong
 }
 type stageInk struct{ bg, primary, secondary, accent ui.Color }
 
@@ -151,27 +138,6 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 		}
 	}
 	menu.Separator()
-	// AI 为这首歌选过的配置：显示选择与理由，锁定后提供恢复入口。
-	if exists && !entry.Cover {
-		beats := T("Off")
-		if entry.Beats == "on" {
-			beats = T("On")
-		}
-		menu.Item(T("AI Stage")).Subtitle(T(stageStyleChoice(entry.Style).label) + " · " + stageBackgroundLabel(entry.Background) + " · " + beats).Disabled(true)
-		if entry.Reason != "" {
-			menu.Item(T("Reason")).Subtitle(entry.Reason).Disabled(true)
-		}
-	}
-	if exists && !entry.Cover && entry.Locked {
-		if menu.Item(T("Restore AI Choice")).Chosen() {
-			entry.Locked, entry.Cover = false, false
-			if err := a.storeStagePalette(song, entry); err != nil {
-				a.toast = T("Colors applied for this session; could not save")
-			} else {
-				a.toast = T("AI choice restored")
-			}
-		}
-	}
 	if strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
 		if menu.Item(T("Configure AI Connection")).Chosen() {
 			a.settingsPage, a.settingsQuery = "ai", ""
@@ -188,55 +154,46 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 			a.stagePalette.excerptFor = stageSong{}
 		}
 	}
-	label := T("Generate Stage")
+	label := T("Generate Song Colors")
 	if exists {
-		label = T("Regenerate Stage")
+		label = T("Regenerate Song Colors")
 	}
 	if job != nil {
-		label = T("Generating…")
+		label = T("Generating Colors…")
 	}
 	if menu.Item(label).Subtitle(T("Uses your configured model and may incur a charge")).Disabled(job != nil || strings.TrimSpace(tr.Name) == "").Chosen() {
-		a.generateStageConfig(tr, false)
+		a.generateStagePalette(tr)
 	}
 }
 
-// generateStageConfig 让模型为 tr 选样式、背景、节拍和配色。auto 为
-// true 时是自动分析：不发送歌词摘录、不弹成功提示，失败静默并冷却。
-func (a *app) generateStageConfig(tr *music.Track, auto bool) {
+// generateStagePalette 让模型为当前曲生成配色；样式和背景由随机开关决定，
+// 不在这里选择。
+func (a *app) generateStagePalette(tr *music.Track) {
 	song := a.stageSong(tr)
 	if tr == nil || a.stagePalette.jobs[song] != nil || strings.TrimSpace(tr.Name) == "" {
 		return
 	}
-	if !auto && tr != a.pl.Current() {
+	if tr != a.pl.Current() {
 		return
 	}
 	title, artist := tr.Name, tr.ArtistNames()
 	var excerpt string
-	if !auto && a.stagePalette.excerptFor == song {
+	if a.stagePalette.excerptFor == song {
 		lines, _ := a.pl.Lyrics()
 		excerpt = stageExcerpt(lines)
 		a.stagePalette.excerptFor = stageSong{} // 歌词授权只对这次生成有效。
 	}
-	// 只有真正播放的这首歌才联网查曲风；队列预分析用本地描述，
-	// 避免为后 10 首各发一次搜索请求。
-	cfg := a.aiConfig(tr == a.pl.Current())
+	cfg := a.aiConfig(false)
 	if a.stagePalette.jobs == nil {
 		a.stagePalette.jobs = make(map[stageSong]*stagePaletteJob)
 	}
 	job := &stagePaletteJob{useWhenReady: true}
 	a.stagePalette.jobs[song] = job
-	if !auto {
-		a.toast = T("Generating Colors…")
-	}
-	cover := ""
-	if art := a.npArt; art != nil && !art.failed {
-		cover = stageCSSColor(art.tint)
-	}
-	styles, backgrounds := stageChoices()
+	a.toast = T("Generating Colors…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		config, err := ai.GenerateStageConfig(ctx, newAIClient(cfg), title, artist, excerpt, cover, styles, backgrounds)
+		theme, err := ai.GenerateStagePalette(ctx, newAIClient(cfg), title, artist, excerpt)
 		a.post(func() {
 			if a.stagePalette.jobs[song] != job {
 				return
@@ -244,138 +201,34 @@ func (a *app) generateStageConfig(tr *music.Track, auto bool) {
 			delete(a.stagePalette.jobs, song)
 			current := song == a.stageSong(a.pl.Current())
 			if err != nil {
-				// 自动分析失败只冷却，不打断正在听歌的用户。
-				if auto {
-					if a.stagePalette.failed == nil {
-						a.stagePalette.failed = make(map[stageSong]time.Time)
-					}
-					a.stagePalette.failed[song] = time.Now().Add(10 * time.Minute)
-				} else if current {
+				if current {
 					a.toast = stagePaletteError(err)
 				}
-				a.processStageConfigQueue()
 				return
 			}
-			// 节拍模型没下载时不能悄悄拉 133 MB；这一维留空，继续用用户
-			// 手动设置，而不是把用户的节拍效果关掉。
-			if config.Beats == "on" && !a.stageWeb.beats.ready.Load() {
-				config.Beats = ""
-			}
 			saveErr := a.storeStagePalette(song, songStagePalette{
-				Version: 3, Colors: config.Dark, Theme: &config.StageTheme,
-				Style: config.Style, Background: config.Background, Beats: config.Beats,
-				Reason: config.Reason, Cover: !job.useWhenReady,
+				Version: 2, Colors: theme.Dark, Theme: &theme, Cover: !job.useWhenReady,
 			})
-			if !auto && current {
-				switch {
-				case saveErr != nil && !job.useWhenReady:
-					a.toast = T("Song colors are available for this session only")
-				case saveErr != nil:
-					a.toast = T("Colors applied for this session; could not save")
-				case !job.useWhenReady:
-					a.toast = T("Song colors saved")
-				default:
-					a.toast = T("Song colors applied")
-				}
+			if !current {
+				return
 			}
-			a.processStageConfigQueue()
+			switch {
+			case saveErr != nil && !job.useWhenReady:
+				a.toast = T("Song colors are available for this session only")
+			case saveErr != nil:
+				a.toast = T("Colors applied for this session; could not save")
+			case !job.useWhenReady:
+				a.toast = T("Song colors saved")
+			default:
+				a.toast = T("Song colors applied")
+			}
 		})
 	}()
-}
-
-// updateStageAutoConfig 在播放开始时为当前曲排队，打开待播清单时
-// 才预分析后 10 首，避免在后台浏览时扩大付费请求范围。
-func (a *app) updateStageAutoConfig() {
-	if !a.settings.StageAutoConfig || strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
-		return
-	}
-	tr := a.pl.Current()
-	if tr == nil || !a.pl.Playing() {
-		return
-	}
-	song := a.stageSong(tr)
-	if song != a.stagePalette.autoFor {
-		a.stagePalette.autoFor = song
-		a.queueStageConfig(song, tr)
-	}
-	queueShown := a.queueOpen || a.nowPlaying && (a.npPane == paneQueue || a.npPane == paneWall)
-	if !queueShown {
-		a.stagePalette.aheadFor = stageSong{}
-	} else if a.stagePalette.aheadFor != song {
-		a.stagePalette.aheadFor = song
-		a.queueStageAhead(10)
-	}
-	a.processStageConfigQueue()
-}
-
-// queueStageConfig 把还没结果的歌放进自动分析队列。
-func (a *app) queueStageConfig(song stageSong, tr *music.Track) {
-	if a.stageConfigReady(song) {
-		return
-	}
-	for _, task := range a.stagePalette.pending {
-		if task.song == song {
-			return
-		}
-	}
-	a.stagePalette.pending = append(a.stagePalette.pending, stagePaletteTask{song: song, track: *tr})
-}
-
-// stageConfigReady 说这首歌是否已有结果、正在分析或还在失败冷却里。
-func (a *app) stageConfigReady(song stageSong) bool {
-	if a.songStagePalette(song).valid() {
-		return true
-	}
-	if a.stagePalette.jobs[song] != nil {
-		return true
-	}
-	until, cooling := a.stagePalette.failed[song]
-	return cooling && time.Now().Before(until)
-}
-
-// queueStageAhead 把当前曲之后最多 n 首还没结果、且有稳定身份的曲目
-// 排进自动分析队列；没有稳定身份的歌不写入设置，也不预分析。
-func (a *app) queueStageAhead(n int) {
-	order, at := a.pl.PlayOrder()
-	if at < 0 {
-		return
-	}
-	queue := a.pl.Queue()
-	// 上限按播放位置计算，跳过缓存时也不扩展到第 11 首及以后的歌曲。
-	for _, idx := range order[at+1 : min(len(order), at+1+n)] {
-		if idx < 0 || idx >= len(queue) {
-			continue
-		}
-		item := &queue[idx]
-		song := a.stageSong(item)
-		if song.key == "" || a.stageConfigReady(song) {
-			continue
-		}
-		a.queueStageConfig(song, item)
-	}
-}
-
-// processStageConfigQueue 串行处理自动分析：一次只发一个请求，避免
-// 服务商限流。
-func (a *app) processStageConfigQueue() {
-	// 开关关掉后不再发起自动请求，尚未处理的预分析直接丢弃。
-	if !a.settings.StageAutoConfig {
-		a.stagePalette.pending = nil
-		return
-	}
-	if len(a.stagePalette.pending) == 0 || len(a.stagePalette.jobs) > 0 {
-		return
-	}
-	task := a.stagePalette.pending[0]
-	a.stagePalette.pending = a.stagePalette.pending[1:]
-	a.generateStageConfig(&task.track, true)
 }
 
 func stagePaletteError(err error) string {
 	var service *ai.HTTPError
 	switch {
-	case errors.Is(err, ai.ErrInvalidStageConfig):
-		return T("AI returned an invalid stage. Your manual settings were kept.")
 	case errors.Is(err, ai.ErrInvalidPalette):
 		return T("Invalid palette from the model. Try generating again.")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -425,7 +278,8 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 		return base
 	}
 	entry := a.songStagePalette(a.stageSong(tr))
-	if !entry.valid() || entry.Cover {
+	// 只锁定了样式和背景、没带配色的结果不应该覆盖当前的文字颜色。
+	if !entry.valid() || entry.Cover || !entry.Colors.Valid() {
 		return base
 	}
 	if entry.Colors != a.stagePalette.lastColors {
@@ -435,49 +289,62 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 	return a.stagePalette.lastInk
 }
 
-// stageStyleFor 取当前曲实际使用的样式：AI 为这首歌选过且未被手动
-// 覆盖时用它的选择，否则用全局设置。
+// stageStyleFor 取当前曲实际使用的样式：手动改过的歌用手动设置，
+// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageStyleFor(tr *music.Track) string {
-	if entry := a.songStagePalette(a.stageSong(tr)); entry.valid() && !entry.Locked &&
-		entry.Style != "" && stageStylePick(entry.Style) {
-		return entry.Style
+	song := a.stageSong(tr)
+	if entry := a.songStagePalette(song); entry.valid() && entry.Locked {
+		return a.stageStyleSetting()
 	}
+	if a.settings.StageRandom {
+		return randomStageStyle(song)
+	}
+	return a.stageStyleSetting()
+}
+
+func (a *app) stageStyleSetting() string {
 	if a.settings.StageStyle == "" {
 		return "classic"
 	}
 	return a.settings.StageStyle
 }
 
-// stageBackgroundFor 取当前曲实际使用的背景，回退到隐现。
+// stageBackgroundFor 取当前曲实际使用的背景：手动改过的歌用手动设置，
+// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageBackgroundFor(tr *music.Track) string {
-	if entry := a.songStagePalette(a.stageSong(tr)); entry.valid() && !entry.Locked &&
-		entry.Background != "" && stageBackgroundPick(entry.Background) {
-		return entry.Background
+	song := a.stageSong(tr)
+	if entry := a.songStagePalette(song); entry.valid() && entry.Locked {
+		return a.stageBackgroundSetting()
 	}
+	if a.settings.StageRandom {
+		return randomStageBackground(song)
+	}
+	return a.stageBackgroundSetting()
+}
+
+func (a *app) stageBackgroundSetting() string {
 	if a.settings.StageBackground == "" {
 		return "latent"
 	}
 	return a.settings.StageBackground
 }
 
-// stageBeatsFor 取当前曲实际使用的节拍模式：AI 选过且模型就绪时
-// 用它的选择，否则用全局设置。
-func (a *app) stageBeatsFor(tr *music.Track) string {
-	if entry := a.songStagePalette(a.stageSong(tr)); entry.valid() && !entry.Locked &&
-		entry.Beats != "" && (entry.Beats != "on" || a.stageWeb.beats.ready.Load()) {
-		return entry.Beats
-	}
+// stageBeatsFor 只按全局设置，节拍不参与随机。
+func (a *app) stageBeatsFor(*music.Track) string {
 	return a.settings.StageBeatMode
 }
 
-// lockStageConfig 标记这首歌由用户手动控制：AI 结果保留，但之后不再
-// 自动覆盖样式、背景和节拍。
+// lockStageConfig 标记这首歌由用户手动控制：随机不再覆盖样式和背景。
+// 没有 AI 结果的歌也建一条空记录，否则锁定标记没有地方放。
 func (a *app) lockStageConfig(song stageSong) {
 	entry := a.songStagePalette(song)
-	if !entry.valid() || entry.Locked {
+	if entry.Locked {
 		return
 	}
 	entry.Locked = true
+	if entry.Version == 0 {
+		entry.Version = 3
+	}
 	if err := a.storeStagePalette(song, entry); err != nil {
 		a.toast = T("Colors applied for this session; could not save")
 	}
@@ -490,8 +357,11 @@ func (e songStagePalette) valid() bool {
 	case 2:
 		return e.Theme.Valid()
 	case 3:
-		// 样式和背景允许缺省（只带配色的旧结果），但给了就必须在清单里。
-		return e.Theme.Valid() && (e.Style == "" || stageStylePick(e.Style)) &&
+		// 只锁定样式和背景、没有配色的结果也有效；给了配色就必须合法。
+		if e.Theme != nil && !e.Theme.Valid() {
+			return false
+		}
+		return (e.Style == "" || stageStylePick(e.Style)) &&
 			(e.Background == "" || stageBackgroundPick(e.Background))
 	}
 	return false

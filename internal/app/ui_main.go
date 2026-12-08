@@ -24,7 +24,6 @@ func (a *app) view(c *ui.Context) {
 	c.SetTheme(&t)
 
 	a.checkSleepTimer()
-	a.updateStageAutoConfig()
 	a.shortcuts(c)
 	if a.nowPlaying {
 		a.queueOpen = false

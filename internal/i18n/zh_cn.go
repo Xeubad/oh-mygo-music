@@ -2,8 +2,6 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
-	"Uses your model per song and preloads 10 songs when you open Up Next, which may incur charges.": "开启后按歌调用当前模型，查看待播清单时预分析后 10 首，可能产生费用。",
-
 	"Enter Full Screen": "进入全屏",
 	"Exit Full Screen":  "退出全屏",
 	"Beat effects":      "智能动感", "Cached analysis only": "仅使用已存分析", "Analyze available audio": "分析本地可读音频",
@@ -898,15 +896,8 @@ var zhCN = map[string]string{
 	"Mindscape":                        "心象",
 	"Fume":                             "浮名",
 	"Song Colors":                      "本曲配色",
-	"AI Stage":                         "AI 舞台配置",
-	"AI auto stage":                    "AI 自动配置舞台",
-	"Generate Stage":                   "用 AI 生成舞台配置",
-	"Regenerate Stage":                 "重新生成舞台配置",
-	"Generating…":                      "正在生成舞台配置…",
-	"Restore AI Choice":                "恢复 AI 配置",
-	"AI choice restored":               "已恢复 AI 配置",
-	"Reason":                           "理由",
-	"AI returned an invalid stage. Your manual settings were kept.": "AI 返回的舞台配置无效，已保留手动设置",
+	"Random stage":                     "随机舞台",
+	"Each song keeps one random style and background; songs you change manually stay as you set them.": "每首歌固定随机一套样式和背景；手动改过的歌保持你的设置。",
 	"Use Cover Colors":                 "使用封面配色",
 	"Use Saved Colors":                 "使用已保存配色",
 	"Configure AI Connection":          "配置 AI 连接",

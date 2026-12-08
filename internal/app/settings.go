@@ -126,9 +126,9 @@ type settings struct {
 	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
-	// StageAutoConfig 让 AI 在歌曲开始播放时选样式、背景、节拍和配色；
-	// 默认关闭，配好 AI 连接后才显示入口。
-	StageAutoConfig bool `json:"stageAutoConfig,omitempty"`
+	// StageRandom 按歌曲身份为每首歌固定随机样式和背景；手动改过样式的
+	// 歌保持手动选择。AI 配色仍由「Generate Song Colors」单独触发。
+	StageRandom bool `json:"stageRandom,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing

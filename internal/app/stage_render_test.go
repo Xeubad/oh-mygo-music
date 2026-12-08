@@ -95,7 +95,7 @@ func TestFoliaStageFrames(t *testing.T) {
 	if err := tt.Click(T("Stage Style")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click(T("AI Stage")); err != nil {
+	if err := tt.Click(T("Song Colors")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.ChooseMenuItem(T("Use Cover Colors")); err != nil {
