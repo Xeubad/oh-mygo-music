@@ -40,6 +40,7 @@ type stageWebHost struct {
 	cancel                       context.CancelFunc
 	out                          chan stageWebUpdate
 	open, opening, ready, failed bool
+	presented                    bool
 	settingsOpen                 bool
 	ink                          stageInk
 	epoch, coverID               uint64
@@ -192,9 +193,6 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		return
 	}
 	if action == "ready" {
-		if s.deadline != nil {
-			s.deadline.Stop()
-		}
 		s.ready, s.force = true, true
 		return
 	}
@@ -257,7 +255,7 @@ func (a *app) webStageFailure() {
 
 func (a *app) leaveWebStage() {
 	s := &a.stageWeb
-	s.open, s.opening, s.ready = false, false, false
+	s.open, s.opening, s.ready, s.presented = false, false, false, false
 	s.settingsOpen = false
 	s.ink = stageInk{}
 	if s.deadline != nil {
@@ -282,7 +280,7 @@ func (a *app) leaveWebStage() {
 
 func (a *app) openWebStage() {
 	s := &a.stageWeb
-	s.opening = false
+	s.opening, s.presented = false, false
 	if !s.open || a.win == nil || !mygo.WebViewAvailable() {
 		a.webStageFailure()
 		return
@@ -317,12 +315,15 @@ func (a *app) openWebStage() {
 	s.cancel, s.out = cancel, make(chan stageWebUpdate, 3)
 	s.deadline = time.AfterFunc(20*time.Second, func() {
 		a.post(func() {
-			if s.view == view && !s.ready {
+			if s.view == view && !s.presented {
 				a.webStageFailure()
 			}
 		})
 	})
 	go func(out <-chan stageWebUpdate) {
+		// 这里等两帧才撤加载页：update 已执行只代表脚本收到场景，
+		// 第二次 requestAnimationFrame 返回时浏览器已经实际呈现首帧。
+		framed := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -340,6 +341,36 @@ func (a *app) openWebStage() {
 						}
 					})
 					return
+				}
+				if !framed {
+					// 隐藏窗口可能永远不触发绘制帧；超时只作兜底，可见窗口
+					// 通常会在下一两次刷新后先完成两帧握手。
+					if _, err := page.EvalContext(ctx, `new Promise(resolve => {
+						let done = false;
+						const finish = () => { if (!done) { done = true; resolve(true); } };
+						requestAnimationFrame(() => requestAnimationFrame(finish));
+						setTimeout(finish, 250);
+					})`); err != nil {
+						if ctx.Err() == nil {
+							a.post(func() {
+								if s.view == view {
+									a.webStageFailure()
+								}
+							})
+						}
+						return
+					}
+					framed = true
+					a.post(func() {
+						if s.view != view || s.failed {
+							return
+						}
+						s.presented = true
+						if s.deadline != nil {
+							s.deadline.Stop()
+							s.deadline = nil
+						}
+					})
 				}
 			}
 		}

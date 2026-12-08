@@ -318,6 +318,7 @@ var zhCN = map[string]string{
 	"Could not copy lyrics":                 "歌词复制失败，请重试",
 	"Lyrics copied":                         "歌词已复制",
 	"Loading lyrics…":                       "正在加载歌词…",
+	"Preparing lyric stage…":                "正在准备歌词舞台…",
 	"Could not load lyrics":                 "歌词加载失败",
 	"Retry Lyrics":                          "重试加载歌词",
 	"Share the song without lyrics":         "可直接分享不含歌词的歌曲卡片",

@@ -185,7 +185,7 @@ func TestStageControlsFrames(t *testing.T) {
 	a, _ := stagePreviewSong()
 	a.pl.Seek(15900 * time.Millisecond)
 	a.webStageTheme(stageWebKey{light: true}, songStagePalette{})
-	a.stageWeb.open, a.stageWeb.ready, a.stageWeb.ink = true, true, a.stagePalette.ink
+	a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
 	tt := ui.NewTesterWith(a.view, 1166, 756, ui.TesterOptions{Dark: false})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Move(580, 300)

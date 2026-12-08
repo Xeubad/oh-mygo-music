@@ -507,7 +507,10 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 				ui.Column(c.Key("native-stage")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 					Children(func() { a.stage(c, tr, accent) })
 			}
-			a.stageControlLayers(c, tr, art, accent, w)
+			// 首帧遮罩期间先不建播控，避免加载页后面的控件被无窗口测试和辅助技术先看到。
+			if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
+				a.stageControlLayers(c, tr, art, accent, w)
+			}
 			return
 		}
 		// 墙的关闭条在墙之后绘制，普通播放页保留顶部的布局占位。

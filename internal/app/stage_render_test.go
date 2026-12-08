@@ -50,7 +50,7 @@ func TestStagePanelFrames(t *testing.T) {
 		a.settings.StageStyle = "cadenza"
 		a.pl.Seek(15900 * time.Millisecond)
 		a.webStageTheme(stageWebKey{light: !sample.dark}, songStagePalette{})
-		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.ink = true, true, a.stagePalette.ink
+		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
 		tt := ui.NewTesterWith(a.view, sample.width, sample.height, ui.TesterOptions{Dark: sample.dark})
 		tt.Move(float32(sample.width)/2, 180)
 		settled(tt)

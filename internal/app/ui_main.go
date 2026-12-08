@@ -96,6 +96,7 @@ func (a *app) view(c *ui.Context) {
 		// 推荐条画在封面页之后：封面页打开时浏览页整个不再绘制，放在
 		// 浏览页里就永远看不到它。
 		a.aiSuggestOverlay(c, npOpen && npSettled)
+		a.stageLoading(c)
 	})
 	a.backgroundTasksLayer(c)
 	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。

@@ -106,6 +106,20 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(70 * time.Millisecond)
 					}
+					// 首帧遮罩要等网页实际呈现后才撤；隐藏窗口没有真实刷新，
+					// 生产代码会由短超时完成握手，这里按同一门闩验收。
+					var presented bool
+					for !presented {
+						mygo.RunOnMain(func() {
+							driver.Frame()
+							presented = a.stageWeb.presented
+						})
+						if ctx.Err() != nil {
+							result = fmt.Errorf("stage loading did not clear after the first scene")
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
 					mygo.RunOnMain(func() {
 						// 隐藏控件时上下边缘都应透出真实网页，标题栏仅保留输入命中区。
 						settled(driver)
