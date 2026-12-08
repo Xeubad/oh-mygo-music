@@ -74,6 +74,13 @@ const stageBuild = {
       // 让 Chrome 软件后端直接使用 Skia 位图，避免逐帧通过 SwiftShader 往返合成文字。
       code=code.replaceAll("getContext('2d')", "getContext('2d', globalThis.mygoSoftwareStage ? {willReadFrequently:true} : undefined)");
     }
+    if (!reference && id.endsWith('/backgrounds/common/entry.tsx')) {
+      // 降低动效与软件渲染仍应响应暗角、几何图形开关；静态层不订阅音频和动画时钟。
+      return `import StaticCommonBackground from '../../../../../mygo/StaticCommonBackground';\n` + code
+        .replace('{!staticMode && (', `{staticMode ? (
+                    <StaticCommonBackground config={common} color={theme.secondaryColor} />
+                ) : (`);
+    }
     if (!reference && id.endsWith('/backgrounds/latent/LatentBackground.tsx')) {
       // 软件 WebGL 的双层整屏 shader 占满 CPU。限制背景像素数，正文画布继续使用设备分辨率。
       return code.replaceAll('maxPixelCount={MAX_SHADER_PIXELS}','maxPixelCount={globalThis.mygoSoftwareStage ? 64000 : MAX_SHADER_PIXELS}')
