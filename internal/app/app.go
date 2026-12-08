@@ -181,6 +181,7 @@ type app struct {
 
 	npWindowTheme  mygo.ThemeSource // 播放页上一次设置的窗口按钮配色。
 	stagePanelOpen bool
+	stagePreview   stagePreviewMotion
 	stageControls  stageControlState
 
 	nowPlaying    bool

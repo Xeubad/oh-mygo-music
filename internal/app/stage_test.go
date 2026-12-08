@@ -135,6 +135,97 @@ func TestStageStylePanel(t *testing.T) {
 	}
 }
 
+// 悬停只播放一张卡，移出即停，减少动效时始终显示静图。
+func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	tt.Frame()
+	tt.Move(600, 400)
+	tt.Advance(time.Second)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	card, ok := tt.Find("Fume")
+	if !ok {
+		t.Fatal("missing Fume preview")
+	}
+	x, y := card.X+card.W/2, card.Y+card.H/2
+	tt.Move(x, y)
+	tt.Frame()
+	if a.stagePreview.strip != nil {
+		t.Fatal("hover started the preview before the dwell time")
+	}
+	tt.Advance(stagePreviewDelay + time.Second/2)
+	if a.stagePreview.candidate != "fume" || a.stagePreview.strip == nil || a.stagePreview.src.Y <= 0 {
+		t.Fatalf("hover did not play the candidate: %+v", a.stagePreview)
+	}
+	for i := 0; i < len(stageStyles)+4 && !tt.Focused("Steps"); i++ {
+		tt.Key(0, ui.KeyTab)
+	}
+	tt.Advance(stagePreviewDelay + time.Second/2)
+	if !tt.Focused("Steps") || a.stagePreview.candidate != "partita" || a.stagePreview.strip == nil || a.stageStyleFor(a.pl.Current()) == "partita" {
+		t.Fatalf("keyboard focus did not preview the card independently of selection: %q", a.stagePreview.candidate)
+	}
+	tt.Move(2, 2)
+	tt.Frame()
+	if a.stagePreview.strip != nil {
+		t.Fatal("preview continued after leaving the card")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Move(x, y)
+	tt.Advance(time.Second)
+	if a.stagePreview.candidate != "" || a.stagePreview.strip != nil {
+		t.Fatal("reduced motion started a hover preview")
+	}
+}
+
+// 两个快捷按钮各自修改对应主题的参数，和高级设置共用存盘值，保留其他调节项。
+func TestStageQuickTuningSurvivesReopen(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settings.StageTunings = map[string]json.RawMessage{"fume": json.RawMessage(`{"cameraSpeed":1.2}`)}
+	a.nowPlaying, a.npPane = true, paneStage
+	a.stageWeb.ready = true
+	tt.Frame()
+	tt.Move(600, 400)
+	tt.Advance(time.Second)
+	for _, sample := range []struct{ card, initial, changed, id string }{
+		{"Fume", "Camera: Smooth", "Camera: Stepped", "fume"},
+		{"Steps", "Guide lines: On", "Guide lines: Off", "partita"},
+	} {
+		for _, label := range []string{"Stage Style", sample.card, sample.initial} {
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tt.Key(0, ui.KeyEscape)
+		data, err := os.ReadFile(a.settings.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.settings.StageTunings = nil
+		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.StageTunings[sample.id] == nil {
+			t.Fatalf("lost %s tuning on reload: %v", sample.id, err)
+		}
+		if err := tt.Click("Stage Style"); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := tt.Find(sample.changed); !ok {
+			t.Fatalf("reopened %s did not reflect the saved setting", sample.card)
+		}
+		tt.Key(0, ui.KeyEscape)
+	}
+	var fume struct {
+		CameraSpeed        float64
+		CameraTrackingMode string
+	}
+	var partita struct{ ShowGuideLines *bool }
+	if json.Unmarshal(a.settings.StageTunings["fume"], &fume) != nil || fume.CameraSpeed != 1.2 || fume.CameraTrackingMode != "stepped" ||
+		json.Unmarshal(a.settings.StageTunings["partita"], &partita) != nil || partita.ShowGuideLines == nil || *partita.ShowGuideLines {
+		t.Fatalf("saved values differed from the renderer settings: %s", a.settings.StageTunings)
+	}
+}
+
 // 浮名在倒拖时恢复同一个字素边界；组合音标与家庭 emoji 不能被拆成几笔。
 func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 	lines := []lyrics.Line{{At: time.Second, End: 5 * time.Second, WordsSource: true, Text: "e\u0301👩‍👧风",

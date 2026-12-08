@@ -16,6 +16,44 @@ import (
 
 var testStagePalette = ai.StagePalette{Background: "#152333", Primary: "#fff5da", Secondary: "#a4c3d4", Accent: "#f8ba62"}
 
+// 摘录的标色只预览当前歌词能读到的字，切换本曲配色来源后收起旧示例。
+func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
+	a, lines := stagePreviewSong()
+	word := ai.StageWordColor{Word: "潮声", Color: "#f8ba62"}
+	theme := &ai.StageTheme{Light: testStagePalette, Dark: testStagePalette, WordColors: []ai.StageWordColor{word}}
+	if text, got := stagePaletteSample(lines, theme); text != "风把潮声写成信" || got != word {
+		t.Fatalf("lyric sample %q, %+v", text, got)
+	}
+	if _, got := stagePaletteSample(lines[:1], theme); got.Word != "" {
+		t.Fatal("a lyric with no matching word was presented as a match")
+	}
+	tr := a.pl.Current()
+	if err := a.storeStagePalette(a.stageSong(tr), songStagePalette{Version: 2, Theme: theme}); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Move(600, 200)
+	settled(tt)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Song Colors"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("潮声") {
+		t.Fatal("saved colors did not show the highlighted lyric")
+	}
+	if err := tt.ChooseMenuItem("Use Cover Colors"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Song Colors"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("潮声") || !a.songStagePalette(a.stageSong(tr)).Cover {
+		t.Fatal("cover colors kept showing the saved theme's highlighted word")
+	}
+}
+
 // 同色、极亮和极暗返回都要在最亮的合成背景上可读，存盘失败仍能在本次会话使用。
 func TestStagePaletteContrastAndWriteFailure(t *testing.T) {
 	long := lyrics.Build("[00:01]"+strings.Repeat("夜", 400), "")

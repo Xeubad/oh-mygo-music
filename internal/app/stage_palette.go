@@ -117,7 +117,10 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	entry := a.songStagePalette(song)
 	job := a.stagePalette.jobs[song]
 	exists := entry.hasColors()
-	if menu.Item(T("Use Cover Colors")).Radio(!exists || entry.Cover).Chosen() {
+	coverLabel := T("Use Cover Colors")
+	savedLabel := T("Use Saved Colors")
+	cover := menu.Item(coverLabel).Radio(!exists || entry.Cover)
+	if cover.Chosen() {
 		if job != nil {
 			job.useWhenReady = false
 		}
@@ -128,15 +131,47 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 			}
 		}
 	}
-	if exists && menu.Item(T("Use Saved Colors")).Radio(!entry.Cover).Chosen() {
-		if job != nil {
-			job.useWhenReady = true
+	selected, selectedLabel := cover, coverLabel
+	active := songStagePalette{}
+	if exists {
+		saved := menu.Item(savedLabel).Radio(!entry.Cover)
+		if saved.Chosen() {
+			if job != nil {
+				job.useWhenReady = true
+			}
+			entry.Cover = false
+			if a.storeStagePalette(song, entry) != nil {
+				a.toast = T("Colors applied for this session; could not save")
+			}
 		}
-		entry.Cover = false
-		if a.storeStagePalette(song, entry) != nil {
-			a.toast = T("Colors applied for this session; could not save")
+		if !entry.Cover {
+			selected, selectedLabel, active = saved, savedLabel, entry
 		}
 	}
+	ink, _ := stageThemeInk(stageWebKey{light: !a.pal.dark, art: a.npArt}, active)
+	lines, _ := a.pl.Lyrics()
+	line, word := stagePaletteSample(a.stageLyrics(tr, lines), active.Theme)
+	// 在当前选项里显示实际颜色；禁用菜单项会把整张色样一起调灰。
+	selected.Content(func(item ui.MenuItemContent) {
+		c := item.Context
+		ui.Column(c).Gap(6).Padding(4, 0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, selectedLabel).FontSize(13).TextColor(item.Text).Grow(1)
+				for i, color := range []ui.Color{ink.bg, ink.primary, ink.secondary, ink.accent} {
+					ui.Box(c.Key(i)).Size(14, 14).Radius(4).Background(color).Border(1, item.Muted.Alpha(0.45))
+				}
+			})
+			if word.Word != "" {
+				before, after, _ := strings.Cut(line, word.Word)
+				ui.RichText(c).Padding(7, 9).Radius(6).Background(ink.bg).FontSize(13).TextColor(ink.primary).
+					Children(func() {
+						ui.Text(c, before)
+						ui.Text(c, word.Word).TextColor(readableOn(ink.bg, ui.Hex(word.Color))).FontWeight(650)
+						ui.Text(c, after)
+					})
+			}
+		})
+	})
 	menu.Separator()
 	if strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
 		if menu.Item(T("Configure AI Connection")).Chosen() {
@@ -146,7 +181,6 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 		}
 		return
 	}
-	lines, _ := a.pl.Lyrics()
 	include := a.stagePalette.excerptFor == song
 	if menu.Item(T("Include Lyric Excerpt")).Subtitle(T("Up to 8 lines and 300 characters")).Checked(include).Disabled(job != nil || len(lines) == 0).Chosen() {
 		a.stagePalette.excerptFor = song
@@ -164,6 +198,21 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	if menu.Item(label).Subtitle(T("Uses your configured model and may incur a charge")).Disabled(job != nil || strings.TrimSpace(tr.Name) == "").Chosen() {
 		a.generateStagePalette(tr)
 	}
+}
+
+// 预览只用当前显示歌词里实际命中的词，避免用另一首或原文已隐藏的摘录。
+func stagePaletteSample(lines []lyrics.Line, theme *ai.StageTheme) (string, ai.StageWordColor) {
+	if !theme.Valid() || len(theme.WordColors) == 0 {
+		return "", ai.StageWordColor{}
+	}
+	for _, line := range lines {
+		for _, word := range theme.WordColors {
+			if strings.Contains(line.Text, word.Word) {
+				return line.Text, word
+			}
+		}
+	}
+	return "", ai.StageWordColor{}
 }
 
 // generateStagePalette 让模型为当前曲生成配色；样式和背景由随机开关决定，
@@ -317,8 +366,7 @@ func (a *app) stageStyleSetting() string {
 func (a *app) stageBackgroundFor(tr *music.Track) string {
 	song := a.stageSong(tr)
 	entry := a.songStagePalette(song)
-	if entry.Locked && entry.Background != "" && stageBackgroundPick(entry.Background) &&
-		(entry.Background != "url" || a.settings.StageBackgroundURL != "") {
+	if entry.Locked && entry.Background != "" && stageBackgroundPick(entry.Background) {
 		return entry.Background
 	}
 	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
@@ -422,7 +470,7 @@ func readableOn(bg, fg ui.Color) ui.Color {
 	}
 }
 
-func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]any {
+func stageThemeInk(key stageWebKey, entry songStagePalette) (stageInk, ai.StagePalette) {
 	p := entry.Colors
 	if entry.Theme.Valid() {
 		if key.light {
@@ -447,6 +495,11 @@ func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]
 	}
 	bg := ui.Hex(p.Background)
 	ink := stageInk{bg: bg, primary: readableOn(bg, ui.Hex(p.Primary)), secondary: readableOn(bg, ui.Hex(p.Secondary)), accent: readableOn(bg, ui.Hex(p.Accent))}
+	return ink, p
+}
+
+func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]any {
+	ink, p := stageThemeInk(key, entry)
 	a.stagePalette.ink = ink
 	intensity := "normal"
 	switch key.intensity {
@@ -459,7 +512,7 @@ func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]
 	if entry.Theme.Valid() {
 		words := make([]ai.StageWordColor, 0, len(entry.Theme.WordColors))
 		for _, w := range entry.Theme.WordColors {
-			w.Color = stageCSSColor(readableOn(bg, ui.Hex(w.Color)))
+			w.Color = stageCSSColor(readableOn(ink.bg, ui.Hex(w.Color)))
 			words = append(words, w)
 		}
 		t["wordColors"], t["lyricsIcons"] = words, entry.Theme.Icons

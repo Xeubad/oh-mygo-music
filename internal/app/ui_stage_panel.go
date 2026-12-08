@@ -2,15 +2,17 @@ package app
 
 import (
 	"embed"
+	"encoding/json"
 	"image/jpeg"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // 用 TestFoliaEmbeddedFrames 的自写歌词样例截取静帧，打开面板时不用并行启动各个渲染器。
 //
-//go:embed stagepreviews/*.jpg
+//go:embed stagepreviews/*.jpg stagepreviews/motion/*.jpg
 var stagePreviewFiles embed.FS
 
 var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
@@ -33,6 +35,56 @@ var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 	return previews
 })
 
+const (
+	stagePreviewDelay = 280 * time.Millisecond
+	stagePreviewFPS   = 12
+	stagePreviewTileW = 160
+	stagePreviewTileH = 90
+)
+
+type stagePreviewMotion struct {
+	candidate string
+	from      time.Time
+	strip     *ui.Bitmap
+	src       ui.Rect
+}
+
+// 播放原舞台样例的帧图，只解码当前候选；整个面板最多保留一张动态预览。
+func (m *stagePreviewMotion) frame(c *ui.Context, candidate string) {
+	if c.Preferences().ReduceMotion || c.WindowHidden() {
+		candidate = ""
+	}
+	if candidate != m.candidate {
+		*m = stagePreviewMotion{candidate: candidate, from: c.Now().Add(stagePreviewDelay)}
+	}
+	if candidate == "" {
+		return
+	}
+	if remain := m.from.Sub(c.Now()); remain > 0 {
+		c.After(remain)
+		return
+	}
+	if m.strip == nil {
+		file, err := stagePreviewFiles.Open("stagepreviews/motion/" + candidate + ".jpg")
+		if err != nil {
+			return
+		}
+		img, err := jpeg.Decode(file)
+		file.Close()
+		if err != nil || img.Bounds().Dx() != stagePreviewTileW || img.Bounds().Dy()%stagePreviewTileH != 0 {
+			return
+		}
+		m.strip = ui.NewBitmap(img)
+	}
+	_, h := m.strip.Size()
+	frameStep := time.Second / stagePreviewFPS
+	frame := min(int(c.Now().Sub(m.from)/frameStep), h/stagePreviewTileH-1)
+	if frame < h/stagePreviewTileH-1 {
+		c.After(m.from.Add(time.Duration(frame+1) * frameStep).Sub(c.Now()))
+	}
+	m.src = ui.Rect{Y: float32(frame * stagePreviewTileH), W: stagePreviewTileW, H: stagePreviewTileH}
+}
+
 func (a *app) saveStageDisplay() {
 	if err := a.settings.save(); err != nil {
 		a.toast = T("Could not save display preferences")
@@ -41,6 +93,7 @@ func (a *app) saveStageDisplay() {
 
 func (a *app) stagePanel(c *ui.Context) {
 	if !a.stagePanelOpen {
+		a.stagePreview = stagePreviewMotion{}
 		return
 	}
 	if !a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil {
@@ -54,6 +107,21 @@ func (a *app) stagePanel(c *ui.Context) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .38))
 		panel.Label(T("Stage Style")).Width(width).Height(min(582, h-32)).Padding(16, 20).Gap(12).
 			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
+		// 鼠标停在一张卡上时按 Tab，预览应跟随键盘；再次移动鼠标即可接回。
+		type previewInput struct {
+			x, y     float32
+			keyboard bool
+		}
+		input := ui.Local(panel, "preview-input", func() previewInput { return previewInput{} })
+		x, y, _ := backdrop.PointerPosition()
+		if x != input.x || y != input.y {
+			input.x, input.y, input.keyboard = x, y, false
+		}
+		panel.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputKeyDown {
+				input.keyboard = true
+			}
+		})
 		ui.Row(c.Key("header")).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, T("Stage Style")).Grow(1).FontSize(20).FontWeight(700)
 			if iconButton(c.Key("close"), iconX, 18, p.muted, T("Close")).AutoFocus().Clicked() {
@@ -66,6 +134,7 @@ func (a *app) stagePanel(c *ui.Context) {
 		}
 		selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
 		previews := stagePreviews()
+		var hovered, focused string
 		ui.Scroll(c.Key("stage-styles")).Grow(1).Basis(0).MinHeight(0).Gap(8).Padding(1, 5, 1, 1).Children(func() {
 			for first := 0; first < len(stageStyles); first += cols {
 				ui.Row(c.Key(first)).Gap(8).Children(func() {
@@ -77,13 +146,25 @@ func (a *app) stagePanel(c *ui.Context) {
 						}
 						card := ui.ButtonBase(c.Key(style.id)).Grow(1).Basis(0).MinWidth(0).Height(68).
 							Gap(12).Padding(5, 12, 5, 5).Radius(9).AlignItems(ui.Center).Label(T(style.label)).Selected(picked)
-						if !picked && (card.Hovered() || card.Focused()) {
+						id := stageStyleID(style.id)
+						if card.Hovered() {
+							hovered = id
+						}
+						if card.FocusVisible() {
+							focused = id
+						}
+						if !picked && (hovered == id || focused == id) {
 							fill = p.hover
 						}
 						card.Background(fill).Border(1, edge).Children(func() {
 							preview := ui.Box(c.Key("preview")).Size(104, 56).Shrink(0).Clip().Radius(5).PassThrough()
 							if bmp := previews[style.id]; bmp != nil {
 								preview.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Cover) })
+								preview.DrawOver(func(p *ui.Painter, dst ui.Rect) {
+									if strip := a.stagePreview.strip; strip != nil && a.stagePreview.candidate == id {
+										p.Clip(dst, 5, func() { p.ImageRegion(strip, a.stagePreview.src, dst, ui.ImageOptions{}) })
+									}
+								})
 							}
 							ui.Text(c, T(style.label)).Grow(1).MinWidth(0).FontSize(14).FontWeight(650).TextColor(p.text).SingleLine()
 							if picked {
@@ -100,6 +181,11 @@ func (a *app) stagePanel(c *ui.Context) {
 				})
 			}
 		})
+		candidate := hovered
+		if input.keyboard {
+			candidate = focused
+		}
+		a.stagePreview.frame(c, candidate)
 		a.stagePanelOptions(c)
 	})
 }
@@ -127,6 +213,9 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			a.stageWeb.settingsOpen = true
 		}
 	})
+	if a.stageWeb.ready {
+		a.stageQuickTuning(c)
+	}
 	ui.Row(c.Key("motion-options")).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 		ui.Text(c, T("Motion Intensity")).FontSize(12).TextColor(p.muted).Margin(0, 6, 0, 0)
 		for _, option := range stageIntensities {
@@ -158,12 +247,47 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			a.saveStageDisplay()
 		}
 		ui.Text(c, T("Random stage")).FontSize(12).TextColor(p.text)
+		if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
+			if pillButton(c.Key("reset-song-stage"), nil, T("Reset this song's stage"), p.sidebar, p.text).Clicked() {
+				a.resetStageChoice()
+			}
+		}
 	})
-	if entry := a.songStagePalette(a.stageSong(a.pl.Current())); entry.Locked {
-		if pillButton(c.Key("reset-song-stage"), nil, T("Reset this song's stage"), p.sidebar, p.text).Clicked() {
-			a.resetStageChoice()
+
+	if a.settings.StageRandom {
+		ui.Text(c, T("Unset styles and backgrounds vary by song.")).FontSize(11).TextColor(p.muted)
+	}
+}
+
+// 这里改的是主题本身的参数，和网页高级设置共用同一份保存值。
+func (a *app) stageQuickTuning(c *ui.Context) {
+	style := a.stageStyleFor(a.pl.Current())
+	var tuning map[string]json.RawMessage
+	_ = json.Unmarshal(a.settings.StageTunings[style], &tuning)
+	if tuning == nil {
+		tuning = make(map[string]json.RawMessage)
+	}
+	var key, caption string
+	var value json.RawMessage
+	switch style {
+	case "fume":
+		key, caption, value = "cameraTrackingMode", "Camera: Smooth", json.RawMessage(`"stepped"`)
+		if string(tuning[key]) == `"stepped"` {
+			caption, value = "Camera: Stepped", json.RawMessage(`"smooth"`)
+		}
+	case "partita":
+		key, caption, value = "showGuideLines", "Guide lines: On", json.RawMessage(`false`)
+		if string(tuning[key]) == "false" {
+			caption, value = "Guide lines: Off", json.RawMessage(`true`)
+		}
+	default:
+		return
+	}
+	p := a.pal
+	if pillButton(c.Key("stage-quick-tuning"), nil, T(caption), p.sidebar, p.text).Clicked() {
+		tuning[key] = value
+		if encoded, err := json.Marshal(tuning); err == nil {
+			a.saveStageTuning(style, encoded)
 		}
 	}
-	ui.Text(c, T("Unchanged styles and backgrounds vary by song. Manual choices are saved for this song.")).
-		FontSize(11).TextColor(p.muted)
 }

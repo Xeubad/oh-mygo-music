@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
+	"mygo-music/internal/ai"
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
@@ -59,6 +60,23 @@ func TestStagePanelFrames(t *testing.T) {
 		}
 		settled(tt)
 		saveFrame(t, dir, "stage-panel-"+sample.label+".png", tt.Image())
+		if sample.label == "light" {
+			if card, ok := tt.Find(T("Fume")); ok {
+				tt.Move(card.X+card.W/2, card.Y+card.H/2)
+				tt.Advance(950 * time.Millisecond)
+				saveFrame(t, dir, "stage-panel-preview.png", tt.Image())
+			}
+			theme := &ai.StageTheme{Light: testStagePalette, Dark: testStagePalette,
+				WordColors: []ai.StageWordColor{{Word: "潮声", Color: "#f8ba62"}}}
+			if err := a.storeStagePalette(a.stageSong(a.pl.Current()), songStagePalette{Version: 2, Theme: theme}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click(T("Song Colors")); err != nil {
+				t.Fatal(err)
+			}
+			settled(tt)
+			saveFrame(t, dir, "stage-palette-preview.png", tt.Image())
+		}
 	}
 }
 
