@@ -96,6 +96,10 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					mygo.RunOnMain(func() {
 						driver.Move(580, 200)
 						settled(driver)
+						if driver.WebViewAt(580, 10) != nil {
+							result = fmt.Errorf("stage webview covered the window drag strip")
+							return
+						}
 						rect, ok := driver.Find("Stage Style")
 						if !ok || driver.WebViewAt(rect.X+rect.W/2, rect.Y+rect.H/2) != nil {
 							result = fmt.Errorf("stage webview covered native style menu")

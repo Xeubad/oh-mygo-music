@@ -392,8 +392,11 @@ func (a *app) mountWebStage(c *ui.Context, tr *music.Track, art *artwork) bool {
 	if s.view == nil {
 		return false
 	}
-	// 网页是最下方的兄弟节点，原生关闭、页签和播放条仍由后绘制的节点命中。
-	web := ui.WebView(c.Key("folia-stage"), s.view).Absolute().Top(0).Bottom(0).Left(0).Right(0)
+	// 网页从标题栏下方铺到窗口底部，顶部拖动区始终留给原生窗口。
+	web := ui.WebView(c.Key("folia-stage"), s.view).Absolute().Top(topBar(c)).Bottom(0).Left(0).Right(0)
+	// 网页下方留有透明命中带，拖动区不被 WebView 的原生输入面遮住。
+	ui.Box(c.Key("stage-top-drag")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).
+		DragWindow()
 	if !s.ready {
 		return false
 	}
