@@ -217,7 +217,9 @@ func (a *app) generateStageConfig(tr *music.Track, auto bool) {
 		excerpt = stageExcerpt(lines)
 		a.stagePalette.excerptFor = stageSong{} // 歌词授权只对这次生成有效。
 	}
-	cfg := a.aiConfig(false)
+	// 只有真正播放的这首歌才联网查曲风；队列预分析用本地描述，
+	// 避免为后 10 首各发一次搜索请求。
+	cfg := a.aiConfig(tr == a.pl.Current())
 	if a.stagePalette.jobs == nil {
 		a.stagePalette.jobs = make(map[stageSong]*stagePaletteJob)
 	}

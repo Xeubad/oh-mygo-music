@@ -78,11 +78,12 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	requestBody := func() map[string]string {
+	// 当前播放曲才联网：请求里带 web_search 工具，预分析不带。
+	requestBody := func(web bool) map[string]string {
 		t.Helper()
 		select {
 		case req := <-requests:
-			if len(req.Tools) > 0 || len(req.Messages) != 2 {
+			if (len(req.Tools) > 0) != web || len(req.Messages) != 2 {
 				t.Fatalf("unexpected model request %+v", req)
 			}
 			var data map[string]string
@@ -98,7 +99,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	choose("Generate Stage")
 	key := a.stageSong(a.pl.Current())
 	a.generateStageConfig(a.pl.Current(), false)
-	data := requestBody()
+	data := requestBody(true)
 	if len(data) != 2 || data["title"] != track.Name || data["artist"] != "Wind" || count.Load() != 1 {
 		t.Fatalf("unexpected first request %v, count %d", data, count.Load())
 	}
@@ -138,7 +139,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 	}
 	choose("Include Lyric Excerpt")
 	choose("Regenerate Stage")
-	data = requestBody()
+	data = requestBody(true)
 	if data["excerpt"] != "风吹过" || len(data) != 3 {
 		t.Fatalf("unexpected excerpt %v", data)
 	}
@@ -148,7 +149,7 @@ func TestStagePaletteMenuAndLateResult(t *testing.T) {
 		t.Fatal("invalid result displaced the saved palette")
 	}
 	choose("Regenerate Stage")
-	if data = requestBody(); len(data) != 2 {
+	if data = requestBody(true); len(data) != 2 {
 		t.Fatal("one-shot excerpt permission persisted")
 	}
 	replies <- response{429, ""}
@@ -189,4 +190,42 @@ func TestStagePaletteContrastAndWriteFailure(t *testing.T) {
 	if stagePaletteError(context.DeadlineExceeded) != T("Color request timed out. Try again.") || stagePaletteError(&ai.HTTPError{StatusCode: 401}) != T("Check the API key in AI settings.") {
 		t.Fatal("failed requests lost actionable feedback")
 	}
+}
+
+// 队列预分析不联网：只有当前播放曲的请求带 web_search 工具。
+func TestStageAheadStaysOffline(t *testing.T) {
+	type request struct {
+		Messages []ai.Message    `json:"messages"`
+		Tools    json.RawMessage `json:"tools"`
+	}
+	requests := make(chan request, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		requests <- req
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{}})
+	}))
+	defer server.Close()
+	oldSecret := getAISecret
+	getAISecret = func(string) ([]byte, error) { return []byte("fixture"), nil }
+	defer func() { getAISecret = oldSecret }()
+	a := newTestApp()
+	posted := posts(a)
+	a.settings.AIBaseURL, a.settings.AIModel, a.settings.AIWebProvider = server.URL, "fixture", "native"
+	first, next := song("a", "Now"), song("b", "Next")
+	first.Source, next.Source = "fake", "fake"
+	a.pl.Cue([]music.Track{first, next})
+	a.generateStageConfig(&next, true)
+	select {
+	case req := <-requests:
+		if len(req.Tools) > 0 {
+			t.Fatalf("queue analysis sent web search: %s", req.Tools)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queue analysis did not start")
+	}
+	until(t, posted, func() bool { return a.stagePalette.jobs[a.stageSong(&next)] == nil })
 }
