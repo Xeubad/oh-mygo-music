@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +13,7 @@ import (
 	"testing"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/player"
 )
 
 // 缓存模式只能拿已知录音的事件；切换录音后，旧页面不能继续读取上一文件。
@@ -57,5 +61,41 @@ func TestStageAnalysisIsolation(t *testing.T) {
 	s.beats.audio.Store(nil)
 	if w := read("/analysis/fixture/1/audio"); w.Code != 404 {
 		t.Fatal("old recording remained readable")
+	}
+}
+
+// 缓存元数据没有录音身份时无法比较，放行；两边都有身份且不同才拒绝。
+func TestStageAudioRecordingMismatch(t *testing.T) {
+	dir := t.TempDir()
+	c := player.NewCache(dir, 1<<30)
+	body := []byte("original recording")
+	sum := sha256.Sum256([]byte("src\x00song"))
+	key := hex.EncodeToString(sum[:16]) + "-lossless"
+	write := func(stream music.Stream) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, key+".flac"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := json.Marshal(stream)
+		if err := os.WriteFile(filepath.Join(dir, key+".json"), meta, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	track := music.Track{Source: "src", ID: "song"}
+	write(music.Stream{Type: "flac", Quality: "lossless", Size: int64(len(body))})
+	if f := c.OpenStageAudio(track, "live"); f == nil {
+		t.Fatal("cache without recording identity refused open")
+	} else {
+		f.Close()
+	}
+	write(music.Stream{Type: "flac", Quality: "lossless", Size: int64(len(body)), PlaybackID: "studio"})
+	if f := c.OpenStageAudio(track, "studio"); f == nil {
+		t.Fatal("matching recording refused open")
+	} else {
+		f.Close()
+	}
+	if f := c.OpenStageAudio(track, "live"); f != nil {
+		f.Close()
+		t.Fatal("mismatched recording opened the cached file")
 	}
 }

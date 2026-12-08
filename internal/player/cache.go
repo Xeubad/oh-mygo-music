@@ -27,12 +27,13 @@ type Cache struct {
 }
 
 // OpenStageAudio 只开放已经完整缓存且匹配录音的文件，不为可视化另发音源请求。
+// 缓存元数据没有录音身份时无法比较，放行：文件就是播放器正在用的那一份。
 func (c *Cache) OpenStageAudio(t music.Track, recording string) *os.File {
 	f, stream, ok := c.find(t.Source, t.ID, "")
 	if !ok {
 		return nil
 	}
-	if recording != "" && stream.PlaybackID != recording {
+	if recording != "" && stream.PlaybackID != "" && stream.PlaybackID != recording {
 		f.Close()
 		return nil
 	}
