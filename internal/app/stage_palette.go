@@ -51,9 +51,10 @@ type stagePaletteState struct {
 	lastInk      stageInk
 	// 自动配置：失败冷却是内存状态，重启清空；pending 串行处理，
 	// 一次只发一个模型请求。
-	failed  map[stageSong]time.Time
-	pending []stagePaletteTask
-	autoFor stageSong
+	failed   map[stageSong]time.Time
+	pending  []stagePaletteTask
+	autoFor  stageSong
+	aheadFor stageSong
 }
 type stageInk struct{ bg, primary, secondary, accent ui.Color }
 
@@ -280,8 +281,8 @@ func (a *app) generateStageConfig(tr *music.Track, auto bool) {
 	}()
 }
 
-// updateStageAutoConfig 在播放开始时为当前曲排队分析，并提前分析队列
-// 后 10 首。每帧调用，靠歌曲 key 去重，重复播放不会重新付费。
+// updateStageAutoConfig 在播放开始时为当前曲排队，打开待播清单时
+// 才预分析后 10 首，避免在后台浏览时扩大付费请求范围。
 func (a *app) updateStageAutoConfig() {
 	if !a.settings.StageAutoConfig || strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
 		return
@@ -294,6 +295,12 @@ func (a *app) updateStageAutoConfig() {
 	if song != a.stagePalette.autoFor {
 		a.stagePalette.autoFor = song
 		a.queueStageConfig(song, tr)
+	}
+	queueShown := a.queueOpen || a.nowPlaying && (a.npPane == paneQueue || a.npPane == paneWall)
+	if !queueShown {
+		a.stagePalette.aheadFor = stageSong{}
+	} else if a.stagePalette.aheadFor != song {
+		a.stagePalette.aheadFor = song
 		a.queueStageAhead(10)
 	}
 	a.processStageConfigQueue()
@@ -332,11 +339,8 @@ func (a *app) queueStageAhead(n int) {
 		return
 	}
 	queue := a.pl.Queue()
-	added := 0
-	for _, idx := range order[at+1:] {
-		if added >= n {
-			return
-		}
+	// 上限按播放位置计算，跳过缓存时也不扩展到第 11 首及以后的歌曲。
+	for _, idx := range order[at+1 : min(len(order), at+1+n)] {
 		if idx < 0 || idx >= len(queue) {
 			continue
 		}
@@ -346,7 +350,6 @@ func (a *app) queueStageAhead(n int) {
 			continue
 		}
 		a.queueStageConfig(song, item)
-		added++
 	}
 }
 

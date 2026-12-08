@@ -2,6 +2,8 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
+	"Uses your model per song and preloads 10 songs when you open Up Next, which may incur charges.": "开启后按歌调用当前模型，查看待播清单时预分析后 10 首，可能产生费用。",
+
 	"Enter Full Screen": "进入全屏",
 	"Exit Full Screen":  "退出全屏",
 	"Beat effects":      "智能动感", "Cached analysis only": "仅使用已存分析", "Analyze available audio": "分析本地可读音频",

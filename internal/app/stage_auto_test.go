@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/ai"
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -119,6 +121,13 @@ func TestStageConfigQueueAheadAndCooldown(t *testing.T) {
 	if len(a.stagePalette.pending) != 10 {
 		t.Fatalf("queued %d, want 10", len(a.stagePalette.pending))
 	}
+	first := a.stagePalette.pending[0].song
+	a.stagePalette.jobs = map[stageSong]*stagePaletteJob{first: {}}
+	a.stagePalette.pending = nil
+	a.queueStageAhead(10)
+	if len(a.stagePalette.pending) != 9 {
+		t.Fatalf("skipping a pending request expanded the next-ten window to %d new songs", len(a.stagePalette.pending))
+	}
 	cooling := a.stageSong(a.pl.Current())
 	a.stagePalette.failed = map[stageSong]time.Time{cooling: time.Now().Add(time.Minute)}
 	a.queueStageConfig(cooling, a.pl.Current())
@@ -135,6 +144,42 @@ func TestStageConfigQueueAheadAndCooldown(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expired cooldown still blocked the song")
+	}
+}
+
+// 后 10 首只能在用户打开待播清单时排队，后台播放只处理当前曲。
+func TestStageAutoConfigQueueVisibility(t *testing.T) {
+	for _, pane := range []int{paneLyrics, paneQueue, paneWall} {
+		t.Run(strconv.Itoa(pane), func(t *testing.T) {
+			a := newTestApp()
+			tracks := make([]music.Track, 15)
+			for i := range tracks {
+				tracks[i] = song(strconv.Itoa(i), "Track")
+				tracks[i].Source = "fake"
+			}
+			a.pl.Cue(tracks)
+			out := audio.NewPlayer(&silence{})
+			out.SetVolume(0)
+			out.Play()
+			a.pl.Attach(out)
+			defer out.Close()
+			a.settings.StageAutoConfig = true
+			a.settings.AIBaseURL, a.settings.AIModel = "http://127.0.0.1:1/v1", "fixture"
+			current := a.stageSong(a.pl.Current())
+			// 用正在进行的请求占位，验证排队边界，全程不发送模型请求。
+			a.stagePalette.jobs = map[stageSong]*stagePaletteJob{current: {}}
+			a.updateStageAutoConfig()
+			if len(a.stagePalette.pending) != 0 {
+				t.Fatal("background playback queued upcoming songs")
+			}
+			a.nowPlaying, a.npPane = true, pane
+			a.queueOpen = pane == paneLyrics
+			a.updateStageAutoConfig()
+			a.updateStageAutoConfig()
+			if got := len(a.stagePalette.pending); got != 10 {
+				t.Fatalf("visible queue scheduled %d songs, want 10", got)
+			}
+		})
 	}
 }
 
@@ -184,6 +229,9 @@ func TestStageAutoConfigSwitchOff(t *testing.T) {
 // 设置 MM_FRAMES 后，保存带 AI 自动配置开关的舞台面板。
 func TestStageAutoPanelFrame(t *testing.T) {
 	dir := framesDir(t)
+	previous := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(previous) })
 	a := newTestApp()
 	a.settings.AIBaseURL, a.settings.AIModel = "https://example.com/v1", "fixture"
 	a.settings.StageAutoConfig = true
@@ -194,7 +242,7 @@ func TestStageAutoPanelFrame(t *testing.T) {
 	tt := ui.NewTester(a.view, 900, 640)
 	tt.Move(450, 320)
 	settled(tt)
-	if err := tt.Click("Stage Style"); err != nil {
+	if err := tt.Click(T("Stage Style")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

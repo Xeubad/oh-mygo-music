@@ -164,5 +164,7 @@ func (a *app) stagePanelOptions(c *ui.Context) {
 			}
 			ui.Text(c, T("AI auto stage")).FontSize(12).TextColor(p.text)
 		})
+		ui.Text(c, T("Uses your model per song and preloads 10 songs when you open Up Next, which may incur charges.")).
+			FontSize(11).TextColor(p.muted)
 	}
 }
