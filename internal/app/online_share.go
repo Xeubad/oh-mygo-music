@@ -108,6 +108,8 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	task.open = func() { a.openBackgroundShare(draft) }
 	task.key = taskKey
 	task.state, task.status, task.hidden = backgroundTaskRunning, draft.status, false
+	// 检查、准备和服务端处理都没有真实比例，先给长度未知的活动条；上传时才换成字节进度。
+	task.progress = shareIndeterminateProgress()
 	task.generation++
 	task.retry = nil
 	draft.shareClient = client
@@ -219,12 +221,15 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			}
 		})
 
-		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", remote, prepareAudio)
+		uploadProgress := a.shareUploadProgress(task, generation)
+		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", remote, prepareAudio, uploadProgress)
 		if err == nil {
 			shareID := result.ID
 			a.post(func() {
 				if !a.quitting && !task.removed && task.generation == generation && task.state == backgroundTaskRunning {
 					draft.onlineID = shareID
+					// 服务端接管后不再有客户端字节进度，换回长度未知的活动条。
+					task.progress = shareIndeterminateProgress()
 				}
 			})
 		}
@@ -259,7 +264,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 							draft.status = task.status
 						}
 					})
-					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio)
+					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio, uploadProgress)
 					if uploadErr != nil {
 						err = uploadErr
 						break
@@ -367,6 +372,33 @@ func (a *app) playSharePreview(draft *shareDraft) {
 	draft.clipPreview.SetVolume(a.volume, a.settings.Normalize)
 	draft.clipPreview.Play()
 	draft.clipPreviewActive = true
+}
+
+// shareIndeterminateProgress 表示长度未知：ui.Progress 用负值画活动动画。
+func shareIndeterminateProgress() *float64 {
+	value := -1.0
+	return &value
+}
+
+// shareUploadProgress 把上传字节节流到 1% 再更新任务，避免每个数据块都刷新界面。
+func (a *app) shareUploadProgress(task *backgroundTask, generation uint64) func(written, total int64) {
+	lastPercent := -1
+	return func(written, total int64) {
+		if total <= 0 || written <= 0 {
+			return
+		}
+		percent := int(written * 100 / total)
+		if percent == lastPercent {
+			return
+		}
+		lastPercent = percent
+		value := float64(written) / float64(total)
+		a.post(func() {
+			if !a.quitting && task.generation == generation && task.state == backgroundTaskRunning {
+				task.progress = &value
+			}
+		})
+	}
 }
 
 func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err error, generation uint64, snapshot string) {

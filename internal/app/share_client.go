@@ -289,6 +289,7 @@ func (c *shareClient) create(
 	coverType string,
 	remote *shareRemoteAudio,
 	prepareAudio func(context.Context) (string, error),
+	onProgress func(written, total int64),
 ) (*shareResult, error) {
 	// JSON 的 null 不是空数组；无歌词整曲也必须满足服务端快照契约。
 	if metadata.Lyrics == nil {
@@ -339,7 +340,7 @@ func (c *shareClient) create(
 		return &result, nil
 	}
 
-	uploaded, err := c.uploadAudioFor(ctx, result.ID, prepareAudio)
+	uploaded, err := c.uploadAudioFor(ctx, result.ID, prepareAudio, onProgress)
 	if err != nil {
 		return &result, err
 	}
@@ -349,6 +350,7 @@ func (c *shareClient) create(
 // uploadAudioFor 先按当前设置准备音频，再交给服务端；回退上传和首次上传共用。
 func (c *shareClient) uploadAudioFor(
 	ctx context.Context, id string, prepare func(context.Context) (string, error),
+	onProgress func(written, total int64),
 ) (*shareResult, error) {
 	if prepare == nil {
 		return nil, errors.New("no prepared audio is available for upload")
@@ -357,10 +359,12 @@ func (c *shareClient) uploadAudioFor(
 	if err != nil {
 		return nil, err
 	}
-	return c.uploadAudioFile(ctx, id, audioPath)
+	return c.uploadAudioFile(ctx, id, audioPath, onProgress)
 }
 
-func (c *shareClient) uploadAudioFile(ctx context.Context, id, audioPath string) (*shareResult, error) {
+func (c *shareClient) uploadAudioFile(
+	ctx context.Context, id, audioPath string, onProgress func(written, total int64),
+) (*shareResult, error) {
 	audio, err := os.Open(audioPath)
 	if err != nil {
 		return nil, fmt.Errorf("open prepared audio: %w", err)
@@ -370,8 +374,12 @@ func (c *shareClient) uploadAudioFile(ctx context.Context, id, audioPath string)
 	if err != nil {
 		return nil, fmt.Errorf("read prepared audio: %w", err)
 	}
+	var body io.Reader = audio
+	if onProgress != nil && info.Size() > 0 {
+		body = &shareProgressReader{reader: audio, total: info.Size(), report: onProgress}
+	}
 	response, err := c.request(ctx, http.MethodPut, path.Join("/api/shares", id, "audio"),
-		audio, info.Size(), shareMediaType(audioPath), nil)
+		body, info.Size(), shareMediaType(audioPath), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +388,23 @@ func (c *shareClient) uploadAudioFile(ctx context.Context, id, audioPath string)
 		return nil, err
 	}
 	return &result, nil
+}
+
+// shareProgressReader 按已读字节回报上传进度；回调由调用方节流。
+type shareProgressReader struct {
+	reader  io.Reader
+	total   int64
+	written int64
+	report  func(written, total int64)
+}
+
+func (r *shareProgressReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if n > 0 {
+		r.written += int64(n)
+		r.report(r.written, r.total)
+	}
+	return n, err
 }
 
 func (c *shareClient) get(ctx context.Context, id string) (*shareResult, error) {

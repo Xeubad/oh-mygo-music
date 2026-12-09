@@ -80,7 +80,7 @@ func TestShareClientPreservesEmptyLyricsAndZeroClipStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.create(context.Background(), "zero-start", shareMetadata{Mode: "clip", ClipEndMs: 2000}, nil, "", nil, nil); err != nil {
+	if _, err := client.create(context.Background(), "zero-start", shareMetadata{Mode: "clip", ClipEndMs: 2000}, nil, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,7 +173,7 @@ func TestShareClientCreatesAndUploadsAContentSnapshot(t *testing.T) {
 	result, err := client.create(context.Background(), "retry-stable-key", shareMetadata{
 		Title: "Blue Hour", Artists: "A. Example", SourceID: "catalog", TrackID: "track-1",
 		Quality: "high", Template: "cinema", CardSquare: false, Mode: "full", DurationMs: 180000,
-	}, cover, "image/jpeg", nil, func(context.Context) (string, error) { return audioPath, nil })
+	}, cover, "image/jpeg", nil, func(context.Context) (string, error) { return audioPath, nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestShareClientRemoteCreateSkipsUpload(t *testing.T) {
 	}, func(context.Context) (string, error) {
 		prepared++
 		return "", errors.New("should not prepare audio")
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func TestShareClientFallsBackToUpload(t *testing.T) {
 	}
 	result, err := client.create(context.Background(), "fallback-mode", shareMetadata{}, nil, "",
 		&shareRemoteAudio{URL: "https://cdn.example/song.mp3", Type: "mp3"},
-		func(context.Context) (string, error) { return audioPath, nil })
+		func(context.Context) (string, error) { return audioPath, nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

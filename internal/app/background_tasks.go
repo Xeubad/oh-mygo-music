@@ -432,7 +432,12 @@ func (a *app) backgroundTaskCard(c *ui.Context, task *backgroundTask) {
 			a.backgroundTaskCardActions(c, task)
 		})
 		if task.progress != nil && task.state == backgroundTaskRunning {
-			ui.Progress(c, max(0, min(1, *task.progress))).Label(task.status)
+			value := *task.progress
+			// 负值交给 Progress 显示长度未知的活动动画；确定值夹在 0..1。
+			if value >= 0 {
+				value = max(0, min(1, value))
+			}
+			ui.Progress(c, value).Label(task.status)
 		}
 	})
 }
