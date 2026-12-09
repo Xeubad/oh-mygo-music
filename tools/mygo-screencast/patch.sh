@@ -18,9 +18,16 @@ rm -rf "$dest"
 mkdir -p .cache
 cp -r "$moddir" "$dest"
 chmod -R u+w "$dest"
-# git apply 比 patch 更常见；它不需要目标目录是 Git 仓库。
+# Git for Windows may check out *.patch with CRLF; normalize a temporary copy
+# because git apply matches hunk context byte-for-byte.
 patchfile="$(pwd)/tools/mygo-screencast/screencast.patch"
-(cd "$dest" && git apply -p1 "$patchfile")
+normalized_patch=$(mktemp)
+trap 'rm -f "$normalized_patch"' EXIT
+perl -pe 's/\r\n/\n/g' "$patchfile" > "$normalized_patch"
+(cd "$dest" && git apply -p1 "$normalized_patch")
+# Fail fast if the intended API was not installed by the patch.
+grep -Fq 'func (w *Window) StartScreencast' "$dest/window.go"
+grep -Fq 'func (w *window) StartScreencast' "$dest/internal/windows/webview.go"
 
 cat > go.work <<EOF
 go 1.27.3
