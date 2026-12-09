@@ -18,9 +18,16 @@ rm -rf "$dest"
 mkdir -p .cache
 cp -r "$moddir" "$dest"
 chmod -R u+w "$dest"
-# git apply 比 patch 更常见；它不需要目标目录是 Git 仓库。
-patchfile="$(pwd)/tools/mygo-screencast/screencast.patch"
-(cd "$dest" && git apply -p1 "$patchfile")
+# 兼容 core.autocrlf=true 的检出，先去掉行尾 CR 再应用补丁。
+sed $'s/\r$//' tools/mygo-screencast/screencast.patch | (cd "$dest" && git apply -p1 -)
+
+if ! grep -q '^func (w \*Window) StartScreencast(' "$dest/window.go" ||
+   ! grep -q '^func (w \*Window) StopScreencast(' "$dest/window.go" ||
+   ! grep -q '^func (w \*window) StartScreencast(' "$dest/internal/windows/webview.go" ||
+   ! grep -q '^func (w \*window) StopScreencast(' "$dest/internal/windows/webview.go"; then
+    echo "mygo $version: screencast patch did not add the expected methods" >&2
+    exit 1
+fi
 
 cat > go.work <<EOF
 go 1.27.3
