@@ -131,7 +131,12 @@ func (a *app) crossSearchPage(c *ui.Context) {
 	}
 	a.scrollPage(c, func() {
 		a.crossHeader(c, cs)
-		tracks := crossTracks(cs)
+		var tracks []music.Track
+		for _, g := range cs.groups {
+			if cs.filter == "" || g.lib.id == cs.filter {
+				tracks = append(tracks, g.res.Tracks...)
+			}
+		}
 		a.trackListSelection(c, tracks)
 		for _, g := range cs.groups {
 			if cs.filter != "" && g.lib.id != cs.filter {
@@ -153,26 +158,8 @@ func (a *app) crossHeader(c *ui.Context, cs *crossSearch) {
 		sub = Tf("%s · all sources", i18n.Songs(n))
 	}
 	a.heading(c, "“"+cs.query+"”", sub)
-	if tracks := crossTracks(cs); len(tracks) > 0 {
-		ui.Row(c).Margin(0, 0, 16, 0).Children(func() {
-			if b := a.wallBrowseButton(c, T("Search Results"), tracks); b.Clicked() {
-				a.browseWall(T("Search Results"), tracks)
-			}
-		})
-	}
 	a.searchScopeControl(c)
 	a.crossSourceChips(c, cs)
-}
-
-// crossTracks 是当前来源筛选下的歌曲，按页面分组的顺序。
-func crossTracks(cs *crossSearch) []music.Track {
-	var tracks []music.Track
-	for _, g := range cs.groups {
-		if cs.filter == "" || g.lib.id == cs.filter {
-			tracks = append(tracks, g.res.Tracks...)
-		}
-	}
-	return tracks
 }
 
 // crossSourceChips 在“全部来源”的结果里按来源筛选；切换只影响显示，
