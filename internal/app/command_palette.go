@@ -64,6 +64,13 @@ func (a *app) paletteCommands() []paletteItem {
 	}
 	out = append(out, paletteItem{T("Settings…"), paletteShortcut(","), a.openSettings})
 	out = append(out, paletteItem{T("Search"), paletteShortcut("F"), func() { a.wantSearchFocus = true }})
+	if src := a.playSource; src != nil && src.title != "" {
+		source := *src
+		out = append(out, paletteItem{Tf("Playing from %s", source.title), T("Locate"), func() {
+			a.open(source.r)
+			a.locate = &locateRequest{r: source.r, row: source.row}
+		}})
+	}
 	if a.pl.Current() != nil {
 		for _, t := range a.npTabs() {
 			pane := t.pane

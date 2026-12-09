@@ -1472,6 +1472,7 @@ func (a *app) queuePane(c *ui.Context) {
 	if a.queueAt < 0 {
 		a.queuePaneView.current = 0
 	}
+	a.playSourceBar(c)
 	a.queueRows(c, &a.queuePaneView, white)
 	a.queueAt = 0
 }

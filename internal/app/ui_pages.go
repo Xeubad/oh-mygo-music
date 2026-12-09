@@ -358,9 +358,10 @@ func (a *app) playButtons(c *ui.Context, tracks []music.Track) {
 		if a.pl.Shuffle() {
 			a.pl.ToggleShuffle()
 		}
-		a.pl.PlayQueue(tracks, firstPlayable(tracks))
+		a.playQueueFrom(a.playSourceName(), tracks, firstPlayable(tracks))
 	}
 	if pillButton(c.Key("shuffle"), iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Clicked() {
+		a.playSource = &playSource{title: a.playSourceName(), r: a.route}
 		a.pl.PlayShuffled(tracks)
 	}
 	a.batchDownloadButtons(c, tracks)
@@ -683,7 +684,7 @@ type trackKey struct{ source, id string }
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) {
-	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.pl.PlayTrack(tracks, i) })
+	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.playTrackFrom(a.playSourceName(), tracks, i) })
 }
 
 // fadeLayer 是一层常驻的纯色叠层，用姿态的淡入淡出来表现状态变化。

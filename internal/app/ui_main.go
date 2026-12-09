@@ -566,6 +566,11 @@ func (a *app) content(c *ui.Context) {
 	case pagePlugins:
 		a.pluginsPage(c)
 	}
+	// 从队列的「播放自」回来：列表已经建好，滚到当前歌。
+	if loc := a.locate; loc != nil && loc.r == a.route {
+		a.locate = nil
+		a.trackList.ScrollTo(loc.row+1, ui.Start)
+	}
 }
 
 // centered shows a message, with a retry button if retry is set: what a
@@ -668,7 +673,7 @@ const listsFresh = 30 * time.Second
 func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 	if pl := lib.playlists[id]; pl != nil {
 		if thenPlay {
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 		}
 		if !lib.freshPl[id] && time.Since(lib.plAt[id]) > listsFresh {
 			a.freshenPlaylist(lib, id)
@@ -697,7 +702,7 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 			a.sourceResult(lib, "Playlist", err)
 			lib.playlists[id], lib.plAt[id] = pl, at
 			if thenPlay {
-				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+				a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 			}
 		})
 	}()

@@ -1323,7 +1323,7 @@ func (a *app) wallPlayID(id uint64) {
 		tracks := b.tracks
 		a.wallBrowse = nil
 		a.wallReset()
-		a.pl.PlayQueue(tracks, idx)
+		a.playQueueFrom(b.title, tracks, idx)
 		return
 	}
 	a.pl.JumpQueued(id)

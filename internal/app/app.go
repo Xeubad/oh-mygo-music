@@ -286,6 +286,8 @@ type app struct {
 	wallBrowse            *wallBrowse         // 墙正在浏览的列表；nil 时是播放队列
 	commandPalette        commandPaletteState // ⌘K 的命令面板
 	wantSearchFocus       bool                // 命令面板选了「搜索」，下一帧把焦点给搜索框
+	playSource            *playSource         // 队列从哪一页开始播，用来「播放自」和回到来源
+	locate                *locateRequest      // 来源页打开后要滚到的歌，消费一次
 	quiet                 quietState          // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool

@@ -96,7 +96,7 @@ func (a *app) playEpisodes(d *showData) {
 			episodes[start].Resume = true
 		}
 	}
-	a.pl.PlayQueue(episodes, start)
+	a.playQueueFrom(a.playSourceName(), episodes, start)
 }
 
 // refreshShowOf re-reads a visited show page after playback moves to another
@@ -355,7 +355,7 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 		if selecting {
 			a.toggleTrackSelected(tr)
 		} else {
-			a.pl.PlayTrack(d.episodes, i)
+			a.playTrackFrom(a.playSourceName(), d.episodes, i)
 		}
 	}
 }
