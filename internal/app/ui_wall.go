@@ -39,6 +39,16 @@ type wallState struct {
 	// hover 是悬停的卡片，用来提亮。
 	hover wallRef
 
+	// focus 是键盘选中的卡；focusID 是它的队列项身份，队列重排后焦点跟着卡走。
+	// focusSet 表示键盘已经进过墙，鼠标按下后交还给指针。
+	focus    wallRef
+	focusID  uint64
+	focusSet bool
+	// 键盘回调在帧之间执行，要用上一帧算好的格距、缝和视口大小。
+	pitch, gap   float32
+	viewW, viewH float32
+	animate      bool
+
 	// anims 是正在重排的块：展开/换卡时旧块复原、新块让位，用弹簧过渡。
 	anims map[wallBlock]*wallBlockAnim
 
@@ -576,6 +586,96 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	}
 }
 
+// wallStep 把键盘焦点移到方向上最近的一张卡；镜头只在焦点卡要离开视口时跟过去。
+func (a *app) wallStep(key ui.Key) {
+	ws := &a.wallState
+	if ws.viewW <= 0 || ws.viewH <= 0 || ws.pitch <= 0 || len(ws.vis) == 0 {
+		return
+	}
+	center := func(ref wallRef) (float32, float32, bool) {
+		if !ref.ok {
+			return 0, 0, false
+		}
+		cells := ws.cellsAt(ref.bx, ref.by)
+		r := wallWorldF(ref.bx, ref.by, cells[ref.slot], ws.pitch, ws.gap)
+		return r.X + r.W/2, r.Y + r.H/2, true
+	}
+	// 第一次按键以视口中心为基准，之后的按键从现有焦点出发。
+	fx, fy := float32(ws.cam.x)+ws.viewW/2, float32(ws.cam.y)+ws.viewH/2
+	if ws.focusSet {
+		if cx, cy, ok := center(ws.focus); ok {
+			fx, fy = cx, cy
+		}
+	}
+	best, bestScore := wallRef{}, float64(1e18)
+	for k := 0; k < len(ws.vis) && k < len(ws.cells); k++ {
+		ref := ws.cells[k]
+		if !ref.ok || (ws.focusSet && ref == ws.focus) {
+			continue
+		}
+		// 展开的大卡已经有自己的强调色边框，方向键不停在它上面。
+		if ws.expanded && ref.bx == ws.expBX && ref.by == ws.expBY && ref.slot == ws.expSlot {
+			continue
+		}
+		cx, cy, ok := center(ref)
+		if !ok {
+			continue
+		}
+		dx, dy := cx-fx, cy-fy
+		var main, cross float64
+		switch key {
+		case ui.KeyRight:
+			main, cross = float64(dx), float64(abs32(dy))
+		case ui.KeyLeft:
+			main, cross = float64(-dx), float64(abs32(dy))
+		case ui.KeyDown:
+			main, cross = float64(dy), float64(abs32(dx))
+		case ui.KeyUp:
+			main, cross = float64(-dy), float64(abs32(dx))
+		default:
+			return
+		}
+		// 只看这条轴前方的卡；交叉轴偏移折半计入，尽量走在同一行。
+		if main <= 1 {
+			continue
+		}
+		if score := main + cross*0.5; score < bestScore {
+			best, bestScore = ref, score
+		}
+	}
+	if !best.ok {
+		return
+	}
+	id := a.wallRefID(best, ws.vis)
+	if id == 0 {
+		return
+	}
+	ws.focus, ws.focusID, ws.focusSet = best, id, true
+	// 待归位会跟键盘抢镜头。
+	ws.followAt = time.Time{}
+	if cx, cy, ok := center(best); ok {
+		const margin = float32(80)
+		sx, sy := cx-float32(ws.cam.x), cy-float32(ws.cam.y)
+		if sx < margin || sx > ws.viewW-margin || sy < margin || sy > ws.viewH-margin {
+			cells := ws.cellsAt(best.bx, best.by)
+			ws.cam.animateTo(wallCenterTarget(wallWorldF(best.bx, best.by, cells[best.slot], ws.pitch, ws.gap), ws.viewW, ws.viewH))
+		}
+	}
+}
+
+// wallOpenFocused 展开键盘选中的卡；已经展开同一张时不动。
+func (a *app) wallOpenFocused() {
+	ws := &a.wallState
+	if !ws.focusSet || !ws.focus.ok {
+		return
+	}
+	id := a.wallRefID(ws.focus, ws.vis)
+	if id == 0 || (ws.expanded && ws.expID == id) {
+		return
+	}
+	a.wallExpand(ws.focus, ws.viewW, ws.viewH, ws.pitch, ws.gap, id, ws.animate)
+}
+
 // wallToggleSettings 开或关设置抽屉，都从这一刻开始滑。
 func (a *app) wallToggleSettings() {
 	ws := &a.wallState
@@ -671,6 +771,14 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 	// 墙只铺可见序列：同一段录音只留一项，正在播放的优先。
 	vis := a.wallVisible(queue, order, at)
 	n := len(vis)
+	// 键盘焦点跟着队列项走：重排后同一张卡换了格子，焦点不落到邻居身上。
+	if ws.focusSet {
+		if ref, ok := a.wallRefOfEntry(ws.focusID, vis); ok {
+			ws.focus = ref
+		} else {
+			ws.focus, ws.focusID, ws.focusSet = wallRef{}, 0, false
+		}
+	}
 	// 整套配色跟着正在播放的封面走；封面还没到就用中性色，到了再渐变。
 	tint := ui.Hex(wallNeutralTint)
 	if art := a.npArt; art != nil && art.tint.A != 0 {
@@ -703,6 +811,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 		}
 	}
 	p, gap := wallPitch(w, h, scale)
+	ws.pitch, ws.gap, ws.viewW, ws.viewH, ws.animate = p, gap, w, h, animate
 	// 世界坐标随格距等比缩放，镜头按同一比例换算，光标下的点就留在原处。
 	if zooming && ws.zoomPoint && ws.zoomFrom > 0 {
 		r := scale / ws.zoomFrom
@@ -877,6 +986,8 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 			if ev.Button != 0 {
 				return false
 			}
+			// 指针接管墙，键盘焦点不再显示。
+			ws.focusSet = false
 			// 大卡里的按钮和进度条自己收下按下；墙的手势让开，免得抢走点击。
 			if ws.expanded {
 				cells := ws.cellsAt(ws.expBX, ws.expBY)
@@ -1029,7 +1140,7 @@ func (a *app) wall(c *ui.Context, y, w, h float32) {
 						c.Invalidate()
 					}
 					a.wallPoster(c, &queue[qidx], pos, ref, r, target[s], pos == at,
-						hv, wallRadius(cell, p), ws.posterDimMul(ref), pl.QueueEntryID(qidx))
+						ws.focusSet && ref == ws.focus, hv, wallRadius(cell, p), ws.posterDimMul(ref), pl.QueueEntryID(qidx))
 				}
 			}
 		}
@@ -1162,7 +1273,7 @@ func (a *app) wallPlaceholder(c *ui.Context, ref wallRef, r wallRect, radius flo
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
 // 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度；pos 是
 // 播放顺序里的位置，序号按它显示；entry 是这一格的队列项身份。
-func (a *app) wallPoster(c *ui.Context, tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing bool, hover, radius, dimMul float32, entry uint64) {
+func (a *app) wallPoster(c *ui.Context, tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing, focused bool, hover, radius, dimMul float32, entry uint64) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	titleLH, artistLH := float32(1.33), float32(1.33)
@@ -1222,10 +1333,17 @@ func (a *app) wallPoster(c *ui.Context, tr *music.Track, pos int, ref wallRef, r
 					TextColor(pal.chipInk)
 			})
 		}
-		if playing {
+		if playing || focused {
+			// 正在播放的卡用强调色，键盘焦点的卡用白环；同一张时强调色优先。
+			edge := white.Alpha(0.92)
+			if playing {
+				edge = pal.accent
+			}
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
-				Border(2, pal.accent).PassThrough()
-			a.wallPlayingMark(c)
+				Border(2, edge).PassThrough()
+			if playing {
+				a.wallPlayingMark(c)
+			}
 		} else if hover > 0.01 {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
 				Border(1, white.Alpha(0.35*hover)).PassThrough()

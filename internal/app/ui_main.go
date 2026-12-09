@@ -148,6 +148,14 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.searchBox.Focus(c)
 	})
 	if a.nowPlaying {
+		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
+		if a.npPane == paneWall && !a.wallState.settingsOpen {
+			c.OnShortcut(0, ui.KeyLeft, func() { a.wallStep(ui.KeyLeft) })
+			c.OnShortcut(0, ui.KeyRight, func() { a.wallStep(ui.KeyRight) })
+			c.OnShortcut(0, ui.KeyUp, func() { a.wallStep(ui.KeyUp) })
+			c.OnShortcut(0, ui.KeyDown, func() { a.wallStep(ui.KeyDown) })
+			c.OnShortcut(0, ui.KeyEnter, a.wallOpenFocused)
+		}
 		c.OnShortcut(0, ui.KeyEscape, func() {
 			if a.npPane == paneStage {
 				a.stageBack()
