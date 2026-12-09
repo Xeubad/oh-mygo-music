@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -20,49 +19,10 @@ import (
 	"mygo-music/internal/plugin"
 )
 
-// openSettings shows the settings window, opening it the first time.
+// openSettings shows the Settings page in the main window.
 func (a *app) openSettings() {
-	if a.win == nil {
-		return // no app to show a window in, as in tests
-	}
-	if a.settingsWin != nil {
-		a.settingsWin.Show()
-		a.settingsWin.Focus()
-		a.measureCache()
-		return
-	}
-	a.measureCache()
-	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:     T("Settings"),
-		Width:     780,
-		Height:    640,
-		MinWidth:  640,
-		MinHeight: 420,
-		// Its sidebar reaches up under the window buttons, as the main window's does.
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TitleBarHeight:       buttonsHeight,
-		TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
-		// A new key: the size kept for the old, narrower window doesn't fit this.
-		StateKey:        "settings-pages",
-		DisableMaximize: true,
-		DisableMinimize: true,
-		// The app's menu has nothing for this window: on Linux and
-		// Windows it stays out of sight until Alt shows it.
-		AutoHideMenuBar: true,
-		BackgroundColor: "light-dark(#f4f4f6, #1c1c1f)",
-		Content:         ui.View(a.settingsView),
-	})
-	a.settingsWin.OnClosed(func() {
-		a.endShortcutRecording()
-		a.shortcutEdit.confirm = false
-		a.settingsWin = nil
-		if a.signIn.here {
-			a.signIn.open = false
-		}
-		a.syncDock()
-	})
-	a.settingsWin.OnBlur(a.endShortcutRecording)
-	a.syncDock()
+	a.showMain()
+	a.open(route{page: pageSettings})
 }
 
 // openPlugins shows the Plugins page in the main window, on its Installed tab,
@@ -70,6 +30,17 @@ func (a *app) openSettings() {
 func (a *app) openPlugins() {
 	a.showMain()
 	a.open(route{page: pagePlugins})
+}
+
+// leaveSettings clears interactions owned by the page, not the settings themselves.
+func (a *app) leaveSettings() {
+	a.endShortcutRecording()
+	a.shortcutEdit.confirm = false
+	if a.signIn.fromSettings {
+		// Sign-in can still complete at the source, but its result no longer
+		// owns a dialog or navigation.
+		a.signIn = signInDialog{gen: a.signIn.gen + 1}
+	}
 }
 
 // changed applies the settings everywhere and keeps them.
@@ -82,15 +53,14 @@ func (a *app) changed() {
 	a.redraw()
 }
 
-func (a *app) coverBackdropSlider(c *ui.Context, key, label string, value *float64, disabled bool) {
+func (a *app) coverBackdropSlider(c *ui.Context, key, label string, value *float64) {
 	ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
-		slider := ui.Slider(c.Key("slider"), value, 0, 100).Step(5).Width(112).Label(label).Disabled(disabled)
+		slider := ui.Slider(c.Key("slider"), value, 0, 100).Step(1).Width(128).Label(label)
 		dirty := ui.Local(slider, "pending-save", func() bool { return false })
 		if slider.Changed() {
 			*dirty = true
-			a.redraw()
 		}
-		// 拖动时只刷新预览，松开时再写盘，键盘调整则立即保存。
+		// The slider redraws as it moves. Save on release, or immediately for keyboard input.
 		if *dirty && !slider.Pressed() {
 			*dirty = false
 			a.settings.save()
@@ -161,9 +131,6 @@ func (a *app) setLanguage(code string) {
 		a.setMenu()
 		a.refreshTray()
 	}
-	if a.settingsWin != nil {
-		a.settingsWin.SetTitle(T("Settings"))
-	}
 	if lib := a.libOf(local.ID); lib != nil {
 		a.libraryChanged(lib)
 	}
@@ -191,7 +158,7 @@ func choice(c *ui.Context, key, label string, labels []string, at int) (int, boo
 	return at, false
 }
 
-// settingsRow is a setting of the settings window: what it is, what it means,
+// settingsRow is a setting of the Settings page: what it is, what it means,
 // and its control. It shows if a search finds it.
 type settingsRow func(label, desc string, control func())
 
@@ -218,24 +185,10 @@ func settingsMatch(query string, texts ...string) bool {
 	return false
 }
 
-func (a *app) settingsView(c *ui.Context) {
-	t := *c.Theme()
-	p := paletteFor(&t)
-	useAccent(&t, p)
-	c.SetTheme(&t)
-	c.Root().Background(p.bg)
+func (a *app) settingsContent(c *ui.Context, p palette) {
 	if a.shortcutEdit.recording != "" && (!c.WindowActive() || a.shortcutEdit.hadFocus && !a.shortcutEdit.handle.Focused(c)) {
 		a.endShortcutRecording()
 	}
-	if a.shortcutEdit.recording == "" {
-		c.OnShortcut(ui.Cmd, ui.KeyW, func() {
-			if a.settingsWin != nil {
-				a.settingsWin.Close()
-			}
-		})
-		c.OnShortcut(ui.Cmd, ui.KeyF, func() { a.settingsSearchBox.Focus(c) })
-	}
-
 	sections := a.settingsSections(c, p)
 	current := sections[0]
 	for _, sec := range sections {
@@ -255,13 +208,9 @@ func (a *app) settingsView(c *ui.Context) {
 	}
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		// Under the window buttons where they sit over the sidebar. Where nothing
-		// takes the press, it moves the window, as the title bar it reaches into would.
-		top := float32(14)
-		if c.TitleBar().Left > 0 {
-			top = topBar(c) + 4
-		}
-		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(top, 12, 14, 12).Gap(2).Background(p.sidebar).DragWindow().Children(func() {
+		fill, edge := managementPanel(c, p, settingsRail)
+		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Margin(0, 0, 12, 16).Padding(14, 12, 14, 12).Gap(2).
+			Radius(14).Clip().Background(fill).Border(1, edge).Children(func() {
 			a.settingsSearch(c, p)
 			ui.Scroll(c.Key("settings-navigation")).Grow(1).MinHeight(0).Gap(2).Children(func() {
 				groups := []string{T("Listening Experience"), T("Sources and Sharing"), T("Application")}
@@ -282,19 +231,20 @@ func (a *app) settingsView(c *ui.Context) {
 				}
 			})
 		})
-		ui.Box(c).Width(1).Shrink(0).Background(p.hairline)
-		// The page's title is in the header, the strip the window buttons leave. What
-		// scrolls goes under a hard edge there, showing only once there's something under it.
-		pad := max(24, topBar(c)+6)
-		a.settingsTop = pad
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确：
-			// 后者会把标题顶到窗口最上沿，被悬浮标题栏盖住。
-			ui.Scroll(c.Key(current.id+"\x00"+query)).TrackScroll(&a.settingsScroll).Fill().Padding(pad, 28, 32, 28).Gap(8).Children(func() {
-				mark := ui.Box(c.Key("start-mark")).Height(0).Bounds()
-				if mark.W > 0 {
-					a.settingsUnderTop = mark.Y < pad-0.5
-				}
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+			title, glyph := current.title, current.icon
+			if query != "" {
+				title, glyph = T("Search Results"), iconSearch
+			}
+			ui.Row(c.Key("header")).Height(40).Shrink(0).PaddingX(24).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, glyph).Size(16, 16).TextColor(p.accent).IgnoreInput(true)
+				ui.Text(c, title).FontSize(15).FontWeight(700).SingleLine().Shrink(1).MinWidth(0)
+			})
+			// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确。
+			// 基准取内容上内边距，与下面 Padding 的顶值一致。
+			const pad float32 = 6
+			a.settingsTop = pad
+			ui.Scroll(c.Key(current.id+"\x00"+query)).TrackScroll(&a.settingsScroll).Grow(1).MinHeight(0).Padding(pad, 20, 32, 20).Gap(8).Children(func() {
 				if query == "" {
 					a.settingsTOCAt = "" // 本帧重新判定，滚过标题时再填
 					a.settingsGroup(c, p, current, "", "")
@@ -311,30 +261,8 @@ func (a *app) settingsView(c *ui.Context) {
 					ui.Text(c, T("No settings found")).FontSize(13.5).TextColor(p.muted).Margin(8, 4, 0, 4)
 				}
 			})
-			edge := ui.Box(c.Key("top-edge")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow().
-				Material(glass.ScrollEdge{Hard: true, Background: p.bg})
-			title := current.title
-			if query != "" {
-				title = T("Search Results")
-			}
-			// The + keeps clear of the window buttons where they sit at the
-			// right (Linux, Windows).
-			right := max(32, c.TitleBar().Right+12)
-			header := ui.Row(c.Key("header")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).Padding(0, right, 0, 32).Gap(8).AlignItems(ui.Center).DragWindow()
-			header.Children(func() {
-				glyph := current.icon
-				if query != "" {
-					glyph = iconSearch
-				}
-				ui.Icon(c, glyph).Size(16, 16).TextColor(p.accent).IgnoreInput(true)
-				ui.Text(c, title).FontSize(15).FontWeight(700).SingleLine().Shrink(1).MinWidth(0)
-
-			})
-			// The pointer over it brings the edge up too, as AppKit's does.
-			edge.Opacity(edgeShown(edge, a.settingsUnderTop || header.Hovered()))
 		})
 	})
-	a.signInDialog(c, p, true)
 }
 
 // settingsSidebarWidth is the width of the list of the settings' pages.
@@ -412,7 +340,9 @@ func (a *app) settingsGroup(c *ui.Context, p palette, sec settingsSection, title
 		})
 	}
 	all := query == "" || settingsMatch(query, sec.title)
-	ui.Column(c.Key(sec.id)).Radius(12).Background(p.bg).Border(1, p.hairline).Dividers(1, p.hairline).Children(func() {
+	fill, edge := managementPanel(c, p, settingsSurface)
+	ui.Column(c.Key(sec.id)).Radius(14).Clip().Background(fill).
+		Border(1, edge).Dividers(1, p.hairline).Children(func() {
 		sec.build(func(label, desc string, control func()) {
 			if all || settingsMatch(query, label, desc) {
 				settingsRowView(c, p, label, desc, control)
@@ -560,10 +490,11 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				a.changed()
 			}
 		})
-		coverStyleDisabled := !s.CoverBackdrop || s.Fog
 		presetHint := T("For Now Playing")
-		if s.Fog && s.CoverBackdrop {
-			presetHint = T("Turn off Fog Backdrop to adjust the cover")
+		if !s.CoverBackdrop {
+			presetHint = T("Applies when Cover Backdrop is enabled and Fog Backdrop is off")
+		} else if s.Fog {
+			presetHint = T("Saved for when Fog Backdrop is off")
 		}
 		row(T("Backdrop Presets"), presetHint, func() {
 			ui.Row(c.Key("backdrop-presets")).Gap(5).AlignItems(ui.Center).Children(func() {
@@ -576,7 +507,7 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 					{"dark", T("Dark"), coverBackdropStyle{Blur: 70, Shade: 80}},
 					{"reset", T("Reset"), defaultCoverBackdropStyle()},
 				} {
-					button := ui.Button(c.Key(preset.key), preset.label).Height(28).PaddingX(8).Disabled(coverStyleDisabled)
+					button := ui.Button(c.Key(preset.key), preset.label).Height(28).PaddingX(8)
 					if preset.key != "reset" && s.CoverBackdropStyle == preset.style {
 						button.Background(p.press)
 					}
@@ -588,10 +519,10 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 			})
 		})
 		row(T("Backdrop Blur"), "", func() {
-			a.coverBackdropSlider(c, "backdrop-blur", T("Backdrop Blur"), &s.CoverBackdropStyle.Blur, coverStyleDisabled)
+			a.coverBackdropSlider(c, "backdrop-blur", T("Backdrop Blur"), &s.CoverBackdropStyle.Blur)
 		})
 		row(T("Backdrop Shade"), "", func() {
-			a.coverBackdropSlider(c, "backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade, coverStyleDisabled)
+			a.coverBackdropSlider(c, "backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade)
 		})
 		settingsHeading(c, block, T("Playback Display"), iconLyrics)
 		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {

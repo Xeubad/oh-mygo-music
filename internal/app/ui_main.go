@@ -27,6 +27,7 @@ func (a *app) view(c *ui.Context) {
 	a.shortcuts(c)
 	if a.nowPlaying {
 		a.queueOpen = false
+		a.endShortcutRecording()
 	}
 
 	// Back to the front, after the listener may have changed their
@@ -42,7 +43,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	root := ui.Box(c).Fill()
 	a.updateStageControls(c, root)
-	if !c.Focused(a.searchBox) && !a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open && !a.recognition.open && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
+	if a.shortcutEdit.recording == "" && !c.Focused(a.searchBox) && !c.Focused(a.settingsSearchBox) && !a.stagePanelOpen &&
+		(a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open && !a.recognition.open &&
+		a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -58,13 +61,18 @@ func (a *app) view(c *ui.Context) {
 		if !(npOpen && npSettled) {
 			// 浏览页整窗底层绘出独立封面氛围，侧栏、主内容区与悬浮胶囊共享同一片通透底色。
 			page := ui.Box(c).Fill()
-			if !c.Vibrancy() && !a.settings.CoverBackdrop {
-				page.Background(p.bg)
+			if !a.settings.CoverBackdrop {
+				if !c.Vibrancy() {
+					page.Background(p.bg)
+				}
+				// 清除关闭期间保留的封面，避免重新打开或切歌时闪回旧氛围。
 				a.browseBackdrop = browseBackdropCache{}
 			}
 			page.Children(func() {
-				if !c.Vibrancy() && a.settings.CoverBackdrop {
-					a.browseBackdropView(c)
+				if a.settings.CoverBackdrop {
+					// 原生材质继续作为底层；减少透明度时改走不透明自绘回退。
+					nativeWash := c.Vibrancy() && !c.Preferences().ReduceTransparency
+					a.browseBackdropView(c, nativeWash)
 				}
 				// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
 				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).AlignItems(ui.Stretch).Children(func() {
@@ -100,7 +108,7 @@ func (a *app) view(c *ui.Context) {
 	a.backgroundTasksLayer(c)
 	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。
 	a.resourceCommentsView(c)
-	a.signInDialog(c, a.pal, false)
+	a.signInDialog(c, a.pal)
 	a.installDialog(c, a.pal)
 	a.playlistNameDialog(c)
 	a.aiSuggestionDialog(c)
@@ -143,10 +151,19 @@ func (a *app) shortcuts(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyForward, a.goForward)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	c.OnShortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-		a.nowPlaying = false
-		a.searchBox.Focus(c)
-	})
+	if a.shortcutEdit.recording == "" {
+		c.OnShortcut(ui.Cmd, ui.KeyF, func() {
+			if a.route.page == pageSettings && !a.nowPlaying {
+				a.settingsSearchBox.Focus(c)
+				return
+			}
+			a.nowPlaying = false
+			a.searchBox.Focus(c)
+		})
+		if a.route.page == pageSettings && !a.nowPlaying {
+			c.OnShortcut(ui.Cmd, ui.KeyW, a.back)
+		}
+	}
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyEscape, func() {
 			if a.npPane == paneStage {
@@ -210,13 +227,16 @@ func (a *app) show(r route) {
 		r = route{page: pageHome, src: a.library.id}
 		lib = a.library
 	}
-	a.activate(lib)
 	if r != a.route {
 		// 离开就作废弹窗，快速返回同一页也不能恢复旧请求或旧点击。
 		a.resourceComments = nil
 		a.alternatives = nil
+		if a.route.page == pageSettings {
+			a.leaveSettings()
+		}
 		a.exitTrackSelect()
 	}
+	a.activate(lib)
 	a.route = r
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r
@@ -269,6 +289,8 @@ func (a *app) load(r route) {
 		if r.id == communityTab {
 			a.loadCommunity()
 		}
+	case pageSettings:
+		a.measureCache()
 	}
 }
 
@@ -339,7 +361,9 @@ func (a *app) sidebar(c *ui.Context) {
 
 		a.accountRow(c)
 		a.navItem(c, iconPlug, T("Plugins"), route{page: pagePlugins})
-		a.sidebarNavButton(c.Key("open-settings"), iconSettings, T("Settings"), a.settingsWin != nil).OnClick(a.openSettings)
+		if a.library.account == nil {
+			a.navItem(c, iconSettings, T("Settings"), route{page: pageSettings})
+		}
 	})
 }
 
@@ -479,7 +503,8 @@ func (a *app) pageTop(c *ui.Context) {
 	top, _ := a.insets(c)
 	// 顶部条只负责拖动窗口，不画材质——浅色主题下的实心白条会盖住封面氛围。
 	ui.Box(c.Key("top-edge")).Absolute().Top(0).Left(0).Right(0).Height(top).DragWindow()
-	if len(a.history) > 0 || len(a.forward) > 0 {
+	showNavigation := a.route.page != pagePlugins && a.route.page != pageSettings
+	if showNavigation && (len(a.history) > 0 || len(a.forward) > 0) {
 		g := shellGlass(a.pal.dark, 0.50, 0.54)
 		pill := ui.Row(c.Key("nav-pill")).Absolute().Top(10).Left(16).Height(34).PaddingX(6).Gap(2).
 			Radius(999).AlignItems(ui.Center).
@@ -538,6 +563,11 @@ func (a *app) content(c *ui.Context) {
 		a.downloadPage(c)
 	case pagePlugins:
 		a.pluginsPage(c)
+	case pageSettings:
+		top, bottom := a.insets(c)
+		ui.Box(c.Key("settings-page")).Absolute().Top(top + pageGap).Left(0).Right(0).Bottom(bottom).Children(func() {
+			a.settingsContent(c, a.pal)
+		})
 	}
 }
 

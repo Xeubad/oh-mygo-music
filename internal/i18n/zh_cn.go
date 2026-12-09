@@ -1414,4 +1414,7 @@ var zhCN = map[string]string{
 	"Tilt": "倾诉",
 	"Cards and links use the online listening link from your share service": "卡片和链接都使用分享服务生成的在线听歌链接",
 	"A share service is set up, so songs are shared through it":             "已配置分享服务，歌曲统一通过它分享",
+	// keys brought in from main (settings route / cover backdrop branch)
+	"Applies when Cover Backdrop is enabled and Fog Backdrop is off": "开启封面背景并关闭烟雾背景后生效",
+	"Saved for when Fog Backdrop is off":                             "设置已保留，关闭烟雾背景后生效",
 }

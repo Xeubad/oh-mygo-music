@@ -340,7 +340,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				return
 			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
-			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall
+			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall && a.route.page != pageSettings
 			if a.npPane == paneStage && a.settings.CoverBackdrop {
 				// 舞台每拍都要重绘，用封面缓存里的模糊图；无封面的渐变本身就是平滑的。
 				useMaterial = false

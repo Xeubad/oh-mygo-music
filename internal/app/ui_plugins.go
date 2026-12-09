@@ -426,9 +426,10 @@ func (a *app) pluginFrame(c *ui.Context, p palette, lib *library, enabled bool, 
 		fade = 0.5
 	}
 	in := &a.installer
-	card := ui.Column(c).Radius(14).Background(p.bg)
+	fill, edge := managementPanel(c, p, pluginSurface)
+	card := ui.Column(c).Radius(14).Background(fill)
 	marked := card.AnimateTo("marked", boolTo(in.marked == lib.id), ui.Animation{Duration: 240 * time.Millisecond})
-	card.Border(1, p.hairline.Mix(p.accent, marked)).
+	card.Border(1, edge.Mix(p.accent, marked)).
 		Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.03)).
 		Shadow(0, 0, 0, 3*marked, p.accent.Alpha(0.18*marked))
 	if in.marked == lib.id && in.reveal {
@@ -694,7 +695,8 @@ func notice(c *ui.Context, p palette, text string) {
 // repository, and Install, or that it is.
 func (a *app) listingCard(c *ui.Context, l *plugin.Listing, installed bool) {
 	p := a.pal
-	ui.Column(c).Padding(16).Gap(10).Radius(14).Background(p.hover).Border(0.5, p.hairline).Children(func() {
+	fill, edge := managementPanel(c, p, pluginSurface)
+	ui.Column(c).Padding(16).Gap(10).Radius(14).Background(fill).Border(1, edge).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			a.avatar(c, l.Avatar, 36, p.press)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {

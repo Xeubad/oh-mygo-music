@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -51,6 +50,7 @@ const (
 	pageSection
 	pageDownloads
 	pagePlugins // the plugins others made, of no source
+	pageSettings
 )
 
 type route struct {
@@ -67,7 +67,7 @@ type route struct {
 	kind  music.SearchKind
 }
 
-// app is the state both windows show. Everything in it is read and changed
+// app is the state the windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
 	win   *mygo.Window
@@ -107,11 +107,7 @@ type app struct {
 	signIn      signInDialog // signing in to a source
 	// signInPages are the windows of plugins' sign-in pages showing, by
 	// plugin. Main thread only.
-	signInPages map[string]*mygo.Window
-	// signInOver is the window the sign-in dialog is in, for a sign-in page
-	// to open over: the settings window's, if asked there. Set on the main
-	// thread, read on the plugin's.
-	signInOver     *atomic.Pointer[mygo.Window]
+	signInPages    map[string]*mygo.Window
 	naming         nameDialog                   // the name of a playlist asked for
 	aiSuggestion   aiSuggestionState            // the AI's pick for a song, asked
 	aiToast        *ui.Toast                    // the AI's pick after a like, shown once
@@ -154,7 +150,6 @@ type app struct {
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
 	settingsSearchBox     ui.Handle
-	settingsUnderTop      bool    // the settings' page has scrolled under its top edge
 	settingsTop           float32 // where the settings' content starts under its header
 	settingsTOCAt         string  // the section the page's table of contents marks
 	settingsJump          string  // the section a table of contents click asked to show
@@ -289,7 +284,6 @@ type app struct {
 	quitting              bool
 
 	settings        settings
-	settingsWin     *mygo.Window
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
 	updates         bool  // the update plugin is used (useUpdater)
 	shareTokenDraft string
@@ -319,7 +313,7 @@ type app struct {
 	postFn func(func())
 }
 
-// post runs fn on the main thread and redraws both windows. Without a
+// post runs fn on the main thread and redraws the windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
 	if a.postFn != nil {
@@ -341,9 +335,6 @@ func (a *app) redraw() {
 	}
 	if a.notch != nil && a.notch.win != nil {
 		a.notch.win.Invalidate()
-	}
-	if a.settingsWin != nil {
-		a.settingsWin.Invalidate()
 	}
 }
 
@@ -512,7 +503,6 @@ func Run() error {
 	mygo.App.SetName(name)
 	keepOldDataDirs()
 	a := &app{
-		signInOver:  new(atomic.Pointer[mygo.Window]),
 		settingText: map[string]*string{},
 		lyricAt:     -1,
 		queueAt:     -1,
@@ -625,10 +615,16 @@ func Run() error {
 			a.syncDock()
 			a.checkSleepTimer()
 		})
-		a.win.OnHide(a.syncDock)
+		a.win.OnBlur(a.endShortcutRecording)
 		// 窗口隐藏或最小化时，识曲面板所依赖的可见状态与设备都该停下。
 		a.win.OnHide(func() { a.stopRecognition(); a.leaveWebStage() })
 		a.win.OnMinimize(func() { a.stopRecognition(); a.leaveWebStage() })
+		a.win.OnHide(func() {
+			if a.route.page == pageSettings {
+				a.leaveSettings()
+			}
+			a.syncDock()
+		})
 		// Hidden, it draws nothing for a while: what the heap took for
 		// the pages it showed goes back to the system, which Go would
 		// keep for minutes.

@@ -25,9 +25,36 @@ type palette struct {
 	cardShade ui.Color
 }
 
-// useAccent makes the app's accent the theme's, with its hover and press: left
-// alone, those stay MyGo's blue, which primary buttons turned under the pointer.
-// They go darker in light mode; in dark mode hover goes lighter, as MyGo's do.
+type panelSurfaceKind uint8
+
+const (
+	pluginSurface panelSurfaceKind = iota
+	settingsSurface
+	settingsRail
+)
+
+// managementPanel uses the main shell's tints over the same window backdrop.
+// The settings form has a slightly denser surface than the navigation rail.
+func managementPanel(c *ui.Context, p palette, kind panelSurfaceKind) (fill, border ui.Color) {
+	light, dark := float32(0.58), float32(0.50)
+	switch kind {
+	case settingsSurface:
+		light, dark = 0.70, 0.64
+	case settingsRail:
+		light, dark = 0.44, 0.42
+	}
+	if c.Preferences().ReduceTransparency {
+		return p.sidebar, p.hairline
+	}
+	g := shellGlass(p.dark, light, dark)
+	// A very light highlight keeps the charcoal tint distinct on a flat dark page.
+	if p.dark {
+		g.tint = ui.RGBA(48, 48, 54, dark)
+	}
+	return g.tint, g.border.Alpha(0.72)
+}
+
+// useAccent makes the app's accent the theme's, with its hover and press.
 func useAccent(t *ui.Theme, p palette) {
 	black, white := ui.Hex("#000000"), ui.Hex("#ffffff")
 	t.Accent, t.AccentText = p.accent, p.onAccent
