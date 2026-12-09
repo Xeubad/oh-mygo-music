@@ -117,12 +117,13 @@ func (a *app) stageControlMenu(button ui.Element, build func(*ui.Menu)) ui.Eleme
 	open := ui.Local(button, "stage-menu-open", func() bool { return false })
 	p := a.pal
 	button = button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open, Panel: func(panel ui.Element) {
-		// 弹层用控件底色和比发丝线更清楚的描边，浅色外观下不再与白色面板同色、看不出边界。
+		// 弹层用控件底色和比发丝线更清楚的描边，浅色外观下不再与白色面板同色、看不出边界；
+		// 字距跟着收紧，和面板里标题的排版一致，标签不再显得松散。
 		edge := p.muted.Alpha(.4)
 		if p.dark {
 			edge = p.muted.Alpha(.25)
 		}
-		panel.Background(p.sidebar).Border(1, edge)
+		panel.Background(p.sidebar).Border(1, edge).LetterSpacing(-0.3)
 	}})
 	if *open {
 		a.stageControls.popup = true
