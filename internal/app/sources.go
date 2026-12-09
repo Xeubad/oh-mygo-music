@@ -88,8 +88,8 @@ type library struct {
 	home        *music.Browse // the source's own Home
 	homeErr     string
 	homeLoading bool
-	homeAt      time.Time               // when what the home page shows was asked for
-	homePagers  map[int]*pagerState     // where Home's pagers rest, by section
+	homeAt      time.Time           // when what the home page shows was asked for
+	homePagers  map[int]*pagerState // where Home's pagers rest, by section
 
 	playlists map[string]*music.Playlist
 	loadingPl map[string]bool
@@ -243,13 +243,16 @@ func (a *app) switchSource(id string) {
 }
 
 // leaveSource makes the first source on the active one, as the one active was
-// turned off or removed: on the Plugins page, where that's done, the page stays,
-// now of that source; elsewhere, its Home shows.
+// turned off or removed. The pages that manage sources stay open; elsewhere,
+// the new source's Home shows.
 func (a *app) leaveSource() {
 	next := a.libs[0]
-	if a.route.page != pagePlugins || a.nowPlaying {
+	if a.nowPlaying || (a.route.page != pagePlugins && a.route.page != pageSettings) {
 		a.switchSource(next.id)
 		return
+	}
+	if a.route.page == pageSettings {
+		a.leaveSettings()
 	}
 	a.activate(next)
 	// Still the page it was, scrolled as it was.

@@ -97,6 +97,44 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	}
 }
 
+// 原生材质下封面 wash 应可见且静止无动画帧；减少透明度时回退到不透明底图。
+func TestBrowseBackdropCompositesWithNativeVibrancy(t *testing.T) {
+	a := newTestApp()
+	tracks := framesTracks(a)
+	a.settings.CoverBackdrop = true
+	a.pl.Cue(tracks[:1])
+	a.pl.Hold(10 * time.Second)
+
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.SetVibrancy(true)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	withWash := cloneRGBA(tt.Image())
+	if a.browseBackdrop.art == nil {
+		t.Fatal("native vibrancy skipped the cached cover wash")
+	}
+	if frames := framesAt(a, tt, 0); frames > 1 {
+		t.Fatalf("native cover wash requested %d idle frames per second", frames)
+	}
+
+	a.settings.CoverBackdrop = false
+	settled(tt)
+	withoutWash := tt.Image()
+	if changedPixels(withWash, withoutWash, ui.Rect{X: sidebarWidth, Y: 40, W: 1180 - sidebarWidth, H: 600}) == 0 {
+		t.Fatal("native cover wash did not change the rendered page")
+	}
+
+	a.settings.CoverBackdrop = true
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	settled(tt)
+	if got := tt.Image().RGBAAt(1100, 300); got.A != 255 {
+		t.Fatalf("reduce-transparency fallback is not opaque: %v", got)
+	}
+	if frames := framesAt(a, tt, 0); frames > 1 {
+		t.Fatalf("opaque cover fallback requested %d idle frames per second", frames)
+	}
+}
+
 // 浅色主题关闭透明效果时，模糊层不能用白底覆盖歌词和律动舞台的深色背景。
 func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
@@ -232,6 +270,43 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	if restored.CoverBackdropStyle != a.settings.CoverBackdropStyle {
 		t.Fatalf("custom style was not saved: got %+v, want %+v", restored.CoverBackdropStyle, a.settings.CoverBackdropStyle)
 	}
+	stableCanvas, stablePaint := a.backdropCache.canvas, a.backdropCache.at
+	if stableCanvas == nil {
+		t.Fatal("initial preview canvas was not recorded")
+	}
+
+	clickSettingRole(t, prefs, ui.RoleButton, T("Reset"))
+	if sample() != initial {
+		t.Fatal("reset did not restore the original background")
+	}
+
+	// Changing blur/shade should update foreground effects without repainting the full-size cover canvas.
+	blurSlider, _ = prefs.AccessByRole(ui.RoleSlider, T("Backdrop Blur"))
+	bounds = blurSlider.Bounds
+	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
+	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Frame()
+	if got := sample(); got == initial {
+		t.Fatal("blur preview did not change the rendered backdrop")
+	}
+	if a.backdropCache.canvas != stableCanvas || !a.backdropCache.at.Equal(stablePaint) {
+		t.Fatal("blur preview repainted the full-size cover canvas")
+	}
+	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Frame()
+	shadeSlider, ok := prefs.AccessByRole(ui.RoleSlider, T("Backdrop Shade"))
+	if !ok {
+		t.Fatal("shade slider is unavailable")
+	}
+	bounds = shadeSlider.Bounds
+	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
+	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Frame()
+	if sample() == initial || a.backdropCache.canvas != stableCanvas || !a.backdropCache.at.Equal(stablePaint) {
+		t.Fatal("shade preview did not update independently of the full-size cover canvas")
+	}
+	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Frame()
 
 	clickSettingRole(t, prefs, ui.RoleButton, T("Reset"))
 	if sample() != initial {

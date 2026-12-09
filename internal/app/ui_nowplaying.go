@@ -280,7 +280,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		}
 		bloom.Children(func() {
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
-			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall
+			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall && a.route.page != pageSettings
 			a.backdrop(c, shown, tint, useMaterial)
 			style := a.settings.CoverBackdropStyle
 			if a.settings.Fog {
@@ -628,7 +628,7 @@ func (a *app) paneTabs(c *ui.Context) {
 		segW = max(segW, w+22)
 	}
 
-	track := ui.Row(c.Key("np-tabs-pill")).Width(segW*float32(len(tabs))+2*inset).Height(30).
+	track := ui.Row(c.Key("np-tabs-pill")).Width(segW*float32(len(tabs)) + 2*inset).Height(30).
 		Shrink(0).Gap(0).Padding(inset).Radius(15).
 		Background(ui.Hex("#ffffff").Alpha(0.1)).FocusRing(false)
 	if theme.Dark {
