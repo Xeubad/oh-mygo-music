@@ -268,6 +268,16 @@ func TestStageStylePanelFrame(t *testing.T) {
 	a.stagePanelOpen = true
 	tester.Frame()
 	saveFrame(t, dir, "stage-style-panel.png", tester.Image())
+	// 收起第一组后，后面的分组应该顶上来。
+	if err := tester.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+	saveFrame(t, dir, "stage-style-panel-collapsed.png", tester.Image())
+	if err := tester.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
 	tester.Scroll(600, 350, 0, 700)
 	settled(tester)
 	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())

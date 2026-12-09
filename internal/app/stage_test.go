@@ -26,6 +26,9 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := tester.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
+	// 场景组在首屏外，先滚过去。
+	tester.Scroll(600, 350, 0, 500)
+	settled(tester)
 	for _, choice := range []string{"Fume", "Gentle", "Lively"} {
 		if err := tester.Click(choice); err != nil {
 			t.Fatal(err)
@@ -137,6 +140,51 @@ func TestStageStylePanel(t *testing.T) {
 	}
 }
 
+// 分组标题可折叠：收起后这一组的卡片不再出现，只影响这一组，重开面板仍保持。
+func TestStageStyleGroupCollapse(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	tt.Frame()
+	tt.Move(600, 400)
+	tt.Advance(time.Second)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	// Find 对滚出视口的卡片也返回，尺寸为 0 才代表真的不在。
+	visible := func(name string) bool {
+		el, ok := tt.Find(name)
+		return ok && el.W > 0
+	}
+	if !visible("IronTime") {
+		t.Fatal("missing IronTime card")
+	}
+	if err := tt.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if visible("IronTime") {
+		t.Fatal("collapsed group still shows its cards")
+	}
+	if !visible("Fume") {
+		t.Fatal("collapsing one group hid another")
+	}
+	// 关掉面板再打开，折叠状态应该还在。
+	tt.Key(0, ui.KeyEscape)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if visible("IronTime") {
+		t.Fatal("reopening the panel expanded the group")
+	}
+	if err := tt.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !visible("IronTime") {
+		t.Fatal("expanding did not bring the cards back")
+	}
+}
+
 // 悬停只播放一张卡，移出即停，减少动效时始终显示静图。
 func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	a, tt, _ := playingApp()
@@ -147,8 +195,11 @@ func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
+	// 滚到场景组：Fume 和 Monet 都有动态预览，且同屏可见。
+	tt.Scroll(600, 350, 0, 500)
+	settled(tt)
 	card, ok := tt.Find("Fume")
-	if !ok {
+	if !ok || card.W == 0 {
 		t.Fatal("missing Fume preview")
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
@@ -161,11 +212,11 @@ func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	if a.stagePreview.candidate != "fume" || a.stagePreview.strip == nil || a.stagePreview.src.Y <= 0 {
 		t.Fatalf("hover did not play the candidate: %+v", a.stagePreview)
 	}
-	for i := 0; i < len(stageStyles)+4 && !tt.Focused("Steps"); i++ {
+	for i := 0; i < len(stageStyles)+4 && !tt.Focused("Monet"); i++ {
 		tt.Key(0, ui.KeyTab)
 	}
 	tt.Advance(stagePreviewDelay + time.Second/2)
-	if !tt.Focused("Steps") || a.stagePreview.candidate != "partita" || a.stagePreview.strip == nil || a.stageStyleFor(a.pl.Current()) == "partita" {
+	if !tt.Focused("Monet") || a.stagePreview.candidate != "monet" || a.stagePreview.strip == nil || a.stageStyleFor(a.pl.Current()) == "monet" {
 		t.Fatalf("keyboard focus did not preview the card independently of selection: %q", a.stagePreview.candidate)
 	}
 	tt.Move(2, 2)
@@ -191,11 +242,19 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	tt.Frame()
 	tt.Move(600, 400)
 	tt.Advance(time.Second)
-	for _, sample := range []struct{ card, initial, changed, id string }{
-		{"Fume", "Camera: Smooth", "Camera: Stepped", "fume"},
-		{"Steps", "Guide lines: On", "Guide lines: Off", "partita"},
+	for _, sample := range []struct {
+		card, initial, changed, id string
+		scroll                     float32
+	}{
+		{"Fume", "Camera: Smooth", "Camera: Stepped", "fume", 500},
+		{"Steps", "Guide lines: On", "Guide lines: Off", "partita", 1200},
 	} {
 		for _, label := range []string{"Stage Style", sample.card, sample.initial} {
+			if label == sample.card {
+				// 卡片在首屏外，先滚到它所在的分组。
+				tt.Scroll(600, 350, 0, sample.scroll)
+				settled(tt)
+			}
 			if err := tt.Click(label); err != nil {
 				t.Fatal(err)
 			}

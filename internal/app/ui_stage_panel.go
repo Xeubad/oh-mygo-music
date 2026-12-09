@@ -138,7 +138,7 @@ func (a *app) stagePanel(c *ui.Context) {
 		previews := stagePreviews()
 		var hovered, focused string
 		ui.Scroll(c.Key("stage-styles")).Grow(1).Basis(0).MinHeight(0).Gap(8).Padding(1, 5, 1, 1).Children(func() {
-			// 按表现方式分节：先给组标题，再排这一组的卡片，选择器本身不受影响。
+			// 按表现方式分节：组标题可折叠，收起后只留这一行。
 			for gi, group := range stageStyleGroups {
 				var styles []struct{ id, label, group string }
 				for _, style := range stageStyles {
@@ -149,7 +149,32 @@ func (a *app) stagePanel(c *ui.Context) {
 				if len(styles) == 0 {
 					continue
 				}
-				ui.Text(c, T(group.label)).FontSize(12).FontWeight(600).TextColor(p.muted).Margin(0, 6, 0, 0)
+				// 组里有当前选中的样式时标题用正文色，收起后也能看出选在哪组。
+				title := p.muted
+				for _, style := range styles {
+					if style.id == selected.id {
+						title = p.text
+					}
+				}
+				header := ui.ButtonBase(c.Key("stage-group-"+group.id)).Height(24).Gap(4).Padding(0).
+					AlignItems(ui.Center).Label(T(group.label))
+				header.Children(func() {
+					icon := iconDown
+					if a.stageCollapsed[group.id] {
+						icon = iconForward
+					}
+					ui.Icon(c, icon).Size(12, 12).TextColor(p.muted)
+					ui.Text(c, T(group.label)).FontSize(12).FontWeight(600).TextColor(title)
+				})
+				if header.Clicked() {
+					if a.stageCollapsed == nil {
+						a.stageCollapsed = make(map[string]bool)
+					}
+					a.stageCollapsed[group.id] = !a.stageCollapsed[group.id]
+				}
+				if a.stageCollapsed[group.id] {
+					continue
+				}
 				for first := 0; first < len(styles); first += cols {
 					ui.Row(c.Key(gi*1000 + first)).Gap(8).Children(func() {
 						for _, style := range styles[first:min(first+cols, len(styles))] {

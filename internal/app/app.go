@@ -183,6 +183,8 @@ type app struct {
 	stagePanelOpen bool
 	stagePreview   stagePreviewMotion
 	stageControls  stageControlState
+	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
+	stageCollapsed map[string]bool
 
 	nowPlaying    bool
 	npT           float32 // how far open Now Playing last showed, 0 to 1
