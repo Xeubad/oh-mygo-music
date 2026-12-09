@@ -115,7 +115,15 @@ func (a *app) updateStageControls(c *ui.Context, root ui.Element) {
 func (a *app) stageControlMenu(button ui.Element, build func(*ui.Menu)) ui.Element {
 	// 持有展开状态才能在菜单跨出控件区域时继续显示播控，并在关闭后恢复倒计时。
 	open := ui.Local(button, "stage-menu-open", func() bool { return false })
-	button = button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open})
+	p := a.pal
+	button = button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open, Panel: func(panel ui.Element) {
+		// 弹层用控件底色和比发丝线更清楚的描边，浅色外观下不再与白色面板同色、看不出边界。
+		edge := p.muted.Alpha(.4)
+		if p.dark {
+			edge = p.muted.Alpha(.25)
+		}
+		panel.Background(p.sidebar).Border(1, edge)
+	}})
 	if *open {
 		a.stageControls.popup = true
 	}
