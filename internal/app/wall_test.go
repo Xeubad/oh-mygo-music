@@ -820,13 +820,13 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	if got := ws.expID; got != id {
 		t.Fatalf("the card switched to entry %d after Play Next, want %d", got, id)
 	}
+	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
+	if got := a.wallRefID(here); got != id {
+		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
+	}
 	queue := a.pl.Queue()
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(queue, order, at)
-	here := wallRef{ws.expBX, ws.expBY, ws.expSlot, true}
-	if got := a.wallRefID(here, vis); got != id {
-		t.Errorf("the big card's cell holds entry %d, want %d", got, id)
-	}
 	if k, ok := ws.slotOf(here); !ok || queue[order[vis[k]]].Name != "歌005" {
 		t.Errorf("the big card no longer shows 歌005")
 	}

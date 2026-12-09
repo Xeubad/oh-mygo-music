@@ -196,6 +196,13 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 		sub = Tf("Search · %s", i18n.Songs(len(d.res.Tracks)))
 	}
 	a.heading(c, "“"+r.query+"”", sub)
+	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
+		ui.Row(c).Margin(0, 0, 18, 0).Children(func() {
+			if b := a.wallBrowseButton(c, T("Search Results"), d.res.Tracks); b.Clicked() {
+				a.browseWall(T("Search Results"), d.res.Tracks)
+			}
+		})
+	}
 	var kinds []music.SearchKind
 	var labels []string
 	at := 0

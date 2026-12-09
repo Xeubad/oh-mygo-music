@@ -16,6 +16,10 @@ func (a *app) view(c *ui.Context) {
 	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
 		a.leaveWebStage()
 	}
+	// Now Playing 关掉后，下一次打开的墙回到播放队列。
+	if !a.nowPlaying {
+		a.wallBrowse = nil
+	}
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal
@@ -52,7 +56,7 @@ func (a *app) view(c *ui.Context) {
 		// button that had it.
 		c.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen := a.nowPlaying && a.pl.Current() != nil
+	npOpen := a.nowPlaying && (a.pl.Current() != nil || a.wallBrowse != nil)
 	npSettled := a.npAtRest(npOpen)
 	root.Children(func() {
 		if !(npOpen && npSettled) {
@@ -164,6 +168,12 @@ func (a *app) shortcuts(c *ui.Context) {
 			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
 			if a.wallState.settingsOpen {
 				a.wallCloseSettings()
+				return
+			}
+			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
+			if a.npPane == paneWall && a.wallBrowse != nil {
+				a.wallBrowse, a.nowPlaying = nil, false
+				a.wallReset()
 				return
 			}
 			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。

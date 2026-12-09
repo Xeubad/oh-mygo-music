@@ -95,6 +95,9 @@ func (a *app) featureCard(c *ui.Context, sec *music.Section, pageID string, at i
 				ui.Text(c, dailyArtists(songs)).FontSize(13).TextColor(white.Alpha(0.8)).MaxLines(1)
 				ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Children(func() {
 					a.dailyPlayButton(c.Key("play"), songs, ours, playing)
+					if b := pillButton(c.Key("browse-wall"), iconWall, T("Browse as Wall"), white.Alpha(0.16), white); b.Clicked() {
+						a.browseWall(sec.Title, songs)
+					}
 					if a.library.signedOut() && pillButton(c.Key("login"), iconUser, T("Sign In"), white.Alpha(0.16), white).Clicked() {
 						a.promptSignIn(a.library)
 					}
