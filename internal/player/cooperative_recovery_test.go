@@ -182,12 +182,15 @@ export async function resolveCandidate({signal}) {
 			if quiet != nil {
 				defer quiet.Stop()
 			}
-			if _, err := src.Aggregate("configure", map[string]any{"recoveryTimeoutMs": 2000}); err != nil {
+			// 新设的二十秒与原来的八百毫秒差得足够远，误用新设置的实现一定会被下面的六秒预算抓到。
+			if _, err := src.Aggregate("configure", map[string]any{"recoveryTimeoutMs": 20000}); err != nil {
 				t.Fatal(err)
 			}
 			close(cut)
-			deadline := time.NewTimer(time.Second)
-			defer deadline.Stop()
+			// 两个等待各用独立预算：等到恢复流程启动与等到取消发生在不同的时间窗口，
+			// 共用一支计时器时前者耗掉的墙钟会记到后者账上，机器一忙就误报。
+			started := time.NewTimer(3 * time.Second)
+			defer started.Stop()
 		waitFailureRecovery:
 			for {
 				select {
@@ -195,13 +198,16 @@ export async function resolveCandidate({signal}) {
 					fn()
 				case <-entered:
 					break waitFailureRecovery
-				case <-deadline.C:
+				case <-started.C:
 					t.Fatal("停滞转明确断流后没有恢复当前项")
 				}
 			}
+			// 正确实现按检测开始的八百毫秒截止；六秒留出七倍余量，仍远小于误用新设置的两万毫秒。
+			budget := time.NewTimer(6 * time.Second)
+			defer budget.Stop()
 			select {
 			case <-canceled:
-			case <-deadline.C:
+			case <-budget.C:
 				t.Fatal("同一次检测转断流时重取设置，延长了原八百毫秒预算")
 			}
 			finishLoading(t, p, posts)

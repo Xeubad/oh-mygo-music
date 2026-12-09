@@ -47,11 +47,17 @@ jobs:
               exit 1
             fi
           elif [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
-            # 这个版本已经有标签：合并进 main 时说明版本号没 bump，不算新版本，跳过；
-            # 手动运行时则是重跑已有版本，照常重新构建。
+            # 这个版本已经有标签：合并进 main 时说明版本号没 bump，不算新版本，跳过。
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
+            fi
+            # 手动运行时构建的是标签指向的提交，不是触发运行的分支。两者不一致时
+            # 静默重跑旧提交（构建失败过的 tag 也会被原样重跑），所以这里直接失败。
+            remote=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)
+            if [ "$remote" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::tag $tag points at $remote, but this run was dispatched from ${GITHUB_REF} (HEAD $(git rev-parse HEAD)), which the build job does not check out; move the tag to the commit you want to release, or bump the version, or dispatch with ref refs/tags/$tag to rebuild the existing tag"
+              exit 1
             fi
           else
             git tag "$tag"
@@ -67,9 +73,11 @@ jobs:
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             # The notes are the version's section of FORK_CHANGELOG.md, or
-            # GitHub's own when it has none.
+            # GitHub's own when it has none. 构建号形如 0.0.60-0.0.15 时回退到
+            # 上游版本 0.0.60 的那一节，所以发版号不写进更新日志也有说明。
             awk -v v="${TAG#v}" '
-              /^## / { if (found) exit; found = index($0, "[" v "]") > 0; next }
+              BEGIN { base = v; sub(/-.*/, "", base) }
+              /^## / { if (found) exit; found = index($0, "[" v "]") > 0 || index($0, "[" base "]") > 0; next }
               found
             ' FORK_CHANGELOG.md > notes.md
             if [ -s notes.md ]; then
