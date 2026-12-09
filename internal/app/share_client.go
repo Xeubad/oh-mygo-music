@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/lyrics"
+	"mygo-music/internal/music"
 )
 
 const shareServiceTokenKeyPrefix = "online-share-token-"
@@ -75,7 +76,6 @@ type shareMetadata struct {
 	Quality             string            `json:"quality"`
 	Template            string            `json:"template"`
 	CardSquare          bool              `json:"cardSquare"`
-	DefaultView         string            `json:"defaultView,omitempty"`
 	Mode                string            `json:"mode"`
 	DurationMs          int64             `json:"durationMs"`
 	Lyrics              []shareLyricLine  `json:"lyrics"`
@@ -85,6 +85,17 @@ type shareMetadata struct {
 	ClipEndMs           int64             `json:"clipEndMs"`
 	SourceURL           string            `json:"sourceUrl,omitempty"`
 	CoverHash           string            `json:"coverHash,omitempty"`
+	// 直链代下字段只进创建请求；分享快照、复用哈希和幂等键都不包含它们。
+	AudioURL     string            `json:"audioUrl,omitempty"`
+	AudioType    string            `json:"audioType,omitempty"`
+	AudioHeaders map[string]string `json:"audioHeaders,omitempty"`
+	// 舞台外观随作品一起上传，分享页才能复现听众调好的样子。
+	StageStyle      string          `json:"stageStyle,omitempty"`
+	StageAppearance string          `json:"stageAppearance,omitempty"`
+	StageTheme      json.RawMessage `json:"stageTheme,omitempty"`
+	StageBg         string          `json:"stageBg,omitempty"`
+	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
+	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
 }
 
 type shareLyricLine struct {
@@ -126,6 +137,52 @@ func (metadata shareMetadata) MarshalJSON() ([]byte, error) {
 		Start *int64 `json:"clipStartMs,omitempty"`
 		End   *int64 `json:"clipEndMs,omitempty"`
 	}{snapshot(metadata), start, end})
+}
+
+// shareRemoteAudio 是交给服务端代下的短时效直链，不含账号凭据。
+type shareRemoteAudio struct {
+	URL     string
+	Type    string
+	Headers map[string]string
+}
+
+// 服务端只接收取流必需的头；出现其他头（尤其是 Cookie、Authorization）就整条回退上传。
+var shareRemoteHeaderNames = map[string]bool{
+	"referer": true, "user-agent": true, "origin": true, "accept": true, "accept-language": true,
+}
+
+var shareRemoteAudioTypes = map[string]bool{
+	"mp3": true, "flac": true, "ogg": true, "wav": true, "m4a": true, "aac": true,
+}
+
+// shareRemoteAudioFromStream 判断一次解析结果能否安全地交给服务端代下。
+func shareRemoteAudioFromStream(track music.Track, stream *music.Stream) *shareRemoteAudio {
+	if stream == nil || strings.TrimSpace(stream.URL) == "" {
+		return nil
+	}
+	parsed, err := url.Parse(stream.URL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return nil
+	}
+	// 录音身份不一致时不能换版本代下，否则片段边界和歌词会对不上。
+	if track.PlaybackID != "" && stream.PlaybackID != "" && track.PlaybackID != stream.PlaybackID {
+		return nil
+	}
+	kind := strings.ToLower(stream.Type)
+	if !shareRemoteAudioTypes[kind] {
+		return nil
+	}
+	headers := make(map[string]string, len(stream.Headers))
+	for name, value := range stream.Headers {
+		key := strings.ToLower(name)
+		if !shareRemoteHeaderNames[key] {
+			return nil
+		}
+		if strings.TrimSpace(value) != "" {
+			headers[key] = value
+		}
+	}
+	return &shareRemoteAudio{URL: stream.URL, Type: kind, Headers: headers}
 }
 
 type shareResult struct {
@@ -230,7 +287,8 @@ func (c *shareClient) create(
 	metadata shareMetadata,
 	cover []byte,
 	coverType string,
-	audioPath string,
+	remote *shareRemoteAudio,
+	prepareAudio func(context.Context) (string, error),
 ) (*shareResult, error) {
 	// JSON 的 null 不是空数组；无歌词整曲也必须满足服务端快照契约。
 	if metadata.Lyrics == nil {
@@ -241,6 +299,10 @@ func (c *shareClient) create(
 	}
 	if len(cover) > 0 {
 		metadata.CoverHash = fmt.Sprintf("%x", sha256.Sum256(cover))
+	}
+	// 只在这里附加直链；调用方留存的 metadata 仍是可复用的稳定快照。
+	if remote != nil {
+		metadata.AudioURL, metadata.AudioType, metadata.AudioHeaders = remote.URL, remote.Type, remote.Headers
 	}
 	body, err := json.Marshal(metadata)
 	if err != nil {
@@ -261,7 +323,7 @@ func (c *shareClient) create(
 	if result.Status == "revoked" || result.Status == "expired" {
 		return &result, &shareServiceError{Status: http.StatusGone, Code: result.Status}
 	}
-	if result.Status != "awaiting_upload" && result.Status != "failed" {
+	if result.Status != "awaiting_upload" && result.Status != "failed" && result.Status != "fetching" {
 		return &result, fmt.Errorf("share service returned an unsupported status: %s", result.Status)
 	}
 
@@ -275,24 +337,50 @@ func (c *shareClient) create(
 			return &result, err
 		}
 	}
+	if result.Status == "fetching" {
+		// 服务端正在按直链下载，音频不再经过客户端。
+		return &result, nil
+	}
 
+	uploaded, err := c.uploadAudioFor(ctx, result.ID, prepareAudio)
+	if err != nil {
+		return &result, err
+	}
+	return uploaded, nil
+}
+
+// uploadAudioFor 先按当前设置准备音频，再交给服务端；回退上传和首次上传共用。
+func (c *shareClient) uploadAudioFor(
+	ctx context.Context, id string, prepare func(context.Context) (string, error),
+) (*shareResult, error) {
+	if prepare == nil {
+		return nil, errors.New("no prepared audio is available for upload")
+	}
+	audioPath, err := prepare(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.uploadAudioFile(ctx, id, audioPath)
+}
+
+func (c *shareClient) uploadAudioFile(ctx context.Context, id, audioPath string) (*shareResult, error) {
 	audio, err := os.Open(audioPath)
 	if err != nil {
-		return &result, fmt.Errorf("open prepared audio: %w", err)
+		return nil, fmt.Errorf("open prepared audio: %w", err)
 	}
 	defer audio.Close()
 	info, err := audio.Stat()
 	if err != nil {
-		audio.Close()
-		return &result, fmt.Errorf("read prepared audio: %w", err)
+		return nil, fmt.Errorf("read prepared audio: %w", err)
 	}
-	response, err = c.request(ctx, http.MethodPut, path.Join("/api/shares", result.ID, "audio"),
+	response, err := c.request(ctx, http.MethodPut, path.Join("/api/shares", id, "audio"),
 		audio, info.Size(), shareMediaType(audioPath), nil)
 	if err != nil {
-		return &result, err
+		return nil, err
 	}
+	var result shareResult
 	if err := decodeShareResponse(response, &result); err != nil {
-		return &result, err
+		return nil, err
 	}
 	return &result, nil
 }

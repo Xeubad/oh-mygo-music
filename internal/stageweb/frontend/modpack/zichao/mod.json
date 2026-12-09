@@ -1,0 +1,11 @@
+{
+  "folium": 1,
+  "id": "zichao",
+  "name": "字潮 Word Tide",
+  "version": "1.1.2",
+  "author": "furry-maimai-fork",
+  "description": "从 Muci 的「字潮」排版引擎提取的 Folium 歌词样式：逐词潮汐构图、16 种版式、双语翻译轨、背景残影、彗星光点、电影抽帧与热浪。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "folia": ">=0.8.0"
+}

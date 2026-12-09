@@ -64,6 +64,17 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --draft --verify-tag --title "$TAG" "${notes[@]}"
           fi
+      - name: Attach the lyric renderer's corresponding source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          archive="$RUNNER_TEMP/folia-stage-source-v0.8.2.tar.gz"
+          curl --fail --location --retry 3 \
+            https://codeload.github.com/chthollyphile/folia-major/tar.gz/2ac1f6262d2f9f342217ea7a0b3df5bf63c9f72b \
+            --output "$archive"
+          echo "57ec8adaf68fa67cfcc85bf7fbd7be2c7836232ef39ed0649ef7c38eef4b8403  $archive" | sha256sum --check
+          gh release upload "$TAG" "$archive" --repo "$GITHUB_REPOSITORY" --clobber
 
   build:
     needs: draft-release

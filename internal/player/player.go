@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
 
 	"mygo-music/internal/i18n"
@@ -51,9 +50,21 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+	media   *systemMedia
 	// SleepEnded 在“播完再暂停”到达曲尾并暂停时触发。
 	SleepEnded func()
+	// Record 报告某个源是否要被通知播放，听众的设置说了算；nil 表示都通知。
+	Record func(source string) bool
+	// PlayedDone 在某首歌已经告知音源开播后调用，用来刷新书页这类派生数据。
+	PlayedDone func(track music.Track)
+	// Reported 听见一首歌停下来：heard 是实听时长，finished 是自然播完。
+	Reported func(PlayEnd)
+	// Progress, if set, hears where playback stands every progressEvery while
+	// it plays, for sources that sync their position to a service.
+	Progress func(track music.Track, position time.Duration)
 
+	// progressAt 是距上次向音源回传位置累计的播放时长。
+	progressAt  time.Duration
 	queue       []music.Track
 	queueIDs    []uint64
 	nextQueueID uint64
@@ -61,7 +72,19 @@ type Player struct {
 	at          int   // where in order the current track is, -1 for none
 	shuffle     bool
 	repeat      RepeatMode
-	volume      float64
+	// reshuffleSwitch 让手动切歌时重排待播：当前和已播的次序不动，只换后面。
+	reshuffleSwitch bool
+	// radioIDs 是电台自己放进队列的位置；换一批推荐时只替换这些，
+	// 手动插队的曲目和有意义的播放历史都留着。
+	radioIDs map[uint64]bool
+	// pinnedIDs 是「下一首播放」插进来的位置；切歌时重排不能把它们
+	// 打散，否则用户明确排好的下一首会被随机掉。
+	pinnedIDs map[uint64]bool
+	volume    float64
+	// speed 是内容时间的播放倍率；1 为原速。output 层会把设备时间换算回内容时间。
+	speed float64
+	// playFrom 是本次播放请求的起点（含续播 StartAt）；播放头追上它之前不做退让。
+	playFrom time.Duration
 
 	// A radio goes on with the tracks its feed gives, as the queue nears
 	// its end, for as long as nothing else is played.
@@ -71,26 +94,34 @@ type Player struct {
 	feeding  bool // the feed is asked
 	awaiting bool // at the queue's end, for what the feed gives
 
-	track      *music.Track
-	out        audioOutput
-	newOutput  func(audio.Decoder) audioOutput
-	stream     stream
-	watch      *watched      // stream, as out plays it
-	info       *music.Stream // what the current track streams
-	fade       fader
-	gain       float64 // the current track's normalizing gain
-	loading    bool
-	playing    bool // what the listener wants: false while paused
-	err        string
-	feedback   PlaybackFeedback
-	liveMu     sync.Mutex
-	liveGen    int
-	liveStage  string
-	liveTried  int
-	gen        int // counts loads, to drop the results of stale ones
-	loadCancel context.CancelFunc
+	track              *music.Track
+	out                audioOutput
+	newOutput          func(audio.Decoder) audioOutput
+	stream             stream
+	stagePlaybackID    uint64
+	stageTempoRevision uint64
+	stageTempoEnabled  bool
+	watch              *watched      // stream, as out plays it
+	info               *music.Stream // what the current track streams
+	fade               fader
+	gain               float64 // the current track's normalizing gain
+	loading            bool
+	playing            bool // what the listener wants: false while paused
+	err                string
+	feedback           PlaybackFeedback
+	liveMu             sync.Mutex // 后台解析/缓冲阶段直接写入并按 gen 隔离，不阻塞主线程 post 通道。
+	liveGen            int
+	liveStage          string
+	liveTried          int
+	// trace 记录当前播放代的取流步骤，供详情按顺序展示；由 liveMu 保护。
+	trace         []TraceStep
+	traceGen      int
+	gen           int // counts loads, to drop the results of stale ones
+	loadCancel    context.CancelFunc
 	// 暂停预加载尚未开播，首次播放必须重新检查撤销和原始版本资格。
 	cooperativePrepared bool
+	coverCancel         context.CancelFunc
+	sourceSwitch        *sourceSwitch
 	playback            *playbackAttempt
 	monitorCancel       context.CancelFunc
 
@@ -121,7 +152,9 @@ type Player struct {
 	volumeAsked  int
 	volumeQueued bool
 
-	recorded string // the track last told its source it played
+	recorded string     // the track last told its source it played
+	report   playReport // 当前播放的计时，结算时回传给源
+	sampling bool       // 计时采样链在跑，避免重复启动
 
 	ahead              *ahead // the next track's audio, asked for before its turn
 	transition         *transitionOutput
@@ -135,29 +168,13 @@ type Player struct {
 }
 
 func New(post func(func())) *Player {
-	p := &Player{post: post, at: -1, volume: 0.8, gain: 1}
+	p := &Player{post: post, at: -1, volume: 0.8, gain: 1, speed: 1}
 	p.after = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	p.now = time.Now
 	p.newOutput = func(decoder audio.Decoder) audioOutput { return audio.NewPlayer(decoder) }
 	// Music, mixed far enough ahead to play on while macOS keeps the app
 	// waiting, as it does while its appearance changes.
 	audio.SetLatency(audio.LatencyPlayback)
-	// The media keys, and the controls of Control Center.
-	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
-		switch cmd {
-		case mygo.MediaPlay, mygo.MediaPause:
-			if (cmd == mygo.MediaPlay) != p.playing {
-				p.TogglePlay()
-			}
-		case mygo.MediaNext:
-			p.Next()
-		case mygo.MediaPrevious:
-			p.Prev()
-		case mygo.MediaSeek:
-			p.Seek(pos)
-		}
-		p.post(func() {})
-	})
 	return p
 }
 
@@ -166,36 +183,16 @@ func (p *Player) sync() {
 	if p.Changed != nil {
 		defer p.Changed()
 	}
-	if p.track == nil {
-		mygo.NowPlaying.Clear()
-		return
+	if p.track != nil {
+		// 暂停后采样链会停，恢复播放从这里重新接上。
+		p.sampleReport()
 	}
-	state := mygo.PlaybackPaused
-	if p.playing {
-		state = mygo.PlaybackPlaying
-	}
-	mygo.NowPlaying.SetPlayback(state, p.Position())
-}
-
-// announce shows the system the track, and its cover once loaded.
-func (p *Player) announce(t *music.Track, artwork []byte) {
-	state := mygo.PlaybackPaused
-	if p.playing {
-		state = mygo.PlaybackPlaying
-	}
-	mygo.NowPlaying.Set(mygo.NowPlayingInfo{
-		Title:    t.Name,
-		Artist:   t.ArtistNames(),
-		Album:    t.Album.Name,
-		Artwork:  artwork,
-		Duration: t.Length(),
-		Position: p.Position(),
-		State:    state,
-		Commands: mygo.MediaPlay | mygo.MediaPause | mygo.MediaNext | mygo.MediaPrevious | mygo.MediaSeek,
-	})
+	p.syncSystemMedia()
 }
 
 func (p *Player) ended() {
+	// 到达结尾就是这首歌播完了；下一首无论怎么来，这次播放先结算。
+	p.settleReport(true)
 	p.commitTransitions()
 	if p.stopAfterTrack {
 		p.stopAfterTrack = false
@@ -221,7 +218,9 @@ func (p *Player) ended() {
 		failure := preparation.blocked
 		source := preparation.track.Source
 		p.cancelTransitionPreparation()
-		p.setFailure(source, failure)
+		p.feedback = PlaybackFeedback{Stage: "resolving"}
+		// 失败的是尚未交接的下一首，提示不能作为当前曲的换源依据。
+		p.setFailure(source, failure, failureTarget{entry: p.QueueEntryID(preparation.index)})
 		p.playing = false
 		if p.Failed != nil && (errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup) || errors.Is(failure, music.ErrPlaybackBlocked)) {
 			p.Failed(source, failure)
@@ -248,8 +247,11 @@ func (p *Player) ended() {
 			// 只有真实正常结束才开启新一遍；错误仍走原播放的最终失败分支。
 			p.playback = &playbackAttempt{dir: p.playback.dir, policy: p.playback.policy}
 		}
+		p.invalidateStageTempo()
+		p.stagePlaybackID++
 		p.out.Seek(0)
 		p.out.Play()
+		p.syncSystemMedia()
 		if p.playback != nil && p.playback.policy.candidate > 0 {
 			p.monitorDownload(p.gen, p.out, p.stream)
 		}
@@ -330,7 +332,16 @@ func (p *Player) PlayRadio(name string, tracks []music.Track, feed func(got func
 func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
+	// 现有队列都算这台电台的，换一批时可以被替换。
+	p.ensureQueueIDs()
+	if p.radioIDs == nil {
+		p.radioIDs = map[uint64]bool{}
+	}
+	for _, id := range p.queueIDs {
+		p.radioIDs[id] = true
+	}
 	p.refill()
+	p.syncSystemMedia()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -370,12 +381,15 @@ func (p *Player) EndRadio() {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
 		p.sync()
+	} else {
+		p.syncSystemMedia()
 	}
 }
 
 func (p *Player) endRadio() {
 	p.radioGen++
 	p.radio, p.feed, p.feeding, p.awaiting = "", nil, false, false
+	p.radioIDs = nil
 }
 
 // Radio returns the name of the radio playing, or "".
@@ -386,6 +400,22 @@ func (p *Player) refill() {
 	if p.feed == nil || p.feeding || p.at < len(p.order)-2 {
 		return
 	}
+	p.fetchFeed()
+}
+
+// FeedMore asks the radio for a batch now, as the wall does when the camera
+// reaches the last cover, rather than waiting for playback to near the end.
+// Reports whether there was a radio to ask.
+func (p *Player) FeedMore() bool {
+	if p.feed == nil || p.feeding {
+		return false
+	}
+	p.fetchFeed()
+	return true
+}
+
+// fetchFeed asks the feed for more and appends what it gives.
+func (p *Player) fetchFeed() {
 	p.feeding = true
 	gen := p.radioGen
 	p.feed(func(more []music.Track) {
@@ -396,6 +426,7 @@ func (p *Player) refill() {
 		p.appendTracks(more)
 		switch {
 		case !p.awaiting:
+			p.syncSystemMedia()
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
@@ -415,6 +446,7 @@ func (p *Player) refill() {
 // awaitFeed waits at the end of a radio's queue for what its feed gives.
 func (p *Player) awaitFeed() {
 	p.awaiting = true
+	p.syncSystemMedia()
 	p.refill()
 }
 
@@ -433,6 +465,9 @@ func (p *Player) appendTracks(tracks []music.Track) {
 			p.queue = append(p.queue, t)
 			p.nextQueueID++
 			p.queueIDs = append(p.queueIDs, p.nextQueueID)
+			if p.radioIDs != nil {
+				p.radioIDs[p.nextQueueID] = true
+			}
 		}
 	}
 }
@@ -466,6 +501,69 @@ func (p *Player) ToggleShuffle() {
 		p.at = cur
 	}
 	p.prepareTransition()
+}
+
+// ReshuffleOnSwitch reports whether a manual song change rerolls what comes
+// after the current one.
+func (p *Player) ReshuffleOnSwitch() bool { return p.reshuffleSwitch }
+
+// SetReshuffleOnSwitch turns that on or off. Turning it on rerolls the songs
+// after the one playing at once; turning it off leaves the order as it is.
+func (p *Player) SetReshuffleOnSwitch(on bool) {
+	if p.reshuffleSwitch == on {
+		return
+	}
+	p.reshuffleSwitch = on
+	// 章节队列（有声书/播客）不重排：打开开关时正在听的第 7 章之后还是第 8 章。
+	if !on || p.at < 0 || !p.reshufflesOnNext() {
+		return
+	}
+	p.commitTransitions()
+	p.cancelTransitionPreparation()
+	// 只换当前之后的次序：正在播的和已经播过的都留在原位。
+	p.reshuffleAfter(p.at)
+	p.prepareTransition()
+	p.sync()
+}
+
+// reshuffleAfter shuffles the play order after position pos, keeping the
+// song there, everything before it, and a run of "play next" picks right
+// after it where they are.
+func (p *Player) reshuffleAfter(pos int) {
+	p.ensureQueueIDs()
+	start := pos + 1
+	for start < len(p.order) && p.pinnedIDs[p.queueIDs[p.order[start]]] {
+		start++
+	}
+	if start+1 >= len(p.order) {
+		return
+	}
+	rand.Shuffle(len(p.order)-start, func(i, j int) {
+		i += start
+		j += start
+		p.order[i], p.order[j] = p.order[j], p.order[i]
+	})
+}
+
+// pickAheadNext moves a random up-next entry right after the current one,
+// then rerolls the rest: a manual Next picks a random song instead of the
+// displayed next, and the wall shows the rerolled order. A song queued with
+// Play Next plays first, as asked.
+func (p *Player) pickAheadNext() {
+	p.ensureQueueIDs()
+	if p.at < 0 || p.at+1 >= len(p.order) {
+		return
+	}
+	if p.pinnedIDs[p.queueIDs[p.order[p.at+1]]] {
+		return
+	}
+	k := p.at + 1 + rand.IntN(len(p.order)-p.at-1)
+	if k != p.at+1 {
+		v := p.order[k]
+		copy(p.order[p.at+2:k+1], p.order[p.at+1:k])
+		p.order[p.at+1] = v
+	}
+	p.reshuffleAfter(p.at + 1)
 }
 
 func (p *Player) CycleRepeat() {
@@ -599,7 +697,19 @@ func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
 
 func (p *Player) Next() {
 	p.commitTransitions()
+	// 手动切歌才随机挑下一首；自然播完仍按墙上显示的次序走。
+	if p.reshufflesOnNext() && p.at >= 0 && p.at+1 < len(p.order) {
+		p.cancelTransitionPreparation()
+		p.pickAheadNext()
+	}
 	p.next()
+}
+
+// reshufflesOnNext 决定手动切歌要不要随机重排待播。
+// 「切歌时重排」是给歌单的；有声书和播客的章节有固定先后，下一集必须是下一集，
+// 否则听第 7 章按一下下一首会随机跳到第 44 章。
+func (p *Player) reshufflesOnNext() bool {
+	return p.reshuffleSwitch && (p.track == nil || p.track.ShowID == "")
 }
 
 func (p *Player) next() {
@@ -640,6 +750,17 @@ func (p *Player) Jump(i int) {
 	p.commitTransitions()
 	for k, v := range p.order {
 		if v == i {
+			if p.reshufflesOnNext() && p.at >= 0 && k != p.at {
+				// 选中的歌先播，随后重排它后面的待播；已播前缀和上一首不动。
+				p.cancelTransitionPreparation()
+				if k > p.at {
+					v := p.order[k]
+					copy(p.order[p.at+2:k+1], p.order[p.at+1:k])
+					p.order[p.at+1] = v
+					k = p.at + 1
+				}
+				p.reshuffleAfter(k)
+			}
 			p.loadSkipping(k, 0, stay, true, 0)
 			return
 		}
@@ -695,6 +816,7 @@ func (p *Player) TogglePlay() {
 			if p.playback != nil {
 				if p.playback.completed {
 					p.playback = &playbackAttempt{dir: stay, policy: p.playback.policy}
+					p.stagePlaybackID++
 					from = 0
 				} else {
 					p.playback.dir, p.playback.skipped = stay, 0
@@ -740,6 +862,8 @@ func (p *Player) TogglePlay() {
 				return
 			}
 			p.playback = &playbackAttempt{dir: stay, policy: p.playback.policy}
+			p.invalidateStageTempo()
+			p.stagePlaybackID++
 			out.Seek(0)
 		} else {
 			p.playback.dir, p.playback.skipped = stay, 0
@@ -788,6 +912,8 @@ const seekGap = 30 * time.Millisecond
 // cutting from one sound to the other with a click.
 func (p *Player) Seek(t time.Duration) {
 	p.commitTransitions()
+	// 听众自己选了位置，报告不再拿起播点兜底。
+	p.playFrom = 0
 	if p.playback != nil {
 		// 定位延续本次播放；过渡路径也必须先清除完成标记，避免续播又回到曲首。
 		p.playback.completed = false
@@ -797,6 +923,7 @@ func (p *Player) Seek(t time.Duration) {
 		p.loadPlayback(p.at, 0, stay, p.playing, t, p.playback)
 		return
 	}
+	p.invalidateStageTempo()
 	if p.remote != nil && p.remote.started {
 		p.remoteSeek(t)
 		return
@@ -843,6 +970,28 @@ func (p *Player) SetVolume(v float64) {
 		p.remoteVolume(v)
 	}
 }
+
+// SetSpeed 设置内容时间的播放倍率（0.5–3）。变速要重建解码器，当前曲目
+// 会从同一内容位置重新接入，进度条和续播秒数因此不会跳。
+func (p *Player) SetSpeed(v float64) {
+	if math.IsNaN(v) || v <= 0 {
+		return
+	}
+	v = min(max(v, 0.5), 3)
+	if v == p.speed {
+		return
+	}
+	position := p.Position()
+	p.speed = v
+	// 远控播放器的速度由远端决定；本地只记住下次播放用的倍率。
+	if p.out == nil || p.remote != nil && p.remote.started {
+		return
+	}
+	p.loadSkipping(p.at, 0, forward, p.playing, position)
+}
+
+// Speed is the content-time playback rate, 1 for normal.
+func (p *Player) Speed() float64 { return p.speed }
 
 // applyGain sets the volume of what plays: the listener's, which the ear
 // hears in powers, and the track's gain, if normalizing.
@@ -928,7 +1077,23 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 	return spec.at(frame)
 }
 
+// StageLevelsAt 让舞台用同一个媒体时间绘制歌词和频谱；暂停可读，定位未完成时不读旧数据。
+func (p *Player) StageLevelsAt(pos time.Duration) ([Bands]float32, bool) {
+	if p.stream == nil || p.out == nil || p.seeking || p.Remote() {
+		return [Bands]float32{}, false
+	}
+	_, spec := p.stream.source()
+	if spec == nil {
+		return [Bands]float32{}, false
+	}
+	return spec.at(int64(pos.Seconds() * float64(p.stream.SampleRate())))
+}
+
 func (p *Player) stop() {
+	if p.sourceSwitch != nil {
+		p.sourceSwitch.cancel()
+		p.sourceSwitch = nil
+	}
 	// 停止不需要重建未听到的缓冲，直接关闭输出先唤醒任何等待网络的解码。
 	if p.transition != nil {
 		p.transition.Close()
@@ -1010,17 +1175,26 @@ func (p *Player) record() {
 	if p.playback != nil && p.playback.recorded {
 		return
 	}
-	src, ok := p.sourceOf(p.track).(music.Recorder)
 	key := p.track.Source + "\x00" + p.track.ID
-	if !ok || key == p.recorded {
+	if key == p.recorded {
 		return
 	}
 	p.recorded = key
 	if p.playback != nil {
 		p.playback.recorded = true
 	}
-	t := *p.track
-	go src.Played(t)
+	// 开播先结算上一首；上报结束的源不一定也实现 Recorder，两者分开判断。
+	p.beginReport()
+	if src, ok := p.sourceOf(p.track).(music.Recorder); ok && (p.Record == nil || p.Record(p.track.Source)) {
+		t := *p.track
+		done := p.PlayedDone
+		go func() {
+			src.Played(t)
+			if done != nil {
+				done(t)
+			}
+		}()
+	}
 }
 
 // loadSkipping loads the track at order[at], to play or not, from from,
@@ -1029,12 +1203,14 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.loadPlayback(at, skipped, dir, play, from, nil)
 }
 
-func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duration, playback *playbackAttempt) {
-	if playback == nil {
-		playback = &playbackAttempt{dir: dir, skipped: skipped}
+func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *playbackAttempt, t music.Track, src music.Source) int {
+	// 切歌那一帧的位置先算给上一首，结算时不会漏掉最后不到一秒。
+	p.report.tick(p.Position(), p.playing)
+	if playback != p.playback {
+		p.stagePlaybackID++
 	}
-	t := p.queue[p.order[at]]
-	src := p.sourceOf(&t)
+	// 重建音频流只清除待应用的节奏，不重开本次播放的自动换样式额度。
+	p.stageTempoRevision++
 	if was := p.remote; was != nil && was.started && p.playing && (src == nil || src.Info().ID != was.src.Info().ID) {
 		// Whatever plays next isn't its to play.
 		p.command(was.src, was.src.RemotePause)
@@ -1043,6 +1219,7 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	p.sleepRemoteFail = nil
 	p.gen++
 	gen := p.gen
+	p.resetTrace(gen)
 	p.playback = playback
 	p.at = at
 	p.track = &t
@@ -1055,14 +1232,34 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	p.awaiting = false
 	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
 	p.pending = from
+	// 起播瞬间输出还没定位，结算要用请求的位置兜底，别把续播点写成 0。
+	p.playFrom = from
 	if !playback.recorded {
 		p.recorded = ""
 	}
-	p.announce(&t, nil)
-	p.refill()
+	return gen
+}
 
-	p.loadCover(gen, &t)
-	p.loadLyrics(gen, src, t)
+func (p *Player) publishTrack(gen int, src music.Source, t *music.Track) {
+	p.refill()
+	p.loadCover(gen, t)
+	p.loadLyrics(gen, src, *t)
+}
+
+func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duration, playback *playbackAttempt) {
+	if playback == nil {
+		playback = &playbackAttempt{dir: dir, skipped: skipped}
+	}
+	t := p.queue[p.order[at]]
+	// 音源记住的续播点：调用方没指定起点时，从曲目自带的 StartAt 开始。
+	if from == 0 && t.StartAt > 0 {
+		from = time.Duration(t.StartAt) * time.Millisecond
+	}
+	src := p.sourceOf(&t)
+	gen := p.beginPlayback(at, play, from, playback, t, src)
+	p.syncSystemMedia()
+	p.publishTrack(gen, src, p.track)
+
 	if src != nil && src.Info().Playback == music.PlaybackRemote {
 		p.feedback.Stage = "remote"
 		p.loadRemote(gen, src, at, skipped, dir, play, from)
@@ -1156,7 +1353,11 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 			})
 			return
 		} else {
-			info, s, err = p.openWithFeedback(src, t, quality, pre, func() { p.setLiveStage(gen, "buffering") })
+			info, s, err = p.openWithFeedback(context.Background(), src, t, quality, pre, func() {
+				p.setLiveStage(gen, "buffering")
+			}, func(step TraceStep) {
+				p.noteTrace(gen, step)
+			})
 			settings := p.transitionSettings()
 			if err == nil && p.Transitions != nil && settings.Crossfade {
 				s, err = trimSilenceStream(s)
@@ -1196,6 +1397,7 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 		return err
 	}
 	p.stream, p.info = s, info
+	setStreamTempoEnabled(s, p.stageTempoEnabled)
 	p.gain = normGain(info)
 	watch := &watched{stream: s, now: p.now, ended: func() { p.post(func() {}) }, failed: make(chan error, 1)}
 	p.watch = watch
@@ -1217,6 +1419,10 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 			positioned.origin = frame
 		}
 		buffer := newTransitionBuffer(positioned)
+		// 第一首也要分析节拍，否则第一次交叉淡化没有 A 尾的节奏可用。
+		if settings := p.transitionSettings(); settings.Crossfade && settings.AutoMix {
+			buffer.setTempoEnabled(true)
+		}
 		p.transition = newTransitionOutput(buffer)
 		p.transitionID, p.transitionStart = 0, 0
 		p.transitionOffset = max(from, trimOffset)
@@ -1225,6 +1431,12 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 	factory := p.newOutput
 	if factory == nil {
 		factory = func(decoder audio.Decoder) audioOutput { return audio.NewPlayer(decoder) }
+	}
+	if speed := p.speed; speed != 1 {
+		build := factory
+		factory = func(decoder audio.Decoder) audioOutput {
+			return &speedOutput{audioOutput: build(newSpeedDecoder(decoder, speed)), speed: speed}
+		}
 	}
 	out := factory(decoder)
 	p.out = out
@@ -1306,10 +1518,13 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 			p.playback.skipped = 0
 			p.playback.failed = nil
 		}
-		if handoff != nil && info.PlaybackID != "" {
-			// 只记录已成功开播的位置，重复入队的同 ID 曲目不能继承这个版本。
-			p.track.PlaybackID = info.PlaybackID
-			p.queue[p.order[p.at]].PlaybackID = info.PlaybackID
+		// 只记录已成功开播的位置，重复入队的同 ID 曲目不能继承这个版本；
+		// 暂停预加载尚未真正开播，首次播放时才固定录音身份。
+		if info != nil && info.PlaybackID != "" && p.track != nil && p.at >= 0 && p.at < len(p.order) {
+			if queued := p.order[p.at]; queued >= 0 && queued < len(p.queue) {
+				p.track.PlaybackID = info.PlaybackID
+				p.queue[queued].PlaybackID = info.PlaybackID
+			}
 		}
 		p.fade.fade(1, p.playFadeDuration(), nil)
 		if p.transition == nil {
@@ -1324,26 +1539,6 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 	p.getAhead(quality)
 	p.prepareTransition()
 	return nil
-}
-
-// loadCover shows the system the cover of t, once it has it.
-func (p *Player) loadCover(gen int, t *music.Track) {
-	expected := p.playback
-	url := t.Album.ImageURL
-	if url == "" {
-		return
-	}
-	go func() {
-		// The system shows it small, as Now Playing does.
-		cover, err := music.Fetch(music.SizedImage(url, 600))
-		if err == nil {
-			p.post(func() {
-				if gen == p.gen && p.playback == expected {
-					p.announce(t, cover)
-				}
-			})
-		}
-	}()
 }
 
 // loadLyrics asks the source of t for its lyrics, if it has any.
@@ -1390,7 +1585,7 @@ func (p *Player) loadFailed(source string, err error, skipped, dir int) {
 		p.sync()
 		return
 	}
-	p.setFailure(source, err)
+	p.setFailure(source, err, p.currentFailureTarget())
 	if errors.Is(err, music.ErrRecordingSelectionRequired) {
 		// 保留旧队列和当前项供用户重新选择，不能计失败后自动扫描其他版本。
 		p.playing = false
@@ -1468,10 +1663,15 @@ var errNoSource = errors.New("player: no such source")
 // there, or else streamed into the cache, and kept once it has all come in.
 // What failed ahead is asked for again: it may have been a moment's.
 func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahead) (*music.Stream, stream, error) {
-	return p.openWithFeedback(src, t, quality, pre, nil)
+	return p.openWithFeedback(context.Background(), src, t, quality, pre, nil, nil)
 }
 
-func (p *Player) openWithFeedback(src music.Source, t music.Track, quality string, pre *ahead, buffering func()) (*music.Stream, stream, error) {
+func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music.Track, quality string, pre *ahead, buffering func(), note func(TraceStep)) (*music.Stream, stream, error) {
+	trace := func(kind, result string, err error) {
+		if note != nil {
+			note(TraceStep{Kind: kind, Result: result, Reason: failureCategory(err)})
+		}
+	}
 	if src == nil {
 		if pre != nil {
 			pre.close()
@@ -1495,22 +1695,37 @@ func (p *Player) openWithFeedback(src music.Source, t music.Track, quality strin
 				path, _ := music.PathOf(info.URL)
 				var err error
 				if dl, err = openFile(path); err != nil {
+					trace(TracePrefetch, "failed", err)
 					return nil, nil, err
 				}
 			}
+			trace(TracePrefetch, "ok", nil)
+		} else {
+			trace(TracePrefetch, "failed", pre.err)
 		}
 	}
 	if !ok {
 		dl, info, ok = p.Cache.lookup(t.Source, t.ID, quality)
+		if ok {
+			trace(TraceCache, "ok", nil)
+		} else {
+			trace(TraceCache, "miss", nil)
+		}
 	}
 	if !ok {
 		var err error
 		info, err = src.Stream(t.ID, quality)
 		if err != nil {
+			trace(TraceSource, "failed", err)
 			return nil, nil, err
 		}
 		if info == nil {
+			trace(TraceSource, "failed", music.ErrUnavailable)
 			return nil, nil, music.ErrUnavailable
+		}
+		trace(TraceSource, "ok", nil)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
 		}
 		if path, isFile := music.PathOf(info.URL); isFile {
 			dl, err = openFile(path)
@@ -1524,11 +1739,24 @@ func (p *Player) openWithFeedback(src music.Source, t music.Track, quality strin
 	if buffering != nil {
 		buffering()
 	}
+	// 解码器读格式头也可能等网络，取消候选时要一并唤醒。
+	stop := context.AfterFunc(ctx, dl.Close)
 	s, err := openStream(dl, t.Duration)
+	stop()
+	if ctx.Err() != nil {
+		if s != nil {
+			s.Close()
+		}
+		dl.Close()
+		trace(TraceDecode, "failed", ctx.Err())
+		return nil, nil, ctx.Err()
+	}
 	if err != nil {
 		dl.Close()
+		trace(TraceDecode, "failed", err)
 		return nil, nil, err
 	}
+	trace(TraceDecode, "ok", nil)
 	return info, s, nil
 }
 

@@ -27,14 +27,14 @@ func N(text string) string { return i18n.N(text) }
 // compiling it, so the first frame shows the source as it stays.
 var capabilities = []string{
 	"signIn", "signOut", "account",
-	"search", "suggest",
-	"playlists", "playlist", "album", "artist", "liked", "recent",
+	"search", "suggest", "hotSearches",
+	"playlists", "playlist", "playlistTracks", "album", "artist", "liked", "recent",
 	"home", "browse",
 	"isLiked", "like", "likeEpisode",
 	"createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist", "movePlaylistTrack", "savePlaylist",
 	"followArtist", "saveAlbum", "savedAlbums",
 	"shows", "show", "subscribeShow",
-	"stations", "stationNext",
+	"stations", "stationNext", "similar",
 	"comments", "likeComment", "postComment",
 	"lyrics", "stream", "aggregate",
 }
@@ -67,6 +67,7 @@ type library struct {
 	askedSignIn, askedSetup bool
 	// setupReason is what the source said it needs setting up for, if it did.
 	setupReason string
+	health      sourceHealth
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
@@ -88,8 +89,8 @@ type library struct {
 	home        *music.Browse // the source's own Home
 	homeErr     string
 	homeLoading bool
-	homeAt      time.Time               // when what the home page shows was asked for
-	homePagers  map[int]*pagerState     // where Home's pagers rest, by section
+	homeAt      time.Time           // when what the home page shows was asked for
+	homePagers  map[int]*pagerState // where Home's pagers rest, by section
 
 	playlists map[string]*music.Playlist
 	loadingPl map[string]bool
@@ -99,6 +100,7 @@ type library struct {
 	artists   map[string]*artistData
 	albums    map[string]*albumData
 	shows     map[string]*showData
+	similar   map[string]*similarData // 相似歌曲，按作为种子的那首歌分开保存
 	browses   map[string]*browseData
 	searches  map[route]*searchData
 	searched  route  // the search last shown, which the sidebar goes back to
@@ -146,6 +148,7 @@ func (l *library) forgetPages() {
 	l.artists = map[string]*artistData{}
 	l.albums = map[string]*albumData{}
 	l.shows = map[string]*showData{}
+	l.similar = map[string]*similarData{}
 	l.browses = map[string]*browseData{}
 	l.homePagers = map[int]*pagerState{}
 	l.searches = map[route]*searchData{}
@@ -205,6 +208,8 @@ func (a *app) trackLib(tr *music.Track) *library {
 func (a *app) boot() {
 	a.keepCheckingPlugins()
 	a.startLibrary(a.library)
+	// 上次开着「切歌时重排」就接着用；恢复的队列会在手动切歌时重排待播。
+	a.pl.SetReshuffleOnSwitch(a.settings.WallReshuffle)
 	a.restoreSession()
 	if a.local != nil {
 		a.local.Rescan()
@@ -272,9 +277,11 @@ func answered[T any](v *T, err error) (*T, error) {
 // problem makes out what went wrong with what a source was asked, for a page's
 // error state or a toast: msg, with what the source said. ErrSignIn and
 // ErrSetup take the listener where they can fix it, the first time only if
-// nobody asked for this in particular.
-func (a *app) problem(lib *library, err error, msg string) string {
-	log.Printf("source %s: %s: %v", lib.id, msg, err)
+// nobody asked for this in particular. operation 可省略：旧调用点归为一次通用请求。
+func (a *app) problem(lib *library, err error, msg string, operations ...string) string {
+	operation := sourceOperation(operations)
+	a.sourceResult(lib, operation, err)
+	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		lib.needsSignIn = true
@@ -301,8 +308,10 @@ func (a *app) problem(lib *library, err error, msg string) string {
 
 // actionFailed says that something the listener did didn't work, taking them
 // where they can fix it if that's the reason.
-func (a *app) actionFailed(lib *library, err error, msg string) {
-	log.Printf("source %s: %s: %v", lib.id, msg, err)
+func (a *app) actionFailed(lib *library, err error, msg string, operations ...string) {
+	operation := sourceOperation(operations)
+	a.sourceResult(lib, operation, err)
+	log.Printf("source %s: %s: %s", lib.id, operation, lib.health.last.detail)
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		a.promptSignIn(lib)
@@ -318,7 +327,7 @@ func (a *app) actionFailed(lib *library, err error, msg string) {
 // listener before it plays.
 func (a *app) sourceFailed(source string, err error) {
 	if lib := a.libOf(source); lib != nil {
-		a.problem(lib, err, T("Couldn't play this song"))
+		a.problem(lib, err, T("Couldn't play this song"), "Play")
 	}
 }
 
@@ -330,6 +339,13 @@ func (a *app) libraryChanged(lib *library) {
 	was := *lib
 	lib.forget()
 	lib.home, lib.browses, lib.liked = was.home, was.browses, was.liked
+	// 相似歌曲只是缓存，来源刷新后仍可沿用；正在路上的旧请求不能带着
+	// loading 一起保留，否则重新加载后永远等不到当前代的回执。
+	for id, d := range was.similar {
+		next := *d
+		next.loading = false
+		lib.similar[id] = &next
+	}
 	if r := a.route; r.src == lib.id {
 		switch r.page {
 		case pagePlaylist:

@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-604-noir",
+  "modVersion": "1.0.0",
+  "digest": "sha256:a41d8dcc83c3af562cf071c31bc092258c9778b6b00040609fc5f7e45c23e2f5",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:24:29.833Z",
+  "signature": "KRlfeApXBET7RCIaofOXbk7Bacd0XRDh14egMBGYVDPF4Z6Rq46p9sQB9ifpaoF2S4NYlSBblWcEQ1g+ZgapCA=="
+}

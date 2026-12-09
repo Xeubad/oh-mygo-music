@@ -17,6 +17,133 @@ import (
 	"mygo-music/internal/music"
 )
 
+// 悬停让玻璃胶囊亮边；按下与松开后动画结束，不再持续请求帧。
+func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
+	a, tester, _ := playingApp()
+	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷\n[00:09]把远方轻轻唤醒", ""))
+	a.nowPlaying, a.npPane = true, paneStage
+	settled(tester)
+	for _, label := range []string{"Stage Style", "Stage Language"} {
+		hoverChangesGlass(t, tester, label)
+		pressThenSettle(t, a, tester, label)
+	}
+	if count := framesAt(a, tester, 0); count > 1 {
+		t.Fatalf("idle stage glass controls requested %d frames per second after hover/press", count)
+	}
+}
+
+// 减少动效时玻璃直接跳到终态：悬停仍可见，按压后也不再持续重绘。
+func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
+	a, tester, _ := playingApp()
+	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
+	a.nowPlaying, a.npPane = true, paneStage
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tester)
+	hoverChangesGlass(t, tester, "Stage Style")
+	pressThenSettle(t, a, tester, "Stage Style")
+	if count := framesAt(a, tester, 0); count > 1 {
+		t.Fatalf("reduced-motion stage glass requested %d frames per second at rest", count)
+	}
+}
+
+// 减少透明度下玻璃走不透明绘制：悬停不再有亮边，但按压仍靠外扩可见。
+func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
+	a, tester, _ := playingApp()
+	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
+	a.nowPlaying, a.npPane = true, paneStage
+	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	tester.Move(4, 4)
+	settled(tester)
+	pressThenSettle(t, a, tester, "Stage Style")
+	if count := framesAt(a, tester, 0); count > 1 {
+		t.Fatalf("opaque stage glass requested %d frames per second at rest", count)
+	}
+}
+
+// hoverChangesGlass moves the pointer onto a glass control from rest and checks
+// the material itself responds: efab7b1 replaced the hover colour with a
+// Background that Material paints over, so the glass stopped responding and only
+// the label's own colour changed. The strip compared holds no text, so a pass
+// cannot come from the label turning white.
+func hoverChangesGlass(t *testing.T, tester *ui.Tester, label string) {
+	t.Helper()
+	tester.Move(4, 4)
+	settled(tester)
+	rest := cloneRGBA(tester.Image())
+	box, ok := tester.Find(T(label))
+	if !ok {
+		t.Fatalf("%s glass control was not rendered", label)
+	}
+	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	settled(tester)
+	// A hover highlight changes much of the strip; a tooltip or a caret moves a
+	// few pixels, so a bare "something changed" would pass without the glass.
+	if changed := changedPixels(rest, tester.Image(), glassOnly(box)); changed < 40 {
+		t.Fatalf("hovering %s changed only %d pixels of glass, so the material did not respond", label, changed)
+	}
+}
+
+// glassOnly is a vertical strip inside a pill's left padding: glass, no glyphs.
+func glassOnly(box ui.Rect) ui.Rect {
+	return ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
+}
+
+// 两个胶囊都能打开各自的界面，退出后材质不再连续请求帧。
+func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
+	t.Helper()
+	box, ok := tester.Find(T(label))
+	if !ok {
+		t.Fatalf("%s glass control was not rendered", label)
+	}
+	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	settled(tester)
+	tester.Press(box.X+box.W/2, box.Y+box.H/2)
+	tester.Release(box.X+box.W/2, box.Y+box.H/2)
+	if label == "Stage Style" {
+		if !a.stagePanelOpen {
+			t.Fatal("style pill did not open the panel")
+		}
+		tester.Key(0, ui.KeyEscape)
+	} else {
+		if len(tester.Menu()) == 0 {
+			t.Fatalf("pressing %s opened no menu", label)
+		}
+		tester.CloseMenu()
+	}
+	settled(tester)
+	if tester.FramePending() {
+		t.Fatalf("%s kept asking for frames after the press ended", label)
+	}
+}
+
+func cloneRGBA(source *image.RGBA) *image.RGBA {
+	copy := image.NewRGBA(source.Bounds())
+	copy.Pix = append(copy.Pix[:0], source.Pix...)
+	return copy
+}
+
+func imagesDifferWithin(before, after *image.RGBA, box ui.Rect) bool {
+	return changedPixels(before, after, box) != 0
+}
+
+// changedPixels counts the pixels that differ inside box, so a check can tell a
+// real material change from a few pixels of noise.
+func changedPixels(before, after *image.RGBA, box ui.Rect) int {
+	if before.Bounds() != after.Bounds() {
+		return -1
+	}
+	region := image.Rect(int(box.X), int(box.Y), int(box.X+box.W), int(box.Y+box.H)).Intersect(before.Bounds())
+	changed := 0
+	for y := region.Min.Y; y < region.Max.Y; y++ {
+		for x := region.Min.X; x < region.Max.X; x++ {
+			if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
+				changed++
+			}
+		}
+	}
+	return changed
+}
+
 // 律动可独立选择译文并跨重启保留，不改原词、播放进度或其他页面的翻译选择。
 func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 	makeView := func(a *app) *ui.Tester {
@@ -101,7 +228,7 @@ func TestStageLanguageKeepsSourceTimingAndFallsBack(t *testing.T) {
 	a := newTestApp()
 	track := &music.Track{ID: "timing", Source: "fake"}
 	source := []lyrics.Line{
-		{At: time.Second, End: 5 * time.Second, Text: "hello world", Translation: "我们一起出发",
+		{At: time.Second, End: 5 * time.Second, WordsSource: true, Text: "hello world", Translation: "我们一起出发",
 			Words: []lyrics.Word{{Text: "hello ", Start: time.Second, End: 1200 * time.Millisecond}, {Text: "world", Start: 1200 * time.Millisecond, End: 5 * time.Second}}},
 		{At: 10 * time.Second, End: 13 * time.Second, Text: "original fallback", Translation: " \t ",
 			Words: []lyrics.Word{{Text: "original fallback", Start: 10 * time.Second, End: 13 * time.Second}}},
@@ -113,7 +240,7 @@ func TestStageLanguageKeepsSourceTimingAndFallsBack(t *testing.T) {
 	a.settings.HidePlaybackTranslation = true
 	a.settings.StageLanguage = "translation"
 	shown := a.stageLyrics(track, source)
-	if shown[0].Text != "我们一起出发" || shown[0].Translation != "" || shown[0].At != time.Second || shown[0].End != 5*time.Second {
+	if shown[0].WordsSource || shown[0].Text != "我们一起出发" || shown[0].Translation != "" || shown[0].At != time.Second || shown[0].End != 5*time.Second {
 		t.Fatalf("translation changed its line interval: %+v", shown[0])
 	}
 	var text strings.Builder
@@ -167,42 +294,16 @@ func TestStageLanguageFrames(t *testing.T) {
 		saveFrame(t, directory, "stage-language-"+name+".png", tester.Image())
 	}
 	a.settings.StageLanguage = "translation"
-	for _, style := range []string{"partita", "tilt", "spotlight", "wave"} {
+	for _, style := range []string{"partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
 		tester.Frame()
 		saveFrame(t, directory, "stage-translation-"+style+".png", tester.Image())
 	}
-	a.settings.StageStyle = "spotlight"
+	a.settings.StageStyle = "fume"
 	compact := ui.NewTester(a.view, 900, 640)
 	compact.SetDark(true)
 	compact.SetPreferences(ui.Preferences{ReduceMotion: true})
 	compact.Move(450, 320)
 	settled(compact)
 	saveFrame(t, directory, "stage-language-compact.png", compact.Image())
-}
-
-func cloneRGBA(source *image.RGBA) *image.RGBA {
-	copy := image.NewRGBA(source.Bounds())
-	copy.Pix = append(copy.Pix[:0], source.Pix...)
-	return copy
-}
-
-func imagesDifferWithin(before, after *image.RGBA, box ui.Rect) bool {
-	return changedPixels(before, after, box) != 0
-}
-
-func changedPixels(before, after *image.RGBA, box ui.Rect) int {
-	if before.Bounds() != after.Bounds() {
-		return -1
-	}
-	region := image.Rect(int(box.X), int(box.Y), int(box.X+box.W), int(box.Y+box.H)).Intersect(before.Bounds())
-	changed := 0
-	for y := region.Min.Y; y < region.Max.Y; y++ {
-		for x := region.Min.X; x < region.Max.X; x++ {
-			if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
-				changed++
-			}
-		}
-	}
-	return changed
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
+	"mygo-music/internal/music"
 )
 
 func TestNormalizeShareServerURL(t *testing.T) {
@@ -78,7 +80,7 @@ func TestShareClientPreservesEmptyLyricsAndZeroClipStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.create(context.Background(), "zero-start", shareMetadata{Mode: "clip", ClipEndMs: 2000}, nil, "", ""); err != nil {
+	if _, err := client.create(context.Background(), "zero-start", shareMetadata{Mode: "clip", ClipEndMs: 2000}, nil, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -171,7 +173,7 @@ func TestShareClientCreatesAndUploadsAContentSnapshot(t *testing.T) {
 	result, err := client.create(context.Background(), "retry-stable-key", shareMetadata{
 		Title: "Blue Hour", Artists: "A. Example", SourceID: "catalog", TrackID: "track-1",
 		Quality: "high", Template: "cinema", CardSquare: false, Mode: "full", DurationMs: 180000,
-	}, cover, "image/jpeg", audioPath)
+	}, cover, "image/jpeg", nil, func(context.Context) (string, error) { return audioPath, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,4 +363,115 @@ func TestMySharesPageLoadsAndRevokesFromConfiguredService(t *testing.T) {
 		tester.Frame()
 		return tester.HasText("Revoked")
 	})
+}
+
+// 只有能直接取流的直链才交给服务端；凭据头和本地文件留在客户端。
+func TestShareRemoteAudioAcceptsOnlyStreamableSources(t *testing.T) {
+	track := music.Track{PlaybackID: "recording-1"}
+	streamable := &music.Stream{
+		URL: "https://cdn.example/a.mp3", Type: "mp3", PlaybackID: "recording-1",
+		Headers: map[string]string{"Referer": "https://music.example/"},
+	}
+	remote := shareRemoteAudioFromStream(track, streamable)
+	if remote == nil || remote.URL != streamable.URL || remote.Headers["referer"] != "https://music.example/" {
+		t.Fatalf("streamable source rejected: %+v", remote)
+	}
+
+	for name, stream := range map[string]*music.Stream{
+		"credentials":  {URL: "https://cdn.example/a.mp3", Type: "mp3", Headers: map[string]string{"Cookie": "token=1"}},
+		"local file":   {URL: "file:///music/a.mp3", Type: "mp3"},
+		"other take":   {URL: "https://cdn.example/a.mp3", Type: "mp3", PlaybackID: "recording-2"},
+		"unknown type": {URL: "https://cdn.example/a.xyz", Type: "xyz"},
+		"no url":       {Type: "mp3"},
+	} {
+		if got := shareRemoteAudioFromStream(track, stream); got != nil {
+			t.Errorf("%s was sent for remote download: %+v", name, got)
+		}
+	}
+}
+
+// 代下模式只发直链：服务端下载期间客户端不上传音频，也不准备本地文件。
+func TestShareClientRemoteCreateSkipsUpload(t *testing.T) {
+	var body map[string]json.RawMessage
+	uploads := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/shares":
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"remote-1","status":"fetching"}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/shares/remote-1/audio":
+			uploads++
+			http.Error(w, "unexpected upload", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := newShareClient(server.URL, "token", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared := 0
+	result, err := client.create(context.Background(), "remote-mode", shareMetadata{}, nil, "", &shareRemoteAudio{
+		URL: "https://cdn.example/song.flac", Type: "flac",
+		Headers: map[string]string{"referer": "https://music.example/"},
+	}, func(context.Context) (string, error) {
+		prepared++
+		return "", errors.New("should not prepare audio")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "fetching" || uploads != 0 || prepared != 0 {
+		t.Fatalf("remote create status=%s uploads=%d prepared=%d", result.Status, uploads, prepared)
+	}
+	if string(body["audioUrl"]) != `"https://cdn.example/song.flac"` {
+		t.Fatalf("audioUrl %s", body["audioUrl"])
+	}
+	if string(body["audioType"]) != `"flac"` {
+		t.Fatalf("audioType %s", body["audioType"])
+	}
+	if string(body["audioHeaders"]) != `{"referer":"https://music.example/"}` {
+		t.Fatalf("audioHeaders %s", body["audioHeaders"])
+	}
+}
+
+// 服务端不认直链时仍走原有上传，分享不会因为代下失败而中断。
+func TestShareClientFallsBackToUpload(t *testing.T) {
+	directory := t.TempDir()
+	audioPath := filepath.Join(directory, "song.mp3")
+	if err := os.WriteFile(audioPath, []byte("audio-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var uploaded []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/shares":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"fallback-1","status":"awaiting_upload"}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/shares/fallback-1/audio":
+			uploaded, _ = io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"fallback-1","status":"processing"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := newShareClient(server.URL, "token", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.create(context.Background(), "fallback-mode", shareMetadata{}, nil, "",
+		&shareRemoteAudio{URL: "https://cdn.example/song.mp3", Type: "mp3"},
+		func(context.Context) (string, error) { return audioPath, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "processing" || string(uploaded) != "audio-payload" {
+		t.Fatalf("fallback status=%s audio=%q", result.Status, uploaded)
+	}
 }

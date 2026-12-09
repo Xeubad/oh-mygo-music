@@ -31,6 +31,8 @@ const (
 type quietState struct {
 	track  string
 	lines  int // how many lines they were found among
+	first  *lyrics.Line
+	loaded bool
 	quiets []lyrics.Quiet
 	cm     *music.Comment
 }
@@ -42,8 +44,13 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 		return nil, 0
 	}
 	qs := &a.quiet
-	if qs.track != tr.ID || qs.lines != len(lines) || qs.quiets == nil {
-		qs.track, qs.lines = tr.ID, len(lines)
+	key := a.lyricKey(tr)
+	var first *lyrics.Line
+	if len(lines) > 0 {
+		first = &lines[0]
+	}
+	if qs.track != key || qs.lines != len(lines) || qs.first != first || qs.loaded != loaded || qs.quiets == nil {
+		qs.track, qs.lines, qs.first, qs.loaded = key, len(lines), first, loaded
 		qs.quiets = lyrics.Quiets(lines, tr.Length(), quietLeast)
 		if len(lines) == 0 && loaded && tr.Length() >= quietLeast {
 			qs.quiets = []lyrics.Quiet{{From: 0, To: tr.Length()}}
@@ -90,9 +97,9 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 // shows now.
 func (a *app) quietShown(c *ui.Context, el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (float32, bool) {
 	pl := a.pl
-	cm, next := a.quietComment(tr, lines, loaded, pl.Position())
-	if pl.Playing() && next > 0 {
-		c.After(next + 20*time.Millisecond)
+	cm, next := a.quietComment(tr, lines, loaded, a.lyricPosition())
+	if pl.Playing() && !c.WindowHidden() && next > 0 {
+		c.After(time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond)
 	}
 	to := float32(0)
 	if cm != nil {
@@ -154,20 +161,27 @@ func (a *app) hotCard(c *ui.Context, dim, size float32, place func(ui.Element)) 
 	}
 	in := card.AnimateTo("in", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.1}})
 	card.Opacity(min(dim, max(0, in))).Translate(0, (1-in)*16)
+	text, label, author, likes := white.Alpha(0.92), white.Alpha(0.5), white.Alpha(0.6), white.Alpha(0.45)
+	hover := white.Alpha(0.06)
+	if a.stageChromeLight() {
+		ink := a.stagePalette.ink
+		text, label, author, likes = ink.primary, ink.secondary, ink.secondary, ink.secondary
+		hover = ink.primary.Alpha(0.04)
+	}
 	if card.Hovered() {
-		card.Background(white.Alpha(0.06))
+		card.Background(hover)
 	}
 	card.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(white.Alpha(0.5)).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(label).Children(func() {
 			ui.Icon(c, iconComment).Size(14, 14)
 			ui.Text(c, T("Top Comment")).FontSize(12.5).FontWeight(700).LetterSpacing(0.6)
 		})
-		ui.Text(c, cm.Text).FontSize(size).FontWeight(600).LineHeight(1.5).TextColor(white.Alpha(0.92)).MaxLines(6)
+		ui.Text(c, cm.Text).FontSize(size).FontWeight(600).LineHeight(1.5).TextColor(text).MaxLines(6)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.avatar(c, cm.AvatarURL, 22, white.Alpha(0.1))
-			ui.Text(c, cm.Author).FontSize(13).TextColor(white.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
+			a.avatar(c, cm.AvatarURL, 22, text.Alpha(0.12))
+			ui.Text(c, cm.Author).FontSize(13).TextColor(author).SingleLine().Shrink(1).MinWidth(0)
 			if cm.Likes > 0 {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Margin(0, 0, 0, 6).TextColor(white.Alpha(0.45)).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Margin(0, 0, 0, 6).TextColor(likes).Children(func() {
 					ui.Icon(c, iconThumb).Size(13, 13)
 					ui.Text(c, count(cm.Likes)).FontSize(12).FontFeatures("tnum")
 				})

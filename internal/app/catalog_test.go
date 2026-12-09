@@ -335,6 +335,8 @@ func TestSuggestionSearches(t *testing.T) {
 // shows what it is about in place of lyrics.
 func TestPlayEpisode(t *testing.T) {
 	a := newTestApp()
+	// 单集来源没有逐句歌词，Now Playing 才显示简介而不是歌词页签。
+	a.library.caps["lyrics"] = false
 	ep := func(id, name string) music.Track {
 		return music.Track{ID: id, Name: name, Duration: 600000, ShowID: "5", Description: name + "的简介"}
 	}

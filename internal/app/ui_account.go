@@ -66,9 +66,10 @@ func (a *app) loadAccount(lib *library) {
 			first := !lib.accountAsked
 			lib.accountAsked = true
 			if err != nil {
-				a.problem(lib, err, T("Couldn't reach this plugin"))
+				a.problem(lib, err, T("Couldn't reach this plugin"), "Account")
 				return
 			}
+			a.sourceResult(lib, "Account", err)
 			was := lib.account
 			lib.account = acc
 			switch {
@@ -80,6 +81,10 @@ func (a *app) loadAccount(lib *library) {
 			case (was == nil) != (acc == nil), was != nil && acc != nil && was.ID != acc.ID:
 				// 同一插件可能切换两个均已登录的平台，不能继续显示上一账号的个人列表。
 				a.afterAccount(lib)
+			}
+			// 账号确认后，补上因身份未知而等待的全局收藏键。
+			if acc != nil {
+				a.resumeShortcutLike(lib)
 			}
 		})
 	}()
@@ -160,6 +165,7 @@ func (a *app) startSignIn() {
 			acc, err = lib.src.SignIn()
 		}
 		a.post(func() {
+			a.sourceResult(lib, "Sign In", err)
 			current := a.signIn.gen == gen
 			if current {
 				a.signIn.waiting = false
@@ -214,9 +220,14 @@ func (a *app) signOut(lib *library) {
 	lib.account = nil
 	a.afterAccount(lib)
 	go func() {
-		if err := lib.src.SignOut(); err != nil {
-			a.post(func() { a.actionFailed(lib, err, T("Couldn't sign out")) })
-		}
+		err := lib.src.SignOut()
+		a.post(func() {
+			if err != nil {
+				a.actionFailed(lib, err, T("Couldn't sign out"), "Sign Out")
+				return
+			}
+			a.sourceResult(lib, "Sign Out", nil)
+		})
 	}()
 }
 

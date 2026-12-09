@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,13 @@ import (
 
 var ErrCapacity = errors.New("sharecard: content does not fit")
 
+// QRPlacement 是拖动后的二维码位置：X、Y 为二维码块（含四格静区）左上角
+// 占卡片宽高的比例。Set 为 false 时各模板沿用原来的右下角，成品保持不变。
+type QRPlacement struct {
+	X, Y float32
+	Set  bool
+}
+
 // Card 是一次导出的内容快照，独立于播放状态和任何窗口。
 type Card struct {
 	Title, Artist, URL string
@@ -33,6 +41,64 @@ type Card struct {
 	Square             bool
 	Cover              image.Image
 	Lines              []Line
+	QR                 QRPlacement
+}
+
+const (
+	// CardWidth 是最终 PNG 的宽度；高度见 cardHeight。
+	CardWidth = 1200
+	// QRMargin 是二维码块（含静区）与画幅边缘之间保留的最小距离。
+	QRMargin = 16
+)
+
+func (card Card) cardHeight() int {
+	if card.Square {
+		return 1200
+	}
+	return 1600
+}
+
+// qrCode 编码链接并算出二维码块边长（含四格静区），没有可用链接时返回 nil。
+func (card Card) qrCode() (*qr.Code, int, error) {
+	link := PageURL(card.URL)
+	if link == "" {
+		return nil, 0, nil
+	}
+	code, err := qr.Encode(link, qr.M)
+	if err != nil {
+		return nil, 0, err
+	}
+	code.Scale = max(2, 192/(code.Size+8))
+	return code, (code.Size + 8) * code.Scale, nil
+}
+
+// qrBox 把二维码块放进画幅：自定义位置按比例换算并夹在安全边距内，
+// 未调整时沿用各模板原来的右下角。
+func (card Card) qrBox(size int) image.Rectangle {
+	height := card.cardHeight()
+	if card.QR.Set {
+		left := int(math.Round(float64(card.QR.X) * CardWidth))
+		top := int(math.Round(float64(card.QR.Y) * float64(height)))
+		// 预览和导出共用这里，拖到边缘时整体回收，静区不会被裁切。
+		left = max(QRMargin, min(left, CardWidth-QRMargin-size))
+		top = max(QRMargin, min(top, height-QRMargin-size))
+		return image.Rect(left, top, left+size, top+size)
+	}
+	right := CardWidth - 88
+	if card.Template == "ticket" || card.Template == "polaroid" {
+		right = CardWidth - 112
+	}
+	return image.Rect(right-size, height-64-size, right, height-64)
+}
+
+// QRRect 返回最终 PNG 里二维码块的像素矩形（含静区），供预览定位可拖动区域。
+// ok 为 false 表示卡片没有可用的链接。
+func (card Card) QRRect() (image.Rectangle, bool) {
+	code, size, err := card.qrCode()
+	if err != nil || code == nil {
+		return image.Rectangle{}, false
+	}
+	return card.qrBox(size), true
 }
 
 // PageURL 只接受来源给出的网页地址；播放地址或文件路径不能用作缺省替代。
@@ -364,22 +430,12 @@ func (painter *cardPainter) composition(card Card, height, qrSize, lyricHeight i
 
 // Render 直接生成最终分辨率 PNG，预览也使用这些像素，不依赖测试器或桌面截图。
 func Render(card Card) ([]byte, error) {
-	height := 1600
-	if card.Square {
-		height = 1200
-	}
-	painter := &cardPainter{image: image.NewRGBA(image.Rect(0, 0, 1200, height)), faces: make(map[faceKey]font.Face)}
+	height := card.cardHeight()
+	painter := &cardPainter{image: image.NewRGBA(image.Rect(0, 0, CardWidth, height)), faces: make(map[faceKey]font.Face)}
 	defer painter.close()
-	var code *qr.Code
-	qrSize := 0
-	if link := PageURL(card.URL); link != "" {
-		var err error
-		code, err = qr.Encode(link, qr.M)
-		if err != nil {
-			return nil, err
-		}
-		code.Scale = max(2, 192/(code.Size+8))
-		qrSize = (code.Size + 8) * code.Scale
+	code, qrSize, err := card.qrCode()
+	if err != nil {
+		return nil, err
 	}
 	theme := colorsFromCover(card.Cover)
 	layout := typography(card.Template, theme)
@@ -404,11 +460,8 @@ func Render(card Card) ([]byte, error) {
 	}
 	painter.lyricBlock(card.Lines, layout, top, true)
 	if code != nil {
-		right := 1112
-		if card.Template == "ticket" || card.Template == "polaroid" {
-			right = 1088
-		}
-		left, qrTop := right-qrSize, height-64-qrSize
+		box := card.qrBox(qrSize)
+		left, qrTop, right := box.Min.X, box.Min.Y, box.Max.X
 		painter.rounded(image.Rect(left-5, qrTop-5, right+5, qrTop+qrSize+5), 10, color.NRGBA{255, 255, 255, 255})
 		// 逐模块整数缩放并保留四格静区；此版本 qr.Image 的 At 不处理 Scale。
 		for row := range code.Size {

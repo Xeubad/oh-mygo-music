@@ -8,6 +8,19 @@ import (
 //go:embed release.json
 var releaseJSON []byte
 
+// Repository returns the owner/name this fork updates from, as release.json
+// records it. It must match the GitHub repository that hosts the releases:
+// a typo here only shows up as "no updates" for every listener.
+func Repository() string {
+	var release struct {
+		Repository string `json:"repository"`
+	}
+	if err := json.Unmarshal(releaseJSON, &release); err != nil {
+		panic(err)
+	}
+	return release.Repository
+}
+
 // PluginVersion returns the official version whose plugin APIs this fork supports.
 func PluginVersion() string {
 	var release struct {

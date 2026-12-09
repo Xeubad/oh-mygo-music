@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,11 +19,13 @@ import (
 
 // browseData is what the app has of a page, kept as it loads anew.
 type browseData struct {
-	page    *music.Browse
-	at      time.Time // when page came
-	loading bool
-	err     string
-	pagers  map[int]*pagerState // where the section's pagers rest, by section
+	page          *music.Browse
+	at            time.Time // when page came
+	loading       bool
+	err           string
+	pagers        map[int]*pagerState // where the section's pagers rest, by section
+	headingHeight float32             // 实测页头、常用区和探索标题的总高度，不含滚动位移。
+	commonFirst   int                 // 常用模式记卡片位置，不跟随探索区的续批游标。
 }
 
 // loadBrowse loads a page, unless it has, or again. One loaded longer than
@@ -50,9 +53,10 @@ func (a *app) loadBrowse(lib *library, page string, again bool) {
 			}
 			d.loading = false
 			if err != nil {
-				d.err = a.problem(lib, err, T("Couldn't load this page"))
+				d.err = a.problem(lib, err, T("Couldn't load this page"), "Browse")
 				return
 			}
+			a.sourceResult(lib, "Browse", nil)
 			d.page, d.at = b, time.Now()
 		})
 	}()
@@ -68,6 +72,12 @@ func (a *app) browsePage(c *ui.Context) {
 			return
 		}
 		a.trackSkeleton(c, a.pageShimmer(c), true, func(c *ui.Context) {})
+		return
+	}
+	if lib.id == "qishui-app-login" && id == "listening-modes" && a.listeningModes(c, d) {
+		return
+	}
+	if lib.id == "netease" && id == "listen" && a.listenReport(c, d.page) {
 		return
 	}
 	a.browseRows(c, d.page, id, func(c *ui.Context) { a.browseHeader(c, d.page) })
@@ -139,6 +149,9 @@ type browseTrackKey struct {
 
 type rowKind int
 
+// 歌手卡片需要更大的圆形封面和完整的名称显示，单独使用更宽的最小列宽。
+const artistCardMinWidth = 200
+
 const (
 	rowFeature rowKind = iota
 	rowTitle
@@ -148,32 +161,42 @@ const (
 	rowPlaylists
 	rowShows
 	rowStations
+	rowStats
+	rowBars
 	rowLinks
+	rowFilters
+	rowTextLinks
+	rowInput
 	rowPager
 	rowEmpty
 )
 
 // browseLayout lays out page in rows. The first section of Home, if tracks, is
 // the card that leads it.
-func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
+func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []browseRow {
 	var rows []browseRow
-	cards := func(kind rowKind, sec *music.Section, s, n int) {
+	cards := func(kind rowKind, sec *music.Section, s, n, rowCols int) {
 		if sec.OneRow {
-			n = min(n, cols)
+			n = min(n, rowCols)
 		}
-		for from := 0; from < n; from += cols {
-			rows = append(rows, browseRow{kind, s, from, min(from+cols, n)})
+		for from := 0; from < n; from += rowCols {
+			rows = append(rows, browseRow{kind, s, from, min(from+rowCols, n)})
 		}
 	}
 	for s := range page.Sections {
 		sec := &page.Sections[s]
-		if s == 0 && pageID == "" && len(sec.Tracks) > 0 {
+		featured := s == 0 && pageID == "" && len(sec.Tracks) > 0
+		if featured {
 			rows = append(rows, browseRow{rowFeature, s, 0, 0})
-			if len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
-				continue
-			}
 		} else if sec.Title != "" || sec.MorePage != "" || sec.Pager {
 			rows = append(rows, browseRow{rowTitle, s, 0, 0})
+		}
+		if len(sec.Filters) > 0 {
+			rows = append(rows, browseRow{rowFilters, s, 0, len(sec.Filters)})
+		}
+		// 输入行放在标题之后、内容之前：页面打开就能看到入口。
+		if sec.Input != nil {
+			rows = append(rows, browseRow{rowInput, s, 0, 0})
 		}
 		// A pager's cards make its own rows, a page at a time.
 		if sec.Pager {
@@ -182,18 +205,59 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 			}
 			continue
 		}
-		if s != 0 || pageID != "" {
+		if !featured {
 			for i := range sec.Tracks {
 				rows = append(rows, browseRow{rowTrack, s, i, i})
 			}
 		}
-		cards(rowAlbums, sec, s, len(sec.Albums))
-		cards(rowArtists, sec, s, len(sec.Artists))
-		cards(rowPlaylists, sec, s, len(sec.Playlists))
-		cards(rowShows, sec, s, len(sec.Shows))
-		cards(rowStations, sec, s, len(sec.Stations))
-		cards(rowLinks, sec, s, len(sec.Links))
-		if sec.Empty != "" && len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Links) == 0 {
+		cards(rowAlbums, sec, s, len(sec.Albums), cols)
+		cards(rowArtists, sec, s, len(sec.Artists), artistCols)
+		cards(rowPlaylists, sec, s, len(sec.Playlists), cols)
+		cards(rowShows, sec, s, len(sec.Shows), cols)
+		cards(rowStations, sec, s, len(sec.Stations), cols)
+		if len(sec.Stats) > 0 {
+			rows = append(rows, browseRow{rowStats, s, 0, len(sec.Stats)})
+		}
+		if len(sec.Bars) > 0 {
+			rows = append(rows, browseRow{rowBars, s, 0, len(sec.Bars)})
+		}
+		// 指定列数只约束链接，其他卡片保留各自的自适应列宽。
+		linkCols := cols
+		if sec.Columns > 0 {
+			linkCols = sec.Columns
+		}
+		if sec.Circles {
+			// 圆形入口即使没有封面也占一列，不能拆进文字胶囊行。
+			cards(rowLinks, sec, s, len(sec.Links), linkCols)
+		} else {
+			links := sec.Links
+			if sec.OneRow {
+				links = links[:min(len(links), linkCols)]
+			}
+			// 无图入口默认汇成紧凑胶囊行，仅显式列数限制每行数量。
+			for from := 0; from < len(links); {
+				if links[from].ImageURL == "" {
+					to := from + 1
+					limit := len(links)
+					if sec.Columns > 0 {
+						limit = min(limit, from+linkCols)
+					}
+					for to < limit && links[to].ImageURL == "" {
+						to++
+					}
+					rows = append(rows, browseRow{rowTextLinks, s, from, to})
+					from = to
+					continue
+				}
+				to := from + 1
+				for to < min(from+linkCols, len(links)) && links[to].ImageURL != "" {
+					to++
+				}
+				rows = append(rows, browseRow{rowLinks, s, from, to})
+				from = to
+			}
+		}
+		if sec.Empty != "" && len(sec.Filters)+len(sec.Tracks)+len(sec.Albums)+len(sec.Artists)+len(sec.Playlists)+len(sec.Shows)+len(sec.Stations)+len(sec.Stats)+len(sec.Bars)+len(sec.Links) == 0 {
 			rows = append(rows, browseRow{rowEmpty, s, 0, 0})
 		}
 	}
@@ -203,7 +267,8 @@ func browseLayout(page *music.Browse, pageID string, cols int) []browseRow {
 // browseRows shows a page under a header, which scrolls with it.
 func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, header func(c *ui.Context)) {
 	cols := a.columns(c, 156)
-	layout := browseLayout(page, pageID, cols)
+	artistCols := a.columns(c, artistCardMinWidth)
+	layout := browseLayout(page, pageID, cols, artistCols)
 	top, bottom := a.insets(c)
 	a.underTop, a.underBottom = true, true
 	rows := len(layout) + 1
@@ -229,6 +294,17 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 			ui.Column(c).PaddingX(12).Children(func() {
 				a.startMark(c)
 				header(c)
+				// 首页是推荐流，选择按钮没有明确对象；批量操作留给有曲目列表的页面。
+				if pageID != "" {
+					// 批量操作只包含实际渲染成行的曲目，不把推荐卡片里的隐藏曲目加入全选。
+					var tracks []music.Track
+					for _, row := range layout {
+						if row.kind == rowTrack {
+							tracks = append(tracks, page.Sections[row.section].Tracks[row.from])
+						}
+					}
+					a.trackListSelection(c, tracks)
+				}
 			})
 			return
 		}
@@ -246,32 +322,190 @@ func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, heade
 				below = cardRowGap
 			}
 			ui.Box(c).Padding(0, 12, below, 12).Children(func() { a.featureCard(c, sec, pageID, r.section, now) })
-		case rowTitle:
-			a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
-		case rowTrack:
-			a.trackRow(c, sec.Tracks, r.from, true, "")
-		case rowPager:
-			a.cardPager(c, pageID, r.section, cols, sec)
-		case rowEmpty:
-			ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
 		default:
-			a.cardRow(c, sec, r, cols)
+			a.browseSectionRow(c, pageID, sec, r, cols, artistCols)
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 }
 
+// browseSectionRow 让详情页追加区块沿用浏览页的卡片、链接和交互。
+func (a *app) browseSectionRow(c *ui.Context, pageID string, sec *music.Section, r browseRow, cols, artistCols int) {
+	switch r.kind {
+	case rowTitle:
+		a.browseTitle(c, pageID, r.section, cols, sec, r.section == 0)
+	case rowFilters:
+		a.browseChips(c, sec.Filters)
+	case rowStats:
+		a.browseStats(c, sec.Stats)
+	case rowBars:
+		a.browseBars(c, sec.Bars)
+	case rowTextLinks:
+		a.browseChips(c, sec.Links[r.from:r.to])
+	case rowInput:
+		a.inputRow(c, pageID, r.section, sec.Input)
+	case rowTrack:
+		a.trackRow(c, sec.Tracks, r.from, true, "")
+	case rowPager:
+		a.cardPager(c, pageID, r.section, cols, cols, sec)
+	case rowEmpty:
+		ui.Column(c).Margin(0, 12, cardRowGap, 12).Children(func() { a.empty(c, sec.Empty) })
+	case rowArtists:
+		// 末行不足一行时也沿用分行列数，避免把剩余歌手拉伸。
+		a.cardRow(c, sec, r, artistCols)
+	default:
+		a.cardRow(c, sec, r, cols)
+	}
+}
+
+// resourceSectionRows 返回独立列表行，长歌单仍只构建可见曲目和区块。
+func (a *app) resourceSectionRows(c *ui.Context, sections []music.Section) []func(*ui.Context) {
+	if len(sections) == 0 {
+		return nil
+	}
+	// 与插件浏览页分开命名，分页器的游标不会串到首页或其他资源。
+	pageID := "\x00resource/" + strconv.Itoa(int(a.route.page)) + "/" + a.route.id
+	page := &music.Browse{Sections: sections}
+	if a.browses[pageID] == nil {
+		a.browses[pageID] = &browseData{}
+	}
+	a.browses[pageID].page = page
+	cols := a.columns(c, 156)
+	artistCols := a.columns(c, artistCardMinWidth)
+	layout := browseLayout(page, pageID, cols, artistCols)
+	rows := make([]func(*ui.Context), 0, len(layout))
+	for _, row := range layout {
+		rows = append(rows, func(c *ui.Context) {
+			a.browseSectionRow(c.Key(row), pageID, &sections[row.section], row, cols, artistCols)
+		})
+	}
+	return rows
+}
+
+func (a *app) browseStats(c *ui.Context, stats []music.Stat) {
+	p := a.pal
+	ui.Row(c).Wrap().Gap(12).AlignItems(ui.Start).Margin(0, 12, 16, 12).Children(func() {
+		for i, stat := range stats {
+			ui.Column(c.Key(i)).Basis(148).Grow(1).MinWidth(0).Padding(12, 16).Gap(4).Radius(10).Background(p.hover).Children(func() {
+				ui.Text(c, stat.Label).FontSize(13).TextColor(p.muted)
+				ui.Text(c, stat.Value).FontSize(24).FontWeight(700).FontFeatures("tnum")
+				if stat.Hint != "" {
+					ui.Text(c, stat.Hint).FontSize(12).TextColor(p.muted)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) browseBars(c *ui.Context, bars []music.Bar) {
+	var peak float64
+	for _, bar := range bars {
+		peak = max(peak, bar.Value)
+	}
+	p := a.pal
+	ui.Column(c).Gap(12).Margin(0, 12, 16, 12).Children(func() {
+		for i, bar := range bars {
+			ui.Column(c.Key(i)).Gap(5).Children(func() {
+				ui.Row(c).AlignItems(ui.Baseline).Gap(12).Children(func() {
+					ui.Text(c, bar.Label).Grow(1).Shrink(1).MinWidth(0).FontSize(13)
+					if bar.Text != "" {
+						ui.Text(c, bar.Text).FontSize(13).TextColor(p.muted).FontFeatures("tnum")
+					}
+				})
+				ui.Box(c).Height(6).Radius(3).Background(p.hover).Children(func() {
+					// 只有正值才绘制填充，此时区块峰值也必定为正；全零时保留空轨和文字。
+					if bar.Value > 0 {
+						ui.Box(c).Height(6).Radius(3).WidthPercent(float32(bar.Value / peak * 100)).Background(p.accent)
+					}
+				})
+			})
+		}
+	})
+}
+
+func (a *app) browseChips(c *ui.Context, links []music.Link) {
+	ui.Row(c).Wrap().Gap(6).Margin(0, 12, 8, 12).Children(func() {
+		for _, link := range links {
+			bg, fg := a.pal.hover, a.pal.text
+			if link.Active {
+				bg, fg = a.pal.accent, a.pal.onAccent
+			}
+			chip := pillButton(c.Key(link.Page), nil, link.Title, bg, fg).
+				Height(28).PaddingX(12).Label(link.Title)
+			if link.Subtitle != "" {
+				chip.Tooltip(link.Subtitle)
+			}
+			if chip.Clicked() {
+				a.open(route{page: pageBrowse, id: link.Page})
+			}
+		}
+	})
+}
+
+// browseInputState is the text a page's input row holds, and which row it is:
+// a page shows one at a time, by page and section.
+type browseInputState struct {
+	key, text string
+}
+
+// inputRow is a page's field for text, such as songs to import. Submitting it
+// opens the page it names, with the text in place of "{value}".
+func (a *app) inputRow(c *ui.Context, pageID string, section int, in *music.Input) {
+	key := pageID + "|" + strconv.Itoa(section)
+	s := &a.browseInput
+	if s.key != key {
+		s.key, s.text = key, ""
+	}
+	submit := func() {
+		text := strings.TrimSpace(s.text)
+		if text == "" || in.Page == "" {
+			return
+		}
+		page := strings.ReplaceAll(in.Page, "{value}", url.QueryEscape(text))
+		s.text = ""
+		r := route{page: pageBrowse, src: a.route.src, id: page}
+		if r == a.route {
+			// 同一页再次提交是动作：绕过页面缓存重新请求。
+			a.loadBrowse(a.libOf(r.src), page, true)
+			return
+		}
+		a.open(r)
+	}
+	ui.Row(c).Margin(0, 12, cardRowGap, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+		// 多行粘贴是常见输入（一行一首歌），用文本域而不是单行输入框。
+		field := ui.TextArea(c.Key("browse-input-"+strconv.Itoa(section)), &s.text).
+			Placeholder(T(in.Placeholder)).FontSize(14).Grow(1).MinWidth(0).MinHeight(76)
+		if in.Label != "" {
+			field.Label(T(in.Label))
+		}
+		if in.Submit != "" {
+			button := ui.ButtonBase(c.Key("browse-input-submit-"+strconv.Itoa(section))).
+				Padding(7, 16).Radius(8).FocusRing(false).Background(a.pal.accent)
+			button.Children(func() { ui.Text(c, in.Submit).FontSize(13).TextColor(a.pal.onAccent) })
+			if button.Clicked() {
+				submit()
+			}
+		}
+	})
+}
+
 // browseTitle is a section's title, with the pages of it, or a way to all of
 // it, if there's more.
-func (a *app) browseTitle(c *ui.Context, pageID string, section, cols int, sec *music.Section, first bool) {
+func (a *app) browseTitle(c *ui.Context, pageID string, section, capacity int, sec *music.Section, first bool) {
 	margin := float32(34)
 	if first {
 		margin = 0
 	}
+	a.browseHeading(c, sec, margin, func() {
+		if sec.Pager {
+			a.pagerControls(c, pageID, section, capacity, sec)
+		}
+	})
+}
+
+func (a *app) browseHeading(c *ui.Context, sec *music.Section, margin float32, controls func()) {
 	ui.Row(c).Margin(margin, 12, 14, 12).AlignItems(ui.Baseline).Children(func() {
 		ui.Text(c, sec.Title).FontSize(19).FontWeight(700).LetterSpacing(-0.3).Grow(1).Shrink(1).MinWidth(0)
-		if sec.Pager {
-			a.pagerControls(c, pageID, section, cols, sec)
-		}
+		controls()
 		if sec.MorePage != "" {
 			more := ui.ButtonBase(c.Key("more")).Padding(2, 8).Radius(6).FocusRing(false).Label(T("See All"))
 			if more.Hovered() {
@@ -291,6 +525,10 @@ const cardRowGap = 28
 // cardRow is a row of a section's cards, which keep their columns whatever
 // the number in the last row.
 func (a *app) cardRow(c *ui.Context, sec *music.Section, r browseRow, cols int) {
+	// 渲染与链接分行使用同一列数，避免六个入口在 Grid 内再次换行。
+	if r.kind == rowLinks && sec.Columns > 0 {
+		cols = sec.Columns
+	}
 	ui.Grid(c).Columns(cols).GapX(20).Margin(0, 12, cardRowGap, 12).Children(func() {
 		for i := r.from; i < r.to; i++ {
 			switch r.kind {
@@ -306,12 +544,41 @@ func (a *app) cardRow(c *ui.Context, sec *music.Section, r browseRow, cols int) 
 				a.stationCard(c.Key(sec.Stations[i].ID), &sec.Stations[i])
 			case rowLinks:
 				l := &sec.Links[i]
-				if a.coverCard(c.Key(l.Page), l.Title, l.ImageURL, l.Subtitle, nil) {
+				if sec.Circles {
+					if a.circleLinkCard(c.Key(l.Page), l) {
+						a.open(route{page: pageBrowse, id: l.Page})
+					}
+				} else if a.coverCard(c.Key(l.Page), l.Title, l.ImageURL, l.Subtitle, nil) {
 					a.open(route{page: pageBrowse, id: l.Page})
 				}
 			}
 		}
 	})
+}
+
+// circleLinkCard 只负责页面导航，不展示副标题或播放操作。
+func (a *app) circleLinkCard(c *ui.Context, l *music.Link) bool {
+	p := a.pal
+	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).Justify(ui.Start).FocusRing(false).Label(l.Title)
+	hovered := card.Hovered()
+	card.Children(func() {
+		art := ui.Box(c).AspectRatio(1).Radius(999)
+		if hovered {
+			art.Shadow(0, 12, 28, -6, p.cardShade)
+		} else {
+			art.Shadow(0, 0, 0, 0, ui.Color{})
+		}
+		art.Children(func() {
+			a.coverFill(c, l.ImageURL, 400, 999)
+			if l.ImageURL == "" {
+				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconNote).Size(40, 40).TextColor(p.faint)
+				})
+			}
+		})
+		ui.Text(c, l.Title).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35).TextAlign(ui.Center)
+	})
+	return card.Clicked()
 }
 
 // sectionOf finds the section a section's page shows.

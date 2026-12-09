@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/music"
 )
 
 // suggestDelay is how long typing pauses before suggestions are asked for.
@@ -54,6 +56,44 @@ func (a *app) dismissSuggestions() {
 	*s = suggestState{}
 }
 
+// hotSearchState is what a source says people search for now, asked once the
+// search field opens empty.
+type hotSearchState struct {
+	src     string   // which source the words came from
+	items   []string // what people are searching for
+	loading bool
+	done    bool // asked, whether or not it answered
+}
+
+// loadHotSearches asks the source what people search for now, once per source,
+// so opening the field again doesn't ask again.
+func (a *app) loadHotSearches() {
+	h := &a.hot
+	lib := a.library
+	if lib == nil || !lib.can("hotSearches") || h.loading || (h.done && h.src == lib.id) {
+		return
+	}
+	searcher, ok := lib.src.(music.HotSearcher)
+	if !ok {
+		return
+	}
+	// Switching sources clears the last source's words before asking.
+	h.src, h.items, h.loading = lib.id, nil, true
+	epoch := lib.pageEpoch
+	go func() {
+		items, err := searcher.HotSearches()
+		a.post(func() {
+			if !a.libraryCurrent(lib, epoch) {
+				return
+			}
+			h.loading, h.done = false, true
+			if err == nil {
+				h.items = items
+			}
+		})
+	}()
+}
+
 // searchField is the search field atop the sidebar, which suggests what
 // its query may be after as it is typed, and, empty, lists the searches
 // before.
@@ -72,12 +112,14 @@ func (a *app) searchField(c *ui.Context) {
 		// NSSearchField's does: the query, and the results the sidebar
 		// goes back to.
 		clearable := a.query != "" || a.searched.query != "" && a.searched.src == a.id
-		end := float32(10)
+		// 清除按钮压在输入框右侧；输入框要让出这段宽度，长关键词才不会盖住它。
+		// 用外边距而不是内边距：文字只在自己的框内裁切，内边距挡不住。
+		var margin float32
 		if clearable {
-			end = 28
+			margin = 28
 		}
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(end).
+		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(10).MarginEnd(margin).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search"))
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted).Absolute().Left(10).Top(8).IgnoreInput(true)
 		if clearable {
@@ -105,9 +147,15 @@ func (a *app) searchField(c *ui.Context) {
 		case s.query != "":
 			a.dismissSuggestions()
 		}
-		// Empty, it lists the searches before, if any.
-		if q == "" && len(a.settings.SearchHistory) == 0 {
-			cb.SetOpen(false)
+		// Empty, it lists what people search for now, and the searches before.
+		if q == "" {
+			if in.Focused() {
+				a.loadHotSearches()
+			}
+			// 没有历史也没有热搜时不开空面板；加载中先保持打开等结果。
+			if len(a.settings.SearchHistory) == 0 && !a.hot.loading && len(a.hot.items) == 0 {
+				cb.SetOpen(false)
+			}
 		}
 		// It drops down as NSSearchField's menu does, in the colors of the
 		// sidebar's other dropdowns: a header, the options, and clearing
@@ -134,18 +182,30 @@ func (a *app) searchField(c *ui.Context) {
 				})
 			}
 			if q == "" {
-				panel.Label(T("Recent Searches"))
-				header(T("Recent Searches"))
-				for _, h := range a.settings.SearchHistory {
-					option("history:"+h, h, 400)
+				panel.Label(T("Search"))
+				if len(a.hot.items) > 0 {
+					header(T("Hot Searches"))
+					for _, item := range a.hot.items {
+						option("hot:"+item, item, 400)
+					}
 				}
-				ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-				option("clear", T("Clear Recent Searches"), 400)
+				if len(a.settings.SearchHistory) > 0 {
+					if len(a.hot.items) > 0 {
+						ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
+					}
+					header(T("Recent Searches"))
+					for _, h := range a.settings.SearchHistory {
+						option("history:"+h, h, 400)
+					}
+					ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
+					option("clear", T("Clear Recent Searches"), 400)
+				}
 				return
 			}
 			panel.Label(T("Suggestions"))
 			// The query first, which Enter searches as typed.
-			option("query", Tf("Search for “%s”", q), 500)
+			first := Tf("Search for “%s”", q)
+			option("query", first, 500)
 			if s.query == q && len(s.items) > 0 {
 				ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
 				for _, item := range s.items {
@@ -176,6 +236,11 @@ func (a *app) choose(key, q string) {
 	}
 	if key == "query" {
 		a.search(q)
+		return
+	}
+	if item, ok := strings.CutPrefix(key, "hot:"); ok {
+		a.query = item
+		a.search(item)
 		return
 	}
 	if item, ok := strings.CutPrefix(key, "suggest:"); ok {

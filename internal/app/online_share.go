@@ -36,6 +36,10 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		draft.status = T("Could not connect to share service")
 		return
 	}
+	// 草稿在上次发布后被编辑过时，旧快照已不能代表本次发布，必须重新生成。
+	if !a.onlineLinkMatchesDraft(draft) {
+		draft.metadata, draft.cardSnapshot, draft.shareCover = nil, nil, nil
+	}
 	metadata, err := a.onlineShareMetadata(draft)
 	if err != nil {
 		draft.onlineError = err
@@ -93,7 +97,12 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	draft.onlinePublishing, draft.onlineError, draft.status = true, nil, T("Checking existing shares…")
 	task := draft.backgroundTask
 	if task == nil || task.removed {
-		task = a.newBackgroundTask(T("Online Sharing"), draft.track.Name+" · "+draft.track.ArtistNames())
+		summary := T("Online Sharing")
+		if artists := draft.track.ArtistNames(); artists != "" {
+			summary += " · " + artists
+		}
+		task = a.newBackgroundTask(draft.track.Name, summary)
+		task.kind = backgroundTaskShare
 		draft.backgroundTask = task
 	}
 	task.open = func() { a.openBackgroundShare(draft) }
@@ -108,7 +117,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		presentation := a.sharePresentation(draft)
 		card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(),
 			Template: presentation.template, Square: presentation.square,
-			Cover: draft.cover, Lines: a.shareFragment(draft)}
+			Cover: draft.cover, Lines: a.shareFragment(draft), QR: draft.qrPlacement()}
 		draft.cardSnapshot = &card
 	}
 	generation := task.generation
@@ -167,29 +176,46 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				return
 			}
 		}
-		song, err := player.FindSongContext(ctx, source, track, quality)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 优先只发解析后的直链，让服务端自行下载；本地音乐库等没有直链的源仍走上传。
+		var remote *shareRemoteAudio
+		var resolved *music.Stream
+		if stream, streamErr := source.Stream(track.ID, quality); streamErr == nil {
+			// 本地文件没有可代下的地址，但解析结果可以留给上传路径，避免重复解析。
+			if _, local := music.PathOf(stream.URL); local {
+				resolved = stream
+			}
+			remote = shareRemoteAudioFromStream(track, stream)
 		}
-		if err := ctx.Err(); err != nil {
-			song.Close()
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
-		}
-		audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
-		err = song.SaveToContext(ctx, audioPath)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 只有服务端代下失败（直链过期、CDN 拒绝）才准备音频；闭包写到上面创建的临时目录。
+		prepareAudio := func(prepareCtx context.Context) (string, error) {
+			if err := prepareCtx.Err(); err != nil {
+				return "", err
+			}
+			song, err := player.FindSongWithStream(prepareCtx, source, track, quality, resolved)
+			if err != nil {
+				return "", err
+			}
+			// SaveToContext 自己关闭歌曲，失败路径也一样。
+			audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
+			if err := song.SaveToContext(prepareCtx, audioPath); err != nil {
+				return "", err
+			}
+			return audioPath, nil
 		}
 		a.post(func() {
-			if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+			if a.quitting {
+				return
+			}
+			status := T("Uploading online share…")
+			if remote != nil {
+				status = T("Preparing online share…")
+			}
+			if task.update(generation, backgroundTaskRunning, status) {
 				draft.status = task.status
 			}
 		})
 
-		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", audioPath)
+		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", remote, prepareAudio)
 		if err == nil {
 			shareID := result.ID
 			a.post(func() {
@@ -205,6 +231,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					task.status = draft.status
 				}
 			})
+			fallbackUploaded := false
 			for result.URL == "" && result.Status != "failed" && result.Status != "revoked" {
 				select {
 				case <-ctx.Done():
@@ -220,6 +247,21 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					break
 				}
 				result = updated
+				// 服务端代下失败会退回 awaiting_upload；这里补一次上传，不把直链问题暴露给用户。
+				if result.Status == "awaiting_upload" && remote != nil && !fallbackUploaded {
+					fallbackUploaded = true
+					a.post(func() {
+						if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+							draft.status = task.status
+						}
+					})
+					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio)
+					if uploadErr != nil {
+						err = uploadErr
+						break
+					}
+					result = uploaded
+				}
 			}
 		}
 		if err != nil {
@@ -396,13 +438,16 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		Quality:             draft.onlineQuality,
 		Template:            template,
 		CardSquare:          presentation.square,
-		DefaultView:         draft.onlineDefaultView,
 		Mode:                draft.onlineMode,
 		DurationMs:          draft.track.Length().Milliseconds(),
 		SelectedLineIndexes: selectedIndexes(draft.selected),
 		SourceURL:           sharecard.PageURL(draft.track.URL),
 		Lyrics:              []shareLyricLine{},
 	}
+	// 舞台外观跟着作品走：听众在桌面调好的样式、配色和参数，分享页照同一份复现。
+	stage := a.shareStageFor(&draft.track)
+	metadata.StageStyle, metadata.StageAppearance, metadata.StageBg = stage.Style, stage.Appearance, stage.Bg
+	metadata.StageTheme, metadata.StageTuning, metadata.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
 	if draft.recordingSource != nil {
 		metadata.SourceID = draft.recordingSource.Platform
 		metadata.AccountID = draft.recordingSource.AccountID

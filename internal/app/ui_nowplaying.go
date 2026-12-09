@@ -23,24 +23,18 @@ var npSpring = ui.SpringOptions{Duration: 340 * time.Millisecond}
 // motion: it fades, in place.
 var npFade = ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true}
 
-// npState tracks Now Playing opening and closing, and reports whether it is
-// open and whether it has come to rest, open or closed, as it last showed.
-// Call it once a build, before the window's content.
-func (a *app) npState(c *ui.Context) (open, settled bool) {
-	open = a.nowPlaying && a.pl.Current() != nil
-	if open != a.npOpen {
-		a.npOpen = open
-		// The window buttons light over its dark backdrop, and as the
-		// theme over the pages (Windows).
-		if a.win != nil {
-			buttons := mygo.ThemeSystem
-			if open {
-				buttons = mygo.ThemeDark
-			}
-			a.win.SetWindowButtonsTheme(buttons)
+func (a *app) syncNPWindowButtons(open bool) {
+	buttons := mygo.ThemeSystem
+	if open {
+		buttons = mygo.ThemeDark
+		if a.stageChromeLight() {
+			buttons = mygo.ThemeLight
 		}
 	}
-	return open, a.npAtRest(open)
+	if a.win != nil && a.npWindowTheme != buttons {
+		a.npWindowTheme = buttons
+		a.win.SetWindowButtonsTheme(buttons)
+	}
 }
 
 // npAtRest reports whether Now Playing showed at rest: all open, with
@@ -119,8 +113,11 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 	// shows it from the next.
 	if t <= 0 && !open && was <= 0 || a.pl.Current() == nil {
 		// Closed: nothing to paint or click.
+		if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
+			a.closeMV()
+		}
 		layer.Invisible()
-		a.queueAt, a.wallState.track = -1, ""
+		a.queueAt = -1
 		return
 	}
 	switch {
@@ -243,6 +240,7 @@ func (a *app) npRise(e ui.Element, n int) ui.Element {
 // nowPlayingView fills the window with what plays: its cover over a slow
 // drift of its own colors, the controls, and lyrics that follow the song.
 func (a *app) nowPlayingView(c *ui.Context) {
+	a.backdropCache.covered = ui.Rect{} // 只相信本次构建的舞台；切页、无歌词或尺寸变动时完整绘制。
 	pl := a.pl
 	tr := pl.Current()
 	w, h := c.Size()
@@ -253,15 +251,37 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	if art == nil && tr.Album.ImageURL != "" {
 		shown = a.npArt
 	}
+	if a.npPane == paneStage && (art == nil || art.failed) {
+		// 封面刚切换时不要用上一首的强调色冒充本曲的本地配色。
+		shown = nil
+	}
 	a.npArt = shown
 	tint := ui.RGB(120, 120, 130)
 	if shown != nil && !shown.failed {
 		tint = shown.tint
 	}
 	accent := tint.Mix(white, 0.45)
+	if a.npPane == paneStage {
+		a.stagePalette.ink = a.resolveStageInk(tr, accent)
+		// 先更新色板，暂停时换歌或切配色也能在同一帧换底色和原生控件。
+		if a.webStageVisible() && a.stageWeb.view != nil && !c.WindowHidden() {
+			a.updateWebStage(c, tr, art)
+		}
+		if a.webStageVisible() && a.stageWeb.ink.bg.A != 0 {
+			a.stagePalette.ink = a.stageWeb.ink
+		}
+		accent = a.stagePalette.ink.accent
+	}
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := ui.Hex("#0b0b0d")
+	readingStage := a.npPane == paneStage && (a.stageStyleFor(tr) == "fume" || a.stageStyleFor(tr) == "cadenza") && !a.settings.Fog
+	if readingStage {
+		bg = tint.Mix(bg, 0.84)
+	}
+	if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
+		bg = a.stagePalette.ink.bg
+	}
 	if t := a.npT; t < 1 && !a.npStill {
 		bg = bg.Alpha(smoothstep(0, 0.35, t))
 	}
@@ -270,6 +290,15 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	// The pointer is over the view whenever it is in the window.
 	pointerIn := root.Hovered()
 	root.Children(func() {
+		// 在线 MV 背景：歌有绑定且当前视图该显示时，静音视频铺在最底层。
+		// 无绑定或关闭时保持原封面背景，不占解码器。
+		if a.mvShown(c) {
+			a.openMV()
+			a.mvLayer(c, tr, w, h)
+		} else if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
+			// 离开 MV 页、减少动态效果或关掉 MV 时，不再让静音视频占用解码器。
+			a.closeMV()
+		}
 		// Its colors bloom out of the bar's cover as it opens.
 		bloom := ui.Box(c.Key("bloom")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough()
 		if t := a.npT; t < 1 && !a.npStill {
@@ -279,9 +308,47 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				TransformOrigin((from.X+from.W/2)/w, (from.Y+from.H/2)/h).Scale(s, s)
 		}
 		bloom.Children(func() {
+			if a.webStageVisible() {
+				return
+			}
+			if a.npPane == paneStage && a.stagePalette.ink.bg.A != 0 {
+				// 无视频时根节点已经铺好实底，省去一遍全屏混合。
+				if a.mvShown(c) && a.mv.hasPicture(tr) {
+					ui.Box(c.Key("song-stage-color")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Background(bg.Alpha(0.90))
+					return
+				}
+			}
+			if readingStage {
+				if shown != nil && a.settings.CoverBackdrop {
+					// 用缓存的小图直接采样；调低模糊时渐显清晰封面。暗度合并进贴图，省去整屏柔焦和蒙层。
+					style := a.settings.CoverBackdropStyle
+					level := uint8(255 * (0.50 - 0.24*clamp01(float32(style.Shade/100))))
+					shade := ui.RGB(level, level, level)
+					soft := clamp01(float32(style.Blur / 50))
+					ui.Box(c.Key("stage-cover-wash")).Absolute().Top(0).Bottom(0).Left(0).Right(0).Clip().PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+						if (soft < 1 || shown.backdrop == nil) && shown.bmp != nil {
+							bw, bh := shown.bmp.Size()
+							if bw > 0 && bh > 0 {
+								p.ImageRegion(shown.bmp, ui.Rect{}, coverRect(r, float32(bw), float32(bh)), ui.ImageOptions{Tint: shade})
+							}
+						}
+						if soft > 0 && shown.backdrop != nil {
+							p.ImageRegion(shown.backdrop, ui.Rect{}, coverRect(r, 48, 48), ui.ImageOptions{Tint: shade.Alpha(soft)})
+						}
+					})
+				}
+				return
+			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
 			useMaterial := !c.Preferences().ReduceTransparency && a.npPane != paneWall
-			a.backdrop(c, shown, tint, useMaterial)
+			if a.npPane == paneStage && a.settings.CoverBackdrop {
+				// 舞台每拍都要重绘，用封面缓存里的模糊图；无封面的渐变本身就是平滑的。
+				useMaterial = false
+			}
+			// MV 已经是背景了，封面背景不再画，免得把视频盖住。
+			if !a.mvShown(c) || !a.mv.hasPicture(tr) {
+				a.backdrop(c, shown, tint, useMaterial)
+			}
 			style := a.settings.CoverBackdropStyle
 			if a.settings.Fog {
 				style = defaultCoverBackdropStyle()
@@ -296,7 +363,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 				if blur {
 					shade.Material(glass.Blur{Radius: radius * 0.65})
 				}
-			case blur:
+			case blur && !(a.mvShown(c) && a.mv.hasPicture(tr)):
 				// blur.go 只读取 Mask.From/To 端点透明度；从窗口 26% 处向右侧歌词区渐进模糊，保留左侧清晰封面光影。
 				ui.Box(c.Key("np-pane-blur")).Absolute().Top(0).Left(w * 0.26).Right(0).Bottom(0).PassThrough().
 					Material(glass.Blur{Radius: radius, Mask: &ui.LinearGradient{From: ui.Transparent, To: ui.RGB(0, 0, 0), Angle: 90}})
@@ -304,8 +371,85 @@ func (a *app) nowPlayingView(c *ui.Context) {
 		})
 		// Over the backdrop, which is positioned too: positioned elements
 		// paint over those in the flow.
-		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Children(func() { a.nowPlayingBody(c, tr, art, accent, w, h, pointerIn) })
+		body := ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		if a.mvShown(c) && a.mv.hasPicture(tr) {
+			// 正文的空白区要把指针事件交给画面，歌词和按钮仍可操作。
+			body.PassThrough()
+		}
+		body.Children(func() { a.nowPlayingBody(c, tr, art, accent, w, h, pointerIn) })
+		if a.mvShown(c) {
+			if label := a.mvFailureLabel(tr); label != "" {
+				ui.Row(c.Key("mv-failure")).Absolute().Right(24).Bottom(84).Height(36).Children(func() {
+					if pillButton(c.Key("mv-failure-open"), iconVideo, label, ui.RGBA(8, 11, 16, 0.72), white.Alpha(0.9)).Label(label).Clicked() {
+						a.openMVDialog(tr)
+					}
+				})
+			}
+		}
 	})
+}
+
+// mvLayer 画 MV 背景与暗色遮罩，遮罩的形状照 ECHO：
+// 横向两边重、中间轻，纵向从上到下渐深，让歌词落在画面较暗的区域上。
+func (a *app) mvLayer(c *ui.Context, tr *music.Track, w, h float32) {
+	a.mvSync(c, tr)
+	if a.mv.player == nil && a.mv.frame == nil {
+		return
+	}
+	if a.mv.panKey != a.mv.key || a.mv.panSize.X != w || a.mv.panSize.Y != h {
+		a.mv.panKey = a.mv.key
+		a.mv.panSize = ui.Point{X: w, Y: h}
+		a.mv.pan = ui.Point{X: float32(a.settings.MVPanX) * w / 100, Y: float32(a.settings.MVPanY) * h / 100}
+	}
+	scale := float32(a.settings.MVScale / 100)
+	// 只允许在放大后多出的范围内移动，避免拖出空边。
+	bounds := &ui.Rect{X: -w * (scale - 1) / 2, Y: -h * (scale - 1) / 2, W: w * (scale - 1), H: h * (scale - 1)}
+	ui.Box(c.Key("mv-background")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().Children(func() {
+		var picture ui.Element
+		if a.mv.player != nil {
+			picture = ui.Video(c.Key("mv-picture"), a.mv.player)
+		} else {
+			picture = ui.Image(c.Key("mv-picture"), a.mv.frame)
+		}
+		picture.Fill().Fit(ui.Cover).Label(T("MV picture")).Blur(float32(a.settings.MVBlur)).Scale(scale, scale).
+			Draggable(&a.mv.pan, ui.DraggableOptions{Bounds: bounds, Rigid: true})
+		if _, _, ended := picture.DragEnded(); ended && w > 0 && h > 0 {
+			panX, panY := float64(a.mv.pan.X/w*100), float64(a.mv.pan.Y/h*100)
+			if panX != a.settings.MVPanX || panY != a.settings.MVPanY {
+				a.settings.MVPanX, a.settings.MVPanY = panX, panY
+				if err := a.settings.save(); err != nil {
+					a.toast = T("Could not save display preferences")
+				}
+			}
+		}
+	})
+	if brightness := float32(a.settings.MVBrightness); brightness != 100 {
+		// shortcut: 叠层近似亮度，MyGo 提供视频色彩滤镜后可改为逐像素调节。
+		tint, opacity := ui.RGB(0, 0, 0), (100-brightness)/100
+		if opacity < 0 {
+			tint, opacity = white, -opacity*0.75
+		}
+		ui.Box(c.Key("mv-brightness")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Background(tint.Alpha(opacity))
+	}
+	// 遮罩画在视频上、正文下：0.42 只是暗色主题的下限，不是整体盖一层灰。
+	ui.Box(c.Key("mv-shade")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			// ECHO 的横向遮罩是 0.72/0.42/0.62，但它在浏览器里是两层叠加后的
+			// 透明度合成。MyGo 里两层叠画会更重，直接按合成后的单层画。
+			p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+				{Color: ui.RGBA(8, 11, 16, 0.42), At: 0},
+				{Color: ui.RGBA(8, 11, 16, 0.18), At: 0.48},
+				{Color: ui.RGBA(8, 11, 16, 0.3), At: 1},
+			}}, 0)
+			p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: ui.RGBA(8, 11, 16, 0.12), At: 0},
+				{Color: ui.RGBA(8, 11, 16, 0.4), At: 1},
+			}}, 0)
+		})
+	if a.settings.MVOverlay > 0 {
+		ui.Box(c.Key("mv-overlay")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
+			Background(ui.RGBA(0, 0, 0, float32(a.settings.MVOverlay/100)))
+	}
 }
 
 func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color, w, h float32, pointerIn bool) {
@@ -316,7 +460,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 	switch episode := tr.ShowID != ""; {
 	case episode && a.npPane == paneWall:
 		a.npPane = paneQueue
-	case episode && (a.npPane == paneLyrics || a.npPane == paneStage):
+	case episode && a.npPane == paneStage:
+		a.npPane = paneShow
+		if a.captionsOn() {
+			a.npPane = paneCaptions
+		}
+	// 播客单集：来源自己有逐句歌词就用它，没有才退回简介/本地转写。
+	case episode && a.npPane == paneLyrics && !a.trackLib(tr).can("lyrics"):
 		a.npPane = paneShow
 		if a.captionsOn() {
 			a.npPane = paneCaptions
@@ -327,36 +477,45 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 		a.npPane = a.lyricsPaneChosen()
 	}
 	if a.npPane == paneComments && !a.trackLib(tr).can("comments") {
-		a.npPane = paneQueue
+		a.npPane = a.upNextPane()
+	}
+	if a.npPane == paneMV && (!a.settings.MVBackground || tr.ShowID != "") {
+		a.npPane = a.lyricsPaneChosen()
 	}
 	if a.npPane != paneQueue {
 		a.queueAt = -1
 	}
 	if a.npPane != paneWall {
-		a.wallState.track = ""
+		// 离开墙时收起大卡和未完成的动画，回来重新从当前歌铺开。
+		// 帧时钟也归零，别把离开的时长当成一帧算进镜头。
+		ws := &a.wallState
+		ws.expanded, ws.drag, ws.hover = false, nil, wallRef{}
+		ws.anims, ws.followNow, ws.last = nil, false, time.Time{}
+		ws.followAt, ws.cardAt = time.Time{}, time.Time{}
+		ws.lyricAt, ws.lyricSeen, ws.exits = time.Time{}, false, nil
+		ws.lyricCur, ws.lyricPrev = -1, -1
+	}
+	// MV 是独立页签：只有选中它时，视频才成为主体。
+	if a.npPane == paneMV {
+		a.mvBody(c, tr, accent, w, h, pointerIn)
+		return
 	}
 	{
-		// The top strip drags the window; the chevron closes the view,
-		// showing only while the pointer is in the window, as the pane tabs do.
-		a.npRise(ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow(), 0).Children(func() {
-			reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
-				closeBtn := npGlassControlDark(iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.85), T("Close")))
-				if closeBtn.Clicked() {
-					a.nowPlaying = false
-				}
-			})
-		})
+		webStage := a.npPane == paneStage && a.mountWebStage(c, tr)
 		if a.npPane == paneStage {
-			// The stage takes the whole view: the lyrics are the show, the
-			// controls a slim bar at the foot.
-			a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() {
-				a.paneTabs(c)
-				a.stageStyleButton(c)
-				a.stageLanguageButton(c)
-			})
-			a.stage(c, tr, accent)
-			a.stageBar(c, tr, art, accent)
+			if !webStage {
+				ui.Column(c.Key("native-stage")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+					Children(func() { a.stage(c, tr, accent) })
+			}
+			// 首帧遮罩期间先不建播控，避免加载页后面的控件被无窗口测试和辅助技术先看到。
+			if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
+				a.stageControlLayers(c, tr, art, accent, w)
+			}
 			return
+		}
+		// 墙的关闭条在墙之后绘制，普通播放页保留顶部的布局占位。
+		if a.npPane != paneWall {
+			a.npClose(c, pointerIn, false)
 		}
 		if a.npPane == paneWall {
 			// The wall takes the whole view too, under the song playing.
@@ -376,6 +535,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 			a.paneTabs(c)
 			if tr.ShowID == "" {
 				a.lyricDisplayButton(c, tr)
+				a.lyricTimingButton(c, tr)
 			}
 		})
 		ui.Row(c).Grow(1).Padding(0, padX, 44, padX).Gap(72).AlignItems(ui.Stretch).Children(func() {
@@ -422,6 +582,8 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 								fg, bg = ui.Hex("#f5d58a"), ui.Hex("#f5d58a").Alpha(0.16)
 							}
 							a.playbackDetailsTrigger(c, "np", tr, fb, fg, bg, sub, false, true, true)
+							a.playbackSwitchButton(c, tr, fb, fg, bg)
+							a.alternativeButton(c, tr, fb, fg, bg)
 						} else if st := pl.Stream(); st != nil {
 							if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
 								fg, bg := white.Alpha(0.75), white.Alpha(0.1)
@@ -441,8 +603,11 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 					ui.Box(c).Margin(10, 0, 12, 0).Children(func() {
 						a.transport(c, white, white.Alpha(0.45), accent, 27)
 					})
-					ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+					// 窄窗口下音量、倍速、音色、定时放不进一行：换行，别画到卡片外面。
+					ui.Row(c).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
 						a.volumeSlider(c, white.Alpha(0.75), white.Alpha(0.18), min(168, side-72))
+						a.speedButton(c, "np", white.Alpha(0.75), true, true)
+						a.voiceButton(c, "np", white.Alpha(0.75), true, true)
 						a.sleepTimerButton(c, "np", white.Alpha(0.75), true, true)
 					})
 				})
@@ -479,6 +644,62 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *music.Track, art *artwork, accen
 	}
 }
 
+// mvBody 是 MV 开启时的正文：歌词居中单列，底部一条纯色控制条。
+// 不用玻璃模糊：视频逐帧变化，实时模糊会糊成噪点且更费。
+func (a *app) mvBody(c *ui.Context, tr *music.Track, accent ui.Color, w, h float32, pointerIn bool) {
+	// 观看模式默认藏起所有控件和歌词；普通模式仍跟随指针进出窗口。
+	controls := pointerIn
+	if a.mv.watching {
+		controls = a.mv.controls
+	}
+	// 点击层放在控件之前：点画面切换显隐，控件在上层仍可正常操作。
+	if a.mv.watching {
+		ui.Box(c.Key("mv-watch-toggle")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+			OnClick(func() { a.mv.controls = !a.mv.controls })
+	}
+	showChrome := !a.mv.watching || a.mv.controls
+	if showChrome {
+		// 顶部保留关闭按钮，不另加标题行，让画面尽量干净。
+		a.npRise(ui.Row(c).Height(topBar(c)).Justify(ui.Center).AlignItems(ui.Center).DragWindow(), 0).Children(func() {
+			reveal(ui.Box(c.Key("close-reveal")), controls).Children(func() {
+				closeBtn := iconButton(c.Key("close"), iconDown, 18, white.Alpha(0.8), T("Close"))
+				if closeBtn.Clicked() {
+					a.nowPlaying = false
+				}
+			})
+		})
+		a.npRise(reveal(npTabsRow(c, w), controls), 0).Children(func() {
+			a.paneTabs(c)
+			a.mvButton(c, tr)
+		})
+	}
+	showingVideo := a.mvShown(c) && a.mv.hasPicture(tr)
+	// 观看模式强制隐藏歌词；退出后恢复用户自己的「隐藏 MV 歌词」设置。
+	if !a.mv.watching && (!a.settings.MVHideLyrics || !showingVideo) {
+		// 歌词列居中，最大 620px；顶栏 72px，底部控制条 72px。
+		ui.Column(c).Absolute().Top(72).Left(max((w-620)/2, 24)).Width(min(w-48, 620)).
+			Bottom(72).Children(func() {
+			a.npZoomFusion(c, a.npPane, func() {
+				a.lyricsPane(c, tr, h)
+			})
+		})
+	}
+	if showChrome {
+		// 底部控制条：纯色暗调，歌名在左，播控在右，一条细白边分界。
+		ui.Row(c.Key("mv-bar")).Absolute().Left(0).Right(0).Bottom(0).Height(72).
+			Padding(0, 24).AlignItems(ui.Center).Gap(16).
+			Background(ui.RGBA(6, 8, 12, 0.5)).
+			Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, tr.Name).FontSize(16).FontWeight(700).SingleLine()
+					ui.Text(c, tr.ArtistNames()).FontSize(12).TextColor(white.Alpha(0.6)).SingleLine()
+				})
+				ui.Spacer(c)
+				a.transport(c, white, white.Alpha(0.5), accent, 24)
+			})
+	}
+}
+
 // npZoomFusion 让窗格切换有个过渡：画面型窗格缩放加模糊，列表型窗格短位移淡入。
 // 这类进入/退出过渡由布局驱动，只在切换后的三四百毫秒内重建视图；
 // 静止后不再请求帧。减少动效时直接切到目标。
@@ -496,7 +717,7 @@ func (a *app) npZoomFusion(c *ui.Context, pane int, fn func()) {
 
 	// 画面型窗格（歌词、律动、照片墙）保留缩放与模糊；
 	// 列表型窗格只做短位移与淡入，不把长列表拉糊。
-	visual := func(p int) bool { return p == paneLyrics || p == paneStage || p == paneWall }
+	visual := func(p int) bool { return p == paneLyrics || p == paneStage || p == paneWall || p == paneMV }
 	anim := ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.1}}
 	enter := &ui.Motion{Scale: 0.95, Opacity: 0, Blur: 4}
 	exit := &ui.Motion{Scale: 1.05, Opacity: 0, Blur: 4}
@@ -532,8 +753,48 @@ const npCoverTop = npTabsHeight + 22
 // pane, so that they stay put going from one to another: at the top, level
 // with the cover's left. They start from the left, so that only the last,
 // the comments, moves as its count changes.
+// npClose 是顶部的拖动条和关闭按钮：overlay 时绝对定位，浮在铺满整窗的
+// 墙上面，不占布局；否则占住顶部一行，让下面的内容从它下面开始。
+func (a *app) npClose(c *ui.Context, pointerIn, overlay bool) {
+	row := ui.Row(c)
+	if overlay {
+		row = row.Absolute().Top(0).Left(0).Right(0)
+	}
+	height := topBar(c)
+	if a.npPane == paneStage {
+		height = a.stageControlTop(c)
+	}
+	row = row.Height(height).Justify(ui.Center).AlignItems(ui.Center)
+	if a.npPane != paneStage || !a.stageControls.fullScreen {
+		row.DragWindow()
+	}
+	a.npRise(row, 0).Children(func() {
+		reveal(ui.Box(c.Key("close-reveal")), pointerIn).Children(func() {
+			fg := white.Alpha(0.85)
+			light := a.stageChromeLight()
+			if light {
+				fg = a.stagePalette.ink.primary
+			}
+			closeBtn := iconButton(c.Key("close"), iconDown, 18, fg, T("Close"))
+			if light {
+				closeBtn = a.npStageGlassControl(closeBtn)
+			} else {
+				closeBtn = npGlassControlDark(closeBtn)
+			}
+			if closeBtn.Clicked() {
+				a.nowPlaying = false
+			}
+		})
+	})
+}
+
 func npTabsRow(c *ui.Context, w float32) ui.Element {
-	return ui.Row(c.Key("tabs")).Absolute().Top(topBar(c)).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
+	return npTabsRowAt(c, w, topBar(c))
+}
+
+func npTabsRowAt(c *ui.Context, w, top float32) ui.Element {
+	// 整行浮在正文之上：待播清单的二级菜单挂在页签下面，不能被后面的列表盖住。
+	return ui.Row(c.Key("tabs")).Absolute().Top(top).Left(npSideX(w)).Height(npTabsHeight).Gap(8).AlignItems(ui.Center)
 }
 
 // reveal fades e in while the pointer is in the window, and out when it
@@ -565,6 +826,7 @@ const (
 	paneShow
 	paneCaptions
 	paneWall
+	paneMV
 )
 
 // npTab is a tab of Now Playing: its pane, and what it says.
@@ -580,12 +842,23 @@ func (a *app) npTabs() []npTab {
 	var tabs []npTab
 	if tr != nil && tr.ShowID != "" {
 		tabs = []npTab{{paneShow, T("About")}}
+		// 来源自己给了逐句歌词（如番茄听书），就多一个歌词页签；
+		// 没有的来源维持原样，只显示简介与本地转写。
+		if a.trackLib(tr).can("lyrics") {
+			tabs = append(tabs, npTab{paneLyrics, T("Lyrics")})
+		}
 		if a.captionsShown() {
 			tabs = append(tabs, npTab{paneCaptions, T("Captions")})
 		}
 		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	} else {
-		tabs = []npTab{{paneLyrics, T("Lyrics")}, {paneStage, T("Stage")}, {paneQueue, T("Up Next")}, {paneWall, T("Wall")}}
+		tabs = []npTab{{paneLyrics, T("Lyrics")}, {paneStage, T("Stage")}}
+		if a.settings.MVBackground {
+			tabs = append(tabs, npTab{paneMV, T("MV")})
+		}
+		// 待播清单和海报墙合并成一个页签：墙是待播清单的第二种模式，
+		// 不再单独占一格，页签数量也不随墙模式变化。
+		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	}
 	if tr != nil && a.trackLib(tr).can("comments") {
 		tabs = append(tabs, npTab{paneComments, T("Comments")})
@@ -607,19 +880,45 @@ func npGlassControlDark(e ui.Element) ui.Element {
 		Border(1, white.Alpha(0.14))
 }
 
+func (a *app) stageChromeLight() bool {
+	bg := a.stagePalette.ink.bg
+	return a.npPane == paneStage && bg.A != 0 && stageLuminance(bg) > 0.179
+}
+
+func (a *app) npStageGlassControl(e ui.Element) ui.Element {
+	e = npGlassControl(e)
+	if a.stageChromeLight() {
+		e.Border(1, a.stagePalette.ink.primary.Alpha(0.16))
+	}
+	return e
+}
+
+func (a *app) npStageControlText(e ui.Element) ui.Color {
+	if a.stageChromeLight() {
+		return a.stagePalette.ink.primary
+	}
+	if e.Hovered() {
+		return white
+	}
+	return white.Alpha(0.82)
+}
+
 // paneTabs 照 ToolNest segmentedControl 做：等宽段 + 弹簧滑移的白色高亮胶囊。
 // 高亮位置只由 npPane 的索引驱动，不绑定分段控件的可变选中值，避免二者打架。
 func (a *app) paneTabs(c *ui.Context) {
 	tabs := a.npTabs()
 	selected := 0
 	for i, t := range tabs {
-		if t.pane == a.npPane {
+		// 墙模式没有自己的页签，高亮仍停在待播清单那一格。
+		if t.pane == a.npPane || (t.pane == paneQueue && a.npPane == paneWall) {
 			selected = i
 			break
 		}
 	}
 
 	theme := c.Theme()
+	lightStage := a.stageChromeLight()
+	ink := a.stagePalette.ink
 	size := float32(13)
 	const inset = 2
 	segW := float32(58)
@@ -628,10 +927,12 @@ func (a *app) paneTabs(c *ui.Context) {
 		segW = max(segW, w+22)
 	}
 
-	track := ui.Row(c.Key("np-tabs-pill")).Width(segW*float32(len(tabs))+2*inset).Height(30).
+	track := ui.Row(c.Key("np-tabs-pill")).Width(segW*float32(len(tabs)) + 2*inset).Height(30).
 		Shrink(0).Gap(0).Padding(inset).Radius(15).
 		Background(ui.Hex("#ffffff").Alpha(0.1)).FocusRing(false)
-	if theme.Dark {
+	if lightStage {
+		track.Background(ink.primary.Alpha(0.08))
+	} else if theme.Dark {
 		track.Background(ui.Hex("#000000").Alpha(0.16))
 	}
 	// 胶囊位置用弹簧滑移，切换页签时从旧位置平滑滑到新位置。
@@ -641,7 +942,7 @@ func (a *app) paneTabs(c *ui.Context) {
 		pill := ui.Rect{X: bounds.X + inset + position*segW, Y: bounds.Y + inset,
 			W: segW, H: bounds.H - 2*inset}
 		fill := ui.Hex("#ffffff").Alpha(0.92)
-		if theme.Dark {
+		if theme.Dark && !lightStage {
 			fill = ui.Hex("#ffffff").Alpha(0.22)
 		}
 		p.Fill(pill, fill, 13)
@@ -652,7 +953,12 @@ func (a *app) paneTabs(c *ui.Context) {
 			seg := ui.ButtonBase(c.Key(tab.pane)).Width(segW).Height(26).Shrink(0).
 				Radius(13).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
 			fg := white.Alpha(0.75)
-			if i == selected {
+			if lightStage {
+				fg = ink.secondary
+				if i == selected {
+					fg = readableOn(white, ink.primary)
+				}
+			} else if i == selected {
 				if theme.Dark {
 					fg = white
 				} else {
@@ -671,6 +977,10 @@ func (a *app) paneTabs(c *ui.Context) {
 				ui.Text(c, tab.label).FontSize(size).FontWeight(600).TextColor(fg)
 				rollCount(c, &a.tabCount, n, text, fg)
 			})
+			// 待播清单合并了墙：悬停这一格，在它下面浮出两种模式。
+			if tab.pane == paneQueue {
+				a.upNextModes(c, seg, segW)
+			}
 			if seg.Clicked() {
 				a.choosePane(tab.pane)
 			}
@@ -678,14 +988,117 @@ func (a *app) paneTabs(c *ui.Context) {
 	})
 }
 
+// npModeKey keys a mode of the Up Next tab's menu.
+type npModeKey int
+
+// npModeMenuHeight is how tall the Up Next tab's menu is, for the pointer
+// going off the tab onto it to keep it open.
+const npModeMenuHeight = 2*28 + 2 + 8
+
+// upNextModes floats the Up Next tab's two modes, the list and the wall,
+// under it, the one showing checked. It goes over the pane as an overlay:
+// the pane's own list would take the pointer after the tab and cover the
+// menu. The menu counts as part of the tab, so the pointer going from one
+// to the other keeps it open.
+func (a *app) upNextModes(c *ui.Context, seg ui.Element, width float32) {
+	open := seg.Hovered()
+	if !open {
+		// 页签和菜单之间只隔 2 DIP；指针越过这段、落在菜单范围内时仍算展开。
+		if x, y, _ := seg.PointerPosition(); x >= -8 && x <= width+8 && y >= 24 && y <= 24+npModeMenuHeight {
+			open = true
+		}
+	}
+	if !open {
+		return
+	}
+	at := seg.Bounds()
+	// 菜单按两种模式里更长的文字取宽，别把「列表模式」截成「List mo…」。
+	modeW := width
+	for _, label := range []string{T("List mode"), T("Wall mode")} {
+		tw, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12.5, Weight: 600})
+		modeW = max(modeW, tw+60) // 模式图标 14 + 两处间距 12 + 打勾 13 + 左右内边距 16，再留一点余量
+	}
+	ui.Overlay(c, func() {
+		iconInk, textInk, checkInk := white.Alpha(0.7), white.Alpha(0.86), white
+		edge, hover := white.Alpha(0.14), white.Alpha(0.14)
+		menu := ui.Column(c.Key("np-modes")).Absolute().Left(at.X-2).Top(at.Y+24).Width(modeW+8).
+			Padding(4).Gap(1).Radius(12).Shadow(0, 14, 34, -10, ui.RGBA(0, 0, 0, 0.45))
+		if a.stageChromeLight() {
+			ink := a.stagePalette.ink
+			iconInk, textInk, checkInk = ink.secondary, ink.primary, ink.primary
+			edge, hover = ink.primary.Alpha(0.14), ink.primary.Alpha(0.09)
+			menu.Background(ink.bg)
+		} else {
+			menu.Material(forcedGlass{})
+		}
+		menu.Border(1, edge)
+		menu.Children(func() {
+			for _, m := range []struct {
+				pane  int
+				label string
+				icon  *ui.SVG
+			}{
+				{paneQueue, T("List mode"), iconQueue},
+				{paneWall, T("Wall mode"), iconWall},
+			} {
+				pane, label, icon := m.pane, m.label, m.icon
+				row := ui.ButtonBase(c.Key(npModeKey(pane))).Height(28).Padding(0, 8).Radius(8).
+					AlignItems(ui.Center).Gap(6).FocusRing(false)
+				bg := ui.Transparent
+				if row.Hovered() {
+					bg = hover
+				}
+				row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+				chosen := a.npPane == pane
+				row.Children(func() {
+					// 两种模式都带自己的图标；打勾留在选中项的右边。
+					ui.Icon(c, icon).Size(14, 14).TextColor(iconInk)
+					ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(textInk).SingleLine()
+					if chosen {
+						ui.Icon(c, iconCheck).Size(13, 13).TextColor(checkInk)
+					}
+				})
+				if row.Clicked() {
+					a.chooseUpNext(pane)
+				}
+			}
+		})
+	})
+}
+
 // choosePane shows pane i in Now Playing, remembering lyrics or the stage,
 // whichever was chosen, for the next song.
 func (a *app) choosePane(i int) {
+	// 待播清单按上次记下的模式打开：选过墙就直接进墙。
+	if i == paneQueue {
+		i = a.upNextPane()
+	}
 	a.npPane = i
 	if (i == paneLyrics || i == paneStage) && a.settings.LyricsStage != (i == paneStage) {
 		a.settings.LyricsStage = i == paneStage
 		a.settings.save()
 	}
+}
+
+// upNextPane 是「待播清单」该进的模式：记住上次选的墙或列表；播客没有
+// 墙，只能看列表。
+func (a *app) upNextPane() int {
+	if a.settings.WallMode {
+		if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
+			return paneWall
+		}
+	}
+	return paneQueue
+}
+
+// chooseUpNext 从二级菜单选待播清单的模式，并记住它：下次点页签照这个
+// 模式打开。选列表也要记，否则关不掉墙的默认。
+func (a *app) chooseUpNext(pane int) {
+	if a.settings.WallMode != (pane == paneWall) {
+		a.settings.WallMode = pane == paneWall
+		a.settings.save()
+	}
+	a.npPane = pane
 }
 
 // radioChip says which radio plays, over the title: a click on it, or on
@@ -713,8 +1126,23 @@ func (a *app) radioChip(c *ui.Context, name string) {
 // it is, and the controls.
 func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color) {
 	pl := a.pl
-	ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Children(func() {
-		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 14, accent.Mix(white, 0.35)), 2)
+	ink := a.stagePalette.ink
+	statusInk, outcomeInk, gold := white.Alpha(0.85), white.Alpha(0.75), ui.Hex("#f5d58a")
+	if a.stageChromeLight() {
+		statusInk, outcomeInk, gold = ink.secondary, ink.secondary, readableOn(ink.bg, ui.Hex("#875212"))
+	}
+	fill := white.Alpha(0.9)
+	if ink.bg.A != 0 {
+		fill = ink.accent
+	}
+	bg := ink.bg
+	if bg.A == 0 {
+		bg = ui.Hex("#0b0b0d")
+	}
+	// 播控浮在正文上方，用实底挡住位于底部的译文，保持按钮和时间清晰。
+	bar := ui.Column(c).Padding(0, 48, 28, 48).Gap(10).Background(bg)
+	bar.Children(func() {
+		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
 				if bmp := bitmap(art); bmp != nil {
@@ -726,39 +1154,47 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 				// rest of Now Playing does.
 				a.npRise(ui.Row(c).Shrink(1).MinWidth(0).Gap(12).AlignItems(ui.Center), 3).Children(func() {
 					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, tr.Name).FontSize(14).FontWeight(700).SingleLine()
-						a.artistLinks(c, tr, white.Alpha(0.55), white).FontSize(12).SingleLine()
+						ui.Text(c, tr.Name).FontSize(14).FontWeight(700).TextColor(ink.primary).SingleLine()
+						a.artistLinks(c, tr, ink.secondary, ink.primary).FontSize(12).SingleLine()
 					})
-					a.likeButton(c.Key("like"), tr, 17, white.Alpha(0.6))
-					a.songMenu(c.Key("more"), tr, 17, white.Alpha(0.6)).Margin(0, 0, 0, -10)
+					a.likeButton(c.Key("like"), tr, 17, ink.secondary)
+					a.songMenu(c.Key("more"), tr, 17, ink.secondary).Margin(0, 0, 0, -10)
 				})
 			})
-			a.npRise(ui.Row(c), 3).Children(func() { a.transport(c, white, white.Alpha(0.45), accent, 22) })
+			a.npRise(ui.Row(c), 3).Children(func() { a.transport(c, ink.primary, ink.secondary, accent, 22) })
 			a.npRise(ui.Row(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Gap(8), 4).Children(func() {
 				fb := pl.Feedback()
 				a.syncPlaybackDetailsState(tr, fb)
 				if fb.Failure != "" || fb.Stage != "" || pl.Loading() {
 					sub, isErr := a.playbackStatusText(fb)
-					fg, bg := white.Alpha(0.85), white.Alpha(0.12)
+					fg, bg := statusInk, statusInk.Alpha(0.14)
 					if isErr {
-						fg, bg = ui.Hex("#f5d58a"), ui.Hex("#f5d58a").Alpha(0.16)
+						fg, bg = gold, gold.Alpha(0.16)
 					}
 					a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, sub, false, true, true)
+					a.playbackSwitchButton(c, tr, fb, fg, bg)
+					a.alternativeButton(c, tr, fb, fg, bg)
 				} else if st := pl.Stream(); st != nil {
 					if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
-						fg, bg := white.Alpha(0.75), white.Alpha(0.1)
+						fg, bg := outcomeInk, outcomeInk.Alpha(0.13)
 						if st.Quality == "lossless" || st.Type == "flac" || st.Type == "wav" {
-							fg, bg = ui.Hex("#f5d58a"), ui.Transparent
+							fg, bg = gold, ui.Transparent
 						}
 						a.playbackDetailsTrigger(c, "stage", tr, fb, fg, bg, outcome, false, true, true)
 					}
 				}
-				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(white.Alpha(0.5))
-				a.sleepTimerButton(c, "stage", white.Alpha(0.65), true, false)
-				a.volumeButton(c, white.Alpha(0.65))
+				ui.Text(c, clock(pl.Position())+" / "+clock(pl.Duration())).FontSize(11.5).FontFeatures("tnum").TextColor(ink.secondary)
+				a.speedButton(c, "stage", ink.secondary, true, false)
+				a.voiceButton(c, "stage", ink.secondary, true, false)
+				a.sleepTimerButton(c, "stage", ink.secondary, true, false)
+				a.volumeButton(c, ink.secondary)
 			})
 		})
 	})
+}
+
+func lyricWordProgress(pos, start, end time.Duration) float32 {
+	return clamp01(float32((pos - start).Seconds() / max(0.05, (end-start).Seconds())))
 }
 
 func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
@@ -782,7 +1218,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
 		a.quietCard(c, dim, h*0.18)
 		return
 	}
-	pos := pl.Position()
+	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Redraw as the next line begins.
 	if pl.Playing() && cur+1 < len(lines) {
@@ -801,16 +1237,18 @@ func (a *app) lyricsPane(c *ui.Context, tr *music.Track, h float32) {
 		scroll.Invisible()
 	}
 	defer a.quietCard(c, dim, h*0.18)
-	a.timedLines(c, scroll, lines, pos, cur, lag, linesStyle{size: 30, weight: 800, lineHeight: 1.25, quiet: quiet}, nil)
+	a.timedLines(c, scroll, lines, pos, cur, lag, linesStyle{size: 30, weight: 800, lineHeight: 1.25, quiet: quiet, shadow: a.mvShown(c), lyricTiming: true}, nil)
 }
 
 // linesStyle is how timedLines sets its lines: the size, weight and
 // leading of their type; quiet nearly hides them, under a hot comment.
 type linesStyle struct {
-	size       float32
-	weight     int
-	lineHeight float32
-	quiet      bool
+	size        float32
+	weight      int
+	lineHeight  float32
+	quiet       bool
+	shadow      bool
+	lyricTiming bool // 播客字幕复用此视图，但不能套用歌曲歌词偏移。
 }
 
 // timedLines fills scroll with lines that follow the track playing at
@@ -824,16 +1262,40 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
 	// their translations in the app's language.
 	lang := lyrics.Lang(lines)
+	// The list fades out at its top and bottom, so lines pass out of view
+	// rather than being cut by the edge of the pane.
+	black := ui.RGB(0, 0, 0)
+	scroll.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{Color: ui.Transparent, At: 0},
+		{Color: black, At: 0.14},
+		{Color: black, At: 0.8},
+		{Color: ui.Transparent, At: 1},
+	}})
 	scroll.Children(func() {
 		ui.Column(c).Gap(6).Translate(0, -lag).Children(func() {
 			for i, l := range lines {
 				line := ui.ButtonBase(c.Key(i)).Column().AlignItems(ui.Start).Padding(10, 12).Radius(12).Gap(6).FocusRing(false).Label(l.Text)
 				on := i == cur
+				// The lines nearest the one sung stay readable, the rest
+				// recede: 1, 0.6, 0.38, then a faint 0.28. Before the first
+				// line, none is lit.
 				alpha := float32(0.28)
-				if on {
-					alpha = 1
-				} else if line.Hovered() {
-					alpha = 0.55
+				if cur >= 0 {
+					d := i - cur
+					if d < 0 {
+						d = -d
+					}
+					switch {
+					case d == 0:
+						alpha = 1
+					case d == 1:
+						alpha = 0.6
+					case d == 2:
+						alpha = 0.38
+					}
+				}
+				if line.Hovered() {
+					alpha = max(alpha, 0.55)
 				}
 				if st.quiet {
 					// Nearly gone under a hot comment.
@@ -842,7 +1304,10 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				if line.Hovered() {
 					line.Background(white.Alpha(0.06))
 				}
-				scale := float32(0.94)
+				// The lines are set at the size of the one sung and only
+				// scaled down when they are not, so the list never reflows
+				// as the line changes.
+				scale := float32(0.9)
 				if on {
 					scale = 1
 				}
@@ -852,13 +1317,22 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					// than building the view at the display's rate as it does.
 					text := ui.Column(c).AlignItems(ui.Start).Gap(6)
 					text.AnimatePose(ui.Pose{Fade: 1 - alpha}, ui.Animation{Duration: 380 * time.Millisecond})
+					if st.shadow {
+						// MV 画面明暗会变，歌词加一层轻阴影保证浅色帧上也读得清。
+						text.TextShadow(0, 1, 4, ui.RGBA(0, 0, 0, 0.65))
+					}
 					text.Children(func() {
 						if on && len(l.Words) > 0 {
 							// The line sung lights up word by word as it is sung.
+							// It comes in lit and settles over its first moments,
+							// so it never starts out darker than the line it
+							// replaced.
+							floor := float32(0.38)
+							floor += (1 - floor) * (1 - clamp01(float32((pos-l.At).Seconds())/0.35))
 							ui.RichText(c.Key("words")).Lang(lang).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).Children(func() {
 								for wi, wd := range l.Words {
-									lit := clamp01(float32((pos - wd.Start).Seconds() / max(0.05, (wd.End-wd.Start).Seconds())))
-									ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(0.38 + 0.62*lit))
+									lit := lyricWordProgress(pos, wd.Start, wd.End)
+									ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(floor + (1-floor)*lit))
 								}
 							})
 							if pl.Playing() {
@@ -866,15 +1340,25 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 								c.After(40 * time.Millisecond)
 							}
 						} else {
-							ui.Text(c, l.Text).Lang(lang).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).TextColor(white)
+							lineText := ui.Text(c, l.Text).Lang(lang).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).TextColor(white)
+							if st.shadow {
+								lineText.TextShadow(0, 1, 4, ui.RGBA(0, 0, 0, 0.65))
+							}
 						}
 						if l.Translation != "" {
-							ui.Text(c, l.Translation).FontSize(17).FontWeight(600).TextColor(white.Alpha(0.7))
+							trans := ui.Text(c, l.Translation).FontSize(17).FontWeight(600).TextColor(white.Alpha(0.7))
+							if st.shadow {
+								trans.TextShadow(0, 1, 3, ui.RGBA(0, 0, 0, 0.55))
+							}
 						}
 					})
 				})
 				if line.Clicked() {
-					pl.Seek(l.At)
+					if st.lyricTiming {
+						a.seekLyric(l.At)
+					} else {
+						pl.Seek(l.At)
+					}
 				}
 				if on {
 					active = line

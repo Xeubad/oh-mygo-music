@@ -123,7 +123,7 @@ func TestShareClientProductionContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := client.create(ctx, key, metadata, nil, "", filepath.Clean(audio))
+		result, err := client.create(ctx, key, metadata, nil, "", nil, func(context.Context) (string, error) { return filepath.Clean(audio), nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +271,7 @@ func TestSharePublishRetriesAfterPollingFailure(t *testing.T) {
 	if a.sharing.onlineError == nil || a.sharing.onlineID != "retry-share" {
 		t.Fatalf("failed poll lost retry state: %+v", a.sharing)
 	}
-	if err := tester.Click("Retry"); err != nil {
+	if err := tester.Click("Retry task: Retry"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { tester.Frame(); return a.sharing.onlineURL != "" })
@@ -404,5 +404,78 @@ func TestShareCardPublishesListeningLinkFromTheSelectedDownload(t *testing.T) {
 	}
 	if received.Template != "minimal" || received.SourceURL != "https://catalog.example/songs/track-1" {
 		t.Fatalf("published card choices %+v", received)
+	}
+}
+
+// 分享要带上听众调好的舞台外观：样式、背景、明暗、明暗两套配色和两份参数。
+func TestOnlineShareCarriesStageAppearance(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageStyle = "fume"
+	a.settings.StageBackground = "monet"
+	a.settings.StageTunings = map[string]json.RawMessage{
+		"fume":     json.RawMessage(`{"cameraSpeed":1.2}`),
+		"bg:monet": json.RawMessage(`{"blur":8}`),
+	}
+	draft := &shareDraft{
+		track:      music.Track{ID: "stage-look", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageStyle != "fume" || metadata.StageBg != "monet" {
+		t.Fatalf("stage choice missing: %q %q", metadata.StageStyle, metadata.StageBg)
+	}
+	if metadata.StageAppearance != "dark" && metadata.StageAppearance != "light" {
+		t.Fatalf("stage appearance missing: %q", metadata.StageAppearance)
+	}
+	if string(metadata.StageTuning) != `{"cameraSpeed":1.2}` || string(metadata.StageBgTuning) != `{"blur":8}` {
+		t.Fatalf("stage tuning missing: %s %s", metadata.StageTuning, metadata.StageBgTuning)
+	}
+	var theme map[string]map[string]string
+	if err := json.Unmarshal(metadata.StageTheme, &theme); err != nil {
+		t.Fatalf("stage theme unreadable: %v", err)
+	}
+	for _, mode := range []string{"light", "dark"} {
+		if theme[mode]["background"] == "" || theme[mode]["primary"] == "" || theme[mode]["accent"] == "" {
+			t.Fatalf("stage theme missing %s palette: %s", mode, metadata.StageTheme)
+		}
+	}
+}
+
+// 经典流光在桌面内部叫 classic，上传时必须换成分享契约的空 ID，否则服务端会丢掉整套外观。
+func TestOnlineShareCarriesDefaultStageAppearance(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageStyle = "classic"
+	a.settings.StageBackground = "latent"
+	draft := &shareDraft{
+		track:      music.Track{ID: "default-look", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageStyle != "" || metadata.StageBg != "latent" || len(metadata.StageTheme) == 0 {
+		t.Fatalf("default stage appearance uses the wrong contract IDs: style=%q bg=%q theme=%s", metadata.StageStyle, metadata.StageBg, metadata.StageTheme)
+	}
+}
+
+// 嵌入网页背景是听众的私人地址，分享时退回 latent，不能把它公开出去。
+func TestOnlineShareDropsEmbeddedPageBackground(t *testing.T) {
+	a := newTestApp()
+	a.settings.StageBackground = "url"
+	a.settings.StageBackgroundURL = "https://private.example/board"
+	draft := &shareDraft{
+		track:      music.Track{ID: "stage-url", Source: "fake", Name: "Blue hour", Duration: 12000},
+		onlineMode: "full", onlineQuality: "high", selected: map[int]bool{},
+	}
+	metadata, err := a.onlineShareMetadata(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StageBg != "latent" {
+		t.Fatalf("share leaked embedded page background: %q", metadata.StageBg)
 	}
 }

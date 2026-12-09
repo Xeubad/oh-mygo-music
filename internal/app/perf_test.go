@@ -2,9 +2,11 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -32,6 +34,41 @@ func TestNavigationFrameBudget(t *testing.T) {
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("restored idle list requested %d frames per second", count)
 	}
+}
+
+// 听歌报告完成周/月切换和滚动后，静止的图表不应持续请求新帧。
+func TestListenReportIdleFrameBudget(t *testing.T) {
+	a := openListenReportFixture(t)
+	var viewport ui.Rect
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		viewport = listenViewport(a, c)
+		a.view(c)
+	}, listenFixtureWidth, listenFixtureHeight)
+	settled(tt)
+	checkIdle := func(phase string) {
+		t.Helper()
+		// Advance 会自己处理 After 等定时帧；同时记录重建数，避免漏掉持续唤醒。
+		before := builds
+		pending := 0
+		for range 60 {
+			tt.Advance(time.Second / 60)
+			if tt.FramePending() {
+				pending++
+				tt.Frame()
+			}
+		}
+		if rebuilt := builds - before; pending > 1 || rebuilt > 1 {
+			t.Errorf("%s后静止一秒仍有 %d 次待绘、%d 次重建", phase, pending, rebuilt)
+		}
+	}
+	for _, period := range []string{"本月", "本周"} {
+		switchListenPeriod(t, tt, viewport, period)
+		checkIdle("切换到" + period)
+	}
+	scrollListen(t, tt, viewport, ui.RoleText, "59 分钟")
+	checkIdle("滚到最近报告")
 }
 
 // playingApp is an app playing a track with lyrics, at a position the test
@@ -101,6 +138,80 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 		if n := framesAt(a, tt, 18*time.Second); n > 12 {
 			t.Errorf("the stage between lines, in %s: %d frames a second", s.label, n)
 		}
+	}
+}
+
+// 暂停律动在播控收起后应停止刷新，也把 After 定时唤醒计入预算。
+func TestStageControlsIdleFrameBudget(t *testing.T) {
+	a, _ := stagePreviewSong()
+	builds := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		builds++
+		a.view(c)
+	}, 1200, 800)
+	tt.Move(500, 300)
+	settled(tt)
+	tt.Advance(3 * time.Second)
+	before := builds
+	for range 60 {
+		tt.Advance(time.Second / 60)
+		if tt.FramePending() {
+			tt.Frame()
+		}
+	}
+	if count := builds - before; count > 1 {
+		t.Fatalf("hidden, paused stage controls caused %d rebuilds per second", count)
+	}
+}
+
+// 暂停时打开校准浮层不能为预览引入持续重绘；先在歌词句内播放、暂停并排空待触发帧。
+func TestLyricTimingPausedFrameBudget(t *testing.T) {
+	a, tt, _ := playingApp()
+	lines, loaded := a.pl.Lyrics()
+	if !loaded || len(lines) == 0 {
+		t.Fatal("lyrics must be loaded before measuring paused frames")
+	}
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	out.Play()
+	a.pl.Attach(out)
+	defer out.Close()
+	out.Seek(12 * time.Second)
+	a.nowPlaying, a.npPane = true, paneLyrics
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	if a.pl.Loading() {
+		t.Fatal("frame budget requires loaded playback")
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "一二三四五六") {
+		t.Fatal("frame budget requires a visible lyric line")
+	}
+	a.pl.PauseForPreview()
+	if a.pl.Playing() || out.Playing() || a.pl.Loading() {
+		t.Fatal("frame budget requires a loaded, paused player and audio stream")
+	}
+	settled(tt)
+	// 暂停前的逐字帧可能仍在队列中，先推进一个周期清空再测稳定预算。
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.Click("Lyric Timing"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click("Earlier 100 ms"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	frames := 0
+	for range 60 {
+		tt.Advance(time.Second / 60)
+		if tt.FramePending() {
+			frames++
+			tt.Frame()
+		}
+	}
+	if frames > 1 {
+		t.Fatalf("paused calibration asks for %d frames per second", frames)
 	}
 }
 

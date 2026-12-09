@@ -49,6 +49,11 @@ func playable(tracks []music.Track) []music.Track {
 func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 	return func(got func([]music.Track)) {
 		src, id, _ := radioParts(name)
+		// 聚合漫游是跨来源的合成电台，按当前的来源配置续取。
+		if src == roamSourceID {
+			a.roamFeed(got)
+			return
+		}
 		lib := a.libOf(src)
 		if lib == nil {
 			got(nil)
@@ -69,7 +74,9 @@ func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 			}
 			a.post(func() {
 				if err != nil {
-					a.problem(lib, err, T("The station didn't answer"))
+					a.problem(lib, err, T("The station didn't answer"), "Radio")
+				} else {
+					a.sourceResult(lib, "Radio", nil)
 				}
 				got(tracks)
 			})
@@ -130,9 +137,10 @@ func (a *app) loadStations(lib *library) {
 			}
 			lib.stationsBusy = false
 			if err != nil {
-				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"))
+				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"), "Stations")
 				return
 			}
+			a.sourceResult(lib, "Stations", nil)
 			lib.stations, lib.stationsOnce = stations, true
 		})
 	}()
@@ -180,8 +188,9 @@ func (a *app) stationsPage(c *ui.Context) {
 	})
 }
 
-// maxSwitchedStations is how many stations fit a switch.
-const maxSwitchedStations = 4
+// maxSwitchedStations is how many stations fit a switch. The NetEase source
+// offers five (four roam modes and Private DJ) and they still fit one row.
+const maxSwitchedStations = 5
 
 // stationSwitch chooses among a few stations. It shows the one playing, and
 // playing one, choosing another changes to it at once.
@@ -208,7 +217,11 @@ func (a *app) stationSwitch(c *ui.Context, lib *library) {
 
 // stationCard is a station's cover over its name: a click plays it.
 func (a *app) stationCard(c *ui.Context, st *music.Station) {
-	lib := a.library
+	a.stationCardFor(c, a.library, st)
+}
+
+// stationCardFor is a station card of lib, for pages that mix sources.
+func (a *app) stationCardFor(c *ui.Context, lib *library, st *music.Station) {
 	if a.coverCardWith(c, st.Name, st.ImageURL, iconRadio, st.Description, func() { a.playStation(lib, st) }) {
 		a.playStation(lib, st)
 	}
@@ -269,7 +282,8 @@ func (a *app) radioCard(c *ui.Context, lib *library) {
 					})
 					return
 				}
-				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+				// 菜单绑定展示的单曲，沿用重复入队约定，不重新请求或替换整批漫游。
+				ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).ContextMenu(a.songItems(tr, ""))
 				if sub, isErr := a.playbackStatusText(pl.Feedback()); sub != "" {
 					color := white.Alpha(0.7)
 					if isErr {

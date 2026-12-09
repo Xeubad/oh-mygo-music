@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 	"mygo-music/internal/plugin"
@@ -402,7 +403,7 @@ func TestDownloadTaskOpensSavedFile(t *testing.T) {
 	}
 }
 
-// 无法安全替换已有文件时，保留原文件并提示更换名称。
+// 用户手填的固定名称已存在时，保留原文件并提示更换名称。
 func TestDownloadTaskKeepsExistingTarget(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "new audio")
@@ -414,13 +415,15 @@ func TestDownloadTaskKeepsExistingTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newTestApp()
-	useDirectDownloadDir(a, dir)
+	a.settings.DownloadDirectory = dir
 	ch := posts(a)
 	fake(a).stream = func(_, _ string) (*music.Stream, error) {
 		return &music.Stream{URL: server.URL, Type: "mp3"}, nil
 	}
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
+	a.downloadPrompt.fileName = "First song.mp3"
+	clickDownloadUI(t, tt, "Download")
 	until(t, ch, func() bool {
 		return len(a.backgroundTasks) == 1 && a.backgroundTasks[0].state == backgroundTaskFailed
 	})
@@ -449,13 +452,15 @@ func TestDownloadTaskKeepsTargetCreatedDuringTransfer(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "First song.mp3")
 	a := newTestApp()
-	useDirectDownloadDir(a, dir)
+	a.settings.DownloadDirectory = dir
 	ch := posts(a)
 	fake(a).stream = func(_, _ string) (*music.Stream, error) {
 		return &music.Stream{URL: server.URL, Type: "mp3"}, nil
 	}
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
+	a.downloadPrompt.fileName = "First song.mp3"
+	clickDownloadUI(t, tt, "Download")
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
 	wait(t, started, "the transfer after choosing an existing file")
 	defer a.backgroundTasks[0].cancel()
@@ -902,11 +907,17 @@ func TestDownloadTaskStopsOnPermissionRevokeAndRetriesAfterRegrant(t *testing.T)
 		t.Fatalf("unexpected status while permission revoked: %q", a.backgroundTasks[0].status)
 	}
 
+	epoch := a.downloads.epochs[lib.id]
 	clickDownloadUI(t, settings, "Allow Programs")
+	// 授权回调处理完才能重试，否则可能被回调取消，或仍因权限检查被拒绝。
+	until(t, ch, func() bool { return a.downloads.epochs[lib.id] != epoch })
 	if a.downloads.active != nil {
 		t.Fatal("regranting permission auto-restarted download without manual retry")
 	}
-	clickDownloadUI(t, tt, "Retry download: Guarded song")
+	clickDownloadUI(t, tt, "More actions: Guarded song")
+	if err := tt.ChooseMenuItem("Retry"); err != nil {
+		t.Fatal(err)
+	}
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskSucceeded })
 	if data, err := os.ReadFile(path); err != nil || string(data) != "granted-audio" {
 		t.Fatalf("regrant retry saved %q, %v", data, err)
@@ -919,9 +930,10 @@ func TestDownloadTaskHistorySanitizedAndCleansOnlyOwnedTempPart(t *testing.T) {
 	historyFile := filepath.Join(dir, "downloads.json")
 	target := filepath.Join(dir, "song.mp3")
 	ownedPart := ".mygo-download-999-1-123.part"
+	extraPart := ".mygo-download-999-2-456-extra.part"
 	otherPart := ".mygo-download-other.part"
 	userPart := "user-draft.part"
-	for _, name := range []string{ownedPart, otherPart, userPart} {
+	for _, name := range []string{ownedPart, extraPart, extraPart + ".tags.part", extraPart + ".lrc.part", ownedPart + ".lrc.part", otherPart, userPart} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("temp"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -979,6 +991,9 @@ func TestDownloadTaskHistorySanitizedAndCleansOnlyOwnedTempPart(t *testing.T) {
 		TempPart:  ownedPart,
 		State:     backgroundTaskRunning,
 		AccountID: "acc-1",
+	}, {
+		TrackID: "two", Source: "fake", Name: "Interrupted Extras", Dir: dir,
+		TempPart: extraPart, State: backgroundTaskRunning,
 	}}
 	encoded, _ := json.Marshal(records)
 	if err := os.WriteFile(historyFile, encoded, 0o600); err != nil {
@@ -986,10 +1001,13 @@ func TestDownloadTaskHistorySanitizedAndCleansOnlyOwnedTempPart(t *testing.T) {
 	}
 	b := newTestApp()
 	b.restoreDownloads()
-	if _, err := os.Stat(filepath.Join(dir, ownedPart)); !os.IsNotExist(err) {
-		t.Fatalf("owned temp part was not cleaned: %v", err)
+	for _, removed := range []string{ownedPart, extraPart} {
+		if _, err := os.Stat(filepath.Join(dir, removed)); !os.IsNotExist(err) {
+			t.Fatalf("owned temp part %s was not cleaned: %v", removed, err)
+		}
 	}
-	for _, kept := range []string{otherPart, userPart, "song.mp3"} {
+	// 派生路径没有登记归属，即使音频暂存名带 -extra 后缀也必须保留。
+	for _, kept := range []string{otherPart, userPart, "song.mp3", ownedPart + ".lrc.part", extraPart + ".tags.part", extraPart + ".lrc.part"} {
 		if _, err := os.Stat(filepath.Join(dir, kept)); err != nil {
 			t.Fatalf("non-owned file %s was unexpectedly touched: %v", kept, err)
 		}
@@ -1288,7 +1306,7 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	until(t, ch, func() bool {
 		return len(a.downloads.tasks) == 2 &&
 			a.downloads.tasks[0].card.state == backgroundTaskSucceeded &&
-			a.downloads.tasks[1].card.state == backgroundTaskFailed
+			a.downloads.tasks[1].card.state == backgroundTaskSucceeded
 	})
 
 	if data, err := os.ReadFile(filepath.Join(dir, "Artist A - Song A.mp3")); err != nil || string(data) != "stream:a" {
@@ -1297,20 +1315,8 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	if data, err := os.ReadFile(existingPath); err != nil || string(data) != "keep existing" {
 		t.Fatalf("existing file was overwritten: %q, %v", data, err)
 	}
-	if a.downloads.tasks[1].card.status != "File already exists; choose a different name" {
-		t.Fatalf("unexpected conflict status: %q", a.downloads.tasks[1].card.status)
-	}
-
-	// 删除阻塞文件后在详情页重试失败项可成功补齐。
-	if err := os.Remove(existingPath); err != nil {
-		t.Fatal(err)
-	}
-	clickDownloadUI(t, tt, "Downloads")
-	settled(tt)
-	clickDownloadUI(t, tt, "Retry Failed")
-	until(t, ch, func() bool { return a.downloads.tasks[1].card.state == backgroundTaskSucceeded })
-	if data, err := os.ReadFile(existingPath); err != nil || string(data) != "stream:c" {
-		t.Fatalf("retried Song C file mismatch: %q, %v", data, err)
+	if data, err := os.ReadFile(filepath.Join(dir, "Artist C - Song C (2).mp3")); err != nil || string(data) != "stream:c" {
+		t.Fatalf("numbered Song C file mismatch: %q, %v", data, err)
 	}
 
 	// 弹窗开启并挑选文件夹期间停用来源，确认下载时不能把旧来源曲目入队。
@@ -1335,7 +1341,7 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	}
 }
 
-// 多选模式只勾选并下载可下载曲目，切页时自动退出选择状态。
+// 多选可勾选全部曲目，下载只处理可下载项，切页时自动退出选择状态。
 func TestTrackSelectionModeBatchDownload(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "selected:"+strings.TrimPrefix(r.URL.Path, "/"))
@@ -1360,24 +1366,25 @@ func TestTrackSelectionModeBatchDownload(t *testing.T) {
 	settled(tt)
 	clickDownloadUI(t, tt, "Select")
 	settled(tt)
-	// 不可用曲目点击后不会被选中。
+	// 不可播放项仍可用于复制、加入歌单等批量操作。
 	clickDownloadUI(t, tt, "Song Three")
-	if _, ok := tt.Find("0 selected"); !ok {
-		t.Fatal("unavailable song should not be selectable")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 1 {
+		t.Fatal("unavailable song should be selectable")
 	}
 	clickDownloadUI(t, tt, "Song One")
-	if _, ok := tt.Find("1 selected"); !ok {
-		t.Fatal("selecting Song One did not update selection count")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 2 {
+		t.Fatal("selecting Song One did not update selection")
 	}
 	clickDownloadUI(t, tt, "Select All")
-	if _, ok := tt.Find("2 selected"); !ok {
-		t.Fatal("Select All should select only the 2 downloadable tracks")
+	if len(a.selectedTracks(a.playlists["42"].Tracks)) != 3 {
+		t.Fatal("Select All should select all 3 tracks")
 	}
 	clickDownloadUI(t, tt, "Clear Selection")
 	if _, ok := tt.Find("0 selected"); !ok {
 		t.Fatal("Clear Selection did not reset selection")
 	}
 	clickDownloadUI(t, tt, "Song Two")
+	clickDownloadUI(t, tt, "Song Three")
 	clickDownloadUI(t, tt, "Download Selected")
 	tt.Frame()
 	clickDownloadUI(t, tt, "Download")
@@ -1488,11 +1495,14 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 	settled(batchPromptTT)
 	saveFrame(t, dir, "p2-download-prompt-batch-dark.png", batchPromptTT.Image())
 
+	previousLanguage := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	defer i18n.SetLanguage(previousLanguage)
 	settingsApp := newTestApp()
 	settingsApp.settingsPage = "playback"
-	settingsTester := ui.NewTester(settingsApp.settingsView, 780, 700)
+	settingsTester := ui.NewTester(settingsApp.settingsView, 850, 820)
 	settled(settingsTester)
-	saveFrame(t, dir, "p2-settings-download-quality.png", settingsTester.Image())
+	saveFrame(t, dir, "download-settings-zh.png", settingsTester.Image())
 }
 
 // 设置中的默认下载音质可以独立于播放音质持久化，并在单曲与批量下载时生效。

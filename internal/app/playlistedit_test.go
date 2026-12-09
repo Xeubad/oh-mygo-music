@@ -2,12 +2,14 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -29,8 +31,83 @@ func editTestApp() *app {
 	return a
 }
 
-// Choosing one of the listener's playlists from a song's menu adds the
-// song to it, and the menu doesn't offer the playlist the song is listed in.
+// 批量增删逐首结算，部分失败时只更新成功项并报告数量，播放队列保持独立。
+func TestTrackSelectionBatchPlaylist(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			name := "add"
+			if remove {
+				name = "remove"
+			}
+			if fail {
+				name += "-partial-failure"
+			}
+			t.Run(name, func(t *testing.T) {
+				a := editTestApp()
+				ch := posts(a)
+				// 刷新歌单列表时仍保留测试账号拥有的两个目标。
+				mine := append([]music.Playlist(nil), a.mine...)
+				fake(a).playlists = func() ([]music.Playlist, error) { return mine, nil }
+				var calls []string
+				write := func(pid string, ids []string) error {
+					want := "11"
+					if remove {
+						want = "10"
+					}
+					if pid != want || len(ids) != 1 {
+						t.Errorf("write %s %v, want %s and one ID", pid, ids, want)
+					}
+					calls = append(calls, ids[0])
+					if fail && ids[0] == "2" {
+						return errors.New("offline")
+					}
+					return nil
+				}
+				fake(a).addTo, fake(a).removeFrom = write, write
+				a.pl.Cue(a.playlists["10"].Tracks)
+				tt := ui.NewTester(a.view, 1200, 800)
+				settled(tt)
+				clickDownloadUI(t, tt, "Select")
+				clickDownloadUI(t, tt, "Select All")
+				if remove {
+					clickDownloadUI(t, tt, "Remove from Playlist")
+				} else {
+					clickDownloadUI(t, tt, "Add to Playlist")
+					tt.Frame()
+					if err := tt.Click("睡前"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				until(t, ch, func() bool { return !a.playlistBatchBusy })
+				if len(calls) != 2 || calls[0] != "1" || calls[1] != "2" {
+					t.Fatalf("calls %v", calls)
+				}
+				message := "Added to playlist: 2 succeeded, 0 failed"
+				if fail {
+					message = "Added to playlist: 1 succeeded, 1 failed"
+				}
+				if remove {
+					message = "Removed from playlist: 2 succeeded, 0 failed"
+					want := 0
+					if fail {
+						message = "Removed from playlist: 1 succeeded, 1 failed"
+						want = 1
+					}
+					remaining := a.playlists["10"].Tracks
+					if len(remaining) != want || (fail && remaining[0].ID != "2") {
+						t.Fatalf("remaining tracks %+v", remaining)
+					}
+				}
+				if a.toast != message || a.trackSelectActive() || len(a.pl.Queue()) != 2 {
+					t.Fatalf("toast %q, selection %v, queue %v", a.toast, a.trackSelectActive(), a.pl.Queue())
+				}
+			})
+		}
+	}
+}
+
+// The song's menu opens a searchable picker that marks the playlist the song
+// is already in, and choosing another playlist adds the song to it.
 func TestAddSongToPlaylist(t *testing.T) {
 	type add struct{ pid, song string }
 	calls := make(chan add, 1)
@@ -41,15 +118,68 @@ func TestAddSongToPlaylist(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "通勤"); err == nil {
-		t.Error("offered to add the song to the playlist it is in")
-	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "睡前"); err != nil {
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if entry, ok := tt.AccessByRole(ui.RoleButton, "通勤"); !ok || !entry.Disabled {
+		t.Errorf("the playlist the song is in isn't marked as added: %+v", entry)
+	}
+	if err := tt.Click("睡前"); err != nil {
+		t.Fatalf("%v; the dialog shows %q", err, tt.Texts())
 	}
 	tt.Frame()
 	if got := wait(t, calls, "the adding"); got != (add{"11", "2"}) {
 		t.Errorf("added %+v, want song 2 to playlist 11", got)
+	}
+}
+
+// 歌单选择面板在长列表和深色主题下的布局由帧图验收。
+func TestPlaylistPickFrame(t *testing.T) {
+	directory := framesDir(t)
+	defer i18n.SetLanguage(i18n.English)
+	i18n.SetLanguage(i18n.Chinese)
+	a := editTestApp()
+	giveCover(a, "cover:0", coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, "cover:1", coverImage(ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)))
+	a.mine[0].ImageURL, a.mine[1].ImageURL = "cover:0", "cover:1"
+	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
+		song("2", "宝船", "DOUDOU"),
+	}}
+	for i := 0; i < 20; i++ {
+		id := "30" + string(rune('a'+i))
+		a.mine = append(a.mine, music.Playlist{ID: id, Name: "歌单 " + string(rune('A'+i)), Mine: true, TrackCount: i * 7, ImageURL: fmt.Sprintf("cover:%d", i%2)})
+	}
+	a.openPlaylistPick(a.library, "10", a.playlists["10"].Tracks[1])
+	for _, dark := range []bool{false, true} {
+		tt := ui.NewTester(a.view, 900, 700)
+		tt.SetDark(dark)
+		settled(tt)
+		name := "playlist-pick.png"
+		if dark {
+			name = "playlist-pick-dark.png"
+		}
+		saveFrame(t, directory, name, tt.Image())
+	}
+}
+
+// 已加载的歌单若已包含这首歌，选择面板里标为已添加，不能再加入一遍。
+func TestAddToPlaylistMarksLoadedPlaylists(t *testing.T) {
+	a := editTestApp()
+	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
+		song("2", "宝船", "DOUDOU"),
+	}}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.RightClick("宝船"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if entry, ok := tt.AccessByRole(ui.RoleButton, "睡前"); !ok || !entry.Disabled {
+		t.Errorf("a playlist holding the song isn't marked as added: %+v", entry)
 	}
 }
 
@@ -135,8 +265,12 @@ func TestCreatePlaylistForSong(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "New Playlist…"); err != nil {
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
+	}
+	tt.Frame()
+	if err := tt.Click("New Playlist…"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -423,9 +557,17 @@ func TestFixedPlaylist(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Add to Playlist", "我喜欢的音乐"); err == nil {
-		t.Error("offered to add the song to the fixed playlist")
+	if err := tt.ChooseMenuItem("Add to Playlist…"); err != nil {
+		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
+	tt.Frame()
+	for _, pl := range playlistPickChoices(a.playlistPick.lib, "") {
+		if pl.ID == "5" {
+			t.Error("offered to add the song to the fixed playlist")
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	tt.Frame()
 	if err := tt.RightClick("我喜欢的音乐"); err != nil {
 		t.Fatal(err)
@@ -441,5 +583,37 @@ func TestFixedPlaylist(t *testing.T) {
 	}
 	if err := tt.ChooseMenuItem("Remove from Playlist"); err == nil {
 		t.Error("offered to take a song out of the fixed playlist")
+	}
+}
+
+// 歌单搜索接受全拼和首字母，中文歌单不用切换输入法也能找到。
+func TestPlaylistPickSearchesPinyin(t *testing.T) {
+	a := editTestApp()
+	a.mine = append(a.mine, music.Playlist{ID: "12", Name: "红尘客栈", Mine: true})
+	for _, c := range []struct{ query, want string }{
+		{"shuiqian", "睡前"},
+		{"sq", "睡前"},
+		{"hongchen", "红尘客栈"},
+		{"hc", "红尘客栈"},
+	} {
+		choices := playlistPickChoices(a.library, c.query)
+		if len(choices) != 1 || choices[0].Name != c.want {
+			t.Fatalf("%q chose %v, want only %q", c.query, choices, c.want)
+		}
+	}
+	// 面板的搜索框把输入交给同一个过滤，用拼音也能过滤出目标歌单。
+	a.openPlaylistPick(a.library, "10", a.playlists["10"].Tracks[1])
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click("Search Playlists"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("hc")
+	tt.Frame()
+	if a.playlistPick.query != "hc" {
+		t.Fatalf("typed %q", a.playlistPick.query)
+	}
+	if choices := playlistPickChoices(a.library, a.playlistPick.query); len(choices) != 1 || choices[0].Name != "红尘客栈" {
+		t.Fatalf("the panel's query chose %v", choices)
 	}
 }

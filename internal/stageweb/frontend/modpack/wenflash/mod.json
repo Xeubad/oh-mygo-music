@@ -1,0 +1,11 @@
+{
+  "folium": 1,
+  "id": "wenflash",
+  "name": "文闪",
+  "version": "1.1.0",
+  "author": "furry-maimai-fork",
+  "description": "链式排版歌词动画：逐字落位、入场闪烁、纯色块与镂空、关键词流光与辉光；1.1.0 降低闪烁与合成开销，镜头跟着正在唱的字走。",
+  "client": "client.mjs",
+  "preview": "preview.jpg",
+  "folia": ">=0.8.0"
+}

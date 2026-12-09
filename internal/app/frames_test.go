@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,7 +200,89 @@ func TestNowPlayingFrame(t *testing.T) {
 	saveFrame(t, dir, "now-playing.png", tt.Image())
 }
 
+// With MM_FRAMES set, saves Mixed Radio before and while roaming.
+func TestRoamFrame(t *testing.T) {
+	dir := framesDir(t)
+	language := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(language) })
+
+	a := newTestApp()
+	a.route = route{page: pageRoam, src: "fake"}
+	wave := addFake(a, newFakeSource("wave"))
+	wave.src.(*fakeSource).info.Name = "QQ 音乐"
+	a.libs[0].src.(*fakeSource).info.Name = "网易云音乐"
+	a.library.account = &music.Account{ID: "1", Name: "小明"}
+	wave.account = &music.Account{ID: "2", Name: "小明"}
+	a.library.stations = []music.Station{{ID: "fm", Name: "私人漫游", ImageURL: "station:fm"}, {ID: "heart", Name: "心动模式", ImageURL: "station:heart"}}
+	wave.stations = []music.Station{{ID: "suixin", Name: "随心听", ImageURL: "station:suixin"}, {ID: "daily", Name: "每日推荐", ImageURL: "station:daily"}}
+	for i, url := range []string{"station:fm", "station:heart", "station:suixin", "station:daily"} {
+		giveCover(a, url, coverImage(ui.RGB(uint8(30+30*i), 90, 150), ui.RGB(210, 160, 90)))
+	}
+	a.libs[0].src.(*fakeSource).stations = func() ([]music.Station, error) { return a.library.stations, nil }
+	wave.src.(*fakeSource).stations = func() ([]music.Station, error) { return wave.stations, nil }
+	a.roam = roamState{
+		picks:   map[string]string{"fake": "fm", "wave": "suixin"},
+		weights: map[string]int{"fake": 1, "wave": 2},
+	}
+	for _, dark := range []bool{false, true} {
+		tt := ui.NewTester(a.view, 1200, 800)
+		tt.SetDark(dark)
+		settled(tt)
+		name := "roam-idle"
+		if dark {
+			name += "-dark"
+		}
+		saveFrame(t, dir, name+".png", tt.Image())
+	}
+	a.roam.config = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetDark(true)
+	settled(tt)
+	saveFrame(t, dir, "roam-config-dark.png", tt.Image())
+	a.roam.config = false
+	tracks := framesTracks(a)
+	// 用真正的合成电台进入漫游，页面状态才和播放器一致。
+	a.pl.PlayRadio(roamRadioName(), tracks, a.radioFeed(roamRadioName()))
+	a.pl.Hold(10 * time.Second)
+	a.roam.errs = map[string]string{"wave": "登录已过期，请重新登录"}
+	tt = ui.NewTester(a.view, 1200, 800)
+	tt.SetDark(true)
+	tt.Advance(time.Second)
+	tt.Frame()
+	saveFrame(t, dir, "roam-playing-dark.png", tt.Image())
+}
+
 // With MM_FRAMES set, saves each rhythm style and its music-led interlude.
+// With MM_FRAMES set, saves the style panel: the sections should read as one
+// list, with no card cut off at a group's edge.
+func TestStageStylePanelFrame(t *testing.T) {
+	dir := framesDir(t)
+	a, tester, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	a.pl.Hold(2 * time.Second)
+	tester.SetDark(true)
+	settled(tester)
+	tester.Move(600, 400)
+	tester.Advance(time.Second)
+	a.stagePanelOpen = true
+	tester.Frame()
+	saveFrame(t, dir, "stage-style-panel.png", tester.Image())
+	// 收起第一组后，后面的分组应该顶上来。
+	if err := tester.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+	saveFrame(t, dir, "stage-style-panel-collapsed.png", tester.Image())
+	if err := tester.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+	tester.Scroll(600, 350, 0, 700)
+	settled(tester)
+	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())
+}
+
 func TestStageStylesFrame(t *testing.T) {
 	dir := framesDir(t)
 	a, tester, _ := playingApp()
@@ -215,17 +298,26 @@ func TestStageStylesFrame(t *testing.T) {
 	for _, style := range stageStyles {
 		a.settings.StageStyle = style.id
 		tester.Frame()
-		saveFrame(t, dir, "stage-"+map[string]string{"": "flow", "partita": "steps", "tilt": "tilt", "spotlight": "spotlight", "wave": "wave"}[style.id]+".png", tester.Image())
+		name := style.id
+		switch name {
+		case "":
+			name = "flow"
+		case "partita":
+			name = "steps"
+		}
+		// 模组样式的 ID 带冒号，Windows 上不能直接当文件名。
+		name = strings.ReplaceAll(name, ":", "-")
+		saveFrame(t, dir, "stage-"+name+"-reduced.png", tester.Image())
 	}
 	a.pl.Hold(7 * time.Second)
-	for _, style := range []string{"spotlight", "wave"} {
+	for _, style := range []string{"cadenza", "fume"} {
 		a.settings.StageStyle = style
 		tester.Frame()
 		saveFrame(t, dir, "interlude-"+style+".png", tester.Image())
 	}
 	a.pl.Hold(2 * time.Second)
 	tester.SetPreferences(ui.Preferences{})
-	for _, style := range []string{"spotlight", "wave"} {
+	for _, style := range []string{"", "cadenza"} {
 		a.settings.StageStyle = style
 		for _, intensity := range []string{"gentle", "standard", "lively"} {
 			a.settings.StageIntensity = intensity

@@ -80,6 +80,31 @@ func quietLikeApp() (*app, *music.Track) {
 	return a, &track
 }
 
+// 聚合漫游会播放从未打开过的来源，它们的账号在启动时没有加载；
+// 此时快捷键要先确认身份，再补上这次收藏，而不是静默放弃。
+func TestShortcutLikeAsksUnknownAccount(t *testing.T) {
+	a, track := quietLikeApp()
+	lib := a.library
+	lib.accountAsked, lib.account, lib.liked = false, nil, nil
+	post := posts(a)
+	calls := make(chan bool, 2)
+	fake(a).account = func() (*music.Account, error) { return &music.Account{ID: "listener"}, nil }
+	fake(a).isLiked = func(ids []string) (map[string]bool, error) {
+		return map[string]bool{track.ID: false}, nil
+	}
+	fake(a).like = func(_ string, on bool) error { calls <- on; return nil }
+	a.likeCurrentQuietly()
+	if lib.accountAsked {
+		t.Fatal("liked without asking who is signed in")
+	}
+	until(t, post, func() bool { return lib.accountAsked })
+	until(t, post, func() bool { return a.liked[track.ID] })
+	if on := wait(t, calls, "the like"); !on {
+		t.Fatal("confirmed account did not like")
+	}
+	runPost(t, post)
+}
+
 // Background likes silently ignore unavailable sources, accounts and episode capabilities.
 func TestShortcutLikeUnavailable(t *testing.T) {
 	for _, reason := range []string{"source", "signedOut", "unknownAccount", "episode", "setup", "capability"} {

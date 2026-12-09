@@ -20,6 +20,10 @@ func TestPlaybackTransitionChoicesSurviveRestart(t *testing.T) {
 	if !preferences.CrossfadeEnabled || !preferences.PlaybackFadeEnabled {
 		t.Fatal("旧配置没有补齐音频过渡")
 	}
+	// 自动混音与交叉淡化一起默认开启；节奏不清楚时会自行退回用户时长。
+	if !preferences.AutoMixEnabled {
+		t.Fatal("旧配置没有补齐自动混音")
+	}
 	preferences.CrossfadeEnabled = false
 	preferences.PlaybackFadeEnabled = false
 	encoded, err := json.Marshal(preferences)
@@ -61,6 +65,27 @@ func TestPlaybackTransitionsSaveSwitchChoices(t *testing.T) {
 	}
 	if restored.PlaybackFadeEnabled || restored.PauseFadeOutMs != 180 || restored.PlayFadeInMs != 260 {
 		t.Fatalf("保存丢失开关或时长: %+v", restored)
+	}
+}
+
+// 自动混音开关能操作并立即保存，关闭后播放器拿到的新设置里也要关掉。
+func TestAutoMixSwitchSaves(t *testing.T) {
+	a := newTestApp()
+	a.settingsPage = "playback"
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tester := ui.NewTester(a.settingsView, 900, 1100)
+	settled(tester)
+	control, ok := tester.AccessByRole(ui.RoleSwitch, "Automatic mixing")
+	if !ok {
+		t.Fatal("自动混音开关不可操作")
+	}
+	tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	tester.Frame()
+	if a.settings.AutoMixEnabled {
+		t.Fatal("关闭自动混音未生效")
+	}
+	if a.settings.playbackTransitions().AutoMix {
+		t.Fatal("播放器仍收到开启的自动混音")
 	}
 }
 

@@ -518,6 +518,7 @@ func (s *Source) SubscribeShow(id string, on bool) error { return music.ErrUnsup
 
 func (s *Source) Stations() ([]music.Station, error)           { return nil, music.ErrUnsupported }
 func (s *Source) StationNext(id string) ([]music.Track, error) { return nil, music.ErrUnsupported }
+func (s *Source) Similar(id string) ([]music.Track, error)     { return nil, music.ErrUnsupported }
 
 func (s *Source) Comments(trackID string, offset int) (*music.CommentPage, error) {
 	return nil, music.ErrUnsupported

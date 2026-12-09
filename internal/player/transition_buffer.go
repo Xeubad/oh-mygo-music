@@ -38,10 +38,14 @@ type transitionBuffer struct {
 	lastActive  int64
 	energy      float64
 	windowCount int
+	// tempo 独立跟随预解码样本，不受舞台“按速度”开关影响：自动混音需要
+	// 在淡化前就知道 A 尾和 B 头的节奏，而预读可能已看过整段音频。
+	tempo   tempoState
+	tempoOn bool
 }
 
 func newTransitionBuffer(decoder audio.Decoder) *transitionBuffer {
-	// 十二秒淡化还需要提前看到正常 EOF；轻量预读只测音量，不运行节拍或模型分析。
+	// 十二秒淡化还需要提前看到正常 EOF；节奏分析仅在按速度模式启用时运行。
 	buffer := &transitionBuffer{decoder: decoder, length: decoder.Len(), capacity: (16*48000 + 1023) / 1024, actualEnd: -1, firstActive: -1}
 	buffer.chunks = make(chan transitionChunk, buffer.capacity)
 	buffer.done = make(chan struct{})
@@ -68,6 +72,7 @@ func (buffer *transitionBuffer) start() {
 			select {
 			case chunks <- transitionChunk{samples: samples[:count], err: failure}:
 				buffer.mu.Lock()
+				base := buffer.produced
 				for offset := 0; offset+1 < count; offset += 2 {
 					left, right := float64(samples[offset]), float64(samples[offset+1])
 					buffer.energy += left*left + right*right
@@ -93,6 +98,8 @@ func (buffer *transitionBuffer) start() {
 					buffer.actualEnd = buffer.produced
 				}
 				buffer.mu.Unlock()
+				// 帧号从本条音频在整曲中的位置算起，舞台和自动混音查询的口径一致。
+				buffer.tempo.feed(base, samples[:count], 48000)
 			case <-done:
 				return
 			}
@@ -164,6 +171,27 @@ func (buffer *transitionBuffer) sourceFrame(frame int64) int64 {
 	return frame + buffer.sourceSkip
 }
 
+// setTempoEnabled 在预解码前打开分析；关闭时清空结果，避免旧曲的节拍残留。
+func (buffer *transitionBuffer) setTempoEnabled(enabled bool) {
+	buffer.mu.Lock()
+	buffer.tempoOn = enabled
+	buffer.mu.Unlock()
+	buffer.tempo.setEnabled(enabled)
+}
+
+// tempoAt 返回听众此刻听到的位置附近的节奏；pos 是跳过片头静音后的帧号。
+func (buffer *transitionBuffer) tempoAt(pos int64) (float64, float64) {
+	buffer.mu.Lock()
+	skip := buffer.sourceSkip
+	buffer.mu.Unlock()
+	return buffer.tempo.at(pos + skip)
+}
+
+// tempoHead 用于还没开始播放的下一首：取开头附近的第一段可用节奏。
+func (buffer *transitionBuffer) tempoHead() (float64, float64) {
+	return buffer.tempo.head()
+}
+
 func (buffer *transitionBuffer) lengths() (int64, int64) {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
@@ -231,6 +259,11 @@ func (buffer *transitionBuffer) SetPosition(frame int64) error {
 	buffer.discard = 0
 	buffer.firstActive, buffer.lastActive = -1, 0
 	buffer.energy, buffer.windowCount = 0, 0
+	// 定位后旧位置的节拍不能继续用于自动混音。
+	buffer.tempo.setEnabled(false)
+	if buffer.tempoOn {
+		buffer.tempo.setEnabled(true)
+	}
 	if buffer.closed {
 		return io.ErrClosedPipe
 	}

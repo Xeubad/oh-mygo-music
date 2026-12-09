@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-563-arcade",
+  "modVersion": "1.0.0",
+  "digest": "sha256:d564d3e9b86e8e5ba03a9b9a53b84e81a3d60698420e9ed0b6e6be428bfbb58f",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:18:43.822Z",
+  "signature": "fTnsMtZjuelcTaYQEw6GrZSQX5ZkmlnYXhj5SKQsNo+CXAUFCqbST8NMDkqR6bEP2YvgVzgSCpd3L/MX/iFpAg=="
+}

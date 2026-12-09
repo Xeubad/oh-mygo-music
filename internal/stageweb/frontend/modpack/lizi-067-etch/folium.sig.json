@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-067-etch",
+  "modVersion": "1.0.1",
+  "digest": "sha256:c9e0dc607412149c747f7b7102d78a3c6b4b4fd0c807c30a48bf7cfa1e647f8d",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-05T01:33:54.859Z",
+  "signature": "5ugiCET1psY5FlBlxwQS5LE2o7D47pp5niWGX4uLLU2okk1gM111LzRaEyaqEmZN3g6Eo4OyEIoiED8rP0BbDA=="
+}

@@ -19,7 +19,7 @@ import (
 // last says it ends its line.
 type wordShape struct {
 	x, y, rotate, scale, drift float32
-	margin                     float32
+	margin, width              float32
 	last                       bool
 }
 
@@ -61,6 +61,7 @@ func stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
 	for i := range l.Words {
 		ws := seed + float64(i)
 		shapes[i] = wordShape{
+			width:  widths[i],
 			x:      (lineRandom(ws, 1) - 0.5) * 36,
 			y:      (lineRandom(ws, 2) - 0.5) * 36,
 			rotate: (lineRandom(ws, 3) - 0.5) * 10,
@@ -98,48 +99,60 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 	w, h := c.Size()
 	f := min(64, max(36, w*0.045))
 	box := ui.Box(c.Key("stage")).Grow(1)
+	if bounds := box.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
+		w, h = bounds.W, bounds.H
+	} else {
+		h = max(1, h-160)
+	}
 	a.npRise(box, 1)
 	// In a quiet part a hot comment takes the middle, the lyrics nearly
 	// gone under it (ui_quiet.go).
 	dim, quiet := a.quietShown(c, box, tr, lines, loaded)
 	if len(lines) == 0 {
 		box.Children(func() {
+			defer a.stageQuiet(c, dim, f, w)
+			if quiet && dim > 0.98 {
+				return
+			}
 			quietUnder(ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center(), dim).Children(func() {
 				if !loaded {
 					stageSkeleton(c, npShimmer(c), f, w)
 					return
 				}
-				ui.Text(c, T("No lyrics. Enjoy the music.")).FontSize(28).FontWeight(800).TextColor(white.Alpha(0.4))
+				ui.Text(c, T("No lyrics. Enjoy the music.")).FontSize(28).FontWeight(800).TextColor(a.stagePalette.ink.secondary)
 			})
-			a.stageQuiet(c, dim, f, w)
 		})
 		return
 	}
-	pos := pl.Position()
+	// 歌词、译文、热评和前奏共用校准后的时间；音频进度条仍读播放器。
+	// AI 为这首歌选过样式时以它的选择为准，否则用全局设置。
+	style := a.stageStyleFor(tr)
+	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Under a hot comment there is nothing to move: the quiet asks for
 	// the frame where it ends.
-	if pl.Playing() && !(quiet && dim > 0.98) {
-		// Tilt shows a part of a line a little before it is sung.
+	if pl.Playing() && !c.WindowHidden() && !(quiet && dim > 0.98) {
 		lead := 80 * time.Millisecond
-		if a.settings.StageStyle == "tilt" {
-			lead = tiltLead
-		}
 		if c.Preferences().ReduceMotion {
-			c.After(stageBoundaryWait(lines, cur, pos))
+			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
+		} else if (style == "fume" || style == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
+			c.After(time.Second / 30)
 		} else {
-			stageNextFrame(c, lines, cur, pos, lead)
+			stageNextFrame(c, lines, cur, pos, lead, pl.Speed())
 		}
 	}
 
 	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
 	// their translations in the app's language.
-	lang := lyrics.Lang(lines)
+	lang := a.stageDisplay.textLang
 	box.Children(func() {
 		defer a.stageQuiet(c, dim, f, w)
-		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough(), dim).Children(func() {
+		if quiet && dim > 0.98 {
+			return
+		}
+		quietUnder(ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().PassThrough(), dim).Children(func() {
 			// The line before goes as the new one comes.
-			if cur > 0 {
+			if cur > 0 && !c.Preferences().ReduceMotion && style != "fume" && style != "cadenza" {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
 					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
@@ -151,17 +164,35 @@ func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
 			case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
 				// A long break before the next line.
 				a.interlude(c, tr, accent, pos, lines[cur].End, lines[cur+1].At)
+			case style == "fume":
+				a.fumeStage(c, lines, cur, pos, w, max(1, h-84), accent)
 			default:
+				if style == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
+					// 旧字群向上远离并先淡出，当前句保持在焦点位置。
+					k := clamp01(float32((pos - lines[cur].At).Seconds() / 0.22))
+					prev := a.lineLayout(c, &lines[cur-1], f, w, h)
+					ui.Box(c.Key("cloud-trace")).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+						r.Y -= h * (0.14 + 0.08*k)
+						drawCadenza(p, r, prev.cloud, pos, lines[cur-1].WordsSource, 0.22*(1-k), 0, a.stagePalette.ink.primary, accent)
+					})
+				}
 				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
+				if style == "cadenza" && cur+1 < len(lines) {
+					a.lineLayout(c, &lines[cur+1], f, w, h)
+				}
 			}
 
 			// The translation, and the line coming next, along the foot.
 			ui.Column(c).Absolute().Left(0).Right(0).Bottom(24).AlignItems(ui.Center).Gap(8).PassThrough().Children(func() {
 				if cur >= 0 && lines[cur].Translation != "" {
-					ui.Text(c.Key("translation"), lines[cur].Translation).Lang(c.Locale()).FontSize(18).FontWeight(600).TextColor(white.Alpha(0.72)).TextAlign(ui.Center)
+					ui.Text(c.Key("translation"), lines[cur].Translation).Lang(c.Locale()).FontSize(18).FontWeight(600).TextColor(a.stagePalette.ink.secondary).TextAlign(ui.Center)
 				}
 				if cur+1 < len(lines) {
-					ui.Text(c.Key("next"), lines[cur+1].Text).FontSize(14).TextColor(white.Alpha(0.32)).TextAlign(ui.Center).SingleLine()
+					color := a.stagePalette.ink.secondary
+					if a.stagePalette.ink.bg.A == 0 {
+						color = white.Alpha(0.32)
+					}
+					ui.Text(c.Key("next"), lines[cur+1].Text).FontSize(14).TextColor(color).TextAlign(ui.Center).SingleLine()
 				}
 			})
 		})
@@ -193,10 +224,10 @@ func stageBoundaryWait(lines []lyrics.Line, current int, position time.Duration)
 // changes: at once while a word springs in or its glow changes, a few
 // times a second while words only drift, and else when the next word is
 // due, lead before it. Most of a song is the slow kind.
-func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration) {
+func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration, speed float64) {
 	if cur < 0 {
 		if len(lines) > 0 {
-			c.After(min(100*time.Millisecond, lines[0].At-pos))
+			c.After(min(100*time.Millisecond, time.Duration(float64(lines[0].At-pos)/max(0.5, speed))))
 		}
 		return
 	}
@@ -218,7 +249,10 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 	}
 	wait := 100 * time.Millisecond // the drift, and the breathing of a break
 	if !drifting && next > 0 {
-		wait = min(next, 250*time.Millisecond)
+		wait = min(time.Duration(float64(next)/max(0.5, speed)), 250*time.Millisecond)
+	}
+	if !drifting && next < 0 && cur == len(lines)-1 {
+		return
 	}
 	c.After(wait)
 }
@@ -226,41 +260,45 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
 func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
+	if a.stageStyleFor(a.pl.Current()) == "cadenza" {
+		layout := a.lineLayout(c, l, f, w, h)
+		motion := a.stageMotion(c)
+		ui.Box(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(66).Clip().Label(l.Text).PassThrough().
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				drawCadenza(p, r, layout.cloud, pos, l.WordsSource, fade, motion, a.stagePalette.ink.primary, accent)
+			})
+		return
+	}
 	if len(l.Words) == 0 {
 		ui.Column(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(32, 64).Opacity(fade).PassThrough().Children(func() {
-			ui.Text(c, l.Text).FontSize(f).FontWeight(700).TextAlign(ui.Center).TextColor(white)
+			ui.Text(c, l.Text).FontSize(f).FontWeight(700).TextAlign(ui.Center).TextColor(a.stagePalette.ink.primary)
 		})
 		return
 	}
-	switch a.settings.StageStyle {
+	switch a.stageStyleFor(a.pl.Current()) {
 	case "partita":
-		a.partitaLine(c, l, pos, f, h, fade, accent)
-		return
-	case "tilt":
-		tiltLine(c, l, pos, w, fade, accent, a.settings.StageSparks, a.stageMotion(c))
-		return
-	case "spotlight", "wave":
-		a.stageFocusLine(c, l, pos, f, fade, accent)
+		a.partitaLine(c, l, pos, f, w, h, fade, accent)
 		return
 	}
 	seed := float64(l.At / time.Millisecond)
-	shapes := stageShapes(c, l, f)
+	layout := a.lineLayout(c, l, f, w, h)
+	shapes, f := layout.shapes, layout.size
 	// Where the line sits: to one side or the middle, a little up or down.
 	justify := []ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
 	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
-	ui.Row(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, w*0.1).
+	ui.Row(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(60).Padding(0, w*0.1).
 		Wrap().Justify(justify).AlignContent(ui.Center).AlignItems(ui.Center).Translate(0, lift*a.stageMotion(c)).
 		Opacity(fade).PassThrough().Children(func() {
 		for i, word := range l.Words {
-			a.stageWord(c.Key(i), word, shapes[i], pos, f, accent)
+			a.stageWord(c.Key(i), word, shapes[i], pos, f, accent, !l.WordsSource)
 		}
 	})
 }
 
 // stageWord shows a word as it is at pos: waiting to be sung, being sung,
 // or sung.
-func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color) {
+func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color, estimated bool) {
 	const lookahead = 80 * time.Millisecond
 	start := word.Start - lookahead
 	end := max(word.End, word.Start+150*time.Millisecond)
@@ -272,7 +310,8 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 	x := s.x + float32(math.Sin(float64(s.y)))*100
 	y := s.y + float32(math.Cos(float64(s.x)))*50
 	scale, rotate, opacity, blur := float32(0.5), s.rotate+20, float32(0), float32(10)
-	color := white.Alpha(0.5)
+	primary := a.stagePalette.ink.primary
+	color := primary.Alpha(0.5)
 	glow := float32(0)
 	if since > 0 {
 		// Sung: springing to its place, larger, sharp, filling with light.
@@ -281,7 +320,7 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		scale, rotate = lerp(0.5, s.scale*1.4, e), lerp(s.rotate+20, s.rotate, e)
 		opacity = clamp01(since / 0.1)
 		blur = 10 * (1 - clamp01(since/0.2))
-		color = white.Alpha(lerp(0.5, 1, clamp01(since/singing)))
+		color = primary.Alpha(lerp(0.5, 1, clamp01(since/singing)))
 		glow = clamp01(since / max(0.08, 0.3*singing))
 	}
 	if after > 0 {
@@ -290,25 +329,50 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		scale = lerp(s.scale*1.4, s.scale, q)
 		opacity = lerp(1, 0.82, q)
 		rotate = s.rotate + s.drift*clamp01(after/5)
-		color = white.Alpha(lerp(1, 0.5, easeOutCubic(after/0.8)))
+		color = primary.Alpha(lerp(1, 0.5, easeOutCubic(after/0.8)))
 		glow = 1 - clamp01(after/0.9)
 	}
 
 	motion := a.stageMotion(c)
+	if motion == 0 || estimated && since <= 0 {
+		color = a.stagePalette.ink.secondary
+		if !estimated && pos >= word.Start && pos < word.End {
+			color = accent
+		}
+		ui.Text(c, word.Text).MarginEnd(s.margin).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
+		return
+	}
 	scale = 1 + (scale-1)*motion
+	if estimated {
+		opacity = max(0.72, opacity)
+		x, y, rotate, blur = 0, 0, 0, 0
+		scale = 1 + (scale-1)*0.25
+	}
+	if a.stagePalette.ink.bg.A != 0 {
+		color = a.stagePalette.ink.secondary
+		if pos >= word.Start && pos < word.End {
+			color = primary
+		}
+	}
+	// 极短词至少在自己的拍点出现；长快句不会因入场淡化尚未完成而漏读。
+	if pos >= word.Start && pos < word.End && word.End-word.Start < 180*time.Millisecond {
+		opacity = 1
+		blur = 0
+	}
 	box := ui.Box(c).MarginEnd(s.margin).Translate(x*motion, y*motion).Rotate(rotate*motion).Scale(scale, scale).Opacity(opacity)
 	box.Children(func() {
-		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
-		if blur*motion > 0.3 {
-			text.Blur(blur * motion)
-		}
 		if glow > 0.01 {
 			// The glow: the word again, in light, blurred around it.
 			ui.Text(c.Key("glow"), word.Text).Absolute().Top(0).Left(0).FontSize(f).FontWeight(800).NoWrap().
 				TextColor(accent.Alpha(min(1, 0.85*glow*motion))).Blur(f * 0.2).PassThrough()
 		}
+		// 柔光在后、正文在前，活跃字的字骨仍清晰。
+		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
+		if blur*motion > 0.3 {
+			text.Blur(blur * motion)
+		}
 	})
-	if a.settings.StageSparks {
+	if a.settings.StageSparks && motion > 0 {
 		stageSparks(box, float32((pos - word.Start).Seconds()), float64(word.Start/time.Millisecond), s.last, accent)
 	}
 }

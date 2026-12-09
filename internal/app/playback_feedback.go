@@ -109,6 +109,77 @@ func (a *app) actualPlaybackSourceName(tr *music.Track, st *music.Stream, fb pla
 	return ""
 }
 
+// playbackPluginName 是正在为这次播放取流的插件，和实际发行的平台分开说。
+func (a *app) playbackPluginName(tr *music.Track, fb player.PlaybackFeedback) string {
+	id := fb.Source
+	if id == "" && tr != nil {
+		id = tr.Source
+	}
+	if id == "" {
+		return ""
+	}
+	return a.sourceDisplayName(id)
+}
+
+// playbackSourceKind 说明这次音频从哪来。只有能确认时才给答案：缓存命中看
+// 取流步骤，本地文件看流地址，其余是插件取流。
+func (a *app) playbackSourceKind(st *music.Stream) string {
+	if st == nil {
+		return ""
+	}
+	if a.pl != nil {
+		for _, step := range a.pl.PlaybackTrace() {
+			if step.Kind == player.TraceCache && step.Result == "ok" {
+				return T("Played from cache")
+			}
+		}
+	}
+	if _, isFile := music.PathOf(st.URL); isFile {
+		return T("Local file")
+	}
+	return T("Fetched from the plugin")
+}
+
+func traceStepName(step player.TraceStep) string {
+	switch step.Kind {
+	case player.TracePrefetch:
+		return T("Prefetch")
+	case player.TraceCache:
+		return T("Cache")
+	case player.TraceSource:
+		return T("Source")
+	case player.TraceDecode:
+		return T("Decode")
+	default:
+		return sanitizeToken(step.Kind)
+	}
+}
+
+func traceResultText(step player.TraceStep) string {
+	switch step.Result {
+	case "ok":
+		return T("ok")
+	case "miss":
+		return T("not found")
+	case "":
+		return T("in progress")
+	}
+	switch step.Reason {
+	case "sign-in":
+		return T("needs sign-in")
+	case "setup":
+		return T("needs setup")
+	case "source-unavailable":
+		return T("source unavailable")
+	case "unavailable":
+		return T("unavailable")
+	case "timeout":
+		return T("timed out")
+	default:
+		return T("failed")
+	}
+}
+
 func (a *app) qualityDisplayName(quality string) string {
 	switch strings.ToLower(strings.TrimSpace(quality)) {
 	case "":
@@ -289,7 +360,7 @@ func (a *app) playbackDetailsTrigger(c *ui.Context, kind string, tr *music.Track
 				ui.Icon(c, iconQueue).Size(12, 12)
 			}
 			if label != "" {
-				ui.Text(c, label).FontSize(11).FontWeight(600).SingleLine()
+				ui.Text(c, label).FontSize(11).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 			}
 		})
 	} else {
@@ -356,10 +427,28 @@ func (a *app) playbackDetailsPopover(c *ui.Context, panel, anchor ui.Element, tr
 	if a.pl != nil {
 		st = a.pl.Stream()
 	}
+	// 外部播放器不交出音频流，音质与缓存都无法确认，不能替它猜。
+	remote := false
+	if st == nil && fb.Source != "" {
+		if lib := a.libOf(fb.Source); lib != nil && lib.src.Info().Playback == music.PlaybackRemote {
+			remote = true
+		}
+	}
 	ui.Column(c).Padding(8, 10).Gap(4).Radius(8).Background(hover).Children(func() {
-		srcName := a.actualPlaybackSourceName(tr, st, fb)
-		if srcName != "" {
-			ui.Text(c, Tf("Source: %s", srcName)).FontSize(11.5).TextColor(ink)
+		if name := a.playbackPluginName(tr, fb); name != "" {
+			ui.Text(c, Tf("Source: %s", name)).FontSize(11.5).TextColor(ink)
+		}
+		if kind := a.playbackSourceKind(st); kind != "" {
+			ui.Text(c, Tf("Source type: %s", kind)).FontSize(11.5).TextColor(muted)
+		} else if remote {
+			ui.Text(c, T("Played by the external player")).FontSize(11.5).TextColor(muted)
+		}
+		if st != nil {
+			if st.Platform != "" {
+				ui.Text(c, Tf("Platform: %s", st.Platform)).FontSize(11.5).TextColor(muted)
+			} else {
+				ui.Text(c, T("Platform: not reported")).FontSize(11.5).TextColor(muted)
+			}
 		}
 		if stageText, _ := a.playbackStatusText(fb); stageText != "" {
 			ui.Text(c, Tf("Status: %s", stageText)).FontSize(11.5).TextColor(muted)
@@ -367,6 +456,20 @@ func (a *app) playbackDetailsPopover(c *ui.Context, panel, anchor ui.Element, tr
 		ui.Text(c, Tf("Requested quality: %s", a.qualityDisplayName(a.settings.Quality))).FontSize(11.5).TextColor(muted)
 		if st != nil {
 			ui.Text(c, Tf("Actual quality: %s", a.streamQualityText(st))).FontSize(11.5).TextColor(ink)
+		} else if remote {
+			ui.Text(c, Tf("Actual quality: %s", a.qualityDisplayName(""))).FontSize(11.5).TextColor(muted)
+		}
+		if fb.Tried > 0 {
+			ui.Text(c, Tf("Source attempts: %d", fb.Tried)).FontSize(11.5).TextColor(muted)
+		}
+		if a.pl != nil {
+			if steps := a.pl.PlaybackTrace(); len(steps) > 0 {
+				ui.Text(c, T("This play")).FontSize(11).FontWeight(700).TextColor(muted).Margin(4, 0, 0, 0)
+				for i, step := range steps {
+					ui.Text(c, Tf("%d. %s · %s", i+1, traceStepName(step), traceResultText(step))).
+						FontSize(11).TextColor(muted).SingleLine()
+				}
+			}
 		}
 	})
 

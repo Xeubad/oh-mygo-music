@@ -12,6 +12,19 @@ import (
 	"mygo-music/internal/music"
 )
 
+// 歌词显示胶囊与律动胶囊同样有悬停与按压反馈，且结束后不会持续请求重绘。
+func TestLyricDisplayGlassPillFeedbackSettles(t *testing.T) {
+	a, tester, _ := playingApp()
+	a.pl.SetLyrics(lyrics.Build("[00:01]one line", "[00:01]一行译文"))
+	a.nowPlaying, a.npPane = true, paneLyrics
+	settled(tester)
+	hoverChangesGlass(t, tester, "Lyrics Display")
+	pressThenSettle(t, a, tester, "Lyrics Display")
+	if count := framesAt(a, tester, 0); count > 1 {
+		t.Fatalf("idle Lyrics Display requested %d frames per second after hover/press", count)
+	}
+}
+
 // 从播放页修改显示选择后，重建应用仍按保存值显示，原始歌词不被覆盖。
 func TestLyricDisplayPreferencesSurviveRestart(t *testing.T) {
 	makePlayer := func(a *app) *ui.Tester {

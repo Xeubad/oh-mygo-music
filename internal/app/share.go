@@ -45,7 +45,6 @@ type shareDraft struct {
 	exporting               bool
 	status                  string
 	onlineMode              string
-	onlineDefaultView       string
 	cardOnline              bool
 	onlineQuality           string
 	onlineURL               string
@@ -70,6 +69,12 @@ type shareDraft struct {
 	clipPreviewLoading      bool
 	clipPreviewActive       bool
 	clipPreviewSerial       int
+	// qr 是拖动后二维码在卡片上的比例位置；nil 表示沿用模板原位。
+	qr           *sharecard.QRPlacement
+	qrGeneration int // 松开拖动后换一个拖动节点，避免旧偏移回弹
+	qrDrag       ui.Point
+	qrRect       image.Rectangle // 当前预览 PNG 里二维码块的像素位置
+	qrRectOK     bool
 }
 
 type sharePresentation struct {
@@ -90,6 +95,14 @@ func (a *app) sharePresentation(draft *shareDraft) *sharePresentation {
 	return draft.presentation
 }
 
+// qrPlacement 把草稿里的二维码位置交给渲染；nil 时各模板使用原来的角落。
+func (draft *shareDraft) qrPlacement() sharecard.QRPlacement {
+	if draft.qr == nil {
+		return sharecard.QRPlacement{}
+	}
+	return *draft.qr
+}
+
 func (draft *shareDraft) clipRange() (time.Duration, time.Duration, bool) {
 	if draft.clipEnd > draft.clipStart {
 		return draft.clipStart, draft.clipEnd, true
@@ -106,6 +119,21 @@ func (a *app) openShare(track music.Track) {
 		track.Source = a.library.id
 	}
 	track.Artists = slices.Clone(track.Artists)
+	// 同一首歌再次打开时接回上次的草稿：已生成的链接、后台任务和编辑选择都还在，
+	// 不必重新点「生成收听链接」，任务列表也不会堆出重复条目。
+	if old := a.sharing; old != nil && old.track.ID == track.ID && old.track.Source == track.Source {
+		a.stopSharePreview(old)
+		old.open = true
+		if task := old.backgroundTask; task != nil && !task.removed {
+			task.open = func() { a.openBackgroundShare(old) }
+		} else {
+			// 任务已被清除后不能再把它当作可复制的发布结果。
+			old.backgroundTask, old.metadata, old.shareClient, old.shareCover = nil, nil, nil, nil
+		}
+		a.sharing = old
+		a.requestShareRender()
+		return
+	}
 	if a.sharing != nil {
 		a.stopSharePreview(a.sharing)
 		a.sharing.open = false
@@ -119,7 +147,8 @@ func (a *app) openShare(track music.Track) {
 		draft.aggregateView = &aggregateView{}
 	}
 	if current := a.pl.Current(); current != nil && a.lyricKey(current) == a.lyricKey(&track) {
-		draft.current, draft.position = true, a.pl.Position()
+		// 只用校准位置预选正在显示的句子；导出、在线快照和裁剪仍用来源时间戳。
+		draft.current, draft.position = true, a.lyricPosition()
 		// 当前队列项已经核实的录音身份必须跟随分享，不能退回目录默认版本。
 		if current.PlaybackID != "" {
 			draft.track.PlaybackID = current.PlaybackID
@@ -146,6 +175,7 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 	draft.loading, draft.loadError = true, nil
 	draft.loadSerial++
 	serial, id := draft.loadSerial, draft.track.ID
+	fromSource := answer == nil
 	go func() {
 		// 分享列表项不经过播放器加载流程，必须在这里复用 BetterLyrics 覆盖。
 		var err error
@@ -157,6 +187,9 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 			// 同一来源同 ID 的重试也必须匹配代次，关闭的草稿不接收旧结果。
 			if a.sharing != draft || !draft.open || draft.loadSerial != serial {
 				return
+			}
+			if fromSource && a.libOf(lib.id) == lib {
+				a.sourceResult(lib, "Lyrics", err)
 			}
 			draft.loading, draft.loadError = false, err
 			if err == nil {
@@ -257,6 +290,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 	}
 	draft.renderSerial++
 	draft.png, draft.preview, draft.renderError, draft.pngURL = nil, nil, nil, ""
+	draft.qrRect, draft.qrRectOK = image.Rectangle{}, false
 	if draft.loading || draft.coverLoading || draft.rendering {
 		return
 	}
@@ -266,13 +300,16 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 	cardURL := a.shareCardURL(draft)
 	presentation := a.sharePresentation(draft)
 	card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(), URL: cardURL,
-		Template: presentation.template, Square: presentation.square, Cover: draft.cover, Lines: a.shareFragment(draft)}
+		Template: presentation.template, Square: presentation.square, Cover: draft.cover, Lines: a.shareFragment(draft),
+		QR: draft.qrPlacement()}
 	if draft.cardSnapshot != nil {
 		card = *draft.cardSnapshot
 		card.URL = cardURL
 	}
 	go func() {
 		data, err := sharecard.Render(card)
+		// 二维码矩形要与这张 PNG 一起生效，预览拖动区域才能对准图片。
+		rect, rectOK := card.QRRect()
 		a.post(func() {
 			if a.sharing != draft && draft.backgroundTask == nil {
 				return
@@ -289,6 +326,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 				if draft.renderError == nil {
 					draft.png = data
 					draft.pngURL = cardURL
+					draft.qrRect, draft.qrRectOK = rect, rectOK
 				}
 			}
 			if draft.renderError != nil && draft.backgroundTask != nil {
@@ -311,8 +349,13 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 			presentation := *draft.presentation
 			editor.presentation = &presentation
 		}
-		editor.backgroundTask, editor.metadata, editor.shareClient, editor.cardSnapshot = nil, nil, nil, nil
-		editor.shareCover = nil
+		// 位置按值复制，编辑草稿不能反过来改掉已发布快照的二维码。
+		if draft.qr != nil {
+			qr := *draft.qr
+			editor.qr = &qr
+		}
+		// 任务、交付所需快照与客户端保留给复制/保存动作；编辑后重新发布时会重建。
+		editor.cardSnapshot = nil
 		editor.rendering, editor.exporting = false, false
 		draft = &editor
 	}

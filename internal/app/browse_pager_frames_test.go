@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -43,6 +44,76 @@ func pagerFramePage(a *app) *music.Browse {
 			{Title: "探索更多新模式", Pager: true, NextPage: "listening-modes:more:1",
 				Stations: cards, Playlists: []music.Playlist{{ID: "72", Name: "深夜写作", ImageURL: lurl, TrackCount: 40}}},
 		},
+	}
+}
+
+// 使用音源导航与 Browse 回调，不预置当前路由、目录缓存或翻页位置。
+func openListeningFixture(t *testing.T, w, h int) (*app, *ui.Tester, chan func()) {
+	t.Helper()
+	a := listeningApp()
+	ch := posts(a)
+	page := pagerFramePage(a)
+	common, explore := &page.Sections[0], &page.Sections[1]
+	all := append(common.Stations[:len(common.Stations):len(common.Stations)], modeCards("场景", 9, 10)...)
+	extra := modeCards("发现", 12, 17)
+	for i := range extra {
+		url := fmt.Sprintf("https://example.invalid/discovery-%d.png", i)
+		giveCover(a, url, coverImage(ui.Oklch(0.68, 0.10, float32(i)*25), ui.Oklch(0.35, 0.08, float32(i)*25+120)))
+		extra[i].ImageURL, extra[i].Description = url, "根据喜好推荐"
+	}
+	explore.Stations = append(explore.Stations, extra...)
+	fake(a).browse = func(id string) (*music.Browse, error) {
+		switch id {
+		case "listening-modes":
+			return page, nil
+		case common.MorePage:
+			return &music.Browse{Sections: []music.Section{{Stations: all}}}, nil
+		case explore.NextPage:
+			return &music.Browse{Sections: []music.Section{{Pager: true, Stations: modeCards("续批", 1, 3)}}}, nil
+		}
+		return nil, fmt.Errorf("unexpected browse %q", id)
+	}
+	tt := ui.NewTester(a.view, w, h)
+	settled(tt)
+	clickListening(t, tt, "听歌模式")
+	runPost(t, ch)
+	settled(tt)
+	runPost(t, ch)
+	settled(tt)
+	return a, tt, ch
+}
+
+func clickListening(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+}
+
+// 两种窗口都实际翻动上下箭头；截图保留整窗，末页不足时可直接检查留白与底栏。
+func TestListeningModesFrames(t *testing.T) {
+	dir := framesDir(t)
+	language := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	defer i18n.SetLanguage(language)
+	for _, size := range [][2]int{{1200, 800}, {1600, 1200}} {
+		a, tt, ch := openListeningFixture(t, size[0], size[1])
+		name := fmt.Sprintf("ui-tester-%dx%d-", size[0], size[1])
+		saveFrame(t, dir, name+"first.png", tt.Image())
+		clickListening(t, tt, "常用模式 · "+T("Next page"))
+		clickListening(t, tt, T("Next page"))
+		ps := a.browses[a.route.id].pagers[1]
+		if ps.loading {
+			runPost(t, ch)
+			settled(tt)
+		}
+		saveFrame(t, dir, name+"turned.png", tt.Image())
+		if size[1] > 800 {
+			clickListening(t, tt, T("Next page"))
+			saveFrame(t, dir, name+"last.png", tt.Image())
+		}
+		t.Logf("%dx%d：探索每页 %d 张", size[0], size[1], ps.capacity)
 	}
 }
 

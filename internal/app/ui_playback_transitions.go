@@ -31,6 +31,10 @@ func (a *app) playbackTransitionSettings(c *ui.Context, row settingsRow, block s
 		ui.Switch(c.Key("crossfade"), &preferences.CrossfadeEnabled).Label(T("Crossfade")).OnClick(func() { a.savePlaybackTransitions() })
 	})
 	a.transitionDuration(c, row, "crossfade-duration", T("Crossfade duration"), &preferences.CrossfadeDurationMs, 1000, 12000, 500, !preferences.CrossfadeEnabled)
+	// 自动混音只改淡化长度，不做变速；节奏测不准时仍用上面的时长。
+	row(T("Automatic mixing"), T("Fit the crossfade to the beat; falls back to the duration above when the beat is unclear"), func() {
+		ui.Switch(c.Key("auto-mix"), &preferences.AutoMixEnabled).Label(T("Automatic mixing")).Disabled(!preferences.CrossfadeEnabled).OnClick(func() { a.savePlaybackTransitions() })
+	})
 	settingsHeading(c, block, T("Play and Pause"), iconVolumeLow)
 	row(T("Fade playback and pause"), T("Fade in when starting or resuming, and fade out before pausing"), func() {
 		ui.Switch(c.Key("playback-fade"), &preferences.PlaybackFadeEnabled).Label(T("Fade playback and pause")).OnClick(func() { a.savePlaybackTransitions() })

@@ -15,13 +15,19 @@ import (
 // A Line is a line of timed lyrics, with its translation if any, and
 // when each of its words is sung.
 type Line struct {
-	At          time.Duration
-	End         time.Duration
-	AtSource    bool // 真实歌词时间轴提供了这句的起点
-	EndSource   bool // 真实歌词时间轴提供了这句的终点
-	Text        string
-	Translation string
-	Words       []Word
+	At               time.Duration
+	End              time.Duration
+	AtSource         bool // 真实歌词时间轴提供了这句的起点
+	EndSource        bool // 真实歌词时间轴提供了这句的终点
+	WordsSource      bool // 区分源逐词时间与从整句均分的估时
+	IsChorus         bool
+	AgentID          string
+	SongPart         string
+	Romanization     string
+	BackgroundVocals []music.LyricVocal
+	Text             string
+	Translation      string
+	Words            []Word
 }
 
 // A Word is a word of a line, or a character of Chinese or Japanese,
@@ -76,8 +82,10 @@ func FromSource(l *music.Lyrics) []Line {
 	out := make([]Line, 0, len(l.Lines))
 	for _, sl := range l.Lines {
 		line := Line{
-			At: ms(sl.Start), End: ms(sl.End), AtSource: true, EndSource: sl.End > sl.Start,
+			At: ms(sl.Start), End: ms(sl.End), AtSource: true, EndSource: sl.End > sl.Start, WordsSource: len(sl.Words) > 0,
 			Text: strings.TrimSpace(sl.Text), Translation: sl.Translation,
+			IsChorus: sl.IsChorus || strings.EqualFold(sl.SongPart, "chorus"), AgentID: sl.AgentID, SongPart: sl.SongPart,
+			Romanization: sl.Romanization, BackgroundVocals: sl.BackgroundVocals,
 		}
 		for _, w := range sl.Words {
 			line.Words = append(line.Words, Word{Text: w.Text, Start: ms(w.Start), End: ms(w.End)})

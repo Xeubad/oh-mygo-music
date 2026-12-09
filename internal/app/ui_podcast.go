@@ -15,7 +15,9 @@ import (
 type showData struct {
 	show        *music.Show
 	episodes    []music.Track
+	related     []music.Show // 首屏附带的「猜你喜欢」
 	page        paged
+	refreshing  bool // the first page is being re-read after a chapter switch
 	subscribing bool // a subscription or its end is on its way
 	thenPlay    bool // its card's play button waits for it to load
 }
@@ -49,23 +51,106 @@ func (a *app) loadEpisodes(lib *library, id string) {
 			}
 			d.page.loading = false
 			if err != nil {
-				d.page.err, d.thenPlay = a.problem(lib, err, T("Couldn't load this podcast")), false
+				d.page.err, d.thenPlay = a.problem(lib, err, T("Couldn't load this podcast"), "Podcast"), false
 				return
 			}
+			a.sourceResult(lib, "Podcast", nil)
 			show := page.Show
 			d.show = &show
 			d.episodes = append(d.episodes, page.Episodes...)
+			if offset == 0 {
+				d.related = page.Related
+			}
 			d.page.loaded, d.page.more = true, page.More && len(page.Episodes) > 0
 			a.playLoaded(d)
 		})
 	}()
 }
 
-// playEpisodes plays the episodes loaded, from the first that can play.
-func (a *app) playEpisodes(d *showData) {
-	if len(d.episodes) > 0 {
-		a.pl.PlayQueue(d.episodes, 0)
+// resumeIndex finds the episode the source marked to resume from, or -1.
+func resumeIndex(episodes []music.Track) int {
+	for i := range episodes {
+		if episodes[i].Resume || episodes[i].StartAt > 0 {
+			return i
+		}
 	}
+	return -1
+}
+
+// playEpisodes plays the episodes loaded, from the source's resume point when
+// there is one, otherwise from the first that can play.
+func (a *app) playEpisodes(d *showData) {
+	if len(d.episodes) == 0 {
+		return
+	}
+	start := resumeIndex(d.episodes)
+	if start < 0 {
+		start = 0
+	}
+	episodes := d.episodes
+	// 点的就是正在播的那一章：接着当前秒数放，不退回本章开头。
+	if cur := a.pl.Current(); cur != nil && sameTrack(cur, &d.episodes[start]) {
+		if at := a.pl.Position().Milliseconds(); at > 0 {
+			episodes = append([]music.Track(nil), d.episodes...)
+			episodes[start].StartAt = at
+			episodes[start].Resume = true
+		}
+	}
+	a.pl.PlayQueue(episodes, start)
+}
+
+// refreshShowOf re-reads a visited show page after playback moves to another
+// episode, so "last heard" and the resume button are not a snapshot from when
+// the page opened.
+func (a *app) refreshShowOf(track music.Track) {
+	if track.ShowID == "" {
+		return
+	}
+	a.post(func() {
+		for _, lib := range a.libs {
+			if lib.id != track.Source {
+				continue
+			}
+			if d := lib.shows[track.ShowID]; d != nil && d.page.loaded {
+				a.refreshShow(lib, track.ShowID)
+			}
+			return
+		}
+	})
+}
+
+// refreshShow replaces a show's first page with a fresh read, keeping the pages
+// already loaded after it.
+func (a *app) refreshShow(lib *library, id string) {
+	d := lib.shows[id]
+	if d == nil || !d.page.loaded || d.page.loading || d.refreshing {
+		return
+	}
+	d.refreshing = true
+	epoch := lib.pageEpoch
+	go func() {
+		page, err := answered(lib.src.Show(id, 0))
+		a.post(func() {
+			if !a.libraryCurrent(lib, epoch) || lib.shows[id] != d {
+				return
+			}
+			d.refreshing = false
+			if err != nil {
+				return
+			}
+			show := page.Show
+			d.show = &show
+			var rest []music.Track
+			if len(d.episodes) > len(page.Episodes) {
+				rest = d.episodes[len(page.Episodes):]
+			}
+			d.episodes = append(append([]music.Track(nil), page.Episodes...), rest...)
+			d.page.more = page.More
+			if len(page.Related) > 0 {
+				d.related = page.Related
+			}
+		})
+	}()
 }
 
 // playShow plays a show's episodes from its first, from its card, once it and
@@ -104,15 +189,17 @@ func (a *app) toggleSubscribe(lib *library, d *showData) {
 		err := lib.src.SubscribeShow(id, sub)
 		a.post(func() {
 			d.subscribing = false
-			switch {
-			case err != nil:
+			if err != nil {
 				show.Subscribed = !sub
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
-			case sub:
-				lib.subscribed = append([]music.Show{*show}, slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })...)
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Subscribe Podcast")
+				return
+			}
+			a.sourceResult(lib, "Subscribe Podcast", nil)
+			lib.subscribed = slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })
+			if sub {
+				lib.subscribed = append([]music.Show{*show}, lib.subscribed...)
 				a.toast = T("Subscribed")
-			default:
-				lib.subscribed = slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })
+			} else {
 				a.toast = T("Unsubscribed")
 			}
 		})
@@ -166,8 +253,14 @@ func (a *app) showPage(c *ui.Context) {
 				if desc := strings.TrimSpace(show.Description); desc != "" {
 					ui.Text(c, strings.ReplaceAll(desc, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 				}
-				ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-					if pillButton(c.Key("play"), iconPlay, T("Play"), p.accent, p.onAccent).Clicked() {
+				ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
+					a.resourceCommentsButton(c, "show", show.ID, show.Name)
+					// 有续播章时大按钮直接写章节名，点一下从上次的位置开始。
+					playLabel := T("Play")
+					if i := resumeIndex(d.episodes); i >= 0 {
+						playLabel = d.episodes[i].Name
+					}
+					if pillButton(c.Key("play"), iconPlay, playLabel, p.accent, p.onAccent).Clicked() {
 						a.playEpisodes(d)
 					}
 					if a.can("subscribeShow") {
@@ -183,12 +276,22 @@ func (a *app) showPage(c *ui.Context) {
 			})
 		})
 		a.section(c, T("Episodes"))
+		a.trackListSelection(c, d.episodes)
 		for i := range d.episodes {
 			a.episodeRow(c.Key(d.episodes[i].ID), d, i, cur)
 		}
 		a.pageFoot(c, &d.page, func() { a.loadEpisodes(lib, id) })
 		if d.page.loaded && len(d.episodes) == 0 {
 			a.empty(c, T("No episodes yet"))
+		}
+		// 猜你喜欢放在目录之后；来源没给就整段不出现。
+		if len(d.related) > 0 {
+			a.section(c, T("You might also like"))
+			ui.Grid(c).Columns(a.columns(c, 150)).GapX(20).GapY(24).Margin(0, 12, 12, 0).Children(func() {
+				for i := range d.related {
+					a.showCard(c.Key(d.related[i].ID), &d.related[i])
+				}
+			})
 		}
 	})
 }
@@ -206,9 +309,13 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 	p := a.pal
 	tr := &d.episodes[i]
 	playing := sameTrack(cur, tr)
+	selecting := a.trackSelectActive()
+	selected := selecting && a.isTrackSelected(tr)
 	row := ui.ButtonBase(c).Height(60).PaddingX(12).Gap(14).Radius(8).AlignItems(ui.Center).FocusRing(false).
-		Label(tr.Name).Disabled(tr.Unavailable).ContextMenu(a.songItems(tr, ""))
+		Label(tr.Name).Disabled(tr.Unavailable && !selecting).ContextMenu(a.songItems(tr, ""))
 	switch {
+	case selected:
+		row.Background(p.accent.Alpha(0.12))
 	case playing:
 		row.Background(p.accent.Alpha(0.08))
 	case row.Hovered():
@@ -219,6 +326,9 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 		cover := tr.Album.ImageURL
 		if cover == "" {
 			cover = d.show.ImageURL
+		}
+		if selecting {
+			a.trackSelectionMark(c, selected)
 		}
 		a.cover(c, cover, 96, 40, 6)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
@@ -242,7 +352,11 @@ func (a *app) episodeRow(c *ui.Context, d *showData, i int, cur *music.Track) {
 		ui.Text(c, clock(time.Duration(tr.Duration)*time.Millisecond)).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
 	})
 	if row.Clicked() {
-		a.pl.PlayTrack(d.episodes, i)
+		if selecting {
+			a.toggleTrackSelected(tr)
+		} else {
+			a.pl.PlayTrack(d.episodes, i)
+		}
 	}
 }
 
@@ -302,9 +416,10 @@ func (a *app) loadSubscribed(lib *library) {
 			}
 			lib.subscribedBusy = false
 			if err != nil {
-				lib.subscribedErr = a.problem(lib, err, T("Couldn't load your podcasts"))
+				lib.subscribedErr = a.problem(lib, err, T("Couldn't load your podcasts"), "Podcasts")
 				return
 			}
+			a.sourceResult(lib, "Podcasts", nil)
 			lib.subscribed, lib.subscribedOnce = shows, true
 		})
 	}()

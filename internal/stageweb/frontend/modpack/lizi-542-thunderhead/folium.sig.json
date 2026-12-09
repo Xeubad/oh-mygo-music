@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-542-thunderhead",
+  "modVersion": "1.0.0",
+  "digest": "sha256:cf4c1097d9f17ccfb7b93d78d2ed1d64d311594f456c5d7bb72853f13bf374b1",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:23:24.306Z",
+  "signature": "EMUfUw10LW3gqskBwdEEhgdi9aIXdKR8xuRNf84PhuqO+XpttsxgOa4mPhJJgf/wBr43Dm/hAVwHjZX95T6JAA=="
+}

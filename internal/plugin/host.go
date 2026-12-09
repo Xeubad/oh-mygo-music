@@ -5,13 +5,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/aes"
+	"crypto/cipher"
 	"crypto/md5"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -156,6 +162,22 @@ func (p *Plugin) installHost(v *vm) error {
 					return moejs.Undefined(), err
 				}
 				return moejs.String(hex.EncodeToString(out)), nil
+			}),
+			// aesCbcEncrypt 答 base64：网易 weapi 的两层加密都用它，编码和 ECB 不同。
+			"aesCbcEncrypt": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				out, err := aesCBC([]byte(moejs.Arg(args, 0).String()), []byte(moejs.Arg(args, 1).String()), []byte(moejs.Arg(args, 2).String()))
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.String(out), nil
+			}),
+			// rsaEncrypt 答小写 hex，不做填充；weapi 用它加密会话密钥。
+			"rsaEncrypt": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				out, err := rsaNoPadding(moejs.Arg(args, 0).String(), moejs.Arg(args, 1).String())
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.String(out), nil
 			}),
 		},
 		"removeDataDir": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
@@ -500,6 +522,52 @@ func aesECB(key, text []byte) ([]byte, error) {
 		block.Encrypt(out[i:i+aes.BlockSize], text[i:i+aes.BlockSize])
 	}
 	return out, nil
+}
+
+// aesCBC 用 AES-CBC 与 PKCS#7 加密，答 base64。
+// 网易 weapi 的两层加密都要求这种编码；不是给插件本地存储用的。
+func aesCBC(text, key, iv []byte) (string, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	if len(iv) != aes.BlockSize {
+		return "", fmt.Errorf("aes-cbc needs a %d-byte iv", aes.BlockSize)
+	}
+	pad := aes.BlockSize - len(text)%aes.BlockSize
+	text = append(append([]byte(nil), text...), bytes.Repeat([]byte{byte(pad)}, pad)...)
+	out := make([]byte, len(text))
+	cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, text)
+	return base64.StdEncoding.EncodeToString(out), nil
+}
+
+// rsaNoPadding 是 RSA 不做填充的加密，答小写 hex。
+// weapi 用它加密会话密钥；只接受 PEM 公钥，私钥和别的格式一律拒绝。
+func rsaNoPadding(text, pemKey string) (string, error) {
+	block, _ := pem.Decode([]byte(pemKey))
+	if block == nil {
+		return "", errors.New("rsaEncrypt needs a PEM public key")
+	}
+	var pub *rsa.PublicKey
+	if parsed, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
+		if key, ok := parsed.(*rsa.PublicKey); ok {
+			pub = key
+		}
+	} else if key, err := x509.ParsePKCS1PublicKey(block.Bytes); err == nil {
+		pub = key
+	}
+	if pub == nil {
+		return "", errors.New("not an RSA public key")
+	}
+	// 不做填充，所以消息必须放得下整个模数；weapi 的会话密钥靠左补零到 128 字节。
+	if len(text) > pub.Size() {
+		return "", fmt.Errorf("message is longer than the %d-byte key", pub.Size())
+	}
+	m := new(big.Int).SetBytes([]byte(text))
+	c := new(big.Int).Exp(m, big.NewInt(int64(pub.E)), pub.N)
+	out := make([]byte, pub.Size())
+	c.FillBytes(out)
+	return hex.EncodeToString(out), nil
 }
 
 // tailWriter passes on what's written and keeps the end of it.

@@ -16,6 +16,7 @@ import (
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/plugin"
 )
 
@@ -98,6 +99,46 @@ func (a *app) coverBackdropSlider(c *ui.Context, key, label string, value *float
 	})
 }
 
+func (a *app) mvSettingSlider(c *ui.Context, key, label string, value *float64, low, high float64) {
+	ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
+		slider := ui.Slider(c.Key("slider"), value, low, high).Step(1).Width(150).Label(label)
+		dirty := ui.Local(slider, "pending-save", func() bool { return false })
+		if slider.Changed() {
+			*dirty = true
+			a.redraw()
+		}
+		if *dirty && !slider.Pressed() {
+			*dirty = false
+			if err := a.settings.save(); err != nil {
+				a.toast = T("Could not save display preferences")
+			}
+		}
+		ui.Text(c, strconv.Itoa(int(*value+0.5))).Width(34).FontSize(12).TextAlign(ui.End)
+	})
+}
+
+// intSettingSlider 把整数设置接到滑块上：拖动时只更新数字，松开后再写盘，
+// 键盘调整则立即保存。
+func (a *app) intSettingSlider(c *ui.Context, key, label string, value *int, low, high, step float64) {
+	ui.Row(c.Key(key)).Gap(8).AlignItems(ui.Center).Children(func() {
+		v := float64(*value)
+		slider := ui.Slider(c.Key("slider"), &v, low, high).Step(step).Width(150).Label(label)
+		dirty := ui.Local(slider, "pending-save", func() bool { return false })
+		if slider.Changed() {
+			*value = int(v + 0.5)
+			*dirty = true
+			a.redraw()
+		}
+		if *dirty && !slider.Pressed() {
+			*dirty = false
+			if err := a.settings.save(); err != nil {
+				a.toast = T("Could not save display preferences")
+			}
+		}
+		ui.Text(c, strconv.Itoa(*value)).Width(34).FontSize(12).TextAlign(ui.End)
+	})
+}
+
 // systemLanguages are the languages the system prefers; tests replace it.
 var systemLanguages = func() []string { return mygo.App.PreferredLanguages() }
 
@@ -155,7 +196,8 @@ func choice(c *ui.Context, key, label string, labels []string, at int) (int, boo
 type settingsRow func(label, desc string, control func())
 
 // settingsBlock is anything else in the settings, which a search finds by text.
-type settingsBlock func(text string, draw func())
+// A heading says so with the flag, for the page's table of contents.
+type settingsBlock func(text string, draw func(), heading ...bool)
 
 // settingsSection is a page of the settings. Its build only says what it has
 // through row and block, for a search to go through them without drawing.
@@ -202,6 +244,15 @@ func (a *app) settingsView(c *ui.Context) {
 		}
 	}
 	query := strings.ToLower(strings.TrimSpace(a.settingsQuery))
+	// 页内章节作为侧栏第三级；只有长到需要导航的页面才列出来，
+	// 三节以内的页面一屏就看全了，列出来只会挤占导航。
+	var toc []string
+	if query == "" {
+		toc = a.settingsHeadings(current)
+		if len(toc) < 4 {
+			toc = nil
+		}
+	}
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		// Under the window buttons where they sit over the sidebar. Where nothing
@@ -225,6 +276,9 @@ func (a *app) settingsView(c *ui.Context) {
 						previous = sec.group
 					}
 					a.settingsNavItem(c, p, sec, query == "" && sec.id == current.id)
+					if query == "" && sec.id == current.id {
+						a.settingsTOC(c, p, toc)
+					}
 				}
 			})
 		})
@@ -232,13 +286,17 @@ func (a *app) settingsView(c *ui.Context) {
 		// The page's title is in the header, the strip the window buttons leave. What
 		// scrolls goes under a hard edge there, showing only once there's something under it.
 		pad := max(24, topBar(c)+6)
+		a.settingsTop = pad
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Scroll(c.Key(current.id+"\x00"+query)).Fill().Padding(pad, 28, 32, 28).Gap(8).Children(func() {
+			// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确：
+			// 后者会把标题顶到窗口最上沿，被悬浮标题栏盖住。
+			ui.Scroll(c.Key(current.id+"\x00"+query)).TrackScroll(&a.settingsScroll).Fill().Padding(pad, 28, 32, 28).Gap(8).Children(func() {
 				mark := ui.Box(c.Key("start-mark")).Height(0).Bounds()
 				if mark.W > 0 {
 					a.settingsUnderTop = mark.Y < pad-0.5
 				}
 				if query == "" {
+					a.settingsTOCAt = "" // 本帧重新判定，滚过标题时再填
 					a.settingsGroup(c, p, current, "", "")
 					return
 				}
@@ -293,8 +351,11 @@ func (a *app) settingsSearch(c *ui.Context, p palette) {
 	field.Children(func() {
 		// The input fills the field, under its icon, so a click anywhere on
 		// the field focuses it.
-		ui.TextInputBase(c.Key("search"), &a.settingsQuery).Bind(&a.settingsSearchBox).Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(9).
+		input := ui.TextInputBase(c.Key("search"), &a.settingsQuery).Bind(&a.settingsSearchBox).Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(9).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search Settings"))
+		if input.Changed() {
+			a.settingsScroll.Y = 0 // 新结果从顶部看起
+		}
 		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted).Absolute().Left(9).Top(7.5).IgnoreInput(true)
 	})
 }
@@ -321,6 +382,8 @@ func (a *app) settingsNavItem(c *ui.Context, p palette, sec settingsSection, sel
 		a.endShortcutRecording()
 		a.shortcutEdit.confirm = false
 		a.settingsPage, a.settingsQuery = sec.id, ""
+		a.settingsScroll.Y = 0
+		a.settingsTOCAt = ""
 	}
 }
 
@@ -333,7 +396,7 @@ func (a *app) settingsFinds(sec settingsSection, query string) bool {
 	found := false
 	sec.build(func(label, desc string, _ func()) {
 		found = found || settingsMatch(query, label, desc)
-	}, func(text string, _ func()) {
+	}, func(text string, _ func(), _ ...bool) {
 		found = found || settingsMatch(query, text)
 	})
 	return found
@@ -354,12 +417,69 @@ func (a *app) settingsGroup(c *ui.Context, p palette, sec settingsSection, title
 			if all || settingsMatch(query, label, desc) {
 				settingsRowView(c, p, label, desc, control)
 			}
-		}, func(text string, draw func()) {
-			if all || settingsMatch(query, text) {
+		}, func(text string, draw func(), heading ...bool) {
+			if !(all || settingsMatch(query, text)) {
+				return
+			}
+			if len(heading) == 0 || !heading[0] || query != "" {
 				draw()
+				return
+			}
+			// 包一层容器，记下标题位置：滚过分页顶部的最后一个标题就是当前章节；
+			// 目录点击后在这里把标题对齐到内容顶部一次，避免每帧都拉回用户。
+			el := ui.Column(c).Children(draw)
+			if el.Bounds().W <= 0 {
+				return
+			}
+			if a.settingsJump == text {
+				a.settingsJump = ""
+				a.settingsScroll.Y = max(0, a.settingsScroll.Y+el.Bounds().Y-a.settingsTop)
+			}
+			if el.Bounds().Y <= a.settingsTop {
+				a.settingsTOCAt = text
 			}
 		})
 	})
+}
+
+// settingsHeadings are the sections a page is split into, without drawing them:
+// the page's table of contents. The build is the one a search goes through.
+func (a *app) settingsHeadings(sec settingsSection) []string {
+	var titles []string
+	sec.build(func(string, string, func()) {}, func(text string, _ func(), heading ...bool) {
+		if len(heading) > 0 && heading[0] {
+			titles = append(titles, text)
+		}
+	})
+	return titles
+}
+
+// settingsTOC lists the sections of the page under it in the sidebar, marking
+// the one showing.
+func (a *app) settingsTOC(c *ui.Context, p palette, titles []string) {
+	for _, title := range titles {
+		active := title == a.settingsTOCAt
+		if a.settingsTOCAt == "" {
+			active = title == titles[0] // 还没滚过任何标题时，第一段就是当前章节
+		}
+		b := ui.ButtonBase(c.Key("toc-" + title)).Height(26).PaddingStart(30).PaddingEnd(9).Radius(7).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(title)
+		if b.Hovered() {
+			b.Background(p.hover)
+		} else if active {
+			b.Background(p.press)
+		}
+		color := p.muted
+		if active {
+			color = p.accent
+		}
+		b.Children(func() {
+			ui.Text(c, title).FontSize(12).TextColor(color).SingleLine().Shrink(1).MinWidth(0)
+		})
+		if b.Clicked() {
+			a.settingsJump = title
+		}
+	}
 }
 
 func settingsHeading(c *ui.Context, block settingsBlock, title string, glyph *ui.SVG) {
@@ -370,7 +490,7 @@ func settingsHeading(c *ui.Context, block settingsBlock, title string, glyph *ui
 			ui.Icon(c, glyph).Size(16, 16).TextColor(colors.muted).IgnoreInput(true)
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(colors.muted)
 		})
-	})
+	}, true)
 }
 
 // settingsSections are the pages of the settings, those that apply here.
@@ -474,6 +594,12 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 			a.coverBackdropSlider(c, "backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade, coverStyleDisabled)
 		})
 		settingsHeading(c, block, T("Playback Display"), iconLyrics)
+		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, lyricOffsetLabel(s.LyricsOffsetMs)).FontSize(12)
+				a.lyricTimingControls(c, nil, true)
+			})
+		})
 		row(T("Chinese Lyrics"), T("Use the same text in lyrics, visualizers and share cards"), func() {
 			labels, selected := make([]string, len(lyricScripts)), 0
 			for index, option := range lyricScripts {
@@ -671,6 +797,26 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				a.changed()
 			}
 		})
+		row(T("Download File Name"), T("Naming used for new single and batch downloads"), func() {
+			labels := []string{"Artist - Title", "Title - Artist", "Title Only"}
+			values := []string{"", downloadNameTitleArtist, downloadNameTitleOnly}
+			at := 0
+			for i, value := range values {
+				if s.DownloadName == value {
+					at = i
+				}
+			}
+			if i, ok := choice(c, "download-name", T("Download File Name"), labels, at); ok {
+				s.DownloadName = values[i]
+				a.changed()
+			}
+		})
+		row(T("Save Lyrics With Downloads"), T("Save a matching LRC when available, using the source's timestamps"), func() {
+			if ui.Switch(c.Key("download-lyrics"), &s.DownloadLyrics).Label(T("Save Lyrics With Downloads")).Changed() {
+				a.changed()
+			}
+		})
+		row(T("Download Tags"), T("MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags."), func() {})
 		row(T("Even Out Loudness"), T("Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other"), func() {
 			if ui.Switch(c.Key("normalize"), &s.Normalize).Label(T("Even Out Loudness")).Changed() {
 				a.setPlayerVolume(a.volume)
@@ -710,6 +856,114 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				}
 			})
 		}
+		settingsHeading(c, block, T("MV"), iconVideo)
+		row(T("MV Background"), T("Show video in the MV tab. Reduce Motion keeps the lyrics and stops video loading."), func() {
+			if ui.Switch(c.Key("mv-background"), &s.MVBackground).Label(T("MV Background")).Changed() {
+				if !s.MVBackground {
+					a.closeMV()
+				}
+				a.changed()
+			}
+		})
+		row(T("Preferred MV Source"), T("Search and automatic matching try this source first; the other is the fallback when it has nothing playable."), func() {
+			values := []string{string(mv.SourceNetease), string(mv.SourceBilibili)}
+			labels := []string{T("NetEase Cloud Music"), T("Bilibili")}
+			preferred := s.MVSource
+			if preferred == "" {
+				preferred = string(mv.SourceNetease)
+			}
+			at := slices.Index(values, preferred)
+			if selected, ok := choice(c, "mv-source", T("Preferred MV Source"), labels, at); ok {
+				s.MVSource = values[selected]
+				a.closeMV()
+				a.changed()
+			}
+		})
+		row(T("Find MVs Automatically"), T("When a song's MV page opens without an MV yet, pick the best match that agrees on title and length, or the first result of a search by song name. Uses the network."), func() {
+			if ui.Switch(c.Key("mv-auto-match"), &s.MVAutoMatch).Label(T("Find MVs Automatically")).Changed() {
+				a.changed()
+			}
+		})
+		account := T("Sign in to get higher quality MV streams.")
+		if a.mvFromPlugin {
+			account = T("Using the Bilibili plugin's sign-in.")
+		} else if a.mvCredential != "" {
+			account = T("Signed in.")
+			if a.mvAccount != "" {
+				account = Tf("Signed in as %s", a.mvAccount)
+			}
+		} else if a.mvPluginAvailable {
+			account = T("The Bilibili plugin is signed in.")
+		}
+		row(T("Bilibili Account"), account, func() {
+			if a.mvCredential != "" {
+				if pillButton(c.Key("mv-account-out"), nil, T("Sign Out"), p.hover.Over(p.bg), p.text).Clicked() {
+					a.signOutMV()
+				}
+				return
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				// 插件登录只作建议，用户点了才复用。
+				if a.mvPluginAvailable && pillButton(c.Key("mv-account-plugin"), nil, T("Use the plugin's sign-in"), p.hover.Over(p.bg), p.text).Clicked() {
+					a.useMVPluginLogin()
+				}
+				if pillButton(c.Key("mv-account-in"), nil, T("Sign In"), p.accent, p.onAccent).Clicked() {
+					a.openMVLoginInline()
+				}
+			})
+		})
+		// 设置是独立窗口，登录内容在分组里展开，主窗口的弹窗看不到这里。
+		block(T("Bilibili Account"), func() {
+			if !a.mvLogin.open || !a.mvLogin.inline {
+				return
+			}
+			ui.Column(c).Padding(12, 16).Gap(10).Children(func() {
+				a.mvLoginBody(c, p, T("Done"), func() {
+					a.mvLogin.open, a.mvLogin.inline = false, false
+				})
+			})
+		})
+		row(T("MV Quality Limit"), T("Actual quality depends on the video and your sign-in status."), func() {
+			levels := []int{480, 720, 1080}
+			labels := []string{"480p", "720p", "1080p"}
+			at := slices.Index(levels, a.mvQualityOptions().Limit())
+			if selected, ok := choice(c, "mv-quality", T("MV Quality Limit"), labels, at); ok {
+				s.MVQuality = levels[selected]
+				a.closeMV()
+				a.changed()
+			}
+		})
+		row(T("Prefer 60 fps for MV"), T("Choose the higher frame rate when the same resolution offers both."), func() {
+			if ui.Switch(c.Key("mv-60fps"), &s.MV60FPS).Label(T("Prefer 60 fps for MV")).Changed() {
+				a.closeMV()
+				a.changed()
+			}
+		})
+		row(T("MV Scale"), T("Zoom the MV background. Drag the video to reposition it."), func() {
+			a.mvSettingSlider(c, "mv-scale", T("MV Scale"), &s.MVScale, 100, 220)
+		})
+		row(T("MV Blur"), T("Soften the moving background."), func() {
+			a.mvSettingSlider(c, "mv-blur", T("MV Blur"), &s.MVBlur, 0, 16)
+		})
+		row(T("MV Brightness"), T("Adjust the MV background brightness."), func() {
+			a.mvSettingSlider(c, "mv-brightness", T("MV Brightness"), &s.MVBrightness, 60, 140)
+		})
+		row(T("MV Overlay"), T("Darken the MV background behind its controls."), func() {
+			a.mvSettingSlider(c, "mv-overlay", T("MV Overlay"), &s.MVOverlay, 0, 60)
+		})
+		row(T("Hide MV Lyrics"), T("Show the video without lyrics on the MV page."), func() {
+			if ui.Switch(c.Key("mv-hide-lyrics"), &s.MVHideLyrics).Label(T("Hide MV Lyrics")).Changed() {
+				a.changed()
+			}
+		})
+		row(T("Reset MV Position"), T("Return the MV background to the center."), func() {
+			if ui.Button(c.Key("reset-mv-position"), T("Reset")).Clicked() {
+				s.MVPanX, s.MVPanY = 0, 0
+				a.mv.pan = ui.Point{}
+				a.mv.panKey = a.mv.key
+				a.changed()
+			}
+		})
 	})
 
 	add("ai", T("AI"), iconSparkles, func(row settingsRow, block settingsBlock) {
@@ -741,6 +995,35 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 
 	if a.captionsShown() && a.anyCan("shows") {
 		add("podcasts", T("Podcasts"), iconPodcast, func(row settingsRow, block settingsBlock) { a.captionSettings(row, c) })
+	}
+
+	if a.canReportPlay() {
+		add("playreport", T("Playback Reporting"), iconGlobe, func(row settingsRow, block settingsBlock) {
+			row(T("Report Plays to the Source"), T("Let a plugin tell its service how much of a song you heard, so it shows in your listening history there. What's sent is the track and how long it played."), func() {
+				on := !s.PlayReportOff
+				if ui.Switch(c.Key("play-report"), &on).Label(T("Report Plays to the Source")).Changed() {
+					s.PlayReportOff = !on
+					a.changed()
+				}
+			})
+			for _, lib := range a.libs {
+				if !lib.src.Can("played") && !lib.src.Can("stopped") {
+					continue
+				}
+				name := lib.src.Info().Name
+				row(name, T("Report plays from this source"), func() {
+					on := !slices.Contains(s.PlayReportOffSources, lib.id)
+					if ui.Switch(c.Key("play-report-"+lib.id), &on).Label(name).Disabled(s.PlayReportOff).Changed() {
+						if on {
+							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
+						} else {
+							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
+						}
+						a.changed()
+					}
+				})
+			}
+		})
 	}
 
 	add("experiments", T("Experiments"), iconFlask, func(row settingsRow, block settingsBlock) {
@@ -777,6 +1060,13 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 				on := updateDownloads()
 				if ui.Switch(c.Key("update-downloads"), &on).Label(T("Download and Install Automatically")).Disabled(!updateChecks()).Changed() {
 					setUpdateDownloads(on)
+				}
+			})
+			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
+				on := !s.PluginAutoUpdateOff
+				if ui.Switch(c.Key("plugin-auto-update"), &on).Label(T("Update Plugins Automatically")).Changed() {
+					s.PluginAutoUpdateOff = !on
+					a.changed()
 				}
 			})
 			row(Tf("Current Version %s", mygo.App.Version()), "", func() {
@@ -992,9 +1282,10 @@ func (a *app) grantPrograms(lib *library, g guarded, on bool) {
 		err := g.Grant(on)
 		a.post(func() {
 			if err != nil {
-				a.actionFailed(lib, err, T("Couldn't change that"))
+				a.actionFailed(lib, err, T("Couldn't change that"), "Permissions")
 				return
 			}
+			a.sourceResult(lib, "Permissions", err)
 			// Starting programs may be what it needed setting up for.
 			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
 			if a.pl != nil {

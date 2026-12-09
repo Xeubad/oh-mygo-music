@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -88,8 +90,20 @@ func (a *app) lyricScriptItems(menu *ui.Menu, track *music.Track) {
 }
 
 func (a *app) lyricDisplayButton(c *ui.Context, track *music.Track) {
-	button := ui.ButtonBase(c.Key("lyrics-display")).Padding(6, 10).Radius(999).Label(T("Lyrics Display")).Background(white.Alpha(0.09))
-	button.Children(func() { ui.Text(c, T("Lyrics Display")).FontSize(12).TextColor(white.Alpha(0.8)) })
+	button := npGlassControl(ui.ButtonBase(c.Key("lyrics-display")).Padding(6, 12).FocusRing(false).Label(T("Lyrics Display")).Tooltip(T("Lyrics Display")))
+	foreground := white.Alpha(0.84)
+	if button.Hovered() {
+		foreground = white
+	}
+	pose := ui.Pose{}
+	if button.Pressed() {
+		pose.Scale = 0.97
+	}
+	button.AnimatePose(pose, ui.Snappy)
+	button.Children(func() {
+		ui.Text(c, T("Lyrics Display")).FontSize(12).FontWeight(600).
+			TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))
+	})
 	button.Menu(func(menu *ui.Menu) {
 		lines, _ := a.pl.Lyrics()
 		available := hasTranslation(lines)

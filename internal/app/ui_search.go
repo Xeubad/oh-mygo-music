@@ -88,9 +88,10 @@ func (a *app) moreResults(lib *library, r route, d *searchData) {
 			}
 			d.page.loading = false
 			if err != nil {
-				d.page.err = a.problem(lib, err, T("The search failed"))
+				d.page.err = a.problem(lib, err, T("The search failed"), "Search")
 				return
 			}
+			a.sourceResult(lib, "Search", nil)
 			d.res.Tracks = append(d.res.Tracks, res.Tracks...)
 			d.res.Albums = append(d.res.Albums, res.Albums...)
 			d.res.Artists = append(d.res.Artists, res.Artists...)
@@ -153,7 +154,7 @@ func (a *app) searchPage(c *ui.Context) {
 		res := &d.res
 		switch r.kind {
 		case music.SearchArtists:
-			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
+			ui.Grid(c).Columns(a.columns(c, artistCardMinWidth)).GapX(20).GapY(28).Children(func() {
 				for i := range res.Artists {
 					a.artistCard(c.Key(res.Artists[i].ID), &res.Artists[i])
 				}

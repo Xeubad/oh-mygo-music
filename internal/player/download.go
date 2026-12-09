@@ -35,33 +35,42 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if f, st, ok := p.Cache.find(t.Source, t.ID, quality); ok {
-		if t.PlaybackID == "" || st.PlaybackID == t.PlaybackID {
-			return &Song{Type: st.Type, PlaybackID: st.PlaybackID, file: f, st: st}, nil
+	return p.FindSongWithStream(ctx, src, t, quality, nil)
+}
+
+// FindSongWithStream 接收已经解析好的流，避免一次发布里对同一首歌重复解析。
+// st 为 nil 时才按 src 解析；缓存命中时仍优先用缓存，和 FindSongContext 一致。
+func (p *Player) FindSongWithStream(ctx context.Context, src music.Source, t music.Track, quality string, st *music.Stream) (*Song, error) {
+	if f, cached, ok := p.Cache.find(t.Source, t.ID, quality); ok {
+		if t.PlaybackID == "" || cached.PlaybackID == t.PlaybackID {
+			return &Song{Type: cached.Type, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
 		}
 		f.Close()
 	}
-	if src == nil {
-		return nil, errNoSource
-	}
-	if cooperative, ok := src.(music.CooperativeSource); ok && src.Can("playbackPlan") && src.Can("resolveCandidate") {
-		requested := t
-		if t.PlaybackID != "" {
-			requested.ID = t.PlaybackID
+	if st == nil {
+		if src == nil {
+			return nil, errNoSource
 		}
-		info, prepared, err := p.openCooperative(ctx, cooperative, requested, quality, nil, nil)
+		if cooperative, ok := src.(music.CooperativeSource); ok && src.Can("playbackPlan") && src.Can("resolveCandidate") {
+			requested := t
+			if t.PlaybackID != "" {
+				requested.ID = t.PlaybackID
+			}
+			info, prepared, err := p.openCooperative(ctx, cooperative, requested, quality, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			if t.PlaybackID != "" && info.PlaybackID != t.PlaybackID {
+				prepared.Close()
+				return nil, music.ErrRecordingSelectionRequired
+			}
+			return &Song{Type: songType(info.Type), PlaybackID: info.PlaybackID, st: info, prepared: prepared}, nil
+		}
+		var err error
+		st, err = src.Stream(t.ID, quality)
 		if err != nil {
 			return nil, err
 		}
-		if t.PlaybackID != "" && info.PlaybackID != t.PlaybackID {
-			prepared.Close()
-			return nil, music.ErrRecordingSelectionRequired
-		}
-		return &Song{Type: songType(info.Type), PlaybackID: info.PlaybackID, st: info, prepared: prepared}, nil
-	}
-	st, err := src.Stream(t.ID, quality)
-	if err != nil {
-		return nil, err
 	}
 	if st == nil || st.URL == "" {
 		return nil, music.ErrUnavailable
@@ -71,6 +80,7 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 	}
 	s := &Song{Type: songType(st.Type), PlaybackID: st.PlaybackID, st: st}
 	if path, ok := music.PathOf(st.URL); ok {
+		var err error
 		if s.file, err = os.Open(path); err != nil {
 			return nil, err
 		}
@@ -80,6 +90,9 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 
 // songTypes are the types of song the app knows, which name their files.
 var songTypes = []string{"mp3", "flac", "ogg", "wav", "m4a", "aac"}
+
+// IsSongType reports whether ext is one of the supported lowercase audio extensions.
+func IsSongType(ext string) bool { return slices.Contains(songTypes, ext) }
 
 // songType is the type a stream says it is, to name its file by: one the app
 // knows, or else mp3, as the cache takes it. What a source sent may hold

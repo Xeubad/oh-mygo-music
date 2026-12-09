@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "room",
+  "modVersion": "1.0.0",
+  "digest": "sha256:4d019108a7486785bc1ee281571a15d759b8c97fc5f537eaf83fc5343d648c70",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-03T01:09:30.744Z",
+  "signature": "dLvNwfnJ8diVgqVZiOZ2Mcl2qN2nBx7qYQ0eGNq2HpiOwPUsuWGcE3H4zxFPbJHOnPyqlHNInR2cNM1gDILaCg=="
+}
