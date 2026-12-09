@@ -15,7 +15,11 @@ func sourceApp(t *testing.T) (*app, *music.Playlist) {
 	if lib.playlists == nil {
 		lib.playlists = map[string]*music.Playlist{}
 	}
-	pl := &music.Playlist{ID: "10", Name: "测试歌单", Tracks: []music.Track{song("1", "甲"), song("2", "乙"), song("3", "丙")}}
+	tracks := []music.Track{song("1", "甲"), song("2", "乙"), song("3", "丙")}
+	for i := range tracks {
+		tracks[i].Album.ImageURL = "https://example.test/cover.png"
+	}
+	pl := &music.Playlist{ID: "10", Name: "测试歌单", Tracks: tracks}
 	lib.playlists[pl.ID] = pl
 	a.route = route{page: pagePlaylist, src: "fake", id: pl.ID}
 	return a, pl

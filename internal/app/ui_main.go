@@ -122,6 +122,8 @@ func (a *app) view(c *ui.Context) {
 	a.recognitionDialog(c)
 	a.playlistPickView(c)
 	a.roamConfigView(c)
+	// 行封面飞向播放栏，画在页面之上、命令面板之下。
+	a.coverFlightView(c)
 	// 命令面板画在所有页面和弹窗之上。
 	a.commandPaletteView(c)
 	if a.wantSearchFocus {

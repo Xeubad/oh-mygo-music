@@ -277,18 +277,20 @@ type app struct {
 	underTop, underBottom bool
 	barScrub              scrubState
 	npScrub               scrubState
-	backdropCache         backdropCache       // 正在播放页独立背景缓存
-	browseBackdrop        browseBackdropCache // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
-	browseInput           browseInputState    // 浏览页输入行正在填的文本，按页面与分区区分
-	npArt                 *artwork            // the cover whose colors Now Playing shows
-	npCoverState          coverState          // the cover of Now Playing, as it is tilted and flicked
-	wallState             wallState           // the wall of the queue's covers, as it is dragged
-	wallBrowse            *wallBrowse         // 墙正在浏览的列表；nil 时是播放队列
-	commandPalette        commandPaletteState // ⌘K 的命令面板
-	wantSearchFocus       bool                // 命令面板选了「搜索」，下一帧把焦点给搜索框
-	playSource            *playSource         // 队列从哪一页开始播，用来「播放自」和回到来源
-	locate                *locateRequest      // 来源页打开后要滚到的歌，消费一次
-	quiet                 quietState          // the quiet parts of the song playing, for its top comments
+	backdropCache         backdropCache        // 正在播放页独立背景缓存
+	browseBackdrop        browseBackdropCache  // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
+	browseInput           browseInputState     // 浏览页输入行正在填的文本，按页面与分区区分
+	npArt                 *artwork             // the cover whose colors Now Playing shows
+	npCoverState          coverState           // the cover of Now Playing, as it is tilted and flicked
+	wallState             wallState            // the wall of the queue's covers, as it is dragged
+	wallBrowse            *wallBrowse          // 墙正在浏览的列表；nil 时是播放队列
+	commandPalette        commandPaletteState  // ⌘K 的命令面板
+	wantSearchFocus       bool                 // 命令面板选了「搜索」，下一帧把焦点给搜索框
+	playSource            *playSource          // 队列从哪一页开始播，用来「播放自」和回到来源
+	locate                *locateRequest       // 来源页打开后要滚到的歌，消费一次
+	rowCovers             map[trackKey]ui.Rect // 列表行封面在窗口里的位置，供封面转场起飞
+	coverFlight           *coverFlight         // 正在飞的封面
+	quiet                 quietState           // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
 
