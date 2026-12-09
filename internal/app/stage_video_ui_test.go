@@ -47,13 +47,16 @@ func TestStageVideoExportStartsTask(t *testing.T) {
 	previousSave := saveStageVideoAs
 	saveStageVideoAs = func(*app, string, string) (string, error) { return output, nil }
 	defer func() { saveStageVideoAs = previousSave }()
+	var started stageVideoOptions
 	previousStart := startStageVideoFunc
 	startStageVideoFunc = func(a *app, tr music.Track, out string, options stageVideoOptions) (*stageVideoJob, error) {
+		started = options
 		return &stageVideoJob{track: tr, outputPath: out, options: options, status: T("Recording stage video…")}, nil
 	}
 	defer func() { startStageVideoFunc = previousStart }()
 
 	a.openStageVideoExport(track)
+	a.stageVideoDraft.language = "original"
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click(T("Export")); err != nil {
@@ -69,5 +72,11 @@ func TestStageVideoExportStartsTask(t *testing.T) {
 	task := a.backgroundTasks[0]
 	if task.state != backgroundTaskRunning || task.cancel == nil {
 		t.Fatalf("task state %v, cancel %v", task.state, task.cancel != nil)
+	}
+	if started.language != "original" {
+		t.Fatalf("export language = %q, want original", started.language)
+	}
+	if a.settings.StageVideoLanguage != "original" {
+		t.Fatalf("saved language = %q, want original", a.settings.StageVideoLanguage)
 	}
 }

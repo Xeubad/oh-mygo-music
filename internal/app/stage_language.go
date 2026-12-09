@@ -24,6 +24,11 @@ var stageLanguages = []struct{ id, label string }{
 }
 
 func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Line {
+	return a.stageLyricsWith(track, source, a.settings.StageLanguage)
+}
+
+// stageLyricsWith 按给定语言整理歌词，导出实例用自己的语言而不改全局设置。
+func (a *app) stageLyricsWith(track *music.Track, source []lyrics.Line, language string) []lyrics.Line {
 	if len(source) == 0 {
 		a.stageDisplay = stageLyricCache{}
 		a.stageLayouts = stageLayoutCache{}
@@ -33,12 +38,12 @@ func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Lin
 	// 字形转换仍共用全局选择，但律动语言不能被普通歌词的翻译开关过滤。
 	options := a.lyricOptions(track, false)
 	cache := &a.stageDisplay
-	key, language := a.lyricKey(track), a.settings.StageLanguage
-	if cache.source != &source[0] || cache.count != len(source) || cache.key != key || cache.options != options || cache.language != language {
+	key, lang := a.lyricKey(track), language
+	if cache.source != &source[0] || cache.count != len(source) || cache.key != key || cache.options != options || cache.language != lang {
 		shown := lyrics.Display(source, options)
 		for index := range shown {
 			line := &shown[index]
-			switch language {
+			switch lang {
 			case "original":
 				line.Translation = ""
 				line.Romanization = ""
@@ -60,7 +65,7 @@ func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Lin
 		}
 		*cache = stageLyricCache{
 			lyricDisplayCache: lyricDisplayCache{source: &source[0], count: len(source), key: key, options: options, shown: shown},
-			language:          language,
+			language:          lang,
 			textLang:          lyrics.Lang(shown),
 		}
 	}

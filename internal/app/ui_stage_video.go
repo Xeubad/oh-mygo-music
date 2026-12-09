@@ -1,6 +1,8 @@
 package app
 
 import (
+	"log"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -14,6 +16,7 @@ type stageVideoDraft struct {
 	style     string
 	bg        string
 	intensity string
+	language  string
 	beats     bool
 	lyrics    bool
 	height    int
@@ -28,36 +31,44 @@ func (a *app) openStageVideoExport(tr music.Track) {
 	if intensity == "" || intensity == "standard" {
 		intensity = "lively"
 	}
+	// 上次导出选的语言优先；没有记录时跟随当前律动设置。
+	language := a.settings.StageLanguage
+	if stored := a.settings.StageVideoLanguage; stored != "" {
+		language = stageVideoLanguage(stored)
+	}
 	a.stageVideoDraft = stageVideoDraft{
 		open: true, track: tr,
 		style:     stageStyleID(a.stageStyleFor(&tr)),
 		bg:        a.stageBackgroundFor(&tr),
 		intensity: intensity,
+		language:  language,
 		beats:     a.settings.StageBeatMode == "on",
 		lyrics:    true,
 		height:    1080,
 	}
 }
 
-func stageVideoStyleLabel(style string) string {
-	for _, candidate := range stageStyles {
-		if stageStyleID(candidate.id) == stageStyleID(style) {
-			return T(candidate.label)
-		}
+func stageVideoLanguage(id string) string {
+	if id == "bilingual" {
+		return ""
 	}
-	return style
+	return id
 }
 
-func (a *app) stageVideoStyleButton(c *ui.Context, d *stageVideoDraft) ui.Element {
-	return pillButton(c.Key("video-style"), iconDown, stageVideoStyleLabel(d.style), a.pal.sidebar, a.pal.text).
-		Label(T("Stage Style")).
-		Menu(func(m *ui.Menu) {
-			for _, style := range stageStyles {
-				if m.Item(T(style.label)).Radio(stageStyleID(style.id) == stageStyleID(d.style)).Chosen() {
-					d.style = stageStyleID(style.id)
-				}
-			}
-		})
+func stageVideoLanguageID(language string) string {
+	if language == "" {
+		return "bilingual"
+	}
+	return language
+}
+
+func stageVideoLanguageLabel(language string) string {
+	for _, option := range stageLanguages {
+		if option.id == language {
+			return T(option.label)
+		}
+	}
+	return T("Bilingual")
 }
 
 func (a *app) stageVideoBackgroundButton(c *ui.Context, d *stageVideoDraft) ui.Element {
@@ -81,13 +92,14 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 	if !d.open {
 		return
 	}
-	w, _ := c.Size()
+	w, h := c.Size()
+	width := min(816, w-32)
 	p := a.pal
 	open := d.open
 	ui.DialogBase(c.Key("stage-video"), &open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(min(560, w-40)).Padding(20, 24).Radius(20).Gap(14).
-			Background(p.bg).Border(1, p.hairline).TextColor(p.text)
+		panel.Width(width).Height(min(620, h-32)).Padding(16, 20).Gap(12).
+			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Text(c, T("Export Stage Video")).FontSize(20).FontWeight(700)
@@ -97,15 +109,16 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 				}
 				ui.Text(c, label).FontSize(12.5).TextColor(p.muted).SingleLine()
 			})
-			if iconButton(c.Key("close"), iconX, 20, p.muted, T("Close")).Clicked() {
+			if iconButton(c.Key("close"), iconX, 18, p.muted, T("Close")).Clicked() {
 				open = false
 			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			a.stageVideoStyleButton(c, d)
-			a.stageVideoBackgroundButton(c, d)
+		// 和律动设置用同一个带预览、可折叠分组的样式网格。
+		a.stageStyleGrid(c, "video-styles", width, d.style, false, func(id string) {
+			d.style = id
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+			a.stageVideoBackgroundButton(c, d)
 			ui.Text(c, T("Motion")).FontSize(12.5).TextColor(p.muted)
 			for _, option := range []struct{ id, label string }{
 				{"gentle", "Gentle"}, {"lively", "Lively"}, {"", "Off"},
@@ -120,7 +133,7 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
 			// Switch 的 Label 只给辅助技术，视觉文字要自己排。
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, T("Beat effects")).FontSize(12.5).TextColor(p.muted)
@@ -129,6 +142,19 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, T("Lyrics")).FontSize(12.5).TextColor(p.muted)
 				ui.Switch(c.Key("video-lyrics"), &d.lyrics)
+			})
+			language := pillButton(c.Key("video-language"), iconDown, stageVideoLanguageLabel(d.language), p.sidebar, p.text).
+				Label(T("Stage Language")).Disabled(!d.lyrics)
+			language.Menu(func(m *ui.Menu) {
+				for _, option := range stageLanguages {
+					item := m.Item(T(option.label)).Radio(stageVideoLanguageID(d.language) == stageVideoLanguageID(option.id))
+					if option.id == "translation" {
+						item.Subtitle(T("Use original lyrics when a translation is missing"))
+					}
+					if item.Chosen() {
+						d.language = option.id
+					}
+				}
 			})
 			ui.Box(c).Grow(1)
 			for _, option := range []struct {
@@ -171,13 +197,17 @@ func (a *app) beginStageVideoExport(d stageVideoDraft) {
 	if output == "" {
 		return
 	}
+	a.settings.StageVideoLanguage = stageVideoLanguageID(d.language)
+	if err := a.settings.save(); err != nil {
+		log.Printf("stage video: saving the language: %v", err)
+	}
 	a.startStageVideoTask(d, output)
 }
 
 func stageVideoOptionsOf(d stageVideoDraft) stageVideoOptions {
 	return stageVideoOptions{
 		style: d.style, bg: d.bg, intensity: d.intensity,
-		beats: d.beats, lyrics: d.lyrics, height: d.height,
+		language: d.language, beats: d.beats, lyrics: d.lyrics, height: d.height,
 	}
 }
 
@@ -232,8 +262,8 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 func (a *app) restartStageVideo(job *stageVideoJob) {
 	d := stageVideoDraft{
 		track: job.track, style: job.options.style, bg: job.options.bg,
-		intensity: job.options.intensity, beats: job.options.beats,
-		lyrics: job.options.lyrics, height: job.options.height,
+		intensity: job.options.intensity, language: job.options.language,
+		beats: job.options.beats, lyrics: job.options.lyrics, height: job.options.height,
 	}
 	a.startStageVideoTask(d, job.outputPath)
 }

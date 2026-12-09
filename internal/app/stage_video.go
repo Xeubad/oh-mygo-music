@@ -36,6 +36,7 @@ type stageVideoOptions struct {
 	style     string
 	bg        string
 	intensity string
+	language  string
 	beats     bool
 	lyrics    bool
 	height    int
@@ -259,6 +260,8 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 	if !job.options.lyrics {
 		lines = nil
 	}
+	language := job.options.language
+	lines = a.stageLyricsWith(&tr, lines, language)
 	entry := a.songStagePalette(song)
 	// 封面配色还没接上时用默认主题，避免把上一首的临时配色带进来。
 	if entry.Cover || !entry.hasColors() {
@@ -277,7 +280,7 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 	}
 	key := stageWebKey{
 		style: style, bg: bg, url: a.settings.StageBackgroundURL,
-		language: a.settings.StageLanguage, intensity: job.options.intensity,
+		language: language, intensity: job.options.intensity,
 		tuning: string(a.settings.StageTunings[style]), locale: i18n.Language(),
 		theme: entry.Theme, colors: entry.Colors, loaded: loaded,
 		duration: tr.Length(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name,
