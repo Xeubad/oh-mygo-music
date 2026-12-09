@@ -62,6 +62,26 @@ func TestSearchBrowseWallEntry(t *testing.T) {
 	}
 }
 
+// 「全部来源」的搜索结果也能一键以墙浏览。
+func TestCrossSearchBrowseWallEntry(t *testing.T) {
+	a := newTestApp()
+	a.settings.SearchAll = true
+	a.route = route{page: pageSearch, src: "fake", query: "x", kind: music.SearchTracks}
+	tracks := []music.Track{song("1", "甲"), song("2", "乙")}
+	a.cross = &crossSearch{query: "x", kind: music.SearchTracks, groups: []*crossGroup{
+		{lib: a.library, res: music.SearchResult{Tracks: tracks}, page: paged{loaded: true}},
+	}}
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("Browse as Wall")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.wallBrowse == nil || len(a.wallBrowse.tracks) != 2 {
+		t.Fatalf("the cross-search results did not open on the wall: %+v", a.wallBrowse)
+	}
+}
+
 // 浏览墙按 Esc 回到之前的页面，不改动正在播放的歌。
 func TestWallBrowseEscape(t *testing.T) {
 	a := newTestApp()
