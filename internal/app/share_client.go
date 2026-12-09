@@ -328,13 +328,10 @@ func (c *shareClient) create(
 	}
 
 	if len(cover) > 0 {
-		response, err = c.request(ctx, http.MethodPut, path.Join("/api/shares", result.ID, "cover"),
-			bytes.NewReader(cover), int64(len(cover)), coverType, nil)
-		if err != nil {
-			return &result, err
-		}
-		if err := decodeShareResponse(response, nil); err != nil {
-			return &result, err
+		// 封面可选：服务端可能已经进入处理阶段而拒绝封面，不能因此让整次发布失败。
+		if coverResponse, coverErr := c.request(ctx, http.MethodPut, path.Join("/api/shares", result.ID, "cover"),
+			bytes.NewReader(cover), int64(len(cover)), coverType, nil); coverErr == nil {
+			_ = decodeShareResponse(coverResponse, nil)
 		}
 	}
 	if result.Status == "fetching" {
@@ -405,7 +402,8 @@ func (c *shareClient) reuse(ctx context.Context, metadata shareMetadata, cover [
 	if err != nil {
 		return nil, fmt.Errorf("encode share details: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// NAS 上冷启动和弱网都可能让第一次查询超时；给足时间，失败由调用方决定是否重试。
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	response, err := c.request(ctx, http.MethodPost, "/api/shares/reuse", bytes.NewReader(body), int64(len(body)), "application/json", nil)
 	if err != nil {

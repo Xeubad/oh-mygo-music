@@ -147,6 +147,10 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		defer cancel()
 		// 查询放在下载之前，重新打开面板或重启应用也能直接复用服务端的有效快照。
 		reused, err := client.reuse(ctx, metadata, cover)
+		if err != nil {
+			// 查询失败不能盲目再传一份，但网络抖动经常只影响第一次：重试一次再判失败。
+			reused, err = client.reuse(ctx, metadata, cover)
+		}
 		if err != nil || reused != nil {
 			a.finishOnlineShare(draft, reused, err, generation, requestSnapshot)
 			return
@@ -374,6 +378,8 @@ func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err erro
 		draft.onlinePublishing = false
 		draft.onlineError = err
 		if err != nil {
+			// 失败原因只在界面上给一句通用文案；打出来才能在 dev 日志里定位是哪一步。
+			fmt.Printf("share publish failed: %v\n", err)
 			draft.status = T("Could not publish online share")
 			if errors.Is(err, context.Canceled) {
 				draft.status = T("Online sharing cancelled")
