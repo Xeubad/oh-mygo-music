@@ -46,7 +46,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	root := ui.Box(c).Fill()
 	a.updateStageControls(c, root)
-	if !c.Focused(a.searchBox) && !a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
+	if !c.Focused(a.searchBox) && !a.commandPalette.open && !a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.recognition.open && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -122,6 +122,13 @@ func (a *app) view(c *ui.Context) {
 	a.recognitionDialog(c)
 	a.playlistPickView(c)
 	a.roamConfigView(c)
+	// 命令面板画在所有页面和弹窗之上。
+	a.commandPaletteView(c)
+	if a.wantSearchFocus {
+		a.wantSearchFocus = false
+		a.nowPlaying = false
+		a.searchBox.Focus(c)
+	}
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -135,6 +142,12 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
+	if a.commandPalette.open {
+		c.OnShortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
+		c.OnShortcut(0, ui.KeyEscape, a.closeCommandPalette)
+		return
+	}
+	c.OnShortcut(ui.Cmd, ui.KeyK, a.openCommandPalette)
 	if a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil {
 		c.OnShortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
