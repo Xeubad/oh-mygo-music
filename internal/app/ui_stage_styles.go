@@ -106,6 +106,12 @@ func stageStyleChoice(id string) struct{ id, label, group string } {
 			return s
 		}
 	}
+	// 未知或已下架的样式回退到流光；分组后列表首项不再是它。
+	for _, s := range stageStyles {
+		if s.id == "" {
+			return s
+		}
+	}
 	return stageStyles[0]
 }
 

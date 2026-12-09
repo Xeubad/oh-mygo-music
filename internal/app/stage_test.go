@@ -14,6 +14,18 @@ import (
 	"mygo-music/internal/player"
 )
 
+// 模组样式在浅色外观下仍用深色舞台，内置样式跟随应用明暗。
+func TestModStylesStayDarkInLightAppearance(t *testing.T) {
+	if stageWebLight("mod:lizi-010-embers:stage", false) {
+		t.Error("mod style asked for a light stage, which washes its screen-blended art out")
+	}
+	for _, style := range []string{"", "fume", "partita"} {
+		if !stageWebLight(style, false) {
+			t.Errorf("built-in style %q did not follow the light appearance", style)
+		}
+	}
+}
+
 // 在面板切换样式和强度后，保存重载仍保留选择、火花和原歌词时间。
 func TestStageChoicesSurviveRestart(t *testing.T) {
 	a, tester, _ := playingApp()
@@ -346,9 +358,9 @@ func TestStageSparksControl(t *testing.T) {
 	}
 }
 
-// 已下架的倾诉、聚光和声波配置统一回退到流光。
+// 已下架的聚光和声波配置统一回退到流光。
 func TestRemovedStageStylesFallBackToFlow(t *testing.T) {
-	for _, style := range []string{"tilt", "spotlight", "wave"} {
+	for _, style := range []string{"spotlight", "wave"} {
 		if got := stageStyleChoice(style).id; got != "" {
 			t.Errorf("removed style %q fell back to %q, want Flow", style, got)
 		}

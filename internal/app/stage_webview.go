@@ -364,6 +364,12 @@ func (a *app) webStageVisible() bool {
 	return a.stageWeb.open && a.stageWeb.ready && a.npPane == paneStage
 }
 
+// 模组样式一律按深色舞台渲染，内置样式跟随应用明暗。
+// 模组是整套深色画面（余烬、粒子等靠 screen 混合叠在深底上），浅色歌曲配色会把它们冲成一片白。
+func stageWebLight(style string, appDark bool) bool {
+	return !appDark && !strings.HasPrefix(style, "mod:")
+}
+
 func webLines(source []lyrics.Line) []stageWebLine {
 	out := make([]stageWebLine, len(source))
 	for i, line := range source {
@@ -445,7 +451,7 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 	style := a.stageStyleFor(tr)
 	key := stageWebKey{style: style, bg: a.stageBackgroundFor(tr), url: a.settings.StageBackgroundURL, language: a.settings.StageLanguage,
 		intensity: a.settings.StageIntensity, tuning: string(a.settings.StageTunings[style]), locale: i18n.Language(),
-		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: !c.Theme().Dark, loaded: loaded, controls: a.stageControls.shown,
+		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: stageWebLight(style, c.Theme().Dark), loaded: loaded, controls: a.stageControls.shown,
 		duration: a.pl.Duration(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name}
 	if key.bg == "" {
 		key.bg = "latent"
