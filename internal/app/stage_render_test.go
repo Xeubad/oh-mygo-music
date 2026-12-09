@@ -209,9 +209,7 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
-		// 样式面板按表现方式分组，场景组在首屏下方，先滚到窗口里再点。
-		tt.Scroll(450, 320, 0, 300)
-		settled(tt)
+		// 律动组收起后场景组已回到首屏，不能再滚动，否则会把它推出视口。
 		if err := tt.Click(style); err != nil {
 			t.Fatal(err)
 		}
