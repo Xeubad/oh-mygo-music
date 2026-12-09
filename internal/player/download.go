@@ -35,24 +35,34 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if f, st, ok := p.Cache.find(t.Source, t.ID, quality); ok {
-		if t.PlaybackID == "" || st.PlaybackID == t.PlaybackID {
-			return &Song{Type: st.Type, PlaybackID: st.PlaybackID, file: f, st: st}, nil
+	return p.FindSongWithStream(src, t, quality, nil)
+}
+
+// FindSongWithStream 接收已经解析好的流，避免一次发布里对同一首歌重复解析。
+// st 为 nil 时才按 src 解析；缓存命中时仍优先用缓存，和 FindSongContext 一致。
+func (p *Player) FindSongWithStream(src music.Source, t music.Track, quality string, st *music.Stream) (*Song, error) {
+	if f, cached, ok := p.Cache.find(t.Source, t.ID, quality); ok {
+		if t.PlaybackID == "" || cached.PlaybackID == t.PlaybackID {
+			return &Song{Type: cached.Type, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
 		}
 		f.Close()
 	}
-	if src == nil {
-		return nil, errNoSource
-	}
-	st, err := src.Stream(t.ID, quality)
-	if err != nil {
-		return nil, err
+	if st == nil {
+		if src == nil {
+			return nil, errNoSource
+		}
+		var err error
+		st, err = src.Stream(t.ID, quality)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if st == nil || st.URL == "" {
 		return nil, music.ErrUnavailable
 	}
 	s := &Song{Type: songType(st.Type), PlaybackID: st.PlaybackID, st: st}
 	if path, ok := music.PathOf(st.URL); ok {
+		var err error
 		if s.file, err = os.Open(path); err != nil {
 			return nil, err
 		}

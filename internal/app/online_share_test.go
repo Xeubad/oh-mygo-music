@@ -123,7 +123,7 @@ func TestShareClientProductionContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := client.create(ctx, key, metadata, nil, "", filepath.Clean(audio))
+		result, err := client.create(ctx, key, metadata, nil, "", nil, func(context.Context) (string, error) { return filepath.Clean(audio), nil })
 		if err != nil {
 			t.Fatal(err)
 		}

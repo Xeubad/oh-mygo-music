@@ -176,29 +176,46 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				return
 			}
 		}
-		song, err := player.FindSongContext(ctx, source, track, quality)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 优先只发解析后的直链，让服务端自行下载；本地音乐库等没有直链的源仍走上传。
+		var remote *shareRemoteAudio
+		var resolved *music.Stream
+		if stream, streamErr := source.Stream(track.ID, quality); streamErr == nil {
+			// 本地文件没有可代下的地址，但解析结果可以留给上传路径，避免重复解析。
+			if _, local := music.PathOf(stream.URL); local {
+				resolved = stream
+			}
+			remote = shareRemoteAudioFromStream(track, stream)
 		}
-		if err := ctx.Err(); err != nil {
-			song.Close()
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
-		}
-		audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
-		err = song.SaveToContext(ctx, audioPath)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 只有服务端代下失败（直链过期、CDN 拒绝）才准备音频；闭包写到上面创建的临时目录。
+		prepareAudio := func(prepareCtx context.Context) (string, error) {
+			if err := prepareCtx.Err(); err != nil {
+				return "", err
+			}
+			song, err := player.FindSongWithStream(source, track, quality, resolved)
+			if err != nil {
+				return "", err
+			}
+			// SaveToContext 自己关闭歌曲，失败路径也一样。
+			audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
+			if err := song.SaveToContext(prepareCtx, audioPath); err != nil {
+				return "", err
+			}
+			return audioPath, nil
 		}
 		a.post(func() {
-			if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+			if a.quitting {
+				return
+			}
+			status := T("Uploading online share…")
+			if remote != nil {
+				status = T("Preparing online share…")
+			}
+			if task.update(generation, backgroundTaskRunning, status) {
 				draft.status = task.status
 			}
 		})
 
-		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", audioPath)
+		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", remote, prepareAudio)
 		if err == nil {
 			shareID := result.ID
 			a.post(func() {
@@ -214,6 +231,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					task.status = draft.status
 				}
 			})
+			fallbackUploaded := false
 			for result.URL == "" && result.Status != "failed" && result.Status != "revoked" {
 				select {
 				case <-ctx.Done():
@@ -229,6 +247,21 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					break
 				}
 				result = updated
+				// 服务端代下失败会退回 awaiting_upload；这里补一次上传，不把直链问题暴露给用户。
+				if result.Status == "awaiting_upload" && remote != nil && !fallbackUploaded {
+					fallbackUploaded = true
+					a.post(func() {
+						if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+							draft.status = task.status
+						}
+					})
+					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio)
+					if uploadErr != nil {
+						err = uploadErr
+						break
+					}
+					result = uploaded
+				}
 			}
 		}
 		if err != nil {
