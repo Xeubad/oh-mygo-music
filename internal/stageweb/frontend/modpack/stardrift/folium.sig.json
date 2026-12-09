@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "stardrift",
+  "modVersion": "1.39.0",
+  "digest": "sha256:61bbebf472fcd45193273c55355da4f5b09f04a5b0bc9fdf5a1d04805e50dc2d",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-11-08T01:08:29.565Z",
+  "signature": "yWAqJjh49FetyQZ8xFONwe7CgR8+7Pa+XByJJGXXgvsYibsta7LkWIjvVQ2L5ue/8l8XcDSNVzBoZwoYmuFpBg=="
+}

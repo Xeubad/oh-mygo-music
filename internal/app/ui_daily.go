@@ -94,14 +94,17 @@ func (a *app) featureCard(c *ui.Context, sec *music.Section, pageID string, at i
 				ui.Text(c, sec.Title).FontSize(32).FontWeight(800).LetterSpacing(-0.8).LineHeight(1.15)
 				ui.Text(c, dailyArtists(songs)).FontSize(13).TextColor(white.Alpha(0.8)).MaxLines(1)
 				ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Children(func() {
-					a.dailyPlayButton(c.Key("play"), songs, ours, playing)
+					a.dailyPlayButton(c.Key("play"), sec.Title, songs, ours, playing)
+					if b := pillButton(c.Key("browse-wall"), iconWall, T("Browse as Wall"), white.Alpha(0.16), white); b.Clicked() {
+						a.browseWall(sec.Title, songs)
+					}
 					if a.library.signedOut() && pillButton(c.Key("login"), iconUser, T("Sign In"), white.Alpha(0.16), white).Clicked() {
 						a.promptSignIn(a.library)
 					}
 				})
 			})
 			if showPicks {
-				a.dailyPicks(c, songs, ours)
+				a.dailyPicks(c, sec.Title, songs, ours)
 			}
 			if showStack {
 				a.dailyStack(c, songs, hovered && !still, out)
@@ -312,7 +315,7 @@ func dailyArtists(songs []music.Track) string {
 
 // dailyPlayButton plays the songs; while they play it says so, its
 // bars dancing, and pauses them; paused, it goes on.
-func (a *app) dailyPlayButton(c *ui.Context, songs []music.Track, ours, playing bool) {
+func (a *app) dailyPlayButton(c *ui.Context, title string, songs []music.Track, ours, playing bool) {
 	ink := ui.Hex("#1d1d1f")
 	// As wide hovered as not: narrower, it would leave the pointer, and flicker
 	// between the two.
@@ -362,14 +365,14 @@ func (a *app) dailyPlayButton(c *ui.Context, songs []music.Track, ours, playing 
 		if ours {
 			a.pl.TogglePlay()
 		} else {
-			a.pl.PlayQueue(songs, firstPlayable(songs))
+			a.playQueueFrom(title, songs, firstPlayable(songs))
 		}
 	}
 }
 
 // dailyPicks lists the first songs, numbered, the one playing with
 // its bars; each plays the songs from it.
-func (a *app) dailyPicks(c *ui.Context, songs []music.Track, ours bool) {
+func (a *app) dailyPicks(c *ui.Context, title string, songs []music.Track, ours bool) {
 	cur := a.pl.Current()
 	ui.Column(c.Key("picks")).Width(236).Shrink(0).Gap(2).Children(func() {
 		for i := range min(3, len(songs)) {
@@ -396,7 +399,7 @@ func (a *app) dailyPicks(c *ui.Context, songs []music.Track, ours bool) {
 				})
 			})
 			if row.Clicked() {
-				a.pl.PlayTrack(songs, i)
+				a.playTrackFrom(title, songs, i)
 			}
 		}
 	})
@@ -415,7 +418,8 @@ func (a *app) dailyStack(c *ui.Context, songs []music.Track, fanned bool, out fl
 				pose = ui.Pose{Rotate: -9 * float32(i), X: -10 * float32(i), Y: -2}
 			}
 			cov := ui.Box(c.Key(i)).Absolute().Left(sleeveLeft-30*float32(i)).Top((sleeveSize-size)/2).Size(size, size).Radius(10).
-				Opacity(1-0.12*float32(i)).Shadow(0, 10, 22, -6, ui.RGBA(0, 0, 0, 0.45))
+				Opacity(1-0.12*float32(i)).Shadow(0, 10, 22, -6, ui.RGBA(0, 0, 0, 0.45)).
+				Label(Tf("%s cover", songs[i].Name)).ContextMenu(a.songItems(&songs[i], ""))
 			cov.AnimatePose(pose, spring)
 			cov.Children(func() { a.coverFill(c, songs[i].Album.ImageURL, 240, 10) })
 		}
@@ -426,9 +430,10 @@ func (a *app) dailyStack(c *ui.Context, songs []music.Track, fanned bool, out fl
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				drawRecord(p, r, bitmap(a.art.get(sized(songs[0].Album.ImageURL, 240), false)), float32(a.dailySpin.angle))
 			})
-		// The sleeve.
+		// 窄窗口隐藏歌曲预览行，封面仍须提供对应单曲菜单，不能把整批推荐替换入队。
 		sleeve := ui.Box(c.Key("sleeve")).Absolute().Left(sleeveLeft).Top(0).Size(sleeveSize, sleeveSize).Radius(12).
-			Shadow(0, 16, 30, -8, ui.RGBA(0, 0, 0, 0.5))
+			Shadow(0, 16, 30, -8, ui.RGBA(0, 0, 0, 0.5)).
+			Label(Tf("%s cover", songs[0].Name)).ContextMenu(a.songItems(&songs[0], ""))
 		sleeve.AnimatePose(ui.Pose{Rotate: -2 * b2f(fanned), Y: -3 * b2f(fanned)}, spring)
 		sleeve.Children(func() {
 			a.coverFill(c, songs[0].Album.ImageURL, 400, 12)

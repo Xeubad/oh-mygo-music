@@ -154,7 +154,7 @@ func (a *app) aggregateLibrary(c *ui.Context, lib *library, p palette, _ bool) {
 					track := &section.Tracks[trackIndex]
 					ui.Column(c.Key([2]int{sectionIndex, trackIndex})).Gap(2).Children(func() {
 						// 播放器收到原 section 的完整切片，筛选只隐藏行，不改队列候选及顺序。
-						a.trackRowPlay(c, section.Tracks, trackIndex, false, "", func() {
+						a.trackRowPlay(c, section.Tracks, trackIndex, false, "", false, func() {
 							if view.busy {
 								return
 							}

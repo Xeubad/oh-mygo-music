@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 )
 
@@ -28,19 +29,43 @@ type settings struct {
 	AIEnabled bool   `json:"aiEnabled"`
 	AIBaseURL string `json:"aiBaseUrl,omitempty"`
 	AIModel   string `json:"aiModel,omitempty"`
-	// AIWebSearch 允许服务商自己的联网增强；默认关闭。
+	// AIWebProvider 联网方式：off 不联网；native 用服务商自己的联网增强；
+	// tavily / anysearch 由应用先搜索再拼进提示词。空值兼容旧配置。
+	AIWebProvider string `json:"aiWebProvider,omitempty"`
+	// AIWebSearch 旧版布尔开关，只读它迁移成 aiWebProvider，不再写入。
 	AIWebSearch bool `json:"aiWebSearch,omitempty"`
 	// AIAutoAdd 高置信度时直接写入；默认关闭。
 	AIAutoAdd bool `json:"aiAutoAdd,omitempty"`
 	// AIAutoSuggestDisabled 关闭喜欢后的自动推荐；默认开启，所以存反向值。
 	AIAutoSuggestDisabled bool `json:"aiAutoSuggestDisabled,omitempty"`
+	// AIManualSamples 手动建议时每张歌单给模型看的歌曲数；越大越准，消耗越多。
+	// 不用 omitempty，显式设成 0（只看歌单名）也要能存下来。
+	AIManualSamples int `json:"aiManualSamples"`
+	// AIAutoSamples 喜欢后自动建议的样本数；默认 0，保持后台请求轻量。
+	AIAutoSamples int `json:"aiAutoSamples"`
 	// DisabledPlugins are the IDs of the plugins turned off. All are on until
 	// then, the built-in one included.
 	DisabledPlugins []string `json:"disabledPlugins,omitempty"`
-	// PluginsChecked is when plugins were last checked for new versions, once a
-	// day, and PluginUpdates the versions found, by plugin.
+	// PlayReportOff 关闭全部播放上报（听歌打卡）。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关闭后才跨重启保留。
+	PlayReportOff bool `json:"playReportOff,omitempty"`
+	// PlayReportOffSources 是单独关掉播放上报的源，其余源照常回传。
+	PlayReportOffSources []string `json:"playReportOffSources,omitempty"`
+	// PluginsChecked is when plugins were last checked for new versions, at each
+	// start, and PluginUpdates the versions found, by plugin.
 	PluginsChecked time.Time         `json:"pluginsChecked,omitzero"`
 	PluginUpdates  map[string]string `json:"pluginUpdates,omitempty"`
+	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关闭后才跨重启保留。
+	PluginAutoUpdateOff bool `json:"pluginAutoUpdateOff,omitempty"`
+	// RoamPicks 是聚合漫游每个来源选中的站点，RoamWeights 是每轮取几首，
+	// RoamClosed 是听众主动关掉的来源；三者都跨重启保留。
+	RoamPicks   map[string]string `json:"roamPicks,omitempty"`
+	RoamWeights map[string]int    `json:"roamWeights,omitempty"`
+	RoamClosed  map[string]bool   `json:"roamClosed,omitempty"`
+	// RoamBatch 是聚合漫游每次刷新取几首：8 / 16 / 24 / 40，0 表示默认 8。
+	// 歌多时封面墙更满，不再是几首来回铺。
+	RoamBatch int `json:"roamBatch,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -56,13 +81,17 @@ type settings struct {
 	// Quality is what's asked of sources: standard, high or lossless. A source
 	// may ignore it.
 	Quality string `json:"quality"`
+	// PlaybackSpeed 是内容时间倍率（0.5–3），0 表示旧配置，按原速处理。
+	PlaybackSpeed float64 `json:"playbackSpeed"`
 	// 空值表示沿用播放音质（Quality），显式设置时作为下载的默认请求音质。
 	DownloadQuality string `json:"downloadQuality,omitempty"`
 	// DownloadDirectory 为默认下载文件夹；空值表示使用系统默认下载目录。
 	DownloadDirectory string `json:"downloadDirectory,omitempty"`
+	// 空值沿用「歌手 - 歌名」，兼容还没有命名偏好的旧配置。
+	DownloadName   string `json:"downloadName,omitempty"`
+	DownloadLyrics bool   `json:"downloadLyrics,omitempty"`
 	// PromptDownload 控制下载前是否弹出确认窗口；正值不省略以兼容缺省配置默认开启。
-	BetterLyricsLyricsWrite bool `json:"betterLyricsLyricsWrite"`
-	PromptDownload          bool `json:"promptDownload"`
+	PromptDownload bool `json:"promptDownload"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// 保存显式关闭的值，旧配置缺少此项时仍采用默认开启。
@@ -86,12 +115,22 @@ type settings struct {
 	CardTemplate            string          `json:"cardTemplate,omitempty"`
 	CardSquare              bool            `json:"cardSquare,omitempty"`
 	CardDirectory           string          `json:"cardDirectory,omitempty"`
+	StageVideoDirectory     string          `json:"stageVideoDirectory,omitempty"`
+	StageVideoLanguage      string          `json:"stageVideoLanguage,omitempty"`
 	// ShareServerURL is the user's own HTTPS service; its token is stored in the OS credential store.
 	ShareServerURL string `json:"shareServerUrl,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
-	StageStyle     string `json:"stageStyle,omitempty"`
-	StageIntensity string `json:"stageIntensity,omitempty"`
+	StageStyle         string                      `json:"stageStyle,omitempty"`
+	StageBackground    string                      `json:"stageBackground,omitempty"`
+	StageBackgroundURL string                      `json:"stageBackgroundURL,omitempty"`
+	StageBeatMode      string                      `json:"stageBeatMode,omitempty"`
+	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
+	StageIntensity     string                      `json:"stageIntensity,omitempty"`
+	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
+	// StageRandom 按歌曲身份为每首歌固定随机样式和背景；手动改过样式的
+	// 歌保持手动选择。AI 配色仍由「Generate Song Colors」单独触发。
+	StageRandom bool `json:"stageRandom,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
 	// PlayerStyle is how Now Playing shows the song playing
@@ -110,6 +149,8 @@ type settings struct {
 	Normalize           bool `json:"normalize"`
 	CrossfadeEnabled    bool `json:"crossfadeEnabled"`
 	CrossfadeDurationMs int  `json:"crossfadeDurationMs"`
+	// AutoMixEnabled 按节拍决定淡化长度；节奏不清楚时仍用 CrossfadeDurationMs。
+	AutoMixEnabled bool `json:"autoMixEnabled"`
 	// 开启默认项不能省略 false，否则重启会丢失用户关闭的选择。
 	PlaybackFadeEnabled bool `json:"playbackFadeEnabled"`
 	PauseFadeOutMs      int  `json:"pauseFadeOutMs"`
@@ -120,10 +161,37 @@ type settings struct {
 	HotComments bool `json:"hotComments"`
 	// BetterLyricsIntegration shares playback and source lyrics over loopback when enabled.
 	BetterLyricsIntegration bool `json:"betterLyricsIntegration"`
+	// 独立授权默认关闭，旧版本只读联动不能在升级后自动获得写权限。
+	BetterLyricsLyricsWrite bool `json:"betterLyricsLyricsWrite"`
+	// 正值延后歌词；单曲值是完整覆盖，不与全局默认相加，显式 0 也要保留。
+	LyricsOffsetMs    int            `json:"lyricsOffsetMs,omitempty"`
+	SongLyricsOffsets map[string]int `json:"songLyricsOffsets,omitempty"`
 	// Fog fills Now Playing's backdrop with fog of the cover's color,
 	// rising and swelling with the bass: an experiment the listener turns
 	// on.
 	Fog bool `json:"fog"`
+	// MVBackground shows a song's online MV quietly behind the lyrics
+	// (在线 MV 背景)：默认开启，绑定过的歌才有画面。
+	MVBackground bool    `json:"mvBackground"`
+	MVScale      float64 `json:"mvScale"`
+	MVBlur       float64 `json:"mvBlur"`
+	MVBrightness float64 `json:"mvBrightness"`
+	MVOverlay    float64 `json:"mvOverlay"`
+	MVPanX       float64 `json:"mvPanX"`
+	MVPanY       float64 `json:"mvPanY"`
+	MVHideLyrics bool    `json:"mvHideLyrics"`
+	MVQuality    int     `json:"mvQuality"`
+	MV60FPS      bool    `json:"mv60fps"`
+	// MVAutoMatch 自动匹配 MV：MV 页签打开而当前歌还没有绑定时，后台搜一条
+	// 结果足够确定的 MV 直接绑上（门槛见 mv.AutoMatch）。默认开启，
+	// 只有真的在 MV 页签看的时候才联网。
+	MVAutoMatch bool `json:"mvAutoMatch"`
+	// MVSource 是首选的 MV 源：搜索、自动匹配和取流失败回退都先试它，
+	// 另一个源作为兜底。空值和未知值按网易处理。
+	MVSource string `json:"mvSource,omitempty"`
+	// MVUsePluginLogin 记住听众选过「使用插件登录」：下次启动直接复用插件的
+	// B 站登录，不用再点一次；插件自己退出登录后复用自然失效。
+	MVUsePluginLogin bool `json:"mvUsePluginLogin"`
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`
@@ -138,7 +206,35 @@ type settings struct {
 	// SearchAll 让搜索一次问遍每个能搜的来源；关闭时只搜当前来源。
 	SearchAll bool `json:"searchAll,omitempty"`
 
+	// 墙的显示设置，只存在本机，不写到音源。
+	// WallScale 是墙的视角倍率：0.5 / 0.75 / 1 / 1.25，四档吸附；0 表示默认 1。
+	WallScale float64 `json:"wallScale,omitempty"`
+	// WallZoom 是旧版的视角字段（far / near），只用来迁移到 WallScale。
+	WallZoom string `json:"wallZoom,omitempty"`
+	// WallTintLevel 是普通封面叠的染色强度：off / weak / medium / strong。
+	// 空值按 medium，旧配置里没有这项时也是中档。
+	WallTintLevel string `json:"wallTintLevel,omitempty"`
+	// WallLightsOut 关灯：除正在播放的大卡外，整面墙只剩隐约的轮廓。
+	WallLightsOut bool `json:"wallLightsOut,omitempty"`
+	// WallIndexOff 关掉封面左上角的序号。反向存储：默认显示。
+	WallIndexOff bool `json:"wallIndexOff,omitempty"`
+	// WallFollowOff 关掉切歌时镜头自动跟随。反向存储：旧配置没有这项时
+	// 保持默认跟随，听众明确关掉后才跨重启保留。
+	WallFollowOff bool `json:"wallFollowOff,omitempty"`
+	// WallTranslationOff 关掉墙里大卡的歌词翻译。只影响墙，不动播放页的译文。
+	WallTranslationOff bool `json:"wallTranslationOff,omitempty"`
+	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
+	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
+	WallMode bool `json:"wallMode,omitempty"`
+	// WallReshuffle 让墙模式下手动切歌时重排待播：当前和已播的次序不动，
+	// 只换后面，墙不会一直是同一批封面。
+	WallReshuffle bool `json:"wallReshuffle,omitempty"`
+
 	path string // where they were loaded from, and are saved to
+}
+
+func defaultSettings() settings {
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
 }
 
 type coverBackdropStyle struct {
@@ -154,10 +250,6 @@ func (s coverBackdropStyle) shadeScale() float32 {
 	return 0.45 + 1.1*clamp01(float32(s.Shade/100))
 }
 
-func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260}
-}
-
 func (s settings) playbackTransitions() player.TransitionSettings {
 	crossfade, pause, play := s.CrossfadeDurationMs, s.PauseFadeOutMs, s.PlayFadeInMs
 	if crossfade < 1000 || crossfade > 12000 {
@@ -169,7 +261,7 @@ func (s settings) playbackTransitions() player.TransitionSettings {
 	if play < 50 || play > 1000 {
 		play = 260
 	}
-	return player.TransitionSettings{Crossfade: s.CrossfadeEnabled, CrossfadeDuration: time.Duration(crossfade) * time.Millisecond, PlaybackFade: s.PlaybackFadeEnabled, PauseFadeOut: time.Duration(pause) * time.Millisecond, PlayFadeIn: time.Duration(play) * time.Millisecond}
+	return player.TransitionSettings{Crossfade: s.CrossfadeEnabled, CrossfadeDuration: time.Duration(crossfade) * time.Millisecond, AutoMix: s.AutoMixEnabled, PlaybackFade: s.PlaybackFadeEnabled, PauseFadeOut: time.Duration(pause) * time.Millisecond, PlayFadeIn: time.Duration(play) * time.Millisecond}
 }
 
 func settingsPath() (string, error) {
@@ -186,12 +278,104 @@ func loadSettings() settings {
 	if path, err := settingsPath(); err == nil {
 		if b, err := os.ReadFile(path); err == nil {
 			json.Unmarshal(b, &s)
+			// 早期用 classic 或空串保存流光；下架样式同样回到菜单里的流光。
+			s.StageStyle = stageStyleChoice(s.StageStyle).id
+			s.LyricsOffsetMs = min(lyricOffsetLimit, max(-lyricOffsetLimit, s.LyricsOffsetMs))
+			// 旧配置没有倍率字段（0），按原速；超出范围的写回时收进 0.5–3。
+			if s.PlaybackSpeed == 0 {
+				s.PlaybackSpeed = 1
+			}
+			s.PlaybackSpeed = min(3, max(0.5, s.PlaybackSpeed))
+			for key, value := range s.SongLyricsOffsets {
+				clamped := min(lyricOffsetLimit, max(-lyricOffsetLimit, value))
+				if clamped != value {
+					s.SongLyricsOffsets[key] = clamped
+				}
+			}
 			s.CoverBackdropStyle.Blur = min(100, max(0, s.CoverBackdropStyle.Blur))
 			s.CoverBackdropStyle.Shade = min(100, max(0, s.CoverBackdropStyle.Shade))
+			s.MVScale = min(220, max(100, s.MVScale))
+			s.MVBlur = min(16, max(0, s.MVBlur))
+			s.MVBrightness = min(140, max(60, s.MVBrightness))
+			s.MVOverlay = min(60, max(0, s.MVOverlay))
+			s.MVPanX = min(60, max(-60, s.MVPanX))
+			s.MVPanY = min(60, max(-60, s.MVPanY))
+			if s.MVQuality != 480 && s.MVQuality != 720 && s.MVQuality != 1080 {
+				s.MVQuality = 1080
+			}
+			// 漫游批量只认 8 / 16 / 24 / 40，其他值回落到默认。
+			switch s.RoamBatch {
+			case 0, 8, 16, 24, 40:
+			default:
+				s.RoamBatch = 0
+			}
+			if s.MVSource != string(mv.SourceNetease) && s.MVSource != string(mv.SourceBilibili) {
+				s.MVSource = string(mv.SourceNetease)
+			}
+			// 旧版布尔联网开关迁移：开过就当作原生的服务商联网增强；
+			// 新字段已有值时以新字段为准，不再覆盖。
+			if s.AIWebSearch && s.AIWebProvider == "" {
+				s.AIWebProvider = "native"
+			}
+			// 旧版三档视角迁移到四档倍率；写回时只保留新字段。
+			if s.WallScale <= 0 {
+				switch s.WallZoom {
+				case "far":
+					s.WallScale = 0.75
+				case "near":
+					s.WallScale = 1.25
+				default:
+					s.WallScale = 1
+				}
+			}
+			s.WallZoom = ""
 		}
 		s.path = path
 	}
 	return s
+}
+
+// wallScaleOf 是墙的视角倍率；没设过时是默认档 1。
+func (s settings) wallScaleOf() float64 {
+	if s.WallScale <= 0 {
+		return 1
+	}
+	return min(1.25, max(0.5, s.WallScale))
+}
+
+// tintLevelOrMedium 是设置里存的染色档位，空值按中档。
+func (s settings) tintLevelOrMedium() string {
+	if s.WallTintLevel == "" {
+		return "medium"
+	}
+	return s.WallTintLevel
+}
+
+// roamBatchOptions 是每次刷新可选的首数；默认 8 首，歌多时墙更满。
+var roamBatchOptions = []int{8, 16, 24, 40}
+
+// roamBatchOf 是聚合漫游每次取几首；没设过或存了别的值时按默认 8。
+func (s settings) roamBatchOf() int {
+	for _, n := range roamBatchOptions {
+		if s.RoamBatch == n {
+			return n
+		}
+	}
+	return 8
+}
+
+// wallTintAlphaOf 是普通封面叠的染色强度；空值按中档，和 MyMusic 的默认一致。
+func (s settings) wallTintAlphaOf() float32 {
+	switch s.WallTintLevel {
+	case "off":
+		return 0
+	case "weak":
+		return 0.32
+	case "strong":
+		return 0.70
+	default:
+		return 0.52
+	}
 }
 
 // save keeps the settings where they were loaded from; defaults that were
@@ -205,6 +389,10 @@ func (s settings) save() error {
 	if err != nil {
 		return err
 	}
+	return atomicWrite(path, b)
+}
+
+func atomicWrite(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

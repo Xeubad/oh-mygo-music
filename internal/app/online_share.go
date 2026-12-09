@@ -36,6 +36,10 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		draft.status = T("Could not connect to share service")
 		return
 	}
+	// 草稿在上次发布后被编辑过时，旧快照已不能代表本次发布，必须重新生成。
+	if !a.onlineLinkMatchesDraft(draft) {
+		draft.metadata, draft.cardSnapshot, draft.shareCover = nil, nil, nil
+	}
 	metadata, err := a.onlineShareMetadata(draft)
 	if err != nil {
 		draft.onlineError = err
@@ -93,12 +97,19 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	draft.onlinePublishing, draft.onlineError, draft.status = true, nil, T("Checking existing shares…")
 	task := draft.backgroundTask
 	if task == nil || task.removed {
-		task = a.newBackgroundTask(T("Online Sharing"), draft.track.Name+" · "+draft.track.ArtistNames())
+		summary := T("Online Sharing")
+		if artists := draft.track.ArtistNames(); artists != "" {
+			summary += " · " + artists
+		}
+		task = a.newBackgroundTask(draft.track.Name, summary)
+		task.kind = backgroundTaskShare
 		draft.backgroundTask = task
 	}
 	task.open = func() { a.openBackgroundShare(draft) }
 	task.key = taskKey
 	task.state, task.status, task.hidden = backgroundTaskRunning, draft.status, false
+	// 检查、准备和服务端处理都没有真实比例，先给长度未知的活动条；上传时才换成字节进度。
+	task.progress = shareIndeterminateProgress()
 	task.generation++
 	task.retry = nil
 	draft.shareClient = client
@@ -108,7 +119,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		presentation := a.sharePresentation(draft)
 		card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(),
 			Template: presentation.template, Square: presentation.square,
-			Cover: draft.cover, Lines: a.shareFragment(draft)}
+			Cover: draft.cover, Lines: a.shareFragment(draft), QR: draft.qrPlacement()}
 		draft.cardSnapshot = &card
 	}
 	generation := task.generation
@@ -138,6 +149,10 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		defer cancel()
 		// 查询放在下载之前，重新打开面板或重启应用也能直接复用服务端的有效快照。
 		reused, err := client.reuse(ctx, metadata, cover)
+		if err != nil {
+			// 查询失败不能盲目再传一份，但网络抖动经常只影响第一次：重试一次再判失败。
+			reused, err = client.reuse(ctx, metadata, cover)
+		}
 		if err != nil || reused != nil {
 			a.finishOnlineShare(draft, reused, err, generation, requestSnapshot)
 			return
@@ -167,34 +182,54 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				return
 			}
 		}
-		song, err := player.FindSongContext(ctx, source, track, quality)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 优先只发解析后的直链，让服务端自行下载；本地音乐库等没有直链的源仍走上传。
+		var remote *shareRemoteAudio
+		var resolved *music.Stream
+		if stream, streamErr := source.Stream(track.ID, quality); streamErr == nil {
+			// 本地文件没有可代下的地址，但解析结果可以留给上传路径，避免重复解析。
+			if _, local := music.PathOf(stream.URL); local {
+				resolved = stream
+			}
+			remote = shareRemoteAudioFromStream(track, stream)
 		}
-		if err := ctx.Err(); err != nil {
-			song.Close()
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
-		}
-		audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
-		err = song.SaveToContext(ctx, audioPath)
-		if err != nil {
-			a.finishOnlineShare(draft, nil, err, generation, requestSnapshot)
-			return
+		// 只有服务端代下失败（直链过期、CDN 拒绝）才准备音频；闭包写到上面创建的临时目录。
+		prepareAudio := func(prepareCtx context.Context) (string, error) {
+			if err := prepareCtx.Err(); err != nil {
+				return "", err
+			}
+			song, err := player.FindSongWithStream(prepareCtx, source, track, quality, resolved)
+			if err != nil {
+				return "", err
+			}
+			// SaveToContext 自己关闭歌曲，失败路径也一样。
+			audioPath := filepath.Join(tempDir, songFileName(&track, song.Type))
+			if err := song.SaveToContext(prepareCtx, audioPath); err != nil {
+				return "", err
+			}
+			return audioPath, nil
 		}
 		a.post(func() {
-			if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+			if a.quitting {
+				return
+			}
+			status := T("Uploading online share…")
+			if remote != nil {
+				status = T("Preparing online share…")
+			}
+			if task.update(generation, backgroundTaskRunning, status) {
 				draft.status = task.status
 			}
 		})
 
-		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", audioPath)
+		uploadProgress := a.shareUploadProgress(task, generation)
+		result, err := client.create(ctx, idempotencyKey, metadata, cover, "image/png", remote, prepareAudio, uploadProgress)
 		if err == nil {
 			shareID := result.ID
 			a.post(func() {
 				if !a.quitting && !task.removed && task.generation == generation && task.state == backgroundTaskRunning {
 					draft.onlineID = shareID
+					// 服务端接管后不再有客户端字节进度，换回长度未知的活动条。
+					task.progress = shareIndeterminateProgress()
 				}
 			})
 		}
@@ -205,6 +240,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					task.status = draft.status
 				}
 			})
+			fallbackUploaded := false
 			for result.URL == "" && result.Status != "failed" && result.Status != "revoked" {
 				select {
 				case <-ctx.Done():
@@ -220,6 +256,21 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					break
 				}
 				result = updated
+				// 服务端代下失败会退回 awaiting_upload；这里补一次上传，不把直链问题暴露给用户。
+				if result.Status == "awaiting_upload" && remote != nil && !fallbackUploaded {
+					fallbackUploaded = true
+					a.post(func() {
+						if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
+							draft.status = task.status
+						}
+					})
+					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio, uploadProgress)
+					if uploadErr != nil {
+						err = uploadErr
+						break
+					}
+					result = uploaded
+				}
 			}
 		}
 		if err != nil {
@@ -323,6 +374,33 @@ func (a *app) playSharePreview(draft *shareDraft) {
 	draft.clipPreviewActive = true
 }
 
+// shareIndeterminateProgress 表示长度未知：ui.Progress 用负值画活动动画。
+func shareIndeterminateProgress() *float64 {
+	value := -1.0
+	return &value
+}
+
+// shareUploadProgress 把上传字节节流到 1% 再更新任务，避免每个数据块都刷新界面。
+func (a *app) shareUploadProgress(task *backgroundTask, generation uint64) func(written, total int64) {
+	lastPercent := -1
+	return func(written, total int64) {
+		if total <= 0 || written <= 0 {
+			return
+		}
+		percent := int(written * 100 / total)
+		if percent == lastPercent {
+			return
+		}
+		lastPercent = percent
+		value := float64(written) / float64(total)
+		a.post(func() {
+			if !a.quitting && task.generation == generation && task.state == backgroundTaskRunning {
+				task.progress = &value
+			}
+		})
+	}
+}
+
 func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err error, generation uint64, snapshot string) {
 	a.post(func() {
 		task := draft.backgroundTask
@@ -332,6 +410,8 @@ func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err erro
 		draft.onlinePublishing = false
 		draft.onlineError = err
 		if err != nil {
+			// 失败原因只在界面上给一句通用文案；打出来才能在 dev 日志里定位是哪一步。
+			fmt.Printf("share publish failed: %v\n", err)
 			draft.status = T("Could not publish online share")
 			if errors.Is(err, context.Canceled) {
 				draft.status = T("Online sharing cancelled")
@@ -396,13 +476,16 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		Quality:             draft.onlineQuality,
 		Template:            template,
 		CardSquare:          presentation.square,
-		DefaultView:         draft.onlineDefaultView,
 		Mode:                draft.onlineMode,
 		DurationMs:          draft.track.Length().Milliseconds(),
 		SelectedLineIndexes: selectedIndexes(draft.selected),
 		SourceURL:           sharecard.PageURL(draft.track.URL),
 		Lyrics:              []shareLyricLine{},
 	}
+	// 舞台外观跟着作品走：听众在桌面调好的样式、配色和参数，分享页照同一份复现。
+	stage := a.shareStageFor(&draft.track)
+	metadata.StageStyle, metadata.StageAppearance, metadata.StageBg = stage.Style, stage.Appearance, stage.Bg
+	metadata.StageTheme, metadata.StageTuning, metadata.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
 	if draft.recordingSource != nil {
 		metadata.SourceID = draft.recordingSource.Platform
 		metadata.AccountID = draft.recordingSource.AccountID

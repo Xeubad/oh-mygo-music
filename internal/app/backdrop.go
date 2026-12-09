@@ -109,18 +109,19 @@ const backdropFade = 700 * time.Millisecond
 // backdropCache is the backdrop as last painted, and where the fog's
 // drift and its pulse are.
 type backdropCache struct {
-	canvas *ui.Canvas
-	before *ui.Canvas // the song before's, fading out over it
-	fadeAt time.Time  // when it began to
-	art    *artwork
-	tint   ui.Color
-	fog    bool
-	hasBmp bool      // 当前画布是否显示清晰封面，用于在封面就绪或开关变化后重绘。
-	at     time.Time // when it was painted
-	drift  float64   // the clouds' time, in seconds, which stops on pause
-	speed  float64   // how fast drift goes: 1 playing, 0 paused
-	level  barState
-	last   time.Time
+	covered ui.Rect // 本次布局中被不透明歌词舞台遮住的部分；热评淡入或无歌词时为空。
+	canvas  *ui.Canvas
+	before  *ui.Canvas // the song before's, fading out over it
+	fadeAt  time.Time  // when it began to
+	art     *artwork
+	tint    ui.Color
+	fog     bool
+	hasBmp  bool      // 当前画布是否显示清晰封面，用于在封面就绪或开关变化后重绘。
+	at      time.Time // when it was painted
+	drift   float64   // the clouds' time, in seconds, which stops on pause
+	speed   float64   // how fast drift goes: 1 playing, 0 paused
+	level   barState
+	last    time.Time
 }
 
 // browseBackdropCache 单独维护浏览页的封面氛围状态，避免与正在播放页互相踩踏。
@@ -290,7 +291,18 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur 
 				}
 			})
 		}
-		p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
+		// 上下控件露出的封面仍按原坐标采样，避免每帧在不透明的波光下面多贴一张整屏图。
+		if cut := bd.covered; cut.W == r.W && cut.X == r.X && cut.Y > r.Y && cut.Y+cut.H < r.Y+r.H {
+			top, foot := cut.Y-r.Y, cut.Y+cut.H-r.Y
+			drawStrip := func(y, h float32) {
+				p.ImageRegion(bd.canvas.Bitmap(), ui.Rect{Y: y / r.H * float32(ch), W: float32(cw), H: h / r.H * float32(ch)}, ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: h}, ui.ImageOptions{})
+			}
+			drawStrip(0, top)
+			drawStrip(foot, r.H-foot)
+		} else {
+			p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
+		}
+		// 模糊与压暗是可在设置里实时调整的，每帧叠加，不写进缓存画布。
 		if !fog && hasBmp {
 			drawBackdropEffects(p, r, art, soft, shade)
 		}

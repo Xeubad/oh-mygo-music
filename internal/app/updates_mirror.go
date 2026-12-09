@@ -1,0 +1,371 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	neturl "net/url"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// 更新镜像：GitHub 直连之外再挂多路代理，参考 myMusic 的多源更新。
+// 只改变"从哪里取字节"，清单里的 Ed25519 签名仍由 mygo.Updater 用构建时的公钥校验，
+// 镜像改过内容会被拒绝安装，所以多挂几路不降低安全性。
+var updateMirrorPrefixes = []string{
+	"https://gh-proxy.com/",
+	"https://gh-proxy.org/",
+	"https://ghfast.top/",
+	"https://ghfile.geekertao.top/",
+	"https://gh.3w.pm/",
+	"https://cors.isteed.cc/",
+	"https://ghproxy.net/",
+}
+
+// updateProbeTimeout 是测速的总时限：某一路半天不回就按不可用处理，
+// 不能让更新检查被最慢的镜像拖住。
+const updateProbeTimeout = 3 * time.Second
+
+// updateProbeBytes 是实测吞吐时每路只取开头的一段。16 MB 的安装包
+// 没必要为排序整段下载；256 KB 足够看出带宽量级。
+const updateProbeBytes = 256 << 10
+
+// 下载速度门槛：一条线路在 updateGateWindow 内必须至少给出 updateGateBytes，
+// 否则视为卡住，自动换下一条并从已下载位置续传。与 myMusic 的
+// 「5 秒 1 MB」门槛一致。变量是为了测试能缩短等待。
+var (
+	updateGateWindow       = 5 * time.Second
+	updateGateBytes  int64 = 1 << 20
+)
+
+// updateHTTP 只对"连得上、给得出响应头"设时限：安装包慢慢下不打断，
+// 而某一路半天不给响应头就换下一路。整体超时交给调用方的 ctx。
+var updateHTTP = &http.Client{Transport: &http.Transport{
+	DialContext:           (&net.Dialer{Timeout: 6 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   8 * time.Second,
+	ResponseHeaderTimeout: 8 * time.Second,
+	ForceAttemptHTTP2:     true,
+}}
+
+// mirrorSource 是 mygo.Updater 的更新源：从 GitHub Releases 取本平台的清单，
+// 再按清单里的地址取安装包，每一步都并发测速后逐路重试。
+type mirrorSource struct {
+	repo string // owner/name，来自 release.json
+	base string // 测试用；空表示 https://github.com
+}
+
+func (m mirrorSource) baseURL() string {
+	if m.base != "" {
+		return strings.TrimSuffix(m.base, "/")
+	}
+	return "https://github.com"
+}
+
+// Manifest 取当前平台的最新正式版清单。latest/download 会稳定指向最新
+// 正式版的同名资产，省掉一次 GitHub API 请求，也让所有镜像都能直接代理。
+func (m mirrorSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	return m.get(ctx, m.baseURL()+"/"+m.repo+"/releases/latest/download/"+name, orderBySpeed)
+}
+
+// Open 取清单里点名的安装包或增量包，同样逐路重试。清单可能经过镜像，
+// 只接受 GitHub 资产地址，避免被篡改的清单把请求引向本机或内网。
+// 安装包按实测吞吐选路，并带速度门槛：卡住的线路会被换掉。
+func (m mirrorSource) Open(ctx context.Context, url string) (io.ReadCloser, error) {
+	if !isReleaseAssetURL(url) {
+		return nil, fmt.Errorf("refusing update file %q", url)
+	}
+	return m.get(ctx, url, orderByThroughput)
+}
+
+func isReleaseAssetURL(raw string) bool {
+	u, err := neturl.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "github.com" || host == "objects.githubusercontent.com"
+}
+
+// get 并发探测直连和各路镜像，按 probe 排定的顺序逐个尝试，
+// 返回第一个成功的响应体；响应体在读取过程中还能继续换路。
+func (m mirrorSource) get(ctx context.Context, url string, probe func(context.Context, []string) []string) (io.ReadCloser, error) {
+	candidates := probe(ctx, append([]string{url}, mirrorURLs(url)...))
+	var lastErr error
+	for i, candidate := range candidates {
+		body, err := openBody(ctx, candidate, 0)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		mb := &mirrorBody{ctx: ctx, candidates: candidates[i+1:], body: body}
+		mb.armGate()
+		return mb, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no mirror could fetch %s", url)
+	}
+	return nil, lastErr
+}
+
+// openBody 向一条线路要一段响应体。offset 大于 0 时从该位置续传：
+// 支持 Range 的线路返回 206，不支持的返回 200，由这里丢弃已下载部分。
+func openBody(ctx context.Context, url string, offset int64) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	// GitHub 不带 User-Agent 会被拒，镜像也沿用同一套规则。
+	req.Header.Set("User-Agent", "oh-mygo-music-updater")
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
+	resp, err := updateHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+		return resp.Body, nil
+	case http.StatusOK:
+		if offset > 0 {
+			// 服务器忽略了 Range：先扔掉已经交给上层的那段，避免重复。
+			if _, err := io.CopyN(io.Discard, resp.Body, offset); err != nil {
+				resp.Body.Close()
+				return nil, err
+			}
+		}
+		return resp.Body, nil
+	default:
+		resp.Body.Close()
+		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+	}
+}
+
+// mirrorBody 是一条线路的响应体：读取中断、或速度低于门槛时自动换下一条，
+// 用 Range 从已读位置续传，上层看到的是一条连续的流。
+type mirrorBody struct {
+	ctx        context.Context
+	candidates []string // 还没试过的线路
+	body       io.ReadCloser
+	offset     int64       // 已经交给上层的字节数
+	connBytes  int64       // 本条连接交给上层的字节数，门槛用
+	gate       *time.Timer // 速度门槛的计时器
+}
+
+func (m *mirrorBody) Read(p []byte) (int, error) {
+	for {
+		n, err := m.body.Read(p)
+		m.offset += int64(n)
+		atomic.AddInt64(&m.connBytes, int64(n))
+		if err == nil {
+			return n, nil
+		}
+		if err == io.EOF {
+			m.stopGate()
+			return n, io.EOF
+		}
+		// 断线，或门槛关掉了这条连接：换下一路续传。
+		if m.next() {
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+		m.stopGate()
+		return n, err
+	}
+}
+
+func (m *mirrorBody) Close() error {
+	m.stopGate()
+	return m.body.Close()
+}
+
+// next 换到下一条线路，从已读位置续传。没有可用线路时返回 false。
+func (m *mirrorBody) next() bool {
+	m.stopGate()
+	m.body.Close()
+	for len(m.candidates) > 0 {
+		url := m.candidates[0]
+		m.candidates = m.candidates[1:]
+		body, err := openBody(m.ctx, url, m.offset)
+		if err != nil {
+			continue
+		}
+		m.body = body
+		m.armGate()
+		return true
+	}
+	return false
+}
+
+// armGate 开始为当前连接计时：窗口内给不够门槛就关掉连接，
+// 让 Read 返回错误并触发换路。
+func (m *mirrorBody) armGate() {
+	atomic.StoreInt64(&m.connBytes, 0)
+	body := m.body
+	m.gate = time.AfterFunc(updateGateWindow, func() {
+		if atomic.LoadInt64(&m.connBytes) < updateGateBytes {
+			body.Close()
+		}
+	})
+}
+
+func (m *mirrorBody) stopGate() {
+	if m.gate != nil {
+		m.gate.Stop()
+		m.gate = nil
+	}
+}
+
+// orderBySpeed 并发 HEAD 探测各线路，按响应快慢排序。清单很小，
+// 响应延迟就够判断；安装包走 orderByThroughput。探测失败的线路
+// 保留在末尾按原顺序兜底：有的服务器不支持 HEAD，不能据此判定不可用。
+func orderBySpeed(ctx context.Context, urls []string) []string {
+	if len(urls) < 2 {
+		return urls
+	}
+	type probe struct {
+		index int
+		ok    bool
+		took  time.Duration
+	}
+	results := make([]probe, len(urls))
+	probeCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Add(1)
+		go func(i int, u string) {
+			defer wg.Done()
+			results[i] = probe{index: i}
+			req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, u, nil)
+			if err != nil {
+				return
+			}
+			req.Header.Set("User-Agent", "oh-my-go-music-updater")
+			started := time.Now()
+			resp, err := updateHTTP.Do(req)
+			if err != nil {
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMethodNotAllowed {
+				return
+			}
+			results[i] = probe{index: i, ok: true, took: time.Since(started)}
+		}(i, u)
+	}
+	wg.Wait()
+	sort.SliceStable(results, func(a, b int) bool {
+		ra, rb := results[a], results[b]
+		if ra.ok != rb.ok {
+			return ra.ok
+		}
+		if ra.ok && ra.took != rb.took {
+			return ra.took < rb.took
+		}
+		return ra.index < rb.index
+	})
+	out := make([]string, len(urls))
+	for i, r := range results {
+		out[i] = urls[r.index]
+	}
+	return out
+}
+
+// orderByThroughput 并发实测各线路开头一段的下载速度，按吞吐从高到低排序。
+// HEAD 响应快不代表下载快：有的镜像应答很快，实际带宽只有几百 KB/s，
+// 用延迟排序会把安装包交给最慢的那一路。
+func orderByThroughput(ctx context.Context, urls []string) []string {
+	if len(urls) < 2 {
+		return urls
+	}
+	type probe struct {
+		index int
+		ok    bool
+		bps   int64
+	}
+	results := make([]probe, len(urls))
+	probeCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Add(1)
+		go func(i int, u string) {
+			defer wg.Done()
+			bps, ok := probeThroughput(probeCtx, u)
+			results[i] = probe{index: i, ok: ok, bps: bps}
+		}(i, u)
+	}
+	wg.Wait()
+	sort.SliceStable(results, func(a, b int) bool {
+		ra, rb := results[a], results[b]
+		if ra.ok != rb.ok {
+			return ra.ok
+		}
+		if ra.ok && ra.bps != rb.bps {
+			return ra.bps > rb.bps
+		}
+		return ra.index < rb.index
+	})
+	out := make([]string, len(urls))
+	for i, r := range results {
+		out[i] = urls[r.index]
+	}
+	return out
+}
+
+// probeThroughput 取开头 updateProbeBytes 字节计时，返回每秒字节数。
+// 小文件读不满也按实际读到的算；一个字节都没读到算不可用。
+func probeThroughput(ctx context.Context, url string) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", "oh-my-go-music-updater")
+	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", updateProbeBytes-1))
+	started := time.Now()
+	resp, err := updateHTTP.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return 0, false
+	}
+	n, _ := io.CopyN(io.Discard, resp.Body, updateProbeBytes)
+	if n == 0 {
+		return 0, false
+	}
+	// 分母至少取 1 纳秒：局域网镜像可能在同一时钟刻度内读完，
+	// 除零会换算成 MinInt64，反而把最快的线路排到最后。
+	elapsed := time.Since(started)
+	if elapsed <= 0 {
+		elapsed = time.Nanosecond
+	}
+	return n * int64(time.Second) / int64(elapsed), true
+}
+
+// mirrorURLs 把原始地址挂到各路镜像后面。代理是前缀式的：
+// https://gh-proxy.com/https://github.com/...
+func mirrorURLs(url string) []string {
+	out := make([]string, 0, len(updateMirrorPrefixes))
+	if !strings.HasPrefix(url, "https://") {
+		return out
+	}
+	for _, prefix := range updateMirrorPrefixes {
+		out = append(out, prefix+url)
+	}
+	return out
+}

@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "blank",
+  "modVersion": "1.0.2",
+  "digest": "sha256:0f14edd60bbb2aabd987d635cb29bd88188bb90fe9e06a3bb26ff757b5f4189e",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-02T01:08:28.176Z",
+  "signature": "//4D7/usbYLxGiOJi0k6jh0mXseFFZHmh6AHzTLHOD4F5nIabXzpgF+CeOdkT5Kb1v3j+CwjqoxPqB6Cb9iRDQ=="
+}

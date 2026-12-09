@@ -9,9 +9,9 @@ import (
 
 // crossSearch 是“全部来源”的一次搜索：每个能搜的来源各占一组，互不等待。
 type crossSearch struct {
-	query  string
-	kind   music.SearchKind
-	epoch  uint64 // 本轮的世代，上一轮的迟到响应按它丢弃
+	query string
+	kind  music.SearchKind
+	epoch uint64 // 本轮的世代，上一轮的迟到响应按它丢弃
 	// filter 是按来源筛选时留下的源 ID，"" 表示全部显示；它只筛已加载的结果。
 	filter string
 	groups []*crossGroup
@@ -19,9 +19,10 @@ type crossSearch struct {
 
 // crossGroup 是一个来源在这次搜索里的结果和分页状态。
 type crossGroup struct {
-	lib  *library
-	res  music.SearchResult
-	page paged
+	lib   *library
+	epoch uint64
+	res   music.SearchResult
+	page  paged
 }
 
 // settled says every group has answered, one way or another.
@@ -63,21 +64,28 @@ func (a *app) startCrossSearch(r route) *crossSearch {
 	return cs
 }
 
-// askCrossGroup loads one group from offset, off the main thread. 首屏（offset
-// 为 0）替换整组；重试或续页只追加，已经显示的结果不会闪掉。
 func (a *app) askCrossGroup(cs *crossSearch, g *crossGroup, offset int) {
+	a.loadCrossGroup(cs, g, offset, func() bool {
+		return a.cross == cs && cs.epoch == a.crossEpoch
+	}, func(err error) string {
+		return a.problem(g.lib, err, T("The search failed"), "Search")
+	})
+}
+
+// loadCrossGroup 共用联搜的取数和来源补齐。错误如何呈现由入口决定。
+func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current func() bool, describeError func(error) string) {
 	lib := g.lib
 	res, err := answered(lib.src.Search(cs.query, cs.kind, offset))
 	a.post(func() {
-		// 换过关键词或离开页面后，这份结果属于旧的一轮，不能再改写。
-		if a.cross != cs || cs.epoch != a.crossEpoch {
+		if !current() {
 			return
 		}
 		g.page.loading = false
 		if err != nil {
-			g.page.err = a.problem(lib, err, T("The search failed"))
+			g.page.err = describeError(err)
 			return
 		}
+		a.sourceResult(lib, "Search", nil)
 		if offset == 0 {
 			g.res = *res
 		} else {
@@ -123,6 +131,13 @@ func (a *app) crossSearchPage(c *ui.Context) {
 	}
 	a.scrollPage(c, func() {
 		a.crossHeader(c, cs)
+		var tracks []music.Track
+		for _, g := range cs.groups {
+			if cs.filter == "" || g.lib.id == cs.filter {
+				tracks = append(tracks, g.res.Tracks...)
+			}
+		}
+		a.trackListSelection(c, tracks)
 		for _, g := range cs.groups {
 			if cs.filter != "" && g.lib.id != cs.filter {
 				continue
@@ -159,9 +174,16 @@ func (a *app) crossSourceChips(c *ui.Context, cs *crossSearch) {
 }
 
 func (a *app) crossChip(c *ui.Context, cs *crossSearch, id, label string) {
+	if a.sourceChip(c, "cross-filter:"+id, label, cs.filter == id) {
+		cs.filter = id
+	}
+}
+
+// sourceChip is the pill that filters results by source; it says whether it
+// was clicked this frame.
+func (a *app) sourceChip(c *ui.Context, key, label string, on bool) bool {
 	p := a.pal
-	on := cs.filter == id
-	chip := ui.ButtonBase(c.Key("cross-filter:"+id)).Height(26).PaddingX(11).Radius(999).
+	chip := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(11).Radius(999).
 		Center().FocusRing(false).Label(label)
 	if on {
 		chip.Background(p.accent.Alpha(0.14)).Border(1, p.accent.Alpha(0.5))
@@ -175,9 +197,7 @@ func (a *app) crossChip(c *ui.Context, cs *crossSearch, id, label string) {
 		}
 		ui.Text(c, label).FontSize(12).TextColor(text).SingleLine()
 	})
-	if chip.Clicked() {
-		cs.filter = id
-	}
+	return chip.Clicked()
 }
 
 // searchScopeControl switches between the active source and every source.

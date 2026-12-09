@@ -53,8 +53,17 @@ type Track struct {
 	Artists  []Artist `json:"artists,omitempty"`
 	Album    Album    `json:"album"`
 	Duration int64    `json:"duration"` // milliseconds
+	// PlayCount is how many times the listener played the track, for a source
+	// that ranks them.
+	PlayCount int `json:"playCount,omitempty"`
 	// URL is the track's page at its source, for sharing.
 	URL string `json:"url,omitempty"`
+	// StartAt is where to start the track, in milliseconds, for a source
+	// that keeps how far the listener got: zero plays it from the beginning.
+	StartAt int64 `json:"startAt,omitempty"`
+	// Resume marks the track a source would continue from even at its start,
+	// so a show page can label its play button with that episode.
+	Resume bool `json:"resume,omitempty"`
 	// Unavailable says the listener can't play it, for a source that knows.
 	Unavailable bool `json:"unavailable,omitempty"`
 	// 聚合曲目保留可播放来源的原始平台、账号、曲目 ID 与列表归属。
@@ -93,6 +102,8 @@ type Playlist struct {
 	Saved       bool    `json:"saved,omitempty"` // saved from someone else
 	Fixed       bool    `json:"fixed,omitempty"` // the listener's, but kept by the source: liked songs, say
 	Tracks      []Track `json:"tracks,omitempty"`
+	// Sections 是歌单详情页在曲目之后追加的区块，例如相关歌单。
+	Sections []Section `json:"sections,omitempty"`
 }
 
 // ArtistPage is what an artist's page shows.
@@ -100,6 +111,8 @@ type ArtistPage struct {
 	Artist Artist  `json:"artist"`
 	Tracks []Track `json:"tracks,omitempty"`
 	Albums []Album `json:"albums,omitempty"`
+	// Sections 是歌手页在专辑之后追加的区块，例如相似歌手。
+	Sections []Section `json:"sections,omitempty"`
 }
 
 // AlbumPage is what an album's page shows.
@@ -175,7 +188,9 @@ type Show struct {
 type ShowPage struct {
 	Show     Show    `json:"show"`
 	Episodes []Track `json:"episodes,omitempty"`
-	More     bool    `json:"more,omitempty"`
+	// Related 是详情页的「猜你喜欢」，来源可给可不给。
+	Related []Show `json:"related,omitempty"`
+	More    bool   `json:"more,omitempty"`
 }
 
 // Station is an endless radio: it goes on with what StationNext gives.
@@ -217,17 +232,43 @@ type Browse struct {
 	Sections    []Section `json:"sections,omitempty"`
 }
 
+// Input is a field a page shows for text, such as songs to import. It takes
+// several lines. Submitting it opens Page with each "{value}" replaced by the
+// text, escaped as a URL query value, and asks that page for anew.
+type Input struct {
+	Label       string `json:"label,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Submit      string `json:"submit,omitempty"`
+	Page        string `json:"page"`
+}
+
 // Section is a heading over what it lists. A section may hold several kinds,
 // shown in the order of the fields.
 type Section struct {
-	Title     string     `json:"title,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Kind is the source's stable name for this section. The app lays out a
+	// page of its own by kind, since a title is localized and may change.
+	Kind string `json:"kind,omitempty"`
+	// Filters 是排在内容之前的紧凑筛选栏，选中状态由音源提供。
+	Filters   []Link     `json:"filters,omitempty"`
 	Tracks    []Track    `json:"tracks,omitempty"`
 	Albums    []Album    `json:"albums,omitempty"`
 	Artists   []Artist   `json:"artists,omitempty"`
 	Playlists []Playlist `json:"playlists,omitempty"`
 	Shows     []Show     `json:"shows,omitempty"`
 	Stations  []Station  `json:"stations,omitempty"`
-	Links     []Link     `json:"links,omitempty"`
+	// Stats shows the source's formatted figures as a row of cards.
+	Stats []Stat `json:"stats,omitempty"`
+	// Bars compares values on a scale shared only by this section.
+	Bars  []Bar  `json:"bars,omitempty"`
+	Links []Link `json:"links,omitempty"`
+	// Columns lays the section's Links out in this many columns, one row when
+	// it covers them all. Zero fits as many columns as the row holds.
+	Columns int `json:"columns,omitempty"`
+	// Circles lays Links out as a row of round icon entries, like a launcher.
+	Circles bool `json:"circles,omitempty"`
+	// Input asks for text on this page, above what the section lists.
+	Input *Input `json:"input,omitempty"`
 	// MorePage is the Browse page with the rest of it, if there is one.
 	MorePage string `json:"morePage,omitempty"`
 	// Empty is what the section says while it holds nothing, such as "No
@@ -253,12 +294,31 @@ type Section struct {
 	Subtitle string `json:"subtitle,omitempty"`
 }
 
+// Stat is a figure formatted by the source, with an optional note below it.
+type Stat struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Hint  string `json:"hint,omitempty"`
+	// Kind groups a figure, such as "song" or "artist" in a weekly report, so
+	// the app can place it without reading a localized label.
+	Kind string `json:"kind,omitempty"`
+}
+
+// Bar is one labelled measurement in a section's horizontal chart.
+type Bar struct {
+	Label string `json:"label"`
+	// Value sets the fill width; Text is displayed verbatim, independently of Value.
+	Value float64 `json:"value"`
+	Text  string  `json:"text,omitempty"`
+}
+
 // Link opens another Browse page.
 type Link struct {
 	Title    string `json:"title"`
 	Subtitle string `json:"subtitle,omitempty"`
 	ImageURL string `json:"imageUrl,omitempty"`
 	Page     string `json:"page"`
+	Active   bool   `json:"active,omitempty"`
 }
 
 // NavItem is an entry of the sidebar: a Browse page of the source's own, by
@@ -301,9 +361,23 @@ type Lyrics struct {
 
 // LyricLine is a line of timed lyrics, in milliseconds from the track's start.
 type LyricLine struct {
+	Start            int64        `json:"start"`
+	End              int64        `json:"end,omitempty"`
+	Text             string       `json:"text,omitempty"` // its words joined, if left out
+	Translation      string       `json:"translation,omitempty"`
+	IsChorus         bool         `json:"isChorus,omitempty"`
+	AgentID          string       `json:"agentId,omitempty"`
+	SongPart         string       `json:"songPart,omitempty"`
+	Romanization     string       `json:"romanization,omitempty"`
+	BackgroundVocals []LyricVocal `json:"backgroundVocals,omitempty"`
+	Words            []LyricWord  `json:"words,omitempty"`
+}
+
+type LyricVocal struct {
+	Text        string      `json:"text"`
 	Start       int64       `json:"start"`
-	End         int64       `json:"end,omitempty"`
-	Text        string      `json:"text,omitempty"` // its words joined, if left out
+	End         int64       `json:"end"`
+	AgentID     string      `json:"agentId,omitempty"`
 	Translation string      `json:"translation,omitempty"`
 	Words       []LyricWord `json:"words,omitempty"`
 }
@@ -436,6 +510,20 @@ type Recorder interface {
 	Played(track Track)
 }
 
+// A PlayReporter is a source that wants to know how a play ended, to report
+// it to its service: how much of the track was heard, and whether it ran out.
+type PlayReporter interface {
+	// Stopped tells the source how a play ended: heard is what it actually
+	// played, position where it stood at the end.
+	Stopped(track Track, heard, duration, position time.Duration, finished bool)
+}
+
+// A PlayProgress is a source that wants the position while a track plays, not
+// only when it ends: for keeping a service's resume point up to date.
+type PlayProgress interface {
+	Progress(track Track, position time.Duration)
+}
+
 // Source is where music comes from. Everything but Info and Can may take a
 // while and is called off the main thread. A source that doesn't do something
 // answers ErrUnsupported, and Can says so beforehand for the views to leave it
@@ -498,6 +586,9 @@ type Source interface {
 	Stations() ([]Station, error)
 	// StationNext answers the next tracks of a station.
 	StationNext(id string) ([]Track, error)
+	// Similar answers songs like the one with id, in the source's own order.
+	// The app leaves the song itself and any it has twice out.
+	Similar(id string) ([]Track, error)
 
 	Comments(trackID string, offset int) (*CommentPage, error)
 	LikeComment(trackID, commentID string, on bool) error
@@ -517,4 +608,31 @@ type Source interface {
 	RemoteState() (*RemoteState, error)
 	RemoteDevices() ([]Device, error)
 	RemoteUse(deviceID string) error
+}
+
+// PlaylistPager is a source that can load a long playlist's songs a page at a
+// time after Playlist answered its first page. The page's More says whether
+// another follows. A source without it gives every song it has in Playlist.
+type PlaylistPager interface {
+	PlaylistTracks(id string, offset int) (*Page, error)
+}
+
+// A ResourceCommenter is a source whose albums, playlists and shows have
+// comments of their own, of the kind named: album, playlist or show.
+type ResourceCommenter interface {
+	CommentsOf(kind, id string, offset int) (*CommentPage, error)
+	LikeCommentOf(kind, id, commentID string, on bool) error
+	PostCommentOf(kind, id, text string) (*Comment, error)
+}
+
+// An AlternativeFinder is a source that can point at other versions of a
+// track it can't play, such as a live or cover version.
+type AlternativeFinder interface {
+	Alternatives(id string) ([]Track, error)
+}
+
+// A HotSearcher is a source that says what people are searching for now, for
+// the search field to offer while its query is empty.
+type HotSearcher interface {
+	HotSearches() ([]string, error)
 }

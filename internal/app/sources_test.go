@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"mygo-music/internal/plugin"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,7 +16,69 @@ import (
 
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
+	"mygo-music/internal/plugin"
 )
+
+// 搜索失败只记在自己的来源上，同一操作重试成功才清除旧失败。
+func TestSourceHealthSearchRecovery(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	_, other := addOther(a)
+	lib := a.library
+	now := time.Unix(1700000000, 0)
+	a.now = func() time.Time { return now }
+	fake(a).search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return nil, fmt.Errorf("search: %w", music.ErrUnsupported)
+	}
+	r := route{page: pageSearch, src: lib.id, kind: music.SearchTracks, query: "test"}
+	a.loadSearch(r, true)
+	runPost(t, ch)
+	failure := lib.health.failure
+	if failure.operation != "Search" || failure.category != "unsupported" || failure.at != now || lib.health.last != failure {
+		t.Fatalf("unexpected failure: %+v", lib.health)
+	}
+	if !other.health.last.at.IsZero() {
+		t.Fatalf("another source was changed: %+v", other.health)
+	}
+	now = now.Add(2 * time.Minute)
+	a.sourceResult(lib, "Account", nil)
+	if lib.health.last.operation != "Account" || lib.health.failure != failure {
+		t.Fatalf("unrelated success changed the failure: %+v", lib.health)
+	}
+	fake(a).search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{}, nil
+	}
+	a.loadSearch(r, true)
+	runPost(t, ch)
+	if last := lib.health.last; !lib.health.failure.at.IsZero() || last.operation != "Search" || last.category != "" || last.at != now {
+		t.Fatalf("retry did not clear the failure: %+v", lib.health)
+	}
+}
+
+// 健康记录只保留固定错误原因与结构化地址的主机名，避免泄漏任意错误原文。
+func TestSourceHealthRedaction(t *testing.T) {
+	private := T("Error details withheld for privacy")
+	for _, tc := range []struct {
+		name, category, want string
+		err                  error
+	}{
+		{"sign-in", "sign-in", T("Sign in required"), fmt.Errorf("private-reason: %w", music.ErrSignIn)},
+		{"setup", "setup", T("Setup required"), music.Fail(music.ErrSetup, "private-reason")},
+		{"unsupported", "unsupported", T("Unsupported operation"), fmt.Errorf("private-reason: %w", music.ErrUnsupported)},
+		{"headers", "request", private, errors.New("offline\nX-Custom: header-sentinel\n continuation-sentinel")},
+		{"opaque", "request", private, errors.New("unlabeled-sentinel")},
+		{"http", "request", private + " · api.example.test", &url.Error{Op: "operation-sentinel", URL: "https://user:password-sentinel@api.example.test:9443/private-path?q=private-query#private-fragment", Err: errors.New("HTTP 403")}},
+		{"invalid URL", "request", private, &url.Error{Op: "Get", URL: "https://api.example.test/%xx?key=query-sentinel", Err: errors.New("bad gateway")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h sourceHealth
+			h.record("Search", tc.err, time.Unix(1700000000, 0))
+			if h.last.category != tc.category || h.last.detail != tc.want {
+				t.Fatalf("unexpected failure: %+v", h.last)
+			}
+		})
+	}
+}
 
 // addOther adds a second source, called Other, whose pages and sidebar a test
 // tells from those of fake.
@@ -345,7 +406,7 @@ func TestSongMenuGoesWithoutCapability(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []string{"Add to Playlist", "Remove from Playlist", "Move Up", "Move Down"} {
+	for _, item := range []string{"Add to Playlist…", "Remove from Playlist", "Move Up", "Move Down"} {
 		for _, label := range tt.Menu() {
 			if label == item {
 				t.Errorf("offered %q without being able to", item)

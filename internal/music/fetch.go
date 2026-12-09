@@ -1,6 +1,7 @@
 package music
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -55,7 +56,31 @@ func Fetch(u string) ([]byte, error) {
 	if path, ok := PathOf(u); ok {
 		return os.ReadFile(path)
 	}
-	req, err := http.NewRequest("GET", u, nil)
+	return fetchImage(context.Background(), u, maxFetch)
+}
+
+// FetchContext fetches an image with cancellation for network requests.
+func FetchContext(ctx context.Context, u string) ([]byte, error) {
+	if path, ok := PathOf(u); ok {
+		return os.ReadFile(path)
+	}
+	return fetchImage(ctx, u, maxFetch)
+}
+
+// FetchImageContext 复用封面请求头，并拒绝超限的在线图片，避免把截断的封面写入文件。
+func FetchImageContext(ctx context.Context, u string, limit int64) ([]byte, error) {
+	if limit <= 0 || limit > maxFetch {
+		return nil, errors.New("invalid image size limit")
+	}
+	data, err := fetchImage(ctx, u, limit+1)
+	if int64(len(data)) > limit {
+		return nil, errors.New("image exceeds size limit")
+	}
+	return data, err
+}
+
+func fetchImage(ctx context.Context, u string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +100,7 @@ func Fetch(u string) ([]byte, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New(res.Status)
 	}
-	return io.ReadAll(io.LimitReader(res.Body, maxFetch))
+	return io.ReadAll(io.LimitReader(res.Body, limit))
 }
 
 // HeadersStay returns client, or, with headers to send, one like it that

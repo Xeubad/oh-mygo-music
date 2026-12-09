@@ -132,5 +132,11 @@ If it makes your daily listening a little better, consider giving it a **Star** 
 - [egoist / MyGo Music](https://github.com/egoist/mygo-music) — The original player, interface, and plugin ecosystem.
 - [MyGo](https://github.com/egoist/mygo) — The native desktop UI framework.
 - [folia-major](https://github.com/chthollyphile/folia-major) — The reference for lyric stage animations.
+- [mytv-android / myMusic](https://github.com/mytv-android/myMusic) (AGPL-3.0, the same licence as this project) — The reference for the cover wall and some interactions. These referenced and ported parts are used under that licence:
+  - Cover wall: the tiled template layout, the 192-cell zoom reflow table (copied as is), the camera and card spring parameters, the expanded card's layout and button feedback, four cover tint levels (Medium by default), Lights Out, the colour transition on song change, and the two-layer glow background;
+  - Cover wall information and controls: the queue position and source capsule, the "play next" toast, the bottom settings sheet, back to Now Playing, and Ctrl+wheel zoom anchored at the pointer;
+  - Roam: the weight labels (Normal / More often / Most often) and the "source: error" note format;
+  - Updates: the multi-mirror update and the switch on a stalled mirror;
+  - Earlier versions: the lyric motion styles were once ported from myMusic; they were reverted and are no longer in the current source.
 
 Licensed under **AGPL-3.0**. See [LICENSE](LICENSE).

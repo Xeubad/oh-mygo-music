@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"time"
 
 	"mygo-music/internal/music"
 )
@@ -19,9 +20,12 @@ func (p *Plugin) stamp(tracks []music.Track) {
 	}
 }
 
-func (p *Plugin) stampBrowse(b *music.Browse) {
-	for i := range b.Sections {
-		s := &b.Sections[i]
+func (p *Plugin) stampBrowse(b *music.Browse) { p.stampSections(b.Sections) }
+
+// 追加区块中的歌曲同样属于插件，避免点播时误用当前选中的其他来源。
+func (p *Plugin) stampSections(sections []music.Section) {
+	for i := range sections {
+		s := &sections[i]
 		p.stamp(s.Tracks)
 		for k := range s.Playlists {
 			p.stamp(s.Playlists[k].Tracks)
@@ -91,6 +95,15 @@ func (p *Plugin) Suggest(query string) ([]string, error) {
 	return out, nil
 }
 
+// HotSearches is what people are searching for now, for the empty search field.
+func (p *Plugin) HotSearches() ([]string, error) {
+	var out []string
+	if err := p.call("hotSearches", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (p *Plugin) Home() (*music.Browse, error) {
 	var b music.Browse
 	if err := p.call("home", nil, &b); err != nil {
@@ -126,7 +139,20 @@ func (p *Plugin) Playlist(id string) (*music.Playlist, error) {
 		return nil, err
 	}
 	p.stamp(pl.Tracks)
+	p.stampSections(pl.Sections)
 	return &pl, nil
+}
+
+// PlaylistTracks asks for the songs after offset, for a playlist too long to
+// come whole. A plugin without the action fails the call; the app only asks
+// sources that Can("playlistTracks").
+func (p *Plugin) PlaylistTracks(id string, offset int) (*music.Page, error) {
+	var page music.Page
+	if err := p.call("playlistTracks", map[string]any{"id": id, "offset": offset}, &page); err != nil {
+		return nil, err
+	}
+	p.stamp(page.Tracks)
+	return &page, nil
 }
 
 func (p *Plugin) Album(id string) (*music.AlbumPage, error) {
@@ -144,6 +170,7 @@ func (p *Plugin) Artist(id string) (*music.ArtistPage, error) {
 		return nil, err
 	}
 	p.stamp(a.Tracks)
+	p.stampSections(a.Sections)
 	return &a, nil
 }
 
@@ -267,6 +294,16 @@ func (p *Plugin) StationNext(id string) ([]music.Track, error) {
 	return tracks, nil
 }
 
+// Similar answers songs like the one with id, if the plugin exports similar.
+func (p *Plugin) Similar(id string) ([]music.Track, error) {
+	var tracks []music.Track
+	if err := p.call("similar", map[string]string{"id": id}, &tracks); err != nil {
+		return nil, err
+	}
+	p.stamp(tracks)
+	return tracks, nil
+}
+
 func (p *Plugin) Comments(trackID string, offset int) (*music.CommentPage, error) {
 	var page music.CommentPage
 	if err := p.call("comments", map[string]any{"trackId": trackID, "offset": offset}, &page); err != nil {
@@ -287,6 +324,35 @@ func (p *Plugin) PostComment(trackID, text string) (*music.Comment, error) {
 	return &cm, nil
 }
 
+func (p *Plugin) CommentsOf(kind, id string, offset int) (*music.CommentPage, error) {
+	var page music.CommentPage
+	if err := p.call("commentsOf", map[string]any{"kind": kind, "id": id, "offset": offset}, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+func (p *Plugin) LikeCommentOf(kind, id, commentID string, on bool) error {
+	return p.call("likeCommentOf", map[string]any{"kind": kind, "id": id, "commentId": commentID, "on": on}, nil)
+}
+
+func (p *Plugin) PostCommentOf(kind, id, text string) (*music.Comment, error) {
+	var cm music.Comment
+	if err := p.call("postCommentOf", map[string]string{"kind": kind, "id": id, "text": text}, &cm); err != nil {
+		return nil, err
+	}
+	return &cm, nil
+}
+
+func (p *Plugin) Alternatives(id string) ([]music.Track, error) {
+	var tracks []music.Track
+	if err := p.call("alternatives", map[string]string{"id": id}, &tracks); err != nil {
+		return nil, err
+	}
+	p.stamp(tracks)
+	return tracks, nil
+}
+
 // Played tells the plugin a track plays, if it has "played": for its recent
 // list, or whatever else it wants to know that for.
 func (p *Plugin) Played(t music.Track) {
@@ -295,9 +361,43 @@ func (p *Plugin) Played(t music.Track) {
 	}
 }
 
+// Stopped tells the plugin how a play ended, if it has "stopped": for a
+// service that counts listening from it. Durations are milliseconds, as a
+// track's are.
+func (p *Plugin) Stopped(t music.Track, heard, duration, position time.Duration, finished bool) {
+	params := map[string]any{
+		"id":       t.ID,
+		"heard":    heard.Milliseconds(),
+		"duration": duration.Milliseconds(),
+		"position": position.Milliseconds(),
+		"finished": finished,
+	}
+	if err := p.call("stopped", params, nil); err != nil && !errors.Is(err, music.ErrUnsupported) {
+		log.Printf("plugin %s: stopped: %v", p.manifest.ID, err)
+	}
+}
+
+// Progress tells the plugin where playback stands, if it has "progress": for
+// keeping a service's resume point up to date while a track plays.
+func (p *Plugin) Progress(t music.Track, position time.Duration) {
+	params := map[string]any{"id": t.ID, "position": position.Milliseconds()}
+	if err := p.call("progress", params, nil); err != nil && !errors.Is(err, music.ErrUnsupported) {
+		log.Printf("plugin %s: progress: %v", p.manifest.ID, err)
+	}
+}
+
 func (p *Plugin) Lyrics(id string) (*music.Lyrics, error) {
 	var l music.Lyrics
 	if err := p.call("lyrics", map[string]string{"id": id}, &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// LyricsContext 让下载取消与可选歌词超时直接中止插件请求。
+func (p *Plugin) LyricsContext(ctx context.Context, id string) (*music.Lyrics, error) {
+	var l music.Lyrics
+	if err := p.callContext(ctx, "lyrics", map[string]string{"id": id}, &l); err != nil {
 		return nil, err
 	}
 	return &l, nil
@@ -399,8 +499,9 @@ func (p *Plugin) RemoteUse(deviceID string) error {
 }
 
 var (
-	_ music.Source   = (*Plugin)(nil)
-	_ music.Recorder = (*Plugin)(nil)
+	_ music.Source       = (*Plugin)(nil)
+	_ music.Recorder     = (*Plugin)(nil)
+	_ music.PlayReporter = (*Plugin)(nil)
 )
 
 // hasHeader reports whether headers has name, in any case.

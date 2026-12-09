@@ -71,6 +71,7 @@ Export a function for each thing the plugin does. Each takes one object of param
 | `show` | `{id, offset}` | `{show, episodes, more}` |
 | `stations` | | `[Station]` |
 | `stationNext` | `{id}` | `[Track]` |
+| `similar` | `{id}` | `[Track]`, songs like the one with `id`; the app leaves out the song itself and any it has twice |
 | `comments` | `{trackId, offset}` | `{comments, total, more}` |
 | `likeComment` | `{trackId, commentId, on}` | |
 | `postComment` | `{trackId, text}` | `Comment` |

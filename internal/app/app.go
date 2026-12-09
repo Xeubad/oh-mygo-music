@@ -16,8 +16,10 @@ import (
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
+	"mygo-music/internal/recognition"
 )
 
 // vibrancyForPlatform 决定窗口背景材质。Windows 上系统透明关闭时 Mica 会画成
@@ -36,10 +38,12 @@ const (
 	pagePlaylist
 	pageSearch
 	pageStations
+	pageRoam // 跨来源的聚合漫游，不属于某一个来源
 	pageArtist
 	pageAlbum
 	pageShow
 	pageShows
+	pageSimilar // songs like one song, of that song's source
 	pageLiked
 	pageSavedAlbums
 	pageBrowse
@@ -72,6 +76,9 @@ type app struct {
 	art   *artCache
 	pl    *player.Player
 	pal   palette
+	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
+	failure *appFailure
+	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
 
 	// libs are the sources, the built-in one first, and what the app has of
 	// each. The active one's is embedded: a.mine is what the active source
@@ -105,6 +112,9 @@ type app struct {
 	aiSuggestion   aiSuggestionState            // the AI's pick for a song, asked
 	aiToast        *ui.Toast                    // the AI's pick after a like, shown once
 	aiAsked        map[string]bool              // songs already asked about after a like
+	aiBar          aiBarState                   // the suggestion after a like, kept until answered
+	aiRefine       aiRefineState                // talking the suggestion into another playlist
+	aiPrefs        *preferenceStore             // what the AI learned from adopted suggestions
 	deleting       deleteDialog                 // whether to delete a playlist, asked
 	toast          string                       // a message to show once
 	dailySpin      spinState                    // the record on the feature card
@@ -134,10 +144,16 @@ type app struct {
 
 	query     string
 	searchBox ui.Handle
+	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
+	localSearch localSearchState
 
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
 	settingsSearchBox     ui.Handle
+	settingsTop           float32 // where the settings' content starts under its header
+	settingsTOCAt         string  // the section the page's table of contents marks
+	settingsJump          string  // the section a table of contents click asked to show
+	settingsScroll        ui.ScrollState
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
 	betterLyricsOverrides *betterlyrics.OverrideStore
@@ -150,56 +166,104 @@ type app struct {
 	startupBackgroundFailed bool
 	startupTray             bool
 
-	suggestions suggestState // what the search field's query may be after
+	suggestions suggestState   // what the search field's query may be after
+	hot         hotSearchState // what people search for now, for the empty field
 	// cross 是“全部来源”这次搜索的分组结果；epoch 用来丢弃上一轮的迟到响应。
 	cross      *crossSearch
 	crossEpoch uint64
 
-	nowPlaying             bool
-	npOpen                 bool    // Now Playing as it last showed: open or not
-	npT                    float32 // how far open Now Playing last showed, 0 to 1
-	npShift                float32 // how far down it last showed, pulled
-	npPull                 float32 // how far the pointer has pulled it down
-	npHeld                 bool    // whether the pointer presses on it, to pull it
-	npStill                bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom                 ui.Rect // the player bar's cover, which it grows out of
-	npPane                 int     // paneLyrics, paneQueue, paneStage, paneComments or paneShow
-	npPrevPane             int
-	lyricScroll            ui.ScrollState
-	lyricGlide             lyricGlide
-	lyricAt                int
-	lyricTrack             string
-	lyricDisplay           lyricDisplayCache
-	stageDisplay           stageLyricCache
-	sharing                *shareDraft
-	queueOpen              bool
-	queueButton            ui.Handle
-	queueDrawer            queueViewState
-	queuePaneView          queueViewState
-	queueList              ui.ListState
-	backgroundTasks        []*backgroundTask
-	nextBackgroundTask     uint64
-	backgroundTasksOpen    bool
-	downloads              downloadCenter
-	downloadPrompt         downloadPromptState
-	trackSelect            trackSelectState
+	// recognition 是听歌识曲面板与它背后的一轮；识别与采集可注入假实现测试。
+	recognition        recognitionState
+	recognitionClient  recognitionClient
+	recognitionCapture func(recSource) (audioCapture, error)
+
+	npWindowTheme  mygo.ThemeSource // 播放页上一次设置的窗口按钮配色。
+	stagePanelOpen bool
+	stagePreview   stagePreviewMotion
+	stageControls  stageControlState
+	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
+	stageCollapsed map[string]bool
+
+	nowPlaying      bool
+	npT             float32 // how far open Now Playing last showed, 0 to 1
+	npShift         float32 // how far down it last showed, pulled
+	npPull          float32 // how far the pointer has pulled it down
+	npHeld          bool    // whether the pointer presses on it, to pull it
+	npStill         bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npFrom          ui.Rect // the player bar's cover, which it grows out of
+	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
+	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	lyricScroll     ui.ScrollState
+	lyricGlide      lyricGlide
+	lyricAt         int
+	lyricTrack      string
+	lyricDisplay    lyricDisplayCache
+	stageDisplay    stageLyricCache
+	stageLayouts    stageLayoutCache
+	fumePage        fumePage
+	stagePalette    stagePaletteState
+	stageWeb        stageWebHost
+	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	stageVideoDraft stageVideoDraft
+	sharing         *shareDraft
+	queueOpen       bool
+	queueButton     ui.Handle
+	queueDrawer     queueViewState
+	queuePaneView   queueViewState
+	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
+	comments        commentState
+	tabCount        rollState // the count on the comments' tab, as it rolls
+
+	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
+
+	// mv 是在线 MV 背景：绑定、解析结果与正在播放的静音视频。
+	mv                mvState
+	mvStore           *mv.Store
+	mvCredential      string
+	mvFromPlugin      bool // 复用了 B 站插件的登录，退出时不能删除插件数据
+	mvPluginAvailable bool // 检测到 B 站插件已登录，等用户确认是否复用
+	mvDialog          mvDialogState
+	mvLogin           mvLoginState
+	mvAccount         string
+	// mvAutoTried 记住哪些歌已经自动匹配过，失败也不每帧重搜。
+	mvAutoTried map[string]bool
+	// mvAutoNone 记住哪些歌自动匹配试过但没搜到，MV 页据此说明原因。
+	mvAutoNone map[string]bool
+
+	backgroundTasks     []*backgroundTask
+	nextBackgroundTask  uint64
+	backgroundTasksOpen bool
+	// 用户手动收起后，新的下载/分享任务不再自动撑开面板，只更新胶囊上的数量。
+	backgroundTasksPinned bool
+	downloads             downloadCenter
+	downloadPrompt        downloadPromptState
+	trackSelect           trackSelectState
+	playlistBatchBusy     bool
+	playlistPick          playlistPickState
+	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
+	sourceDiagnosis        *library
+	sourcePlaybackID       uint64
 	playbackDetailsOpen    bool
 	playbackDetailsAnchor  string
 	playbackDetailsTrackID string
 	playbackDetailsSource  string
 	playbackDetailsFailure string
-	queueAt                int // the row of the queue pane last scrolled to, -1 while it is hidden
-	comments               commentState
-	tabCount               rollState // the count on the comments' tab, as it rolls
+	playbackSwitch         *playbackSwitchDialog
+	alternatives           *alternativeState
 
 	radioStarting string // the radio asked for its first songs, or ""
 	stationAt     int    // which of a few stations their switch has chosen
+	roam          roamState
 
 	volume              float64
 	volumeOpen          bool // the volume popover of the player bar shows
 	mutedFrom           float64
 	sleep               sleepTimerState
+	speedOpen           bool
+	speedAnchor         string
+	voiceOpen           bool
+	voiceAnchor         string
 	now                 func() time.Time
 	globalShortcuts     *shortcutManager
 	shortcutEdit        shortcutEditor
@@ -211,22 +275,36 @@ type app struct {
 	underTop, underBottom bool
 	barScrub              scrubState
 	npScrub               scrubState
-	backdropCache         backdropCache       // 正在播放页独立背景缓存
-	browseBackdrop        browseBackdropCache // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
-	npArt                 *artwork            // the cover whose colors Now Playing shows
-	npCoverState          coverState          // the cover of Now Playing, as it is tilted and flicked
-	wallState             wallState           // the wall of the queue's covers, as it is dragged
-	quiet                 quietState          // the quiet parts of the song playing, for its top comments
+	backdropCache         backdropCache        // 正在播放页独立背景缓存
+	browseBackdrop        browseBackdropCache  // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
+	browseInput           browseInputState     // 浏览页输入行正在填的文本，按页面与分区区分
+	npArt                 *artwork             // the cover whose colors Now Playing shows
+	npCoverState          coverState           // the cover of Now Playing, as it is tilted and flicked
+	wallState             wallState            // the wall of the queue's covers, as it is dragged
+	wallBrowse            *wallBrowse          // 墙正在浏览的列表；nil 时是播放队列
+	commandPalette        commandPaletteState  // ⌘K 的命令面板
+	wantSearchFocus       bool                 // 命令面板选了「搜索」，下一帧把焦点给搜索框
+	playSource            *playSource          // 队列从哪一页开始播，用来「播放自」和回到来源
+	locate                *locateRequest       // 来源页打开后要滚到的歌，消费一次
+	rowCovers             map[trackKey]ui.Rect // 列表行封面在窗口里的位置，供封面转场起飞
+	coverFlight           *coverFlight         // 正在飞的封面
+	quiet                 quietState           // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
 
-	settings            settings
-	cacheUsed           int64 // the bytes the song cache takes, -1 until measured
-	updates             bool  // the update plugin is used (useUpdater)
-	shareTokenDraft     string
-	aiKeyDraft          string
-	aiStatus            string
-	aiTesting           bool
+	settings        settings
+	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
+	updates         bool  // the update plugin is used (useUpdater)
+	shareTokenDraft string
+	aiKeyDraft      string
+	aiStatus        string
+	aiTesting       bool
+	// aiPrefDraft is the text of a preference being added by hand in the
+	// settings, and aiPrefOpen whether its input row shows.
+	aiPrefDraft         string
+	aiPrefOpen          bool
+	aiWebKeyDraft       string
+	aiWebStatus         string
 	shareTokenTemp      string
 	shareTokenTempKey   string
 	shareSettingsStatus string
@@ -335,9 +413,14 @@ func (a *app) enabledChanged() {
 	a.cross = nil
 	a.libs = nil
 	for _, lib := range a.allLibs {
-		if !slices.Contains(a.settings.DisabledPlugins, lib.id) {
-			a.libs = append(a.libs, lib)
+		if slices.Contains(a.settings.DisabledPlugins, lib.id) {
+			continue
 		}
+		// 只提供 MV 能力的插件不是音乐源，不进侧边栏；它仍在 Plugins 页可卸载。
+		if p := pluginOf(lib); p != nil && len(probeCaps(p)) == 0 {
+			continue
+		}
+		a.libs = append(a.libs, lib)
 	}
 	if len(a.libs) == 0 && len(a.allLibs) > 0 {
 		a.libs = a.allLibs[:1]
@@ -362,6 +445,8 @@ func (a *app) enabledChanged() {
 		}
 		a.headers.set(on)
 	}
+	// 停用的插件不能再当 MV 源，和它的歌曲一起消失。
+	mvPluginSources = a.mvSources()
 }
 
 // setPluginEnabled turns a plugin on or off. Off, it stops, its pages go, and if
@@ -408,6 +493,10 @@ func (a *app) closeSources() {
 
 // Run runs the app until it quits.
 func Run() error {
+	// 日志先于一切：后面任何一步崩了，现场都还在日志里。
+	logPath, closeLogs := setupLogs()
+	defer closeLogs()
+	preserveLegacyAppData()
 	// Look up the pre-rename lock before taking it, so launching the new app
 	// still focuses an older instance instead of starting a second player.
 	name := mygo.App.Name()
@@ -427,6 +516,7 @@ func Run() error {
 		lyricAt:     -1,
 		queueAt:     -1,
 		cacheUsed:   -1,
+		logPath:     logPath,
 	}
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
 	mygo.App.WhenReady(func() {
@@ -443,6 +533,11 @@ func Run() error {
 			go retroBitmaps() // rendered before Now Playing first shows them
 		}
 		a.makeSources()
+		// 登录 Cookie 只从系统凭据库读入内存；失败时按未登录继续。
+		a.loadMVLogin()
+		if path, err := preferencesPath(); err == nil {
+			a.aiPrefs = newPreferenceStore(path)
+		}
 		if overrides, err := betterlyrics.NewOverrideStore(userDataDir("betterlyrics-lyrics.json")); err != nil {
 			log.Printf("loading BetterLyrics lyric overrides: %v", err)
 		} else {
@@ -462,9 +557,15 @@ func Run() error {
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Transitions = func() player.TransitionSettings { return a.settings.playbackTransitions() }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
+		a.pl.SetSpeed(a.settings.PlaybackSpeed)
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.pl.Changed = func() {
+			a.sourcePlaybackSucceeded()
+			a.bindLyricOffsetToRecording(a.pl.Current())
+			a.mv.forceSync = true
+			// 录音期间用户重新播放或切歌，尊重用户动作，停止这一轮采集。
+			a.recognitionPlaybackChanged()
 			if draft := a.sharing; draft != nil && draft.clipPreviewActive && a.pl.Playing() {
 				a.stopSharePreview(draft)
 			}
@@ -473,14 +574,18 @@ func Run() error {
 			a.syncCaptions()
 			a.publishBetterLyrics()
 			a.scheduleBetterLyricsSync()
+			// 停下播放后，把等着的插件更新装上。
+			a.retryAutoUpdates()
 		}
 		a.setBetterLyricsIntegration()
+		a.setupPlayReport()
 		a.volume = a.settings.Volume
 		a.mutedFrom = a.settings.MutedFrom
 		if a.volume < 0 || a.volume > 1 {
 			a.volume = 0.8
 		}
 		a.setPlayerVolume(a.volume)
+		a.registerStageProtocol()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Hidden:        a.startupTray,
@@ -500,10 +605,12 @@ func Run() error {
 			// macOS 保留侧栏玻璃。
 			Vibrancy:        vibrancyForPlatform(),
 			BackgroundColor: "light-dark(#ffffff, #141416)",
-			Content:         ui.View(a.view),
+			Content:         ui.View(a.safeView),
 		})
+		a.pl.StartSystemMedia()
 		a.setMenu()
 		a.initGlobalShortcuts()
+		a.recognitionClient = recognition.NewClient()
 		a.boot()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
@@ -518,6 +625,9 @@ func Run() error {
 			a.checkSleepTimer()
 		})
 		a.win.OnBlur(a.endShortcutRecording)
+		// 窗口隐藏或最小化时，识曲面板所依赖的可见状态与设备都该停下。
+		a.win.OnHide(func() { a.stopRecognition(); a.leaveWebStage() })
+		a.win.OnMinimize(func() { a.stopRecognition(); a.leaveWebStage() })
 		a.win.OnHide(func() {
 			if a.route.page == pageSettings {
 				a.leaveSettings()
@@ -563,6 +673,12 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if stop := a.stageWeb.beats.cancel; stop != nil {
+			stop()
+		}
+		a.leaveWebStage()
+		a.stopRecognition()
+		a.closeMV()
 		a.cancelSleepTimer()
 		a.stopBackgroundTasks()
 		if a.sharing != nil {
@@ -580,6 +696,9 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if a.pl != nil {
+			a.pl.StopSystemMedia()
+		}
 		a.stopBetterLyricsIntegration()
 		if a.tray != nil {
 			a.tray.Destroy()
@@ -604,4 +723,22 @@ func Run() error {
 		a.openLink(link)
 	})
 	return mygo.App.Run()
+}
+
+// preserveLegacyAppData keeps the user's library and settings in the old
+// directory when the display name changes, so renaming the app does not look
+// like a fresh install.
+func preserveLegacyAppData() {
+	if root, err := mygo.App.Path(mygo.PathAppData); err == nil {
+		legacy := filepath.Join(root, "MyGo Music")
+		if _, err := os.Stat(legacy); err == nil {
+			mygo.App.SetPath(mygo.PathUserData, legacy)
+		}
+	}
+	if root, err := os.UserCacheDir(); err == nil {
+		legacy := filepath.Join(root, "MyGo Music")
+		if _, err := os.Stat(legacy); err == nil {
+			mygo.App.SetPath(mygo.PathCache, legacy)
+		}
+	}
 }

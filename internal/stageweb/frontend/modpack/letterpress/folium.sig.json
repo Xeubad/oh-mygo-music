@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "letterpress",
+  "modVersion": "1.1.8",
+  "digest": "sha256:2945d6f6a7d0b37373404bc1b7508ad50c504d91da46932f833ca7d203379d52",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-06T01:13:16.330Z",
+  "signature": "WOhvPrF3fKjSleIiN+XLr65tkiZVrAa/i9V9HdIflwTyJt8s2VWCNKK0B1FtqJYJZ5XRQFJorzeofDZwYh/rDA=="
+}

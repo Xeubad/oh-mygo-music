@@ -13,6 +13,13 @@ import (
 const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
+	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
+		a.leaveWebStage()
+	}
+	// Now Playing 关掉后，下一次打开的墙回到播放队列。
+	if !a.nowPlaying {
+		a.wallBrowse = nil
+	}
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal
@@ -39,8 +46,10 @@ func (a *app) view(c *ui.Context) {
 		c.Root().Background(ui.Transparent)
 	}
 	root := ui.Box(c).Fill()
-	if a.shortcutEdit.recording == "" && !c.Focused(a.searchBox) && !c.Focused(a.settingsSearchBox) &&
-		(a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open {
+	a.updateStageControls(c, root)
+	if a.shortcutEdit.recording == "" && !c.Focused(a.searchBox) && !c.Focused(a.settingsSearchBox) && !a.commandPalette.open &&
+		!a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open && !a.recognition.open &&
+		a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -50,7 +59,8 @@ func (a *app) view(c *ui.Context) {
 		// button that had it.
 		c.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen, npSettled := a.npState(c)
+	npOpen := a.nowPlaying && (a.pl.Current() != nil || a.wallBrowse != nil)
+	npSettled := a.npAtRest(npOpen)
 	root.Children(func() {
 		if !(npOpen && npSettled) {
 			// 浏览页整窗底层绘出独立封面氛围，侧栏、主内容区与悬浮胶囊共享同一片通透底色。
@@ -93,16 +103,43 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		a.nowPlayingLayer(c, npOpen, npSettled)
+		a.syncNPWindowButtons(npOpen)
+		// 推荐条画在封面页之后：封面页打开时浏览页整个不再绘制，放在
+		// 浏览页里就永远看不到它。
+		a.aiSuggestOverlay(c, npOpen && npSettled)
+		a.stageLoading(c)
 	})
 	a.backgroundTasksLayer(c)
+	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。
+	a.resourceCommentsView(c)
 	a.signInDialog(c, a.pal)
 	a.installDialog(c, a.pal)
 	a.playlistNameDialog(c)
 	a.aiSuggestionDialog(c)
+	a.aiRefineDialog(c)
+	a.sourceDiagnosisView(c)
+	a.mvDialogView(c)
+	a.playbackSwitchView(c)
+	a.alternativesView(c)
+	a.mvLoginDialog(c)
 	a.deletePlaylistDialog(c)
 	a.aggregateWriteDialog(c)
+	a.stagePanel(c)
+	a.stageVideoDialog(c)
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
+	a.recognitionDialog(c)
+	a.playlistPickView(c)
+	a.roamConfigView(c)
+	// 行封面飞向播放栏，画在页面之上、命令面板之下。
+	a.coverFlightView(c)
+	// 命令面板画在所有页面和弹窗之上。
+	a.commandPaletteView(c)
+	if a.wantSearchFocus {
+		a.wantSearchFocus = false
+		a.nowPlaying = false
+		a.searchBox.Focus(c)
+	}
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -116,7 +153,16 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open {
+	if a.commandPalette.open {
+		c.OnShortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
+		c.OnShortcut(0, ui.KeyEscape, a.closeCommandPalette)
+		return
+	}
+	c.OnShortcut(ui.Cmd, ui.KeyK, a.openCommandPalette)
+	if a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil {
+		c.OnShortcut(0, ui.KeyF11, a.toggleStageFullScreen)
+	}
+	if a.stagePanelOpen || (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
@@ -139,7 +185,46 @@ func (a *app) shortcuts(c *ui.Context) {
 		}
 	}
 	if a.nowPlaying {
-		c.OnShortcut(0, ui.KeyEscape, func() { a.nowPlaying = false })
+		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
+		if a.npPane == paneWall && !a.wallState.settingsOpen {
+			c.OnShortcut(0, ui.KeyLeft, func() { a.wallStep(ui.KeyLeft) })
+			c.OnShortcut(0, ui.KeyRight, func() { a.wallStep(ui.KeyRight) })
+			c.OnShortcut(0, ui.KeyUp, func() { a.wallStep(ui.KeyUp) })
+			c.OnShortcut(0, ui.KeyDown, func() { a.wallStep(ui.KeyDown) })
+			c.OnShortcut(0, ui.KeyEnter, a.wallOpenFocused)
+		}
+		c.OnShortcut(0, ui.KeyEscape, func() {
+			if a.npPane == paneStage {
+				a.stageBack()
+				return
+			}
+			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
+			if a.wallState.settingsOpen {
+				a.wallCloseSettings()
+				return
+			}
+			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
+			if a.npPane == paneWall && a.wallBrowse != nil {
+				a.wallBrowse, a.nowPlaying = nil, false
+				a.wallReset()
+				return
+			}
+			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。
+			if a.npPane == paneWall && a.wallState.expanded {
+				if a.wallState.expID != a.wallState.playingID {
+					a.wallState.followNow = true
+					return
+				}
+				a.nowPlaying = false
+				return
+			}
+			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
+			if a.mv.watching && a.npPane == paneMV {
+				a.mv.watching, a.mv.controls = false, false
+				return
+			}
+			a.nowPlaying = false
+		})
 		// ⌘ and a number choose Now Playing's tab of that place.
 		if a.pl.Current() != nil {
 			for i, t := range a.npTabs() {
@@ -177,6 +262,9 @@ func (a *app) show(r route) {
 		lib = a.library
 	}
 	if r != a.route {
+		// 离开就作废弹窗，快速返回同一页也不能恢复旧请求或旧点击。
+		a.resourceComments = nil
+		a.alternatives = nil
 		if a.route.page == pageSettings {
 			a.leaveSettings()
 		}
@@ -211,6 +299,8 @@ func (a *app) load(r route) {
 		a.loadShow(lib, r.id)
 	case pageShows:
 		a.loadSubscribed(lib)
+	case pageSimilar:
+		a.loadSimilar(lib, r.id)
 	case pageStations:
 		a.loadStations(lib)
 	case pageLiked:
@@ -282,10 +372,16 @@ func (a *app) sidebar(c *ui.Context) {
 		if a.can("search") {
 			a.searchField(c)
 		}
+		a.recognitionEntry(c)
 
 		ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(4).Children(func() {
 			for _, n := range a.sidebarItems() {
 				a.navItem(c, n.icon, n.label, n.route)
+			}
+			// 聚合漫游横跨所有来源，不随当前来源的导航变化；没有可漫游的来源时不出入口。
+			// 图标用跨来源的地球，避免和单源「私人漫游」的声波图标重合。
+			if len(a.roamSources()) > 0 {
+				a.navItem(c, iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
 			if a.searched.query != "" && a.searched.src == a.id {
 				a.navItem(c, iconSearch, T("Search Results"), a.searched)
@@ -477,6 +573,8 @@ func (a *app) content(c *ui.Context) {
 		a.searchPage(c)
 	case pageStations:
 		a.stationsPage(c)
+	case pageRoam:
+		a.roamPage(c)
 	case pageArtist:
 		a.artistPage(c)
 	case pageAlbum:
@@ -485,6 +583,8 @@ func (a *app) content(c *ui.Context) {
 		a.showPage(c)
 	case pageShows:
 		a.showsPage(c)
+	case pageSimilar:
+		a.similarPage(c)
 	case pageLiked:
 		a.likedPage(c)
 	case pageSavedAlbums:
@@ -502,6 +602,11 @@ func (a *app) content(c *ui.Context) {
 		ui.Box(c.Key("settings-page")).Absolute().Top(top + pageGap).Left(0).Right(0).Bottom(bottom).Children(func() {
 			a.settingsContent(c, a.pal)
 		})
+	}
+	// 从队列的「播放自」回来：列表已经建好，滚到当前歌。
+	if loc := a.locate; loc != nil && loc.r == a.route {
+		a.locate = nil
+		a.trackList.ScrollTo(loc.row+1, ui.Start)
 	}
 }
 
@@ -574,9 +679,13 @@ func (a *app) loadHome(lib *library) {
 			lib.homeAt = at
 			switch {
 			case homeErr != nil:
-				lib.homeErr = a.problem(lib, homeErr, T("Couldn't load this page"))
+				lib.homeErr = a.problem(lib, homeErr, T("Couldn't load this page"), "Home")
 			case recentErr != nil:
-				lib.homeErr = a.problem(lib, recentErr, T("Couldn't load this page"))
+				lib.homeErr = a.problem(lib, recentErr, T("Couldn't load this page"), "Home")
+			default:
+				if lib.can("home") || lib.can("recent") {
+					a.sourceResult(lib, "Home", nil)
+				}
 			}
 		})
 	}()
@@ -601,7 +710,7 @@ const listsFresh = 30 * time.Second
 func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 	if pl := lib.playlists[id]; pl != nil {
 		if thenPlay {
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 		}
 		if !lib.freshPl[id] && time.Since(lib.plAt[id]) > listsFresh {
 			a.freshenPlaylist(lib, id)
@@ -624,12 +733,13 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 			}
 			delete(lib.loadingPl, id)
 			if err != nil {
-				lib.plErr[id] = a.problem(lib, err, T("Couldn't load this playlist"))
+				lib.plErr[id] = a.problem(lib, err, T("Couldn't load this playlist"), "Playlist")
 				return
 			}
+			a.sourceResult(lib, "Playlist", err)
 			lib.playlists[id], lib.plAt[id] = pl, at
 			if thenPlay {
-				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+				a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 			}
 		})
 	}()
@@ -650,6 +760,7 @@ func (a *app) freshenPlaylist(lib *library, id string) {
 				return
 			}
 			delete(lib.freshPl, id)
+			a.sourceResult(lib, "Playlist", err)
 			// Changed in the app meanwhile, its songs or name, or forgotten:
 			// what's there is newer than what was asked for.
 			if err != nil || lib.playlists[id] != was || !sameList(was.Tracks, before.Tracks) ||

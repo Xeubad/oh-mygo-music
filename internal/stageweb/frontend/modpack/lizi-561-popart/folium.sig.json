@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-561-popart",
+  "modVersion": "1.0.0",
+  "digest": "sha256:15dcf77009e5e175ce32a1aadfc7bd0683debf7f234bfa8a9f300cbc1dcbde7c",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:24:04.500Z",
+  "signature": "gDDPlIpJHwfsEX5UYIQbHbGGGM1yXDtpn35WprGeZxSUouXc+K+4tXontBpfx6darDZ8aDgfGx2r4IzJ96mrAA=="
+}

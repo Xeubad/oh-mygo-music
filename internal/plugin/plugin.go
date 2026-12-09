@@ -135,6 +135,9 @@ type Manifest struct {
 	MinAppVersion  string           `json:"minAppVersion,omitempty"`
 	Permissions    Permissions      `json:"permissions"`
 	RequestHeaders []RequestHeaders `json:"requestHeaders,omitempty"`
+	// MVSource 是插件作为 MV 源时使用的源 ID，空则用插件 ID。
+	// 这样 MV 能力能独立成插件，不覆盖同名的音乐源插件。
+	MVSource string `json:"mvSource,omitempty"`
 }
 
 // 插件要求的是官方 API 基线；自有发行从 0.0.1 编号，不能用于兼容判断。

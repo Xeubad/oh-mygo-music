@@ -147,6 +147,13 @@ func (a *app) scheduleBetterLyricsSync() {
 	a.betterLyricsTimer = scheduled
 }
 
+func (a *app) betterLyricsPositionLimit() time.Duration {
+	if duration := a.pl.Duration(); duration > 0 {
+		return max(0, duration-a.lyricOffset(a.pl.Current()))
+	}
+	return 0
+}
+
 func (a *app) publishBetterLyrics() {
 	if a.betterLyricsServer == nil || a.pl == nil {
 		return
@@ -160,14 +167,16 @@ func (a *app) publishBetterLyrics() {
 			a.betterLyricsTrackKey = key
 		}
 		status = betterlyrics.Status{
-			TrackID:    a.betterLyricsTrackID,
-			SongKey:    a.betterLyricsSongKey(*track),
-			Title:      track.Name,
-			Artist:     track.ArtistNames(),
-			Album:      track.Album.Name,
-			Playing:    a.pl.Playing(),
-			PositionMs: a.pl.Position().Milliseconds(),
-			DurationMs: a.pl.Duration().Milliseconds(),
+			TrackID: a.betterLyricsTrackID,
+			SongKey: a.betterLyricsSongKey(*track),
+			Title:   track.Name,
+			Artist:  track.ArtistNames(),
+			Album:   track.Album.Name,
+			Playing: a.pl.Playing(),
+			// 只校准进度，来源歌词和覆盖写回保持原始时间，避免逐字/译文重复偏移。
+			PositionMs:      a.lyricPosition().Milliseconds(),
+			PositionLimitMs: a.betterLyricsPositionLimit().Milliseconds(),
+			DurationMs:      a.pl.Duration().Milliseconds(),
 		}
 		if source, loaded := a.pl.LyricsSource(); loaded && source != nil {
 			origin := ""

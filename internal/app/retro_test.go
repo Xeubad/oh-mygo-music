@@ -10,8 +10,20 @@ import (
 // in it, and choosing Cover goes back to the cover.
 func TestChoosePlayerStyle(t *testing.T) {
 	a := newTestApp()
-	tt := ui.NewTester(a.settingsView, 780, 800)
+	const width, height = 780, 800
+	tt := ui.NewTester(a.settingsView, width, height)
 	settled(tt)
+	// Linux 的字体度量会把这一行推到首屏下方；像用户一样滚到页面中间再操作下拉框。
+	row, ok := tt.Find(T("Now Playing Style"))
+	if !ok {
+		t.Fatal("missing Now Playing Style")
+	}
+	tt.Scroll(width-80, height/2, 0, row.Y+row.H/2-height/2)
+	settled(tt)
+	row, ok = tt.Find(T("Now Playing Style"))
+	if !ok || row.Y < 0 || row.Y+row.H > height {
+		t.Fatalf("Now Playing Style stayed outside the window: %+v", row)
+	}
 	shown := "Cover"
 	for _, c := range []struct{ item, want string }{{"Vinyl", "vinyl"}, {"Cassette", "cassette"}, {"Cover", ""}} {
 		// The select, by the style it shows: its label is the row's too.

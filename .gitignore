@@ -6,3 +6,7 @@ mygo_windows_*.syso
 /resources/windows/automix-engine/
 /engine/automix/__pycache__/
 .alma-snapshots
+# tools/mygo-screencast/patch.sh 生成本地产物，不提交
+/.cache/
+/go.work
+/go.work.sum

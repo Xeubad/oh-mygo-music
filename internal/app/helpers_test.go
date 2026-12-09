@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"image"
 	"image/png"
 	"os"
@@ -47,6 +48,24 @@ func TestMain(m *testing.M) {
 	// Nor their owners' pictures, for the tiles of plugins from GitHub.
 	ownerAvatar = func(string) string { return "" }
 	result := make(chan int)
+	if os.Getenv("MYGO_E2E") != "" {
+		// 真实 WebView 验收需要 MyGo 自己的消息循环；普通测试仍走下面的
+		// mainThread，不创建窗口。
+		mygo.App.OnWindowAllClosed(func() {})
+		code := 1
+		mygo.App.WhenReady(func() {
+			go func() {
+				code = m.Run()
+				mygo.App.Quit()
+			}()
+		})
+		if err := mygo.App.Run(); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.RemoveAll(dir)
+		os.Exit(code)
+	}
 	go func() { result <- m.Run() }()
 	code := 0
 	for running := true; running; {
@@ -70,11 +89,13 @@ type fakeSource struct {
 	valsMu sync.RWMutex // settings can be written while the test UI reads them
 	vals   map[string]string
 
-	signIn      func() (*music.Account, error)
-	signOut     func() error
-	account     func() (*music.Account, error)
-	search      func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error)
-	suggest     func(query string) ([]string, error)
+	signIn  func() (*music.Account, error)
+	signOut func() error
+	account func() (*music.Account, error)
+	search  func(query string, kind music.SearchKind, offset int) (*music.SearchResult, error)
+	suggest func(query string) ([]string, error)
+	// 由可选接口包装读取，基础 fake 不会因此获得热搜能力。
+	hotSearches func() ([]string, error)
 	playlists   func() ([]music.Playlist, error)
 	playlist    func(id string) (*music.Playlist, error)
 	album       func(id string) (*music.AlbumPage, error)
@@ -101,12 +122,24 @@ type fakeSource struct {
 	subscribe   func(id string, on bool) error
 	stations    func() ([]music.Station, error)
 	stationNext func(id string) ([]music.Track, error)
+	similar     func(id string) ([]music.Track, error)
 	comments    func(track string, offset int) (*music.CommentPage, error)
 	likeComment func(track, comment string, on bool) error
 	postComment func(track, text string) (*music.Comment, error)
-	lyrics      func(id string) (*music.Lyrics, error)
-	stream      func(id, quality string) (*music.Stream, error)
-	setSetting  func(key, value string) error
+	// 由测试专用包装实现可选接口，基础来源仍可用于验证入口隐藏。
+	commentsOf    func(kind, id string, offset int) (*music.CommentPage, error)
+	likeCommentOf func(kind, id, commentID string, on bool) error
+	postCommentOf func(kind, id, text string) (*music.Comment, error)
+	lyrics        func(id string) (*music.Lyrics, error)
+	lyricsCtx     func(context.Context, string) (*music.Lyrics, error)
+	// 由可选接口包装转发，普通 fake 不会因此获得其他版本能力。
+	alternativesFn func(id string) ([]music.Track, error)
+	stream         func(id, quality string) (*music.Stream, error)
+	setSetting     func(key, value string) error
+	stopped        func(track music.Track, heard, duration time.Duration, finished bool)
+
+	// 歌单只载入一部分时，继续取下一页；nil 表示不支持。
+	playlistTracks func(id string, offset int) (*music.Page, error)
 }
 
 func newFakeSource(id string) *fakeSource {
@@ -175,6 +208,12 @@ func (s *fakeSource) Playlist(id string) (*music.Playlist, error) {
 		return nil, music.ErrUnsupported
 	}
 	return s.playlist(id)
+}
+func (s *fakeSource) PlaylistTracks(id string, offset int) (*music.Page, error) {
+	if s.playlistTracks == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.playlistTracks(id, offset)
 }
 func (s *fakeSource) Album(id string) (*music.AlbumPage, error) {
 	if s.album == nil {
@@ -320,6 +359,12 @@ func (s *fakeSource) StationNext(id string) ([]music.Track, error) {
 	}
 	return s.stationNext(id)
 }
+func (s *fakeSource) Similar(id string) ([]music.Track, error) {
+	if s.similar == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.similar(id)
+}
 func (s *fakeSource) Comments(track string, offset int) (*music.CommentPage, error) {
 	if s.comments == nil {
 		return &music.CommentPage{}, nil
@@ -344,11 +389,24 @@ func (s *fakeSource) Lyrics(id string) (*music.Lyrics, error) {
 	}
 	return s.lyrics(id)
 }
+
+func (s *fakeSource) LyricsContext(ctx context.Context, id string) (*music.Lyrics, error) {
+	if s.lyricsCtx != nil {
+		return s.lyricsCtx(ctx, id)
+	}
+	return s.Lyrics(id)
+}
 func (s *fakeSource) Stream(id, quality string) (*music.Stream, error) {
 	if s.stream == nil {
 		return nil, music.ErrUnavailable
 	}
 	return s.stream(id, quality)
+}
+
+func (s *fakeSource) Stopped(track music.Track, heard, duration, position time.Duration, finished bool) {
+	if s.stopped != nil {
+		s.stopped(track, heard, duration, finished)
+	}
 }
 func (s *fakeSource) RemotePlay(ids []string, start int, position int64) error {
 	return music.ErrUnsupported
@@ -377,6 +435,7 @@ func addFake(a *app, src music.Source) *library {
 // newTestApp is an app with one source, a fakeSource called "fake": see fake.
 func newTestApp() *app {
 	a := &app{settings: defaultSettings(), settingText: map[string]*string{}, lyricAt: -1, queueAt: -1}
+	a.aiPrefs = newPreferenceStore("")
 	a.library = addFake(a, newFakeSource("fake"))
 	a.route = route{page: pageHome, src: "fake"}
 	a.art = newArtCache(func(func()) {})

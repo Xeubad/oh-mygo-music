@@ -84,6 +84,7 @@ func (a *app) homePage(c *ui.Context) {
 		if len(lib.recent) > 0 {
 			ui.Box(c).PaddingX(12).Children(func() { a.section(c, T("Recently Played")).Margin(0, 0, 8, 0) })
 			recent := lib.recent[:min(len(lib.recent), 8)]
+			a.trackListSelection(c, recent)
 			for i := range recent {
 				a.trackRow(c, recent, i, true, "")
 			}
@@ -276,10 +277,29 @@ func (a *app) playlistPage(c *ui.Context) {
 		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
-	a.trackRows(c, pl.Tracks, true, func(c *ui.Context) { a.playlistHeader(c, pl) })
+	// 查找栏从页头的放大镜展开，默认不占页面顶部；展开后列表是这一帧
+	// 过滤后的结果，页头的播放按钮也作用于它。
+	s := a.localSearchFor()
+	var tracks []music.Track
+	header := func(c *ui.Context) { a.playlistHeader(c, pl, tracks, a.toggleLocalSearch) }
+	if !s.open {
+		tracks = pl.Tracks
+		// 推荐只追加到普通列表；搜索结果与继续搜索操作保留自己的页尾。
+		a.trackRows(c, tracks, true, header, a.resourceSectionRows(c, pl.Sections)...)
+		return
+	}
+	ui.Column(c).Grow(1).Children(func() {
+		top, _ := a.insets(c)
+		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
+			a.pageSearchRow(c, pl.Tracks, &tracks, false, T("Search in This Playlist"))
+		})
+		a.trackRowsFixed(c, tracks, true, header, func(c *ui.Context) {
+			a.playlistSearchFoot(c, pl, s, tracks)
+		})
+	})
 }
 
-func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
+func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist, tracks []music.Track, onSearch func()) {
 	p := a.pal
 	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
 		ui.Box(c).Size(212, 212).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
@@ -292,13 +312,19 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
 			if pl.Owner != "" {
 				meta = append(meta, pl.Owner)
 			}
-			meta = append(meta, i18n.Songs(len(pl.Tracks)))
+			// 长歌单首屏只载入一部分，头部仍报歌单的真实总数。
+			count := len(pl.Tracks)
+			if pl.TrackCount > count {
+				count = pl.TrackCount
+			}
+			meta = append(meta, i18n.Songs(count))
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(13).TextColor(p.muted)
 			if d := strings.TrimSpace(pl.Description); d != "" {
 				ui.Text(c, strings.ReplaceAll(d, "\n", " ")).FontSize(12.5).TextColor(p.muted).MaxLines(2).LineHeight(1.45).Margin(2, 0, 0, 0)
 			}
 			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				a.playButtons(c, pl.Tracks)
+				a.playButtons(c, tracks)
+				a.resourceCommentsButton(c, "playlist", pl.ID, pl.Name)
 				if a.savable(pl) {
 					icon, label := iconPlus, TC("Save", "library")
 					if a.isSaved(pl) {
@@ -306,6 +332,15 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
 					}
 					if pillButton(c.Key("save"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
 						a.toggleSaved(*pl)
+					}
+				}
+				if len(tracks) > 0 {
+					color := p.muted
+					if a.localSearch.open {
+						color = p.accent
+					}
+					if iconButton(c.Key("search-songs"), iconSearch, 16, color, T("Search Songs")).Clicked() {
+						onSearch()
 					}
 				}
 				if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
@@ -320,27 +355,48 @@ func (a *app) playlistHeader(c *ui.Context, pl *music.Playlist) {
 // playButtons are the buttons of a page that play what it lists, in order or
 // shuffled.
 func (a *app) playButtons(c *ui.Context, tracks []music.Track) {
+	// 列表被搜空时不摆播放和随机播放，免得点了没有任何可放的歌。
+	if len(tracks) == 0 {
+		return
+	}
 	p := a.pal
 	if pillButton(c.Key("play"), iconPlay, T("Play"), p.accent, p.onAccent).Clicked() {
 		if a.pl.Shuffle() {
 			a.pl.ToggleShuffle()
 		}
-		a.pl.PlayQueue(tracks, firstPlayable(tracks))
+		a.playQueueFrom(a.playSourceName(), tracks, firstPlayable(tracks))
 	}
 	if pillButton(c.Key("shuffle"), iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Clicked() {
+		a.playSource = &playSource{title: a.playSourceName(), r: a.route}
 		a.pl.PlayShuffled(tracks)
 	}
 	a.batchDownloadButtons(c, tracks)
 }
 
 func (a *app) batchDownloadButtons(c *ui.Context, tracks []music.Track) {
-	if a.countDownloadable(tracks) == 0 {
+	if len(tracks) == 0 {
 		return
 	}
 	p := a.pal
-	if pillButton(c.Key("batch-download"), iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Clicked() {
+	if a.countDownloadable(tracks) > 0 && pillButton(c.Key("batch-download"), iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Clicked() {
 		a.downloadBatch(tracks)
 	}
+	a.trackSelectButton(c)
+}
+
+// 没有播放工具栏的曲目列表也需要同一套选择入口和操作栏。
+func (a *app) trackListSelection(c *ui.Context, tracks []music.Track) {
+	if len(tracks) == 0 {
+		return
+	}
+	ui.Row(c).PaddingX(12).Margin(0, 0, 8, 0).Children(func() { a.trackSelectButton(c) })
+	if a.trackSelectActive() {
+		a.trackSelectionBar(c, tracks)
+	}
+}
+
+func (a *app) trackSelectButton(c *ui.Context) {
+	p := a.pal
 	label, icon := T("Select"), iconCheck
 	if a.trackSelectActive() {
 		label, icon = T("Done"), iconX
@@ -356,23 +412,37 @@ func (a *app) batchDownloadButtons(c *ui.Context, tracks []music.Track) {
 
 func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 	p := a.pal
-	selected := a.selectedDownloadableTracks(tracks)
-	totalDownloadable := a.countDownloadable(tracks)
+	selected := a.selectedTracks(tracks)
+	downloadable := a.selectedDownloadableTracks(tracks)
+	allSelected := true
+	for i := range tracks {
+		allSelected = allSelected && a.isTrackSelected(&tracks[i])
+	}
 	ui.Row(c.Key("track-selection-bar")).Wrap().Gap(8).AlignItems(ui.Center).
 		Padding(10, 12).Margin(0, 12, 10, 12).Radius(10).Background(p.hover).Children(func() {
 		ui.Text(c, Tf("%d selected", len(selected))).FontSize(12.5).FontWeight(600).TextColor(p.text)
 		ui.Spacer(c)
-		if len(selected) < totalDownloadable {
+		if !allSelected {
 			ui.Button(c.Key("select-all"), T("Select All")).FontSize(12).Padding(5, 10).OnClick(func() {
-				a.selectAllDownloadable(tracks)
+				a.selectAllTracks(tracks)
 			})
 		} else if len(selected) > 0 {
 			ui.Button(c.Key("clear-selection"), T("Clear Selection")).FontSize(12).Padding(5, 10).OnClick(a.clearTrackSelection)
 		}
+		ui.Button(c.Key("play-next-selected"), T("Play Next")).FontSize(12).Padding(5, 10).
+			Disabled(len(selected) == 0).OnClick(func() { a.pl.PlayNextAll(selected) })
 		ui.PrimaryButton(c.Key("download-selected"), T("Download Selected")).
-			FontSize(12).Padding(5, 12).Disabled(len(selected) == 0).OnClick(func() {
-			a.downloadBatch(selected)
+			FontSize(12).Padding(5, 12).Disabled(len(downloadable) == 0).OnClick(func() {
+			a.downloadBatch(downloadable)
 		})
+		a.batchAddButton(c.Key("add-selected"), selected)
+		if a.route.page == pagePlaylist {
+			ui.Button(c.Key("remove-selected"), T("Remove from Playlist")).FontSize(12).Padding(5, 10).
+				Disabled(len(selected) == 0 || a.playlistBatchBusy || !a.can("removeFromPlaylist") || a.signedOut() || a.editable(a.route.id) == nil).
+				OnClick(func() { a.batchPlaylistTracks(a.library, a.route.id, selected, true) })
+		}
+		ui.Button(c.Key("copy-selected"), T("Copy Track List")).FontSize(12).Padding(5, 10).
+			Disabled(len(selected) == 0).OnClick(func() { a.copyTrackList(selected) })
 		ui.Button(c.Key("cancel-selection"), T("Cancel Selection")).FontSize(12).Padding(5, 10).OnClick(a.exitTrackSelect)
 	})
 }
@@ -380,6 +450,9 @@ func (a *app) trackSelectionBar(c *ui.Context, tracks []music.Track) {
 // likedPage lists the songs the listener likes, loaded a page at a time.
 func (a *app) likedPage(c *ui.Context) {
 	lib := a.library
+	// 查找栏从页头的放大镜展开；播放按钮作用于这一帧过滤后的列表。
+	s := a.localSearchFor()
+	var tracks []music.Track
 	header := func(c *ui.Context) {
 		p := a.pal
 		ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
@@ -392,8 +465,17 @@ func (a *app) likedPage(c *ui.Context) {
 				if lib.likedPaged.loaded {
 					ui.Text(c, i18n.Songs(len(lib.likedList))).FontSize(13).TextColor(p.muted)
 				}
-				if len(lib.likedList) > 0 {
-					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() { a.playButtons(c, lib.likedList) })
+				if len(tracks) > 0 {
+					ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
+						a.playButtons(c, tracks)
+						color := p.muted
+						if s.open {
+							color = p.accent
+						}
+						if iconButton(c.Key("search-songs"), iconSearch, 16, color, T("Search Songs")).Clicked() {
+							a.toggleLocalSearch()
+						}
+					})
 				}
 			})
 		})
@@ -406,11 +488,30 @@ func (a *app) likedPage(c *ui.Context) {
 		a.trackSkeleton(c, a.pageShimmer(c), true, header)
 		return
 	}
-	a.trackRows(c, lib.likedList, true, header, func(c *ui.Context) {
+	footer := func(c *ui.Context) {
 		a.pageFoot(c, &lib.likedPaged, func() { a.loadLikedPage(lib) })
 		if len(lib.likedList) == 0 {
 			a.empty(c, T("Songs you like will show here"))
+		} else if s.open && len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
+			a.noMatchNote(c)
 		}
+	}
+	if !s.open {
+		tracks = lib.likedList
+		a.trackRows(c, tracks, true, header, footer)
+		return
+	}
+	ui.Column(c).Grow(1).Children(func() {
+		top, _ := a.insets(c)
+		ui.Row(c).Padding(top+pageGap, pagePad-12, pageGap, pagePad-12).Children(func() {
+			a.pageSearchRow(c, lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more, T("Search in Liked Songs"))
+		})
+		// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
+		if strings.TrimSpace(s.query) != "" && lib.likedPaged.more &&
+			!lib.likedPaged.loading && lib.likedPaged.err == "" {
+			a.loadLikedPage(lib)
+		}
+		a.trackRowsFixed(c, tracks, true, header, footer)
 	})
 }
 
@@ -433,9 +534,10 @@ func (a *app) loadLikedPage(lib *library) {
 			}
 			lib.likedPaged.loading = false
 			if err != nil {
-				lib.likedPaged.err = a.problem(lib, err, T("Couldn't load your liked songs"))
+				lib.likedPaged.err = a.problem(lib, err, T("Couldn't load your liked songs"), "Liked Songs")
 				return
 			}
+			a.sourceResult(lib, "Liked Songs", nil)
 			lib.likedList = append(lib.likedList, page.Tracks...)
 			lib.likedPaged.loaded, lib.likedPaged.more = true, page.More && len(page.Tracks) > 0
 			if lib.liked == nil {
@@ -493,15 +595,36 @@ func (a *app) freshenLiked(lib *library) {
 // trackRows lists tracks under a header, which scrolls with them; a click
 // plays the list from the track clicked.
 func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
+	a.trackRowsIn(c, false, tracks, covers, header, footer...)
+}
+
+// trackRowsFixed is trackRows under a bar that stays at the top of the page:
+// the list takes the room the bars over the page would otherwise leave it.
+func (a *app) trackRowsFixed(c *ui.Context, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
+	a.trackRowsIn(c, true, tracks, covers, header, footer...)
+}
+
+func (a *app) trackRowsIn(c *ui.Context, fixed bool, tracks []music.Track, covers bool, header func(c *ui.Context), footer ...func(c *ui.Context)) {
 	// A song's menu can take it out of the playlist it is listed in.
 	var pid string
 	if a.route.page == pagePlaylist {
 		pid = a.route.id
 	}
 	top, bottom := a.insets(c)
+	if fixed {
+		top = 0
+	}
 	// Rows out of view are not built, their marks with them: a list
 	// scrolled away from its start or end has content under the bars.
 	a.underTop, a.underBottom = true, true
+	// 仅排行数据需要次数表头，普通曲目列表不额外占列。
+	plays := false
+	for _, tr := range tracks {
+		if tr.PlayCount > 0 {
+			plays = true
+			break
+		}
+	}
 	rows := len(tracks) + 1 + len(footer)
 	a.rowKeys.update(tracks)
 	keys := a.rowKeys.keys
@@ -534,6 +657,9 @@ func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header
 							ui.Text(c, T("Songs")).Grow(3).Basis(0).MinWidth(0)
 							ui.Text(c, T("Album")).Grow(2).Basis(0).MinWidth(0)
 							ui.Box(c).Width(32)
+							if plays {
+								ui.Text(c, T("Plays")).Width(76).TextAlign(ui.End).SingleLine()
+							}
 							ui.Text(c, T("Duration")).Width(52).TextAlign(ui.End).SingleLine()
 						})
 						ui.Box(c).Height(0.5).Background(a.pal.hairline)
@@ -553,7 +679,8 @@ func (a *app) trackRows(c *ui.Context, tracks []music.Track, covers bool, header
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 }
 
-// fadeLayer is a persistent overlay whose opacity follows the visible state.
+// fadeLayer 是一层常驻的纯色叠层，用姿态的淡入淡出来表现状态变化。
+// AnimatePose 只在绘制的帧里跑，不像 AnimateColor 那样每帧重建视图。
 func fadeLayer(c *ui.Context, color ui.Color, shown bool, radius float32) {
 	fade := float32(1)
 	if shown {
@@ -574,11 +701,11 @@ type trackKey struct{ source, id string }
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) {
-	a.trackRowPlay(c, tracks, i, covers, pid, func() { a.pl.PlayTrack(tracks, i) })
+	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.playTrackFrom(a.playSourceName(), tracks, i) })
 }
 
-// 聚合列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
-func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bool, pid string, play func()) {
+// 列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
+func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bool, pid string, ranked bool, play func()) {
 	p := a.pal
 	tr := &tracks[i]
 	w, _ := c.Size()
@@ -586,7 +713,6 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 	wide := w-sidebarWidth > 820 && a.route.page != pageAlbum
 	playing := sameTrack(a.pl.Current(), tr)
 	selecting := a.trackSelectActive()
-	canSelect := a.canDownload(tr)
 	selected := selecting && a.isTrackSelected(tr)
 	// 歌曲行内有独立入口，以组合控件暴露子项，避免专辑和收藏被父按钮折叠。
 	row := ui.ButtonBase(c.Key(trackKey{tr.Source, tr.ID})).Role(ui.RoleGroup).Height(54).PaddingX(12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
@@ -599,7 +725,7 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 	selectedLayer := selected
 	playingLayer := playing && !selected
 	hoverLayer := (hovered || row.Focused()) && !selected && !playing
-	if tr.Unavailable || (selecting && !canSelect) {
+	if tr.Unavailable && !selecting {
 		row.Opacity(0.42)
 	}
 	a.wantLike(tr)
@@ -609,14 +735,15 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 		fadeLayer(c, p.hover, hoverLayer, 10)
 		ui.Box(c).Width(26).Center().Children(func() {
 			switch {
-			case selecting && selected:
-				ui.Box(c).Size(18, 18).Radius(5).Background(p.accent).Center().Children(func() {
-					ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.onAccent)
-				})
-			case selecting && canSelect:
-				ui.Box(c).Size(18, 18).Radius(5).Border(1.5, p.muted)
 			case selecting:
-				ui.Textf(c, "%d", i+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint)
+				a.trackSelectionMark(c, selected)
+			case ranked:
+				// 月榜的名次是报告数据；鼠标移入或开始播放也不替换成播放图标。
+				ink := p.muted
+				if i < 3 {
+					ink = a.reportBlue()
+				}
+				ui.Textf(c, "%02d", i+1).FontSize(17).FontWeight(700).FontFeatures("tnum").TextColor(ink)
 			case playing:
 				a.nowPlayingBars(c)
 			case hovered && !tr.Unavailable:
@@ -626,7 +753,13 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 		})
 		if covers {
-			a.cover(c, tr.Album.ImageURL, 96, 38, 6)
+			cover := a.cover(c, tr.Album.ImageURL, 96, 38, 6)
+			if b := cover.LayoutBounds(); b.W > 0 {
+				if a.rowCovers == nil {
+					a.rowCovers = map[trackKey]ui.Rect{}
+				}
+				a.rowCovers[trackKey{tr.Source, tr.ID}] = b
+			}
 		}
 		ui.Column(c).Grow(3).Basis(0).MinWidth(0).Gap(3).Children(func() {
 			name := p.text
@@ -635,7 +768,12 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 			title := ui.Text(c, tr.Name).FontSize(14).FontWeight(500).SingleLine()
 			title.TextColor(title.AnimateColor("name", name, ui.Animation{Duration: 120 * time.Millisecond}))
-			a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+			// 音源给的副标题优先，比如续播卡的「上次听到 3:52」。
+			if tr.Description != "" {
+				ui.Text(c, tr.Description).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0).TextColor(p.muted)
+			} else {
+				a.artistLinks(c, tr, p.muted, p.text).FontSize(12.5).SingleLine().Shrink(1).MinWidth(0)
+			}
 		})
 		if wide {
 			if tr.Album.ID == "" || !a.trackLib(tr).can("album") {
@@ -661,14 +799,42 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 				a.likeButton(c.Key("like"), tr, 15, p.muted)
 			}
 		})
+		if tr.PlayCount > 0 {
+			ink := p.faint
+			if ranked {
+				ink = p.text
+			}
+			ui.Text(c, Tf("%d plays", tr.PlayCount)).FontSize(12).FontFeatures("tnum").TextColor(ink).Width(76).TextAlign(ui.End).SingleLine()
+		}
 		ui.Text(c, clock(tr.Length())).FontSize(12.5).FontFeatures("tnum").TextColor(p.faint).Width(52).TextAlign(ui.End)
+		if selecting {
+			ui.Box(c).Width(30).Shrink(0)
+		} else {
+			a.songMoreButton(c.Key("more"), tr, pid, 16, p.muted, Tf("More: %s", tr.Name)).Size(30, 32).Shrink(0)
+		}
 	})
 	if row.Clicked() {
 		if selecting {
 			a.toggleTrackSelected(tr)
 		} else if !tr.Unavailable {
+			// 播放栏的封面从这一行飞过去，行与栏之间连起来。
+			if b, ok := a.rowCovers[trackKey{tr.Source, tr.ID}]; ok && covers {
+				a.startCoverFlight(c, tr.Album.ImageURL, b, a.npFrom)
+			}
 			play()
 		}
+	}
+}
+
+func (a *app) trackSelectionMark(c *ui.Context, selected bool) {
+	p := a.pal
+	box := ui.Box(c).Size(18, 18).Radius(5).Shrink(0)
+	if selected {
+		box.Background(p.accent).Center().Children(func() {
+			ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.onAccent)
+		})
+	} else {
+		box.Border(1.5, p.muted)
 	}
 }
 

@@ -1,0 +1,43 @@
+@import "tailwindcss" source(none);
+@source "../src/components/visualizer";
+@source "../src/components/shared";
+@source "../src/components/modal/settings/kit";
+@source "./stage.tsx";
+
+html, body, #stage { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { font-family: system-ui, sans-serif; }
+html[data-software] [data-visualizer-style=cadenza] [style*="filter: blur"] { filter:none !important; }
+html[data-held] #stage * { animation-play-state: paused !important; }
+.empty {position:absolute;inset:38% 12% auto;text-align:center;color:var(--stage-fg,#fff);font-size:1.4rem;text-shadow:0 1px 6px #0008;pointer-events:none}
+.options {
+  --st-card:#1d1d20; --st-fill:#26262a; --st-fill2:#313136;
+  --st-t1:#f5f5f7; --st-t2:#b4b4bd; --st-t3:#9c9ca7;
+  --st-line:#35353b; --st-line2:#48484f; --st-on-accent:#fff;
+  --st-track:#4a4a53; --st-knob:#f5f5f7;
+  --st-dur-fast:120ms; --st-dur-move:180ms; --st-dur-unfold:180ms;
+  --st-ease-standard:ease-in-out; --st-ease-out:ease-out;
+  position:absolute; top:12%; right:3%; bottom:16%; width:min(420px,94%); overflow:auto;
+  padding:0 16px 16px; color:var(--st-t1); background:#151517;
+  border:1px solid var(--st-line); border-radius:16px; z-index:100;
+  box-shadow:0 12px 34px #0003; color-scheme:dark;
+}
+.options[data-light=true] {
+  --st-card:#fff; --st-fill:#f2f2f5; --st-fill2:#e8e8ed;
+  --st-t1:#17171b; --st-t2:#515159; --st-t3:#63636e;
+  --st-line:#dfdfe4; --st-line2:#c8c8d0;
+  --st-track:#c4c4cd; --st-knob:#fff;
+  background:#fafafb; color-scheme:light;
+}
+.options nav {
+  display:flex; align-items:center; gap:8px; position:sticky; top:0; margin:0 -16px 12px;
+  background:inherit; padding:12px 16px; z-index:2;
+}
+.options nav button {cursor:pointer; padding:5px 12px; font-size:13px; border-radius:999px}
+.options nav button[aria-pressed=true] {background:var(--st-fill2); font-weight:650}
+.options nav button:last-child {margin-left:auto; background:var(--st-fill)}
+.options button:focus-visible {outline:2px solid var(--st-accent); outline-offset:2px}
+/* 只压共享背景的亮度，保留场景自身的构图与文字颜色。 */
+#stage > div:first-child { background:var(--stage-mat); }
+#stage [data-visualizer-background] { opacity:.52; }
+.frozen-background {position:absolute;inset:0;pointer-events:none;overflow:hidden;opacity:.52}
+.frozen-background img {position:absolute;width:100%;height:100%;inset:0}

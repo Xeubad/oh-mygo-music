@@ -59,6 +59,8 @@ func TestCommentCountHoldsWhileLoading(t *testing.T) {
 func TestEpisodeComments(t *testing.T) {
 	asked := make(chan string, 4)
 	a := newTestApp()
+	// 单集来源没有逐句歌词，打开评论前先停在简介页签。
+	a.library.caps["lyrics"] = false
 	fake(a).comments = func(track string, offset int) (*music.CommentPage, error) {
 		asked <- track
 		return &music.CommentPage{}, nil

@@ -1,10 +1,13 @@
 package app
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/plugins/updater/native"
 
+	"mygo-music/internal/buildinfo"
 	"mygo-music/internal/i18n"
 )
 
@@ -30,6 +33,11 @@ func (a *app) useUpdater(language string) {
 	}
 	mygo.Use(native.New(updater.Options{Language: tag}))
 	a.updates = true
+	// 直连 GitHub 之外再接两路镜像：国内直连常常超时或极慢，
+	// 换源只影响"从哪取字节"，签名校验仍按构建时的公钥做。
+	if repo := strings.TrimSpace(buildinfo.Repository()); repo != "" {
+		mygo.Updater.SetSource(mirrorSource{repo: repo})
+	}
 	// A check or an answer in the update window changes what the settings
 	// show.
 	updater.OnChange(func() {

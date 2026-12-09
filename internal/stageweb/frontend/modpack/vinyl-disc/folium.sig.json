@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "vinyl-disc",
+  "modVersion": "1.8.0",
+  "digest": "sha256:e4a41dafe7cd9218b1b7ae298279eadbd64d9c41ab9bff584069229d5968afc4",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-11-27T01:08:13.665Z",
+  "signature": "RlXiuyRCCF9/CSb7nDOGAwtWLpbGc6b4wO1jaSYQbRydlacSkCIf+34gDDj80d+EAHY0pOMjL+6fPdelmmHqBQ=="
+}

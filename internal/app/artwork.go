@@ -7,7 +7,10 @@ import (
 	"image/color"
 	"image/jpeg"
 	_ "image/png"
+	"log"
 	"math"
+	"os"
+	"os/exec"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -27,12 +30,13 @@ import (
 // artwork is a cover, decoded and ready to draw, with what the player
 // derives from it: its color, and a blurred copy to fill a backdrop.
 type artwork struct {
-	bmp      *ui.Bitmap
-	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
-	failed   bool
-	used     time.Time // when it was last asked for
-	size     int       // the bytes it keeps: its data, and the backdrop's pixels
+	bmp       *ui.Bitmap
+	stageJPEG []byte
+	backdrop  *ui.Bitmap
+	tint      ui.Color // the cover's most vivid color
+	failed    bool
+	used      time.Time // when it was last asked for
+	size      int       // the bytes it keeps: its data, and the backdrop's pixels
 }
 
 // artCache loads covers on goroutines and keeps them, up to artLimit
@@ -133,8 +137,14 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 	go func() {
 		c.load(url, l)
 		var blurred *image.RGBA
+		var stageJPEG []byte
 		if l.err == nil && backdrop {
 			blurred = blurImage(l.img)
+			// 只把已解码的小封面交给离线舞台，网页不会收到音源地址、请求头或文件路径。
+			var cover bytes.Buffer
+			if err := jpeg.Encode(&cover, halveTo(l.img, 640), &jpeg.Options{Quality: 86}); err == nil {
+				stageJPEG = cover.Bytes()
+			}
 		}
 		c.post(func() {
 			delete(c.busy, key)
@@ -148,7 +158,7 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 			}
 			// A backdrop shares the bitmap of the cover it is of, which
 			// each counts: the cache keeps either without the other.
-			a := &artwork{bmp: l.bmp, tint: l.tint, used: c.now(), size: l.size}
+			a := &artwork{bmp: l.bmp, stageJPEG: stageJPEG, tint: l.tint, used: c.now(), size: l.size + len(stageJPEG)}
 			if blurred != nil {
 				a.backdrop = ui.NewBitmap(blurred)
 				a.size += len(blurred.Pix)
@@ -233,11 +243,15 @@ func (c *artCache) load(key string, l *artLoad) {
 		defer func() { <-c.sem }()
 		s.once.Do(func() { s.data, s.err = music.Fetch(s.url) })
 		if l.err = s.err; l.err != nil {
+			log.Printf("cover: fetch failed %s: %v", s.url, l.err)
 			return
 		}
 		l.pixels = coverPixels(s.data)
 		took := c.pixels.take(l.pixels)
 		l.bmp, l.img, l.size, l.err = artOf(s.data, px)
+		if l.err != nil {
+			log.Printf("cover: decode failed %s: %v", s.url, l.err)
+		}
 		c.pixels.give(took)
 		if l.err == nil {
 			l.tint = dominantColor(l.img)
@@ -341,7 +355,7 @@ const artRelease = 2 * time.Second
 // is kept smaller: a file's embedded cover can be thousands of pixels across.
 // Its bitmap is made only of the smaller copy, never of the cover as it came.
 func artOf(b []byte, px int) (*ui.Bitmap, image.Image, int, error) {
-	b = stillCover(b)
+	b = coverData(b)
 	img, err := decodeImage(b)
 	if err != nil {
 		return nil, nil, 0, err
@@ -419,12 +433,78 @@ func fetchImage(url string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeImage(b)
+	return decodeImage(coverData(b))
 }
 
 func decodeImage(b []byte) (image.Image, error) {
-	img, _, err := image.Decode(bytes.NewReader(stillCover(b)))
+	img, _, err := image.Decode(bytes.NewReader(b))
 	return img, err
+}
+
+// coverData returns the cover's data as the decoders read it.
+func coverData(b []byte) []byte {
+	b = stillCover(b)
+	// 番茄等书源的封面是 HEIC（HEVC 封在 HEIF 里），Go 的解码器不认识，
+	// 而播放这些书源本来就依赖 ffmpeg：借用它转出第一帧 JPEG。
+	if isHEIF(b) {
+		jpg, err := heifToJPEG(b)
+		if err == nil {
+			return jpg
+		}
+		log.Printf("cover: HEIC to JPEG failed: %v", err)
+	}
+	return b
+}
+
+// isHEIF tells whether data is a HEIF file by the brand in its ftyp box.
+func isHEIF(b []byte) bool {
+	if len(b) < 12 || string(b[4:8]) != "ftyp" {
+		return false
+	}
+	switch string(b[8:12]) {
+	case "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1":
+		return true
+	}
+	return false
+}
+
+// heifToJPEG decodes a HEIF cover's first frame to JPEG. The system's own
+// HEIF decoder is tried first (Windows ships one with the HEIF extension),
+// and ffmpeg is the fallback: some builds lack HEIC support entirely.
+func heifToJPEG(b []byte) ([]byte, error) {
+	// 两个后端都按路径读文件：ffmpeg 的 HEIF 解析要回退读取，管道输入会报
+	// partial file；系统缩略图接口也只收路径。先落临时文件。
+	f, err := os.CreateTemp("", "cover-*.heic")
+	if err != nil {
+		return nil, err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	if jpg, err := systemHEIF(name); err == nil {
+		return jpg, nil
+	} else {
+		log.Printf("cover: system HEIF decode failed: %v", err)
+	}
+	return ffmpegHEIF(name)
+}
+
+// ffmpegHEIF decodes the HEIF file at path to JPEG with ffmpeg, whose
+// absence leaves the caller with the error of decoding it as it came.
+func ffmpegHEIF(path string) ([]byte, error) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
+		"-i", path, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1")
+	hideConsole(cmd)
+	return cmd.Output()
 }
 
 // stillCover returns the data of a cover that the decoders read. Some

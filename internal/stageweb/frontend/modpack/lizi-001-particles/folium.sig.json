@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-001-particles",
+  "modVersion": "1.0.0",
+  "digest": "sha256:b75b21f009d44c71375d3692b19a71c936dd7b2b908860e5047e6c898c82e637",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:18:59.532Z",
+  "signature": "rl/byMxOz1Ed1umtbd9CpwhPJGSEvli0mRs0mfnJ23Dlsn/rBDfcSf69pWcNL5PNSxKCj0Dm8ARwO/RTNSdQCA=="
+}

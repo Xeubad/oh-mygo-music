@@ -76,6 +76,8 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 	}
 	smoking = s.AnimateTo("smoke", smoking, ui.Animation{Duration: 600 * time.Millisecond})
 	s.Draw(func(p *ui.Painter, r ui.Rect) {
+		// 每帧重读：交叉淡化期间 Draw 自己安排重绘，视图不会重建。
+		mixProgress, mixRemaining, mixing := pl.Mixing()
 		at := st.v
 		if !st.active {
 			at = pl.Position().Seconds()
@@ -107,6 +109,18 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 			p.Fill(ui.Rect{X: head - core/2, Y: cy - core/2, W: core, H: core}, white.Mix(smoke, 0.15).Alpha(smoking), core/2)
 		} else {
 			p.Fill(played, fill, thick/2)
+		}
+		if mixing && !st.active && dur > 0 {
+			// 交叉淡化区间画在播放头前方：新曲从这一刻开始在节拍上淡入。
+			span := float32(mixRemaining.Seconds() / dur)
+			span = min(max(span, 0.012), 1-frac)
+			band := ui.Rect{X: head, Y: y - 2, W: r.W * span, H: thick + 4}
+			p.FillGradient(band, ui.LinearGradient{Angle: 90, Oklab: true,
+				From: fill.Alpha(float32(0.28 + 0.22*mixProgress)), To: fill.Alpha(0.03)}, (thick+4)/2)
+			// 淡化终点的一颗呼吸点，随进度变亮。
+			glow := float32(3) + 2*float32(mixProgress)
+			p.Fill(ui.Rect{X: head + band.W - glow/2, Y: cy - glow/2, W: glow, H: glow}, fill.Alpha(0.55+0.45*float32(mixProgress)), glow/2)
+			p.After(16 * time.Millisecond)
 		}
 		if knob > 0.01 {
 			k := 12 * knob
@@ -432,7 +446,17 @@ func (a *app) playerBar(c *ui.Context) {
 				if fb.Failure != "" {
 					fg, bg = p.accent, p.accent.Alpha(0.14)
 				}
-				a.playbackDetailsTrigger(c, "bar", tr, fb, fg, bg, "", true, a.pal.dark, false)
+				// 两种候选入口同时出现时分两行排列，为曲名保留横向空间。
+				ui.Column(c.Key("playback-actions")).Gap(3).Shrink(0).Children(func() {
+					ui.Row(c).Gap(3).Children(func() {
+						a.playbackDetailsTrigger(c, "bar", tr, fb, fg, bg, "", true, a.pal.dark, false)
+						a.playbackSwitchButton(c, tr, fb, fg, bg)
+					})
+					a.alternativeButton(c, tr, fb, fg, bg)
+				})
+			} else {
+				// 恢复队列时可能已知曲目不可用，此时尚无取流失败详情。
+				a.alternativeButton(c, tr, fb, p.muted, p.hover)
 			}
 			a.likeButton(c.Key("like"), tr, 16, p.muted).Margin(0, 0, 0, 4).Shrink(0)
 		})
@@ -461,6 +485,7 @@ func (a *app) playerBar(c *ui.Context) {
 				a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
 			}
 			a.queueDrawerButton(c)
+			a.speedButton(c, "bar", p.muted, a.pal.dark, false)
 			a.sleepTimerButton(c, "bar", p.muted, a.pal.dark, false)
 			a.volumeButton(c, p.text.Alpha(0.75))
 		})

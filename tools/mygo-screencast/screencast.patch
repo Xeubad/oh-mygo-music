@@ -1,0 +1,155 @@
+--- a/window.go
++++ b/window.go
+@@ -2331,3 +2331,29 @@
+ 		}
+ 	}
+ }
++
++// windowScreencaster is a platform window that can stream its page's frames.
++type windowScreencaster interface {
++	StartScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error
++	StopScreencast()
++}
++
++// StartScreencast streams JPEG frames of the window's page as it paints, for
++// recording what the page shows without showing the window. cb runs on the UI
++// thread and must return quickly, and frames arrive faster than the page's
++// refresh rate allows for. Call StopScreencast to end it.
++func (w *Window) StartScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error {
++	s, ok := w.native.(windowScreencaster)
++	if !ok {
++		return errors.New("mygo: screencast is not supported on this platform")
++	}
++	onMain(func() { _ = s.StartScreencast(quality, maxWidth, maxHeight, cb) })
++	return nil
++}
++
++// StopScreencast ends the stream StartScreencast started.
++func (w *Window) StopScreencast() {
++	if s, ok := w.native.(windowScreencaster); ok {
++		onMain(s.StopScreencast)
++	}
++}
+--- a/internal/windows/window.go
++++ b/internal/windows/window.go
+@@ -37,10 +37,14 @@
+ 	// scriptIDs are the ids of the scripts added to every document, which
+ 	// SetUserScripts removes; scriptGen counts the replacements, so an id
+ 	// that arrives after one is removed at once.
+-	scriptIDs  []string
+-	scriptGen  int
+-	closed     bool
+-	destroying bool
++	scriptIDs []string
++	scriptGen int
++	closed    bool
++	// screencast is the DevTools frame stream StartScreencast started.
++	screencastReceiver uintptr
++	screencastHandler  uintptr
++	screencastToken    int64
++	destroying         bool
+ 	// schemes are the custom scheme responses whose handlers run, which
+ 	// end when the page's webview closes (webview.go).
+ 	schemes map[*schemeResponse]struct{}
+@@ -915,6 +919,7 @@
+ 	if w.closed {
+ 		return
+ 	}
++	w.StopScreencast()
+ 	w.closeWebViews()
+ 	w.closed = true
+ 	if w.opts.Modal && w.parent != nil && !w.parent.closed {
+--- a/internal/windows/webview.go
++++ b/internal/windows/webview.go
+@@ -1531,3 +1531,81 @@
+ 	};
+ })();`
+ }
++
++// StartScreencast streams the page's frames as JPEG through cb, which runs
++// on the UI thread and must return quickly. maxWidth and maxHeight bound the
++// frame, and zero uses 1920x1080. It returns before the stream starts: the
++// first frame, or its absence, tells whether it did.
++func (w *window) StartScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error {
++	if w.webview == 0 {
++		return errors.New("mygo: the web view is not ready")
++	}
++	w.StopScreencast()
++	w.devtools("Page.enable", "{}", func(_ string, err error) {
++		if err != nil {
++			log.Printf("mygo: screencast: Page.enable: %v", err)
++			return
++		}
++		if err := w.startScreencast(quality, maxWidth, maxHeight, cb); err != nil {
++			log.Printf("mygo: screencast: %v", err)
++		}
++	})
++	return nil
++}
++
++// startScreencast subscribes to Page.screencastFrame and starts the stream,
++// with the Page domain enabled.
++func (w *window) startScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error {
++	var receiver uintptr
++	if hr := comCall(w.webview, wvGetDevToolsProtocolEventReceiver, uintptr(unsafe.Pointer(u16("Page.screencastFrame"))), uintptr(unsafe.Pointer(&receiver))); failed(hr) || receiver == 0 {
++		return hresultError("screencast receiver", hr)
++	}
++	handler := newHandler(func(_, args uintptr) {
++		var p uintptr
++		if failed(comCall(args, cdpEventArgsGetParameterObjectAsJSON, uintptr(unsafe.Pointer(&p)))) {
++			return
++		}
++		var frame struct {
++			Data      string `json:"data"`
++			SessionID int    `json:"sessionId"`
++		}
++		if json.Unmarshal([]byte(takeWstr(p)), &frame) != nil {
++			return
++		}
++		// An unacked frame stops the stream, so ack before handing the frame on.
++		w.devtools("Page.screencastFrameAck", fmt.Sprintf(`{"sessionId":%d}`, frame.SessionID), nil)
++		if data, err := base64.StdEncoding.DecodeString(frame.Data); err == nil {
++			cb(data)
++		}
++	})
++	var token int64
++	if hr := comCall(receiver, cdpReceiverAddEventReceived, handler, uintptr(unsafe.Pointer(&token))); failed(hr) {
++		release(handler)
++		release(receiver)
++		return hresultError("screencast subscribe", hr)
++	}
++	w.screencastReceiver, w.screencastHandler, w.screencastToken = receiver, handler, token
++	if quality <= 0 || quality > 100 {
++		quality = 80
++	}
++	if maxWidth <= 0 {
++		maxWidth = 1920
++	}
++	if maxHeight <= 0 {
++		maxHeight = 1080
++	}
++	w.devtools("Page.startScreencast", fmt.Sprintf(`{"format":"jpeg","quality":%d,"maxWidth":%d,"maxHeight":%d,"everyNthFrame":1}`, quality, maxWidth, maxHeight), nil)
++	return nil
++}
++
++// StopScreencast ends the stream StartScreencast started.
++func (w *window) StopScreencast() {
++	if w.screencastHandler == 0 {
++		return
++	}
++	w.devtools("Page.stopScreencast", "{}", nil)
++	comCall(w.screencastReceiver, cdpReceiverRemoveEventReceived, uintptr(w.screencastToken))
++	release(w.screencastHandler)
++	release(w.screencastReceiver)
++	w.screencastHandler, w.screencastReceiver, w.screencastToken = 0, 0, 0
++}
+--- a/internal/windows/webview_keys.go
++++ b/internal/windows/webview_keys.go
+@@ -36,6 +36,7 @@
+ 
+ 	wvGetDevToolsProtocolEventReceiver   = 42 // ICoreWebView2
+ 	cdpReceiverAddEventReceived          = 3  // ICoreWebView2DevToolsProtocolEventReceiver
++	cdpReceiverRemoveEventReceived       = 4  // ICoreWebView2DevToolsProtocolEventReceiver
+ 	cdpEventArgsGetParameterObjectAsJSON = 3  // ICoreWebView2DevToolsProtocolEventReceivedEventArgs
+ )
+ 

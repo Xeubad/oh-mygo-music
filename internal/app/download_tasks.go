@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"mygo-music/internal/downloadtag"
+	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 )
@@ -38,16 +41,25 @@ type downloadTask struct {
 	fileType   string
 	path       string
 	dir        string // 批量与弹窗目录下载在解析音频格式前只持有已校验的目标文件夹。
-	customName string // 用户在下载确认弹窗中编辑的基础文件名（不含扩展名）。
+	customName string // 手填名称遇到同格式目标会失败，其他同 stem 冲突可编号避让。
+	baseName   string // 自动命名在入队时固定，重启或更改设置均不影响重试。
 	accountID  string
 	tempPart   string
+
+	lyricsNotSaved bool
 }
+
+var downloadPublishMu sync.Mutex
 
 func (d *downloadTask) targetBaseName() string {
 	if d.customName != "" {
 		return sanitizeDownloadBaseName(d.customName)
 	}
-	return songFileBaseName(&d.track)
+	if d.baseName != "" {
+		return sanitizeDownloadBaseName(d.baseName)
+	}
+	// 旧历史没有保存自动名称，但单独存了歌手署名。
+	return downloadBaseName(d.track.Name, d.artists, "")
 }
 
 var downloadHistoryPath = func() string { return userDataDir("downloads.json") }
@@ -57,6 +69,8 @@ type downloadRecord struct {
 	Source     string              `json:"source"`
 	Name       string              `json:"name"`
 	Artists    string              `json:"artists,omitempty"`
+	Album      string              `json:"album,omitempty"`
+	AlbumImage string              `json:"albumImage,omitempty"`
 	PlaybackID string              `json:"playbackId,omitempty"`
 	AccountID  string              `json:"accountId,omitempty"`
 	Quality    string              `json:"quality"`
@@ -64,8 +78,11 @@ type downloadRecord struct {
 	Path       string              `json:"path,omitempty"`
 	Dir        string              `json:"dir,omitempty"`
 	CustomName string              `json:"customName,omitempty"`
+	BaseName   string              `json:"baseName,omitempty"`
 	TempPart   string              `json:"tempPart,omitempty"`
 	State      backgroundTaskState `json:"state"`
+
+	LyricsNotSaved bool `json:"lyricsNotSaved,omitempty"`
 }
 
 func (a *app) saveDownloads() {
@@ -77,7 +94,7 @@ func (a *app) saveDownloads() {
 		if d.card.removed {
 			continue
 		}
-		records = append(records, downloadRecord{TrackID: d.track.ID, Source: d.track.Source, Name: d.track.Name, Artists: d.artists, PlaybackID: d.track.PlaybackID, AccountID: d.accountID, Quality: d.quality, FileType: d.fileType, Path: d.path, Dir: d.dir, CustomName: d.customName, TempPart: d.tempPart, State: d.card.state})
+		records = append(records, downloadRecord{TrackID: d.track.ID, Source: d.track.Source, Name: d.track.Name, Artists: d.artists, Album: d.track.Album.Name, AlbumImage: d.track.Album.ImageURL, PlaybackID: d.track.PlaybackID, AccountID: d.accountID, Quality: d.quality, FileType: d.fileType, Path: d.path, Dir: d.dir, CustomName: d.customName, BaseName: d.baseName, TempPart: d.tempPart, LyricsNotSaved: d.lyricsNotSaved, State: d.card.state})
 	}
 	data, err := json.Marshal(records)
 	if err != nil {
@@ -122,29 +139,34 @@ func (a *app) restoreDownloads() {
 		if r.TrackID == "" || r.Source == "" || (r.Path == "" && r.Dir == "") {
 			continue
 		}
-		d := &downloadTask{track: music.Track{ID: r.TrackID, Source: r.Source, Name: r.Name, PlaybackID: r.PlaybackID}, artists: r.Artists, quality: r.Quality, fileType: r.FileType, path: r.Path, dir: r.Dir, customName: r.CustomName, accountID: r.AccountID}
+		d := &downloadTask{track: music.Track{ID: r.TrackID, Source: r.Source, Name: r.Name, Album: music.Album{Name: r.Album, ImageURL: r.AlbumImage}, PlaybackID: r.PlaybackID}, artists: r.Artists, quality: r.Quality, fileType: r.FileType, path: r.Path, dir: r.Dir, customName: r.CustomName, baseName: r.BaseName, accountID: r.AccountID, lyricsNotSaved: r.LyricsNotSaved}
 		a.attachDownload(d)
 		d.card.state = r.State
 		switch r.State {
 		case backgroundTaskSucceeded:
-			d.card.status = T("Completed")
+			d.card.status = downloadCompletedStatus(d.lyricsNotSaved)
 		case backgroundTaskCanceled:
 			d.card.status = T("Canceled")
 		case backgroundTaskFailed:
 			d.card.status = T("Couldn't download this song")
 		default:
-			cleanOwnedDownloadTemp(r.Path, r.Dir, r.TempPart)
 			d.card.state, d.card.status = backgroundTaskFailed, T("Interrupted")
 		}
+		// 历史仅登记音频暂存名；派生路径可能在暂存创建前已被外部程序占用。
+		cleanOwnedDownloadTemp(r.Path, r.Dir, r.TempPart)
 	}
 	if len(records) > 0 {
 		a.backgroundTasksOpen = false
 	}
 }
 
+func validDownloadTemp(name string) bool {
+	return strings.HasPrefix(name, ".mygo-download-") && strings.HasSuffix(name, ".part") && !strings.ContainsAny(name, `/\:`)
+}
+
 // cleanOwnedDownloadTemp 只清理历史明确登记过的应用临时文件，绝不碰用户原有文件或符号链接。
 func cleanOwnedDownloadTemp(targetPath, dir, tempPart string) {
-	if !strings.HasPrefix(tempPart, ".mygo-download-") || !strings.HasSuffix(tempPart, ".part") || strings.ContainsAny(tempPart, `/\`) {
+	if !validDownloadTemp(tempPart) {
 		return
 	}
 	baseDir := dir
@@ -177,6 +199,86 @@ func checkNewDownloadTarget(path string) error {
 	default:
 		return err
 	}
+}
+
+func checkDownloadLyricsAvailable(path string) error {
+	lrcPath := downloadLRCPath(path)
+	if err := checkNewDownloadTarget(lrcPath); err != nil {
+		return err
+	}
+	// 本地播放也会查找大写 .LRC，区分大小写的磁盘上需要分别检查。
+	return checkNewDownloadTarget(strings.TrimSuffix(lrcPath, ".lrc") + ".LRC")
+}
+
+func checkDownloadStemAvailable(path string) error {
+	if err := checkNewDownloadTarget(path); err != nil {
+		return err
+	}
+	return checkDownloadCompanionPaths(path)
+}
+
+func checkDownloadCompanionPaths(path string) error {
+	if err := checkDownloadLyricsAvailable(path); err != nil {
+		return err
+	}
+	return checkOtherDownloadFormats(path)
+}
+
+func checkOtherDownloadFormats(path string) error {
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(path, ext)
+	for _, suffix := range [...]string{".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg"} {
+		if sameDownloadBaseName(suffix, ext) {
+			continue
+		}
+		if err := checkNewDownloadTarget(stem + suffix); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishNumberedDownload(ctx context.Context, path string, keepExact bool, publish func(string) error) (string, error) {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	for n := 1; n <= 10000; n++ {
+		if err := ctx.Err(); err != nil {
+			return path, err
+		}
+		candidate := path
+		if n > 1 {
+			candidate = fmt.Sprintf("%s (%d)%s", base, n, ext)
+		}
+		if keepExact && n == 1 {
+			if err := checkNewDownloadTarget(path); err != nil {
+				return path, err
+			}
+		}
+		err := checkDownloadStemAvailable(candidate)
+		if err == nil {
+			err = publish(candidate)
+		}
+		if err == nil {
+			return candidate, nil
+		}
+		if err != errDownloadKept && !errors.Is(err, os.ErrExist) {
+			return path, err
+		}
+		// 精确音频可能在冲突检查后才出现，手填任务仍须提示换名。
+		if keepExact && n == 1 {
+			if err := checkNewDownloadTarget(path); err != nil {
+				return path, err
+			}
+		}
+	}
+	return path, errDownloadKept
+}
+
+func downloadCompletedStatus(lyricsNotSaved bool) string {
+	if lyricsNotSaved {
+		return T("Audio saved, lyrics not saved")
+	}
+	return T("Completed")
 }
 
 func downloadLocationFeedback(err error) string {
@@ -274,7 +376,7 @@ func sameDownloadBaseName(x, y string) bool {
 	return x == y
 }
 
-func (a *app) batchDownloadInUse(dir, baseName string) bool {
+func (a *app) downloadNameInUse(dir, baseName string) bool {
 	sameBatch := func(other *downloadTask) bool {
 		if other.path != "" {
 			otherBase := strings.TrimSuffix(filepath.Base(other.path), filepath.Ext(other.path))
@@ -318,34 +420,31 @@ func (a *app) addDownload(track music.Track, lib *library, quality, fileType, pa
 	a.enqueueDownload(d)
 }
 
-func (a *app) addDirDownload(track music.Track, lib *library, quality, dir, customName, accountID string) batchAddResult {
+func (a *app) addDirDownload(track music.Track, lib *library, quality, dir, naming, customName, accountID string) batchAddResult {
 	if a.quitting || lib == nil || dir == "" {
 		return batchAddSkipped
 	}
 	track.Source = lib.id
-	cleanCustom := ""
-	if strings.TrimSpace(customName) != "" {
-		cleanCustom = sanitizeDownloadBaseName(customName)
-	}
-	baseName := cleanCustom
-	if baseName == "" {
-		baseName = songFileBaseName(&track)
-	}
-	if a.batchDownloadInUse(dir, baseName) {
+	artists := track.ArtistNames()
+	if customName != "" && a.downloadNameInUse(dir, customName) {
 		return batchAddDuplicate
 	}
-	d := &downloadTask{track: track, artists: track.ArtistNames(), quality: quality, dir: dir, customName: cleanCustom, accountID: accountID}
+	d := &downloadTask{track: track, artists: artists, quality: quality, dir: dir, customName: customName, accountID: accountID}
+	if customName == "" {
+		d.baseName = downloadBaseName(track.Name, artists, naming)
+	}
 	a.attachDownload(d)
 	a.enqueueDownload(d)
 	return batchAddQueued
 }
 
-func (a *app) addBatchDownload(track music.Track, lib *library, quality, dir, accountID string) batchAddResult {
-	return a.addDirDownload(track, lib, quality, dir, "", accountID)
-}
-
 func (a *app) attachDownload(d *downloadTask) {
-	d.card = a.newBackgroundTask(T("Download"), d.track.Name)
+	summary := T("Download")
+	if d.artists != "" {
+		summary += " · " + d.artists
+	}
+	d.card = a.newBackgroundTask(d.track.Name, summary)
+	d.card.kind = backgroundTaskDownload
 	d.card.retryLabel = Tf("Retry download: %s", d.track.Name)
 	d.card.open = func() { a.open(route{page: pageDownloads}) }
 	// 从后台任务层新建的下载若正在详情页展示，不展开右下角重复浮窗。
@@ -468,20 +567,23 @@ func (a *app) enqueueDownload(d *downloadTask) {
 	a.startNextDownload()
 }
 
-func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uint64, tempPart, targetPath, expectedType string, song *player.Song) error {
+func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uint64, tempPart string, targetPath *string, expectedType string, numbered bool, song *player.Song, src music.Source, track music.Track, withLyrics bool) (bool, error) {
 	ctx := at.ctx
 	defer song.Close()
 	if expectedType != "" && song.Type != expectedType {
 		// 类型改变后原扩展名已不可信，必须重新走保存对话框。
-		return errDownloadType
+		return false, errDownloadType
 	}
-	if err := checkNewDownloadTarget(targetPath); err != nil {
-		return errors.Join(errDownloadLocation, err)
+	keepExact := !numbered || d.customName != ""
+	if keepExact {
+		if err := checkNewDownloadTarget(*targetPath); err != nil {
+			return false, errors.Join(errDownloadLocation, err)
+		}
 	}
-	partPath := filepath.Join(filepath.Dir(targetPath), tempPart)
+	partPath := filepath.Join(filepath.Dir(*targetPath), tempPart)
 	part, err := os.OpenFile(partPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
-		return errors.Join(errDownloadLocation, err)
+		return false, errors.Join(errDownloadLocation, err)
 	}
 	defer os.Remove(part.Name())
 	var last time.Time
@@ -511,22 +613,134 @@ func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uin
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) && pathErr.Path == part.Name() {
-			return errors.Join(errDownloadLocation, err)
+			return false, errors.Join(errDownloadLocation, err)
+		}
+		return false, err
+	}
+	taggedPath := ""
+	if downloadtag.Supports(song.Type) {
+		_, fromLocal := src.(*local.Source)
+		fields := downloadtag.Fields{Title: track.Name, Artist: d.artists, Album: track.Album.Name,
+			Cover: loadDownloadCover(ctx, track.Album.ImageURL, fromLocal)}
+		if candidate := partPath + ".tags.part"; stageDownloadTags(ctx, candidate, partPath, song.Type, fields) {
+			taggedPath = candidate
+			defer os.Remove(taggedPath)
+		}
+	}
+	lrcPart := ""
+	lyricsNotSaved := false
+	if withLyrics && ctx.Err() == nil {
+		if lrc := loadDownloadLyrics(ctx, src, track.ID); lrc != "" {
+			candidate := partPath + ".lrc.part"
+			if err := stageDownloadExtra(candidate, func(f *os.File) error {
+				_, err := f.WriteString(lrc)
+				return err
+			}); err != nil {
+				// 可选歌词暂存失败仍尝试发布音频，同名检查会保护旧歌词。
+				lyricsNotSaved = true
+			} else {
+				lrcPart = candidate
+				defer os.Remove(lrcPart)
+			}
+		}
+	}
+	// 下载和暂存无需排他；候选名称检查及发布必须共用一把锁，避免不同格式抢到同一组名称。
+	downloadPublishMu.Lock()
+	defer downloadPublishMu.Unlock()
+	publish := func(path string) error {
+		at.mu.Lock()
+		defer at.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := publishDownloadFiles(path, partPath, taggedPath, lrcPart); err != nil {
+			return err
+		}
+		at.saved = true
+		return nil
+	}
+	if numbered {
+		*targetPath, err = publishNumberedDownload(ctx, *targetPath, keepExact, publish)
+	} else if err = checkDownloadStemAvailable(*targetPath); err == nil {
+		err = publish(*targetPath)
+	}
+	if err != nil {
+		return false, errors.Join(errDownloadLocation, err)
+	}
+	return lyricsNotSaved, nil
+}
+
+var linkDownloadLyrics = os.Link
+
+// 音频无法落盘时不写歌词；歌词落盘失败时只撤销本次新建的音频链接。
+func publishDownloadFiles(path, part, tagged, lrcPart string) error {
+	audio := tagged
+	// 标签副本无法发布时，仍用已完整下载的原件试一次。
+	if tagged == "" || os.Link(tagged, path) != nil {
+		audio = part
+		if err := os.Link(part, path); err != nil {
+			return downloadLinkError(err, path)
+		}
+	}
+	// 音频链接成功后再查同名配对，外部程序不会遵守本应用的发布锁。
+	err := checkDownloadCompanionPaths(path)
+	if err == nil && lrcPart != "" {
+		err = publishDownloadLyrics(path, lrcPart)
+	}
+	if err == nil {
+		return nil
+	}
+	if cleanupErr := rollbackDownloadLink(audio, path); cleanupErr != nil {
+		return fmt.Errorf("undoing audio publish after %v: %v", err, cleanupErr)
+	}
+	return err
+}
+
+func publishDownloadLyrics(path, part string) error {
+	// 先保护暂存文件，最终硬链接从出现的第一刻就受同一个 Windows 句柄保护。
+	release, err := guardDownloadLyrics(part)
+	if err != nil {
+		return err
+	}
+	defer release()
+	lrcPath := downloadLRCPath(path)
+	if err := linkDownloadLyrics(part, lrcPath); err != nil {
+		return downloadLinkError(err, lrcPath)
+	}
+	if err := checkOtherDownloadFormats(path); err != nil {
+		if cleanupErr := rollbackDownloadLink(part, lrcPath); cleanupErr != nil {
+			return fmt.Errorf("undoing lyrics publish after %v: %v", err, cleanupErr)
 		}
 		return err
 	}
-	at.mu.Lock()
-	defer at.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	return nil
+}
+
+func rollbackDownloadLink(part, path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	// shortcut: 暂不替换已有目标，待有按文件身份原子替换的平台能力再开放。
-	// 硬链接直接提交完整文件，晚到的同名文件也不会被覆盖。
-	if err := os.Link(part.Name(), targetPath); err != nil {
-		return errors.Join(errDownloadLocation, err)
+	owned, err := os.Lstat(part)
+	if err != nil {
+		return err
 	}
-	at.saved = true
+	// 外部程序可能已替换音频路径，只撤销仍指向本次暂存文件的链接。
+	if os.SameFile(info, owned) {
+		return os.Remove(path)
+	}
 	return nil
+}
+
+func downloadLinkError(err error, path string) error {
+	// Windows 对已占用的目录或被锁文件也可能返回拒绝访问。
+	if errors.Is(err, os.ErrExist) || checkNewDownloadTarget(path) == errDownloadKept {
+		return errDownloadKept
+	}
+	return err
 }
 
 // cancelAllDownloads 先清空排队再中止活动任务，避免取消当前项时自动拉起下一首。
@@ -602,14 +816,16 @@ func (a *app) startNextDownload() {
 			a.saveDownloads()
 			continue
 		}
-		src := lib.src
+		src, track, quality := lib.src, d.track, d.quality
+		withLyrics := a.settings.DownloadLyrics && lib.can("lyrics")
 		ctx, cancel := context.WithCancel(context.Background())
 		attempt := &downloadAttempt{ctx: ctx, cancel: cancel}
 		card.retryLabel = Tf("Retry download: %s", d.track.Name)
 		card.cancelLabel = Tf("Cancel download: %s", d.track.Name)
 		a.downloads.active = d
 		a.downloads.attempt = attempt
-		tempPart := fmt.Sprintf(".mygo-download-%d-%d-%d.part", os.Getpid(), d.card.id, time.Now().UnixNano())
+		// 不同下载中心的任务编号可相同，系统时钟也可能返回同一值；用独立随机名再排他创建。
+		tempPart := ".mygo-download-" + rand.Text() + "-extra.part"
 		d.tempPart = tempPart
 		a.saveDownloads()
 		card.cancel = func() {
@@ -621,10 +837,13 @@ func (a *app) startNextDownload() {
 				a.startNextDownload()
 			}
 		}
-		targetPath, expectedType, targetDir, customName := d.path, d.fileType, d.dir, d.customName
+		targetPath, expectedType, targetDir, baseName := d.path, d.fileType, d.dir, d.targetBaseName()
+		// 仅目录下载可避让；没有命名字段的旧记录仍保留原有固定路径语义。
+		numbered := targetPath == "" && targetDir != "" && (d.customName != "" || d.baseName != "")
 		go func() {
 			defer cancel()
-			song, err := a.pl.FindSongContext(ctx, src, d.track, d.quality)
+			song, err := a.pl.FindSongContext(ctx, src, track, quality)
+			lyricsNotSaved := false
 			var resolvedPath, resolvedType, resolvedPlaybackID string
 			if err == nil {
 				resolvedType = song.Type
@@ -632,17 +851,13 @@ func (a *app) startNextDownload() {
 				if targetPath != "" {
 					resolvedPath = targetPath
 				} else if targetDir != "" {
-					fileName := songFileName(&d.track, song.Type)
-					if customName != "" {
-						fileName = sanitizeDownloadBaseName(customName) + "." + song.Type
-					}
-					resolvedPath = filepath.Join(targetDir, fileName)
+					resolvedPath = filepath.Join(targetDir, baseName+"."+song.Type)
 				}
 				if resolvedPath == "" {
 					song.Close()
 					err = errDownloadLocation
 				} else {
-					err = a.writeDownload(attempt, d, deleteGeneration, tempPart, resolvedPath, expectedType, song)
+					lyricsNotSaved, err = a.writeDownload(attempt, d, deleteGeneration, tempPart, &resolvedPath, expectedType, numbered, song, src, track, withLyrics)
 				}
 			}
 			a.post(func() {
@@ -652,10 +867,10 @@ func (a *app) startNextDownload() {
 				}
 				a.downloads.active, a.downloads.attempt = nil, nil
 				d.tempPart = ""
-				if resolvedPath != "" && d.path == "" {
+				if resolvedPath != "" && d.path == "" && (err == nil || !numbered) {
 					d.path = resolvedPath
 				}
-				if resolvedType != "" && d.fileType == "" {
+				if resolvedType != "" && d.fileType == "" && (err == nil || !numbered) {
 					d.fileType = resolvedType
 				}
 				if resolvedPlaybackID != "" && d.track.PlaybackID == "" {
@@ -663,8 +878,12 @@ func (a *app) startNextDownload() {
 				}
 				switch {
 				case err == nil:
-					if card.update(deleteGeneration, backgroundTaskSucceeded, T("Completed")) {
+					if card.update(deleteGeneration, backgroundTaskSucceeded, downloadCompletedStatus(lyricsNotSaved)) {
+						d.lyricsNotSaved = lyricsNotSaved
 						a.toast = Tf("Downloaded %s", d.track.Name)
+						if lyricsNotSaved {
+							a.toast = Tf("Downloaded %s, lyrics not saved", d.track.Name)
+						}
 					}
 				case ctx.Err() != nil && errors.Is(err, context.Canceled):
 					card.update(deleteGeneration, backgroundTaskCanceled, T("Canceled"))

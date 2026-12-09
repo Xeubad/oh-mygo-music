@@ -47,6 +47,7 @@ func (nothing) Show(string, int) (*music.ShowPage, error)        { return nil, m
 func (nothing) SubscribeShow(string, bool) error                 { return music.ErrUnsupported }
 func (nothing) Stations() ([]music.Station, error)               { return nil, music.ErrUnsupported }
 func (nothing) StationNext(string) ([]music.Track, error)        { return nil, music.ErrUnsupported }
+func (nothing) Similar(string) ([]music.Track, error)            { return nil, music.ErrUnsupported }
 func (nothing) Comments(string, int) (*music.CommentPage, error) { return nil, music.ErrUnsupported }
 func (nothing) LikeComment(string, string, bool) error           { return music.ErrUnsupported }
 func (nothing) PostComment(string, string) (*music.Comment, error) {
@@ -70,16 +71,18 @@ func (nothing) RemoteUse(string) error                       { return music.ErrU
 // state its test sets.
 type remoteFake struct {
 	nothing
-	mu       sync.Mutex
-	calls    []string
-	state    *music.RemoteState
-	stateErr error
-	playErr  error
-	played   [][]string
-	starts   []int
-	from     []int64
-	asks     int
-	cmd      chan string
+	mu        sync.Mutex
+	calls     []string
+	state     *music.RemoteState
+	stateErr  error
+	playErr   error
+	pause     func() error
+	volumeErr error
+	played    [][]string
+	starts    []int
+	from      []int64
+	asks      int
+	cmd       chan string
 }
 
 func (s *remoteFake) Info() music.Info {
@@ -101,7 +104,13 @@ func (s *remoteFake) RemotePlay(ids []string, start int, position int64) error {
 	s.note("play")
 	return err
 }
-func (s *remoteFake) RemotePause() error  { s.note("pause"); return nil }
+func (s *remoteFake) RemotePause() error {
+	s.note("pause")
+	if s.pause != nil {
+		return s.pause()
+	}
+	return nil
+}
 func (s *remoteFake) RemoteResume() error { s.note("resume"); return nil }
 func (s *remoteFake) RemoteSeek(p int64) error {
 	s.note("seek")
@@ -109,7 +118,7 @@ func (s *remoteFake) RemoteSeek(p int64) error {
 }
 func (s *remoteFake) RemoteVolume(n int) error {
 	s.note("volume")
-	return nil
+	return s.volumeErr
 }
 func (s *remoteFake) RemoteState() (*music.RemoteState, error) {
 	s.mu.Lock()
@@ -488,6 +497,23 @@ func TestRemoteStartupGrace(t *testing.T) {
 	}
 	if r.p.Err() == "" {
 		t.Error("it doesn't say why it stopped")
+	}
+}
+
+// 调音量失败只报告控制错误，不能把仍在播放的曲目标记成可换源的播放失败。
+func TestRemoteVolumeFailureCannotSwitchSource(t *testing.T) {
+	r := newRemoteRig(t, 1)
+	r.src.volumeErr = music.ErrUnsupported
+	r.p.SetVolume(.4)
+	r.await("volume")
+	select {
+	case fn := <-r.posted:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("没有收到音量失败回调")
+	}
+	if r.p.Err() == "" || !r.p.Playing() || r.p.CanSwitchSource(r.p.Feedback()) {
+		t.Fatal("音量错误被当作当前曲播放失败，或没有保留原播放")
 	}
 }
 

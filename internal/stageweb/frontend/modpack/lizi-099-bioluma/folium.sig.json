@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-099-bioluma",
+  "modVersion": "1.0.1",
+  "digest": "sha256:410a95aaba23ec73f25d3f845d8802f5176b04a031229aff31ebe6d06a433051",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-05T01:34:55.816Z",
+  "signature": "oxLdHShxQcTLFUCkGUP0QuWzNLVHkLryPoetzrPZy8aK1sop6B3OWM0nT+IA4J+mjnwZCroXEB2FdxlmkwhtDg=="
+}

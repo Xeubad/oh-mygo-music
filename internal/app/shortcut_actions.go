@@ -109,7 +109,14 @@ func (a *app) likeCurrentQuietly() {
 	}
 	lib := a.libOf(tr.Source)
 	// 不回退到当前浏览来源，也不从后台引导登录或打开设置。
-	if lib == nil || lib.signedOut() || lib.accountUnknown() || lib.needsSignIn || lib.needsSetup || !lib.canLike(tr) {
+	if lib == nil || lib.signedOut() || lib.needsSignIn || lib.needsSetup || !lib.canLike(tr) {
+		return
+	}
+	// 账号还没确认时先问一次身份：聚合漫游会播放从未打开过的来源，它们的账号
+	// 在启动时没有加载，直接返回会让快捷键静默失效。确认后由 resumeShortcutLike
+	// 补上这次按键；确认前不写入，避免收藏落到别人的账号。
+	if lib.accountUnknown() {
+		a.awaitAccountForLike(lib, tr)
 		return
 	}
 	liked, known := lib.liked[tr.ID]
@@ -131,6 +138,49 @@ func (a *app) likeCurrentQuietly() {
 		return
 	}
 	a.setLike(lib, *tr, !liked, true)
+}
+
+// awaitAccountForLike 记下这次收藏按键，并请来源确认账号。
+func (a *app) awaitAccountForLike(lib *library, tr *music.Track) {
+	if pending := a.shortcutLikePending; pending != nil && pending.lib == lib && pending.track.ID == tr.ID {
+		return
+	}
+	generation := uint64(0)
+	if a.globalShortcuts != nil {
+		generation = a.globalShortcuts.generation
+	}
+	a.shortcutLikePending = &shortcutLikeRequest{lib, *tr, lib.listener(), lib.likeVersions[tr.ID], lib.likeEpoch, generation}
+	a.loadAccount(lib)
+}
+
+// resumeShortcutLike 在来源确认账号后，补上等待中的那次收藏键。
+func (a *app) resumeShortcutLike(lib *library) {
+	pending := a.shortcutLikePending
+	if pending == nil || pending.lib != lib {
+		return
+	}
+	if lib.accountUnknown() || lib.signedOut() || lib.needsSignIn || lib.needsSetup {
+		a.shortcutLikePending = nil
+		return
+	}
+	current := a.pl.Current()
+	// 按下时账号未知，listener 记为空；确认后同一账号不算换人，只有原本已知却变了才放弃。
+	if pending.listener != "" && pending.listener != lib.listener() {
+		a.shortcutLikePending = nil
+		return
+	}
+	if current == nil || current.ID != pending.track.ID || current.Source != lib.id ||
+		a.libOf(lib.id) != lib || pending.epoch != lib.likeEpoch {
+		return
+	}
+	// 确认账号期间停用、录制或改了键，就不能让这次旧按键越过边界执行。
+	if manager := a.globalShortcuts; manager != nil && (manager.stopped || manager.paused ||
+		!manager.config.Enabled || !manager.config.Bindings[shortcutLike].Enabled ||
+		manager.generation != pending.generation) {
+		return
+	}
+	a.shortcutLikePending = nil
+	a.likeCurrentQuietly()
 }
 
 func (a *app) resolveShortcutLike(lib *library, id string, success bool) {

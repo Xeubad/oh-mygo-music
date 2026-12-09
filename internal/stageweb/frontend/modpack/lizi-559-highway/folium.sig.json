@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-559-highway",
+  "modVersion": "1.0.0",
+  "digest": "sha256:b67319534d465dcfc11db5c3762462ee7de45a5e7c0c6332472b24e5f22bea49",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:21:15.853Z",
+  "signature": "ebH8j2YcW7edKs+Mh3zTaTiMqakBRbrvHAJ9TYUZs52t4dnL5GVjFe64c36F77b3ZaOl1tZKLVAKRPleHDdtAA=="
+}

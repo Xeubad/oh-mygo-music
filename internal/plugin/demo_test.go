@@ -30,10 +30,10 @@ func TestDemoPluginDoesEverything(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"signIn", "signOut", "account", "setSetting", "home", "browse", "search", "suggest", "recent", "played",
+		"signIn", "signOut", "account", "setSetting", "home", "browse", "search", "suggest", "recent", "played", "stopped",
 		"liked", "isLiked", "like", "likeEpisode", "album", "artist", "saveAlbum", "savedAlbums", "followArtist", "playlists",
 		"playlist", "createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist",
-		"movePlaylistTrack", "savePlaylist", "shows", "show", "subscribeShow", "stations", "stationNext", "comments",
+		"movePlaylistTrack", "savePlaylist", "shows", "show", "subscribeShow", "stations", "stationNext", "similar", "comments",
 		"likeComment", "postComment", "lyrics", "stream", "remotePlay", "remotePause", "remoteResume", "remoteSeek",
 		"remoteVolume", "remoteState", "remoteDevices", "remoteUse",
 	} {
@@ -130,6 +130,9 @@ func TestDemoPluginDoesEverything(t *testing.T) {
 	}
 	if n, err := p.StationNext("st1"); err != nil || len(n) == 0 || n[0].Source != "demo" {
 		t.Errorf("stationNext: %+v, %v", n, err)
+	}
+	if n, err := p.Similar("t1"); err != nil || len(n) != 2 || n[0].Source != "demo" {
+		t.Errorf("similar: %+v, %v", n, err)
 	}
 
 	if c, err := p.Comments("t1", 0); err != nil || len(c.Comments) != 1 {

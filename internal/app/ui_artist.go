@@ -104,9 +104,10 @@ func (a *app) loadArtist(lib *library, id string) {
 			}
 			d.loading = false
 			if err != nil {
-				d.err = a.problem(lib, err, T("Couldn't load this artist"))
+				d.err = a.problem(lib, err, T("Couldn't load this artist"), "Artist")
 				return
 			}
+			a.sourceResult(lib, "Artist", nil)
 			d.page = ar
 		})
 	}()
@@ -130,13 +131,15 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 		err := lib.src.FollowArtist(id, follow)
 		a.post(func() {
 			d.following = false
-			switch {
-			case err != nil:
+			if err != nil {
 				ar.Following = !follow
-				a.actionFailed(lib, err, T("That didn't work. Try again later."))
-			case follow:
+				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Follow Artist")
+				return
+			}
+			a.sourceResult(lib, "Follow Artist", nil)
+			if follow {
 				a.toast = T("Following")
-			default:
+			} else {
 				a.toast = T("Unfollowed")
 			}
 		})
@@ -187,7 +190,19 @@ func (a *app) artistPage(c *ui.Context) {
 			if len(d.page.Albums) == 0 {
 				a.empty(c, T("No albums"))
 			}
+			if rows := a.resourceSectionRows(c, d.page.Sections); len(rows) != 0 {
+				ui.Column(c.Key("artist-sections")).Margin(28, 0, 0, 0).Children(func() {
+					for _, row := range rows {
+						row(c)
+					}
+				})
+			}
 		})
+		return
+	}
+	// 没有专辑时只显示歌曲列表，推荐仍需有可达的入口。
+	if len(d.page.Albums) == 0 {
+		a.trackRows(c, d.page.Tracks, true, header, a.resourceSectionRows(c, d.page.Sections)...)
 		return
 	}
 	a.trackRows(c, d.page.Tracks, true, header)
