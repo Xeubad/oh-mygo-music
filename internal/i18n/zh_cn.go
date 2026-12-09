@@ -910,6 +910,7 @@ var zhCN = map[string]string{
 	"Sparks":                                                                            "火花",
 	"Stage":                                                                             "律动",
 	"Now Playing Style":                                                                 "播放页样式",
+	"Now playing: %s":                                                                   "正在播放：%s",
 	"Show the song playing as its cover, or as a record or a cassette turning as it plays": "播放页中歌曲的样子：封面，或随播放转动的黑胶唱片、磁带",
 	"Cover":     "封面",
 	"Vinyl":     "黑胶唱片",

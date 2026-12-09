@@ -547,6 +547,17 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 	}
 }
 
+// bigOnScreen 报告展开的大卡是否还和视口相交。
+func (ws *wallState) bigOnScreen(w, h float32) bool {
+	if !ws.expanded {
+		return false
+	}
+	cells := ws.cellsAt(ws.expBX, ws.expBY)
+	r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], ws.pitch, ws.gap)
+	x, y := float32(float64(r.X)-ws.cam.x), float32(float64(r.Y)-ws.cam.y)
+	return x < w && x+r.W > 0 && y < h && y+r.H > 0
+}
+
 // wallPane 用墙填满正在播放页签以下的区域。
 func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.Color, w, h float32, pointerIn bool) {
 	// 墙铺满整窗，顶部不再露出 Now Playing 的封面染色带；关闭条和页签
@@ -556,10 +567,26 @@ func (a *app) wallPane(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 	a.npRise(reveal(npTabsRow(c, w), pointerIn), 0).Children(func() { a.paneTabs(c) })
 	// 页签下面一行是队列位置：第几首、共几首、后面还有几首。它浮在墙上，
 	// 不占卡片的位置。位置按播放器的实际播放顺序，重排后也跟着变。
-	if order, at := a.pl.PlayOrder(); at >= 0 && at < len(order) {
+	top := topBar(c) + npTabsHeight + 2
+	if cur := a.pl.Current(); cur != nil && !a.wallState.bigOnScreen(w, h) {
+		// 当前歌被拖出视口：胶囊变成回程入口，点一下回到它。
+		label := Tf("Now playing: %s", cur.Name)
+		b := ui.ButtonBase(c.Key("wall-now")).Absolute().Top(top).Left(npSideX(w)).
+			Height(22).Padding(0, 10).Radius(11).Background(ui.RGBA(0, 0, 0, 0.35)).
+			AlignItems(ui.Center).FocusRing(false).Label(label)
+		b.Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "●").FontSize(8).TextColor(a.wallState.pal.accent)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(white.Alpha(0.72)).SingleLine()
+			})
+		})
+		if b.Clicked() {
+			a.wallState.followNow = true
+		}
+	} else if order, at := a.pl.PlayOrder(); at >= 0 && at < len(order) {
 		n := len(order)
 		label := Tf("%d of %d · %d to come", at+1, n, max(n-at-1, 0))
-		ui.Row(c.Key("wall-count")).Absolute().Top(topBar(c)+npTabsHeight+2).Left(npSideX(w)).
+		ui.Row(c.Key("wall-count")).Absolute().Top(top).Left(npSideX(w)).
 			Height(22).Padding(0, 10).Radius(11).Background(ui.RGBA(0, 0, 0, 0.35)).
 			AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(white.Alpha(0.62)).SingleLine()
