@@ -43,7 +43,8 @@ const mountStage = (container, ctx) => {
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('allow', 'autoplay');
     frame.setAttribute('scrolling', 'no');
-    frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:transparent;';
+    // 提升为独立合成层：WebView2 下 screen 混合的 iframe 层会周期性丢失，画面整块变空。
+    frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:transparent;will-change:transform;transform:translateZ(0);';
     frame.style.mixBlendMode = 'screen';
     const html = STAGE_HTML.replace('</head>', '<style>html,body{background:transparent!important}</style></head>');;
     frame.srcdoc = html;
@@ -116,11 +117,10 @@ const mountStage = (container, ctx) => {
     root.style.isolation = 'auto';
 
     ctx.onFrame((timestamp) => {
-        if (ctx.getDisplay().showText === false) {
-            frame.style.visibility = 'hidden';
-            return;
-        }
-        frame.style.visibility = 'visible';
+        // 只在状态变化时写样式，避免每帧触发 iframe 合成层重建。
+        const want = ctx.getDisplay().showText === false ? 'hidden' : 'visible';
+        if (frame.style.visibility !== want) frame.style.visibility = want;
+        if (want === 'hidden') return;
         const seconds = ctx.lyricTime.get();
         send('tick', { time: seconds, playing: !ctx.isPaused() });
 
