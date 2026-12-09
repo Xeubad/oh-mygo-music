@@ -136,6 +136,11 @@ def main():
     dist = root / ("mygo-reference" if args.reference else "mygo-dist")
     if not (dist / "nebbia-strokes.json").is_file():
         sys.exit("Missing the licensed Nebbia stroke dataset")
+    # 模组以静态文件随舞台发布，运行时由舞台按清单逐个载入；目录名就是模组 id。
+    # 放在 index.html 旁边，模组里相对的 vendor、字体和内嵌页才解析得到。
+    mods = dist / "mygo" / "mods"
+    shutil.copytree(HERE / "frontend/modpack", mods, dirs_exist_ok=True)
+    write_json(mods / "manifest.json", sorted(p.name for p in mods.iterdir() if (p / "client.mjs").is_file()))
     stage_fonts(dist, work)
     missing_notices(dist, work)
     shutil.copyfile(root / "LICENSE", dist / "FOLIA-LICENSE.txt")

@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-617-underwater",
+  "modVersion": "1.0.0",
+  "digest": "sha256:87f40a1015ff7e038ec918c06e9c8ada0c03cd6a022150e709474ebae8818fda",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-04T01:17:50.348Z",
+  "signature": "a4y/2SknL8RCckcxg+7BHJWw1zlImqAQtUDkfxXtEMxoXBinW4bIIme5YuP1CXdZRzlGvnI5nog8KBAfyZ5+CA=="
+}

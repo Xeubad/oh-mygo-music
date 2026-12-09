@@ -1,0 +1,10 @@
+{
+  "folium": 1,
+  "id": "blank",
+  "name": "空白 Blank",
+  "version": "1.0.2",
+  "preview": "preview.png",
+  "author": "furry-maimai-fork",
+  "description": "什么都不画的歌词样式：不渲染任何歌词元素，只保留宿主的背景/视频层（净屏）。给只想看画面的人，也是模式列表的兜底项。纯渲染端，无权限。",
+  "client": "client.mjs"
+}

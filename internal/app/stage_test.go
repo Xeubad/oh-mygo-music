@@ -124,9 +124,10 @@ func TestStageStylePanel(t *testing.T) {
 			t.Errorf("chose %s: style %q, want %q", c.item, a.stageStyleFor(a.pl.Current()), c.want)
 		}
 	}
-	tt.Scroll(600, 350, 0, 800)
+	tt.Scroll(600, 350, 0, 4000)
 	settled(tt)
-	if err := tt.Click("Machi"); err != nil || a.stageStyleFor(a.pl.Current()) != "machi" {
+	last := stageStyles[len(stageStyles)-1]
+	if err := tt.Click(last.label); err != nil || stageStyleID(a.stageStyleFor(a.pl.Current())) != last.id {
 		t.Fatalf("scroll did not reach the last style: %q, %v", a.stageStyleFor(a.pl.Current()), err)
 	}
 	tt.Key(0, ui.KeyEscape)

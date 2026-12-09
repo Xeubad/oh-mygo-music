@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "lizi-629-motionpath",
+  "modVersion": "1.0.1",
+  "digest": "sha256:38759bfad39a9ec5d5aacd72f38a52e75803f1acd81265e46fb46f7644982567",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-05T01:35:29.908Z",
+  "signature": "7/fFA/b4qmQI47FPNls5gFkd1vYcifOGZCjm8nGHgXVzoGrG2Qw9W5m8lbA4XHKdJHo9Ak3aZwUTh0fwHH2ADw=="
+}

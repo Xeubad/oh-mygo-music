@@ -1,0 +1,10 @@
+{
+  "format": "folium-signature",
+  "version": 1,
+  "modId": "iron-time",
+  "modVersion": "1.0.0",
+  "digest": "sha256:c5a10d2bc928a813aebec83e24f72690ec699f28870d21f0b01ae8da14fd3d25",
+  "keyId": "folium-ci-2026-1",
+  "signedAt": "2026-12-05T01:36:00.843Z",
+  "signature": "R2vDlSYTSmMHb7mGTqeE5bg0CBbW3a4A621RJxGZp31As4zEbWVG/0NNz8YoE5csUKfAAv/dbn4QRg6O0ZBeDQ=="
+}
