@@ -33,8 +33,8 @@ func (a *app) useUpdater(language string) {
 	// A check or an answer in the update window changes what the settings
 	// show.
 	updater.OnChange(func() {
-		if a.settingsWin != nil {
-			a.settingsWin.Invalidate()
+		if a.win != nil {
+			a.win.Invalidate()
 		}
 	})
 }

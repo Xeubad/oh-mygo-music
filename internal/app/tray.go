@@ -48,12 +48,8 @@ func activationPolicy(s settings, windowOpen bool) mygo.ActivationPolicy {
 	return mygo.ActivationPolicyRegular
 }
 
-// windowOpen tells whether the main window or the settings window is
-// open: shown or minimized, as the notch player doesn't count.
+// windowOpen reports whether the main window is shown or minimized.
 func (a *app) windowOpen() bool {
-	if a.settingsWin != nil {
-		return true
-	}
 	return a.win != nil && (a.win.IsVisible() || a.win.IsMinimized())
 }
 
@@ -137,7 +133,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		{Label: T("Previous"), Click: run(func() { a.pl.Prev() })},
 		{Label: T("Like/Unlike"), Click: run(a.likeCurrent)},
 		mygo.Separator(),
-		{Label: T("Settings…"), Click: run(front(a.openSettings))},
+		{Label: T("Settings…"), Click: run(a.openSettings)},
 		{Label: T("Check for Updates…"), Click: run(front(checkForUpdates))},
 		mygo.Separator(),
 		{Label: Tf("Quit %s", name), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},

@@ -26,15 +26,15 @@ func mygoOpenFolders(a *app) ([]string, error) {
 // signInDialog is signing in to a source. The source does it its own way, in
 // the listener's browser or wherever, which can take minutes.
 type signInDialog struct {
-	open     bool
-	lib      *library
-	here     bool   // asked in the settings window, which shows it, not the main one
-	platform string // 聚合设置明确点选的平台，不临时改写全局账号选择。
-	waiting  bool
-	gen      int // counts the ones started, to tell the last
-	err      string
-	prompt   music.SignInPrompt // what the source wants shown
-	qr       *qr.Code           // prompt's QR, encoded
+	open         bool
+	lib          *library
+	fromSettings bool   // dismissed when leaving the Settings page
+	platform     string // 聚合设置明确点选的平台，不临时改写全局账号选择。
+	waiting      bool
+	gen          int // counts the ones started, to tell the last
+	err          string
+	prompt       music.SignInPrompt // what the source wants shown
+	qr           *qr.Code           // prompt's QR, encoded
 
 	// asked is when the dialog first showed this sign-in on its way, by the
 	// view's clock, and last is the error of the one before. Until it has
@@ -118,7 +118,7 @@ func (a *app) promptSignIn(lib *library) {
 // waits for the listener at the source. A sign-in that ends after they closed
 // the dialog still counts.
 func (a *app) promptSignInInSettings(lib *library) {
-	a.signIn = signInDialog{open: true, lib: lib, here: true, gen: a.signIn.gen + 1}
+	a.signIn = signInDialog{open: true, lib: lib, fromSettings: true, gen: a.signIn.gen + 1}
 }
 
 func (a *app) startSignIn() {
@@ -131,13 +131,6 @@ func (a *app) startSignIn() {
 	d.prompt, d.qr = music.SignInPrompt{}, nil
 	d.asked = time.Time{}
 	gen, platform := d.gen, d.platform
-	over := a.win
-	if d.here && a.settingsWin != nil {
-		over = a.settingsWin
-	}
-	if a.signInOver != nil {
-		a.signInOver.Store(over)
-	}
 	if p, ok := lib.src.(music.Prompter); ok {
 		p.OnSignInPrompt(func(prompt music.SignInPrompt) {
 			a.post(func() {
@@ -161,6 +154,7 @@ func (a *app) startSignIn() {
 		}
 		a.post(func() {
 			current := a.signIn.gen == gen
+			visible := current && a.signIn.open
 			if current {
 				a.signIn.waiting = false
 			}
@@ -187,7 +181,7 @@ func (a *app) startSignIn() {
 			a.afterAccount(lib)
 			// Signed in to another source from the settings: that's the one they're
 			// after. One finishing after they closed the dialog doesn't move them.
-			if current && a.library != lib {
+			if visible && a.library != lib {
 				a.switchSource(lib.id)
 			}
 		})
@@ -222,11 +216,8 @@ func (a *app) signOut(lib *library) {
 
 // signInDialog says which source the listener signs in to, while it waits for
 // them there.
-func (a *app) signInDialog(c *ui.Context, p palette, settings ...bool) {
+func (a *app) signInDialog(c *ui.Context, p palette) {
 	d := &a.signIn
-	if len(settings) > 0 && d.here != settings[0] {
-		return
-	}
 	ui.DialogBase(c.Key("sign-in"), &d.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
 		// What it holds changes its height, and it follows at once: a spring

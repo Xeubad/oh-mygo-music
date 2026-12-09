@@ -227,9 +227,6 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			a.pl.Source = a.sourceByID
 			a.pl.Failed = a.sourceFailed
 			t.Cleanup(func() {
-				if a.settingsWin != nil {
-					a.settingsWin.Close()
-				}
 				a.pl.RemoveQueued(a.pl.QueueEntryID(0))
 			})
 			var requests atomic.Int32

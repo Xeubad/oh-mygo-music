@@ -73,7 +73,18 @@ func (a *app) setMenu() {
 		{Label: T("Window"), Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleMinimize, Label: T("Minimize")},
 			{Role: mygo.RoleZoom, Label: T("Zoom")},
-			{Role: mygo.RoleClose, Label: T("Close")},
+			{Label: T("Close"), Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
+				if win != nil && win == a.win && a.route.page == pageSettings && !a.nowPlaying {
+					if !a.signIn.open && a.shortcutEdit.recording == "" {
+						a.back()
+						a.redraw()
+					}
+					return
+				}
+				if win != nil {
+					win.Close()
+				}
+			}},
 			mygo.Separator(),
 			{Label: name, Accelerator: "CmdOrCtrl+0", Click: run(a.showMain)},
 			{Role: mygo.RoleFront, Label: T("Bring All to Front")},
