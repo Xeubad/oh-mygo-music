@@ -297,8 +297,9 @@ func TestFoliaStageTransport(t *testing.T) {
 	tt.Press(bar.X+bar.W*.2, y)
 	tt.Move(x, y-18)
 	tt.Frame()
-	if a.pl.Position() != before || a.pl.Current().ID != tr.ID {
-		t.Fatal("seek occurred before release")
+	// 播放器暂停后位置仍可能随帧推进几毫秒；真正的拖动 seek 会跳到进度条 40% 处，差以秒计。
+	if d := a.pl.Position() - before; d > time.Second || d < -time.Second || a.pl.Current().ID != tr.ID {
+		t.Fatalf("seek occurred before release: %s → %s", before, a.pl.Position())
 	}
 	tt.Release(x, y-18)
 	tt.Frame()
