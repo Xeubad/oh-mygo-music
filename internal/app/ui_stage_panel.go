@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"image/jpeg"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +23,8 @@ var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 		if id == "" {
 			id = "classic"
 		}
-		file, err := stagePreviewFiles.Open("stagepreviews/" + id + ".jpg")
+		// 模组样式的 ID 带冒号（mod:<目录>:<名字>），文件名里换成短横线。
+		file, err := stagePreviewFiles.Open("stagepreviews/" + strings.ReplaceAll(id, ":", "-") + ".jpg")
 		if err != nil {
 			continue
 		}
@@ -136,51 +138,67 @@ func (a *app) stagePanel(c *ui.Context) {
 		previews := stagePreviews()
 		var hovered, focused string
 		ui.Scroll(c.Key("stage-styles")).Grow(1).Basis(0).MinHeight(0).Gap(8).Padding(1, 5, 1, 1).Children(func() {
-			for first := 0; first < len(stageStyles); first += cols {
-				ui.Row(c.Key(first)).Gap(8).Children(func() {
-					for _, style := range stageStyles[first:min(first+cols, len(stageStyles))] {
-						picked := style.id == selected.id
-						fill, edge := p.sidebar, p.hairline
-						if picked {
-							fill, edge = p.accent.Alpha(.09), p.accent.Alpha(.75)
-						}
-						card := ui.ButtonBase(c.Key(style.id)).Grow(1).Basis(0).MinWidth(0).Height(68).
-							Gap(12).Padding(5, 12, 5, 5).Radius(9).AlignItems(ui.Center).Label(T(style.label)).Selected(picked)
-						id := stageStyleID(style.id)
-						if card.Hovered() {
-							hovered = id
-						}
-						if card.FocusVisible() {
-							focused = id
-						}
-						if !picked && (hovered == id || focused == id) {
-							fill = p.hover
-						}
-						card.Background(fill).Border(1, edge).Children(func() {
-							preview := ui.Box(c.Key("preview")).Size(104, 56).Shrink(0).Clip().Radius(5).PassThrough()
-							if bmp := previews[style.id]; bmp != nil {
-								preview.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Cover) })
-								preview.DrawOver(func(p *ui.Painter, dst ui.Rect) {
-									if strip := a.stagePreview.strip; strip != nil && a.stagePreview.candidate == id {
-										p.Clip(dst, 5, func() { p.ImageRegion(strip, a.stagePreview.src, dst, ui.ImageOptions{}) })
-									}
-								})
-							}
-							ui.Text(c, T(style.label)).Grow(1).MinWidth(0).FontSize(14).FontWeight(650).TextColor(p.text).SingleLine()
+			// 按表现方式分节：先给组标题，再排这一组的卡片，选择器本身不受影响。
+			for gi, group := range stageStyleGroups {
+				var styles []struct{ id, label, group string }
+				for _, style := range stageStyles {
+					if style.group == group.id {
+						styles = append(styles, style)
+					}
+				}
+				if len(styles) == 0 {
+					continue
+				}
+				ui.Text(c, T(group.label)).FontSize(12).FontWeight(600).TextColor(p.muted).Margin(0, 6, 0, 0)
+				for first := 0; first < len(styles); first += cols {
+					ui.Row(c.Key(gi*1000 + first)).Gap(8).Children(func() {
+						for _, style := range styles[first:min(first+cols, len(styles))] {
+							picked := style.id == selected.id
+							fill, edge := p.sidebar, p.hairline
 							if picked {
-								ui.Icon(c, iconCheck).Size(16, 16).Shrink(0).TextColor(p.accent)
+								fill, edge = p.accent.Alpha(.09), p.accent.Alpha(.75)
 							}
-						})
+							card := ui.ButtonBase(c.Key(style.id)).Grow(1).Basis(0).MinWidth(0).Height(68).
+								Gap(12).Padding(5, 12, 5, 5).Radius(9).AlignItems(ui.Center).Label(T(style.label)).Selected(picked)
+							id := stageStyleID(style.id)
+							if card.Hovered() {
+								hovered = id
+							}
+							if card.FocusVisible() {
+								focused = id
+							}
+							if !picked && (hovered == id || focused == id) {
+								fill = p.hover
+							}
+							card.Background(fill).Border(1, edge).Children(func() {
+								// 模组样式没有预置静帧，不占预览位，名字直接靠左排。
+								if bmp := previews[style.id]; bmp != nil {
+									preview := ui.Box(c.Key("preview")).Size(104, 56).Shrink(0).Clip().Radius(5).PassThrough()
+									preview.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Cover) })
+									preview.DrawOver(func(p *ui.Painter, dst ui.Rect) {
+										if strip := a.stagePreview.strip; strip != nil && a.stagePreview.candidate == id {
+											p.Clip(dst, 5, func() { p.ImageRegion(strip, a.stagePreview.src, dst, ui.ImageOptions{}) })
+										}
+									})
+									ui.Text(c, T(style.label)).Grow(1).MinWidth(0).FontSize(14).FontWeight(650).TextColor(p.text).SingleLine()
+								} else {
+									ui.Text(c, T(style.label)).Grow(1).MinWidth(0).Margin(10, 0, 0, 0).FontSize(14).FontWeight(650).TextColor(p.text).SingleLine()
+								}
+								if picked {
+									ui.Icon(c, iconCheck).Size(16, 16).Shrink(0).TextColor(p.accent)
+								}
+							})
 						if card.Clicked() {
 							a.saveStageChoice(stageStyleID(style.id), "")
 						}
 					}
-					if cols == 2 && first+1 == len(stageStyles) {
+					if cols == 2 && first+1 == len(styles) {
 						ui.Box(c).Grow(1).Basis(0)
 					}
 				})
 			}
-		})
+		}
+	})
 		candidate := hovered
 		if input.keyboard {
 			candidate = focused

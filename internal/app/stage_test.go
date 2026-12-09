@@ -115,7 +115,8 @@ func TestStageStylePanel(t *testing.T) {
 	if err := tt.ChooseMenuItem("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
 		t.Fatalf("beat option did not apply: %q, %v", a.settings.StageBeatMode, err)
 	}
-	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Mindscape", "cadenza"}, {"Fume", "fume"}, {"Flow", "classic"}} {
+	// 面板按律动方式分节，首屏能看到第一组的卡片。
+	for _, c := range []struct{ item, want string }{{"Hanabi", "hanabi"}, {"IronTime", "mod:iron-time:iron-time"}} {
 		if err := tt.Click(c.item); err != nil {
 			t.Fatal(err)
 		}

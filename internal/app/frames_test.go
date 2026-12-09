@@ -254,6 +254,25 @@ func TestRoamFrame(t *testing.T) {
 }
 
 // With MM_FRAMES set, saves each rhythm style and its music-led interlude.
+// With MM_FRAMES set, saves the style panel: the sections should read as one
+// list, with no card cut off at a group's edge.
+func TestStageStylePanelFrame(t *testing.T) {
+	dir := framesDir(t)
+	a, tester, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	a.pl.Hold(2 * time.Second)
+	tester.SetDark(true)
+	settled(tester)
+	tester.Move(600, 400)
+	tester.Advance(time.Second)
+	a.stagePanelOpen = true
+	tester.Frame()
+	saveFrame(t, dir, "stage-style-panel.png", tester.Image())
+	tester.Scroll(600, 350, 0, 700)
+	settled(tester)
+	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())
+}
+
 func TestStageStylesFrame(t *testing.T) {
 	dir := framesDir(t)
 	a, tester, _ := playingApp()
