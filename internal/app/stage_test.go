@@ -185,6 +185,27 @@ func TestStageStyleGroupCollapse(t *testing.T) {
 	}
 }
 
+// 模组样式的 ID 带冒号，动态预览按换成短横线的文件名读取并播放。
+func TestModStagePreviewPlays(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying, a.npPane = true, paneStage
+	tt.Frame()
+	tt.Move(600, 400)
+	tt.Advance(time.Second)
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	card, ok := tt.Find("IronTime")
+	if !ok || card.W == 0 {
+		t.Fatal("missing IronTime card")
+	}
+	tt.Move(card.X+card.W/2, card.Y+card.H/2)
+	tt.Advance(stagePreviewDelay + time.Second/2)
+	if a.stagePreview.candidate != "mod:iron-time:iron-time" || a.stagePreview.strip == nil {
+		t.Fatalf("mod preview did not play: %+v", a.stagePreview)
+	}
+}
+
 // 悬停只播放一张卡，移出即停，减少动效时始终显示静图。
 func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	a, tt, _ := playingApp()

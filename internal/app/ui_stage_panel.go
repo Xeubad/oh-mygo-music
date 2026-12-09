@@ -67,7 +67,8 @@ func (m *stagePreviewMotion) frame(c *ui.Context, candidate string) {
 		return
 	}
 	if m.strip == nil {
-		file, err := stagePreviewFiles.Open("stagepreviews/motion/" + candidate + ".jpg")
+		// 模组样式的 ID 带冒号，和静帧一样换成短横线再找文件。
+		file, err := stagePreviewFiles.Open("stagepreviews/motion/" + strings.ReplaceAll(candidate, ":", "-") + ".jpg")
 		if err != nil {
 			return
 		}
