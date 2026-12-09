@@ -196,6 +196,15 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	tt := ui.NewTester(a.view, 900, 640)
 	tt.Move(450, 200)
 	settled(tt)
+	// 面板高度有上限，律动组 13 张卡会把场景组推到窗口外；先收起这一组再选场景样式。
+	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Beat-driven"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	for _, style := range []string{"Mindscape", "Fume"} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
