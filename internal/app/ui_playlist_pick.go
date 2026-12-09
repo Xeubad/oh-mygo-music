@@ -170,7 +170,7 @@ func (a *app) playlistPickView(c *ui.Context) {
 // playlistPickRow draws one choice of the dialog; it reports a click on one
 // the songs aren't in yet. A playlist shows its cover, the row taller for it.
 func (a *app) playlistPickRow(c *ui.Context, p palette, key string, glyph *ui.SVG, imageURL, label, note string, added bool) bool {
-	b := ui.ButtonBase(c.Key("pick-"+key)).Height(56).Radius(10).PaddingX(12).Gap(12).
+	b := ui.ButtonBase(c.Key("pick-" + key)).Height(56).Radius(10).PaddingX(12).Gap(12).
 		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label).Disabled(added)
 	if b.Hovered() && !added {
 		b.Background(p.hover)

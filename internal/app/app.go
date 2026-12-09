@@ -184,33 +184,35 @@ type app struct {
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
-	nowPlaying    bool
-	npT           float32 // how far open Now Playing last showed, 0 to 1
-	npShift       float32 // how far down it last showed, pulled
-	npPull        float32 // how far the pointer has pulled it down
-	npHeld        bool    // whether the pointer presses on it, to pull it
-	npStill       bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom        ui.Rect // the player bar's cover, which it grows out of
-	npPane        int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
-	npPrevPane    int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	lyricScroll   ui.ScrollState
-	lyricGlide    lyricGlide
-	lyricAt       int
-	lyricTrack    string
-	lyricDisplay  lyricDisplayCache
-	stageDisplay  stageLyricCache
-	stageLayouts  stageLayoutCache
-	fumePage      fumePage
-	stagePalette  stagePaletteState
-	stageWeb      stageWebHost
-	sharing       *shareDraft
-	queueOpen     bool
-	queueButton   ui.Handle
-	queueDrawer   queueViewState
-	queuePaneView queueViewState
-	queueAt       int // the row of the queue pane last scrolled to, -1 while it is hidden
-	comments      commentState
-	tabCount      rollState // the count on the comments' tab, as it rolls
+	nowPlaying      bool
+	npT             float32 // how far open Now Playing last showed, 0 to 1
+	npShift         float32 // how far down it last showed, pulled
+	npPull          float32 // how far the pointer has pulled it down
+	npHeld          bool    // whether the pointer presses on it, to pull it
+	npStill         bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npFrom          ui.Rect // the player bar's cover, which it grows out of
+	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
+	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	lyricScroll     ui.ScrollState
+	lyricGlide      lyricGlide
+	lyricAt         int
+	lyricTrack      string
+	lyricDisplay    lyricDisplayCache
+	stageDisplay    stageLyricCache
+	stageLayouts    stageLayoutCache
+	fumePage        fumePage
+	stagePalette    stagePaletteState
+	stageWeb        stageWebHost
+	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	stageVideoDraft stageVideoDraft
+	sharing         *shareDraft
+	queueOpen       bool
+	queueButton     ui.Handle
+	queueDrawer     queueViewState
+	queuePaneView   queueViewState
+	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
+	comments        commentState
+	tabCount        rollState // the count on the comments' tab, as it rolls
 
 	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
 
@@ -273,13 +275,20 @@ type app struct {
 	underTop, underBottom bool
 	barScrub              scrubState
 	npScrub               scrubState
-	backdropCache         backdropCache       // 正在播放页独立背景缓存
-	browseBackdrop        browseBackdropCache // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
-	browseInput           browseInputState    // 浏览页输入行正在填的文本，按页面与分区区分
-	npArt                 *artwork            // the cover whose colors Now Playing shows
-	npCoverState          coverState          // the cover of Now Playing, as it is tilted and flicked
-	wallState             wallState           // the wall of the queue's covers, as it is dragged
-	quiet                 quietState          // the quiet parts of the song playing, for its top comments
+	backdropCache         backdropCache        // 正在播放页独立背景缓存
+	browseBackdrop        browseBackdropCache  // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
+	browseInput           browseInputState     // 浏览页输入行正在填的文本，按页面与分区区分
+	npArt                 *artwork             // the cover whose colors Now Playing shows
+	npCoverState          coverState           // the cover of Now Playing, as it is tilted and flicked
+	wallState             wallState            // the wall of the queue's covers, as it is dragged
+	wallBrowse            *wallBrowse          // 墙正在浏览的列表；nil 时是播放队列
+	commandPalette        commandPaletteState  // ⌘K 的命令面板
+	wantSearchFocus       bool                 // 命令面板选了「搜索」，下一帧把焦点给搜索框
+	playSource            *playSource          // 队列从哪一页开始播，用来「播放自」和回到来源
+	locate                *locateRequest       // 来源页打开后要滚到的歌，消费一次
+	rowCovers             map[trackKey]ui.Rect // 列表行封面在窗口里的位置，供封面转场起飞
+	coverFlight           *coverFlight         // 正在飞的封面
+	quiet                 quietState           // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
 

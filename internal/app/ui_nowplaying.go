@@ -111,7 +111,7 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 	// Back in the bar, it shows a frame more, its cover over the bar's:
 	// the bar, built before it, hid its own cover in this frame, and
 	// shows it from the next.
-	if t <= 0 && !open && was <= 0 || a.pl.Current() == nil {
+	if t <= 0 && !open && was <= 0 || a.pl.Current() == nil && a.wallBrowse == nil {
 		// Closed: nothing to paint or click.
 		if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
 			a.closeMV()
@@ -244,6 +244,14 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	pl := a.pl
 	tr := pl.Current()
 	w, h := c.Size()
+	if tr == nil && a.wallBrowse != nil {
+		// 还没在播放：浏览墙自己铺满，不画封面、页签和播控。
+		root := ui.Box(c.Key("now-playing")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+			Background(ui.Hex("#0b0b0d")).TextColor(white)
+		pointerIn := root.Hovered()
+		root.Children(func() { a.wallPane(c, nil, nil, white, w, h, pointerIn) })
+		return
+	}
 	art := a.art.get(sized(tr.Album.ImageURL, 600), true)
 	// The colors stay the last song's while its cover loads, rather than
 	// going gray between the two.
@@ -1464,6 +1472,7 @@ func (a *app) queuePane(c *ui.Context) {
 	if a.queueAt < 0 {
 		a.queuePaneView.current = 0
 	}
+	a.playSourceBar(c)
 	a.queueRows(c, &a.queuePaneView, white)
 	a.queueAt = 0
 }

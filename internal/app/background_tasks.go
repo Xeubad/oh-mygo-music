@@ -275,8 +275,12 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 	contentHeight := float32(0)
 	for _, group := range groups {
 		contentHeight += 20
-		for range group.tasks {
+		for _, task := range group.tasks {
 			contentHeight += 76
+			// 运行中的分享多一条进度条，估算高度要把它算进去，否则会被滚动区裁掉。
+			if task.progress != nil && task.state == backgroundTaskRunning {
+				contentHeight += 10
+			}
 		}
 	}
 	panelHeight := min(float32(480), max(float32(120), contentHeight+86))
@@ -299,7 +303,8 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 		})
 		ui.Box(c).Height(1).Background(a.pal.hairline)
 		ui.Scroll(c.Key("background-task-list")).Height(max(0, panelHeight-86)).Children(func() {
-			ui.Column(c).Children(func() {
+			// 拉伸到面板宽度：进度条是没有内容宽度的盒子，父级不拉伸就会宽 0。
+			ui.Column(c).AlignItems(ui.Stretch).Children(func() {
 				for groupIndex, group := range groups {
 					if groupIndex > 0 {
 						ui.Box(c).Height(1).Background(a.pal.hairline).Margin(0, 14)
@@ -400,7 +405,7 @@ func (a *app) backgroundTaskIcon(c *ui.Context, task *backgroundTask, size float
 
 func (a *app) backgroundTaskCard(c *ui.Context, task *backgroundTask) {
 	ui.Column(c.Key(fmt.Sprintf("background-task-%d", task.id))).
-		Padding(8, 14).Gap(3).Children(func() {
+		Padding(8, 14).Gap(3).AlignItems(ui.Stretch).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Box(c).Size(28, 28).Radius(8).Background(a.pal.hover).Center().Shrink(0).Children(func() {
 				a.backgroundTaskIcon(c, task, 15)
@@ -432,7 +437,12 @@ func (a *app) backgroundTaskCard(c *ui.Context, task *backgroundTask) {
 			a.backgroundTaskCardActions(c, task)
 		})
 		if task.progress != nil && task.state == backgroundTaskRunning {
-			ui.Progress(c, max(0, min(1, *task.progress))).Label(task.status)
+			value := *task.progress
+			// 负值交给 Progress 显示长度未知的活动动画；确定值夹在 0..1。
+			if value >= 0 {
+				value = max(0, min(1, value))
+			}
+			ui.Progress(c, value).Label(task.status)
 		}
 	})
 }

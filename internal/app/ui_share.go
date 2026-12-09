@@ -219,8 +219,8 @@ func (a *app) shareCardPreview(c *ui.Context, draft *shareDraft) {
 // moveShareQR 把预览里的落点换算成卡片比例，松手后重新渲染成品。
 func (a *app) moveShareQR(draft *shareDraft, left, top, baseX, baseY, scale float32, bitmapW, bitmapH int) {
 	draft.qr = &sharecard.QRPlacement{
-		X: (left - baseX) / scale / float32(bitmapW),
-		Y: (top - baseY) / scale / float32(bitmapH),
+		X:   (left - baseX) / scale / float32(bitmapW),
+		Y:   (top - baseY) / scale / float32(bitmapH),
 		Set: true,
 	}
 	// 换一个拖动节点，新位置从零偏移开始，松手后不会回弹一下。

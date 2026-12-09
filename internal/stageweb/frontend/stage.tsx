@@ -273,6 +273,9 @@ function update(next: Scene | null, anchor: Clock) {
     if (i18n.language !== next.lang) void i18n.changeLanguage(next.lang);
   }
   setClock(anchor, !!next || !!finished);
+  // 场景换了一代（换歌、音源就绪）时样式不会重挂载，样式层不会再报首帧；
+  // 这里按当前场景补报，否则首次确认落在代次切换上会被宿主丢弃，加载页一直盖到看门狗超时。
+  if (scene?.awaitingFirstFrame) reportPresented(scene.mode);
   return true;
 }
 function hide() {

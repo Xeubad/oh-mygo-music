@@ -364,9 +364,10 @@ func (a *app) playButtons(c *ui.Context, tracks []music.Track) {
 		if a.pl.Shuffle() {
 			a.pl.ToggleShuffle()
 		}
-		a.pl.PlayQueue(tracks, firstPlayable(tracks))
+		a.playQueueFrom(a.playSourceName(), tracks, firstPlayable(tracks))
 	}
 	if pillButton(c.Key("shuffle"), iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Clicked() {
+		a.playSource = &playSource{title: a.playSourceName(), r: a.route}
 		a.pl.PlayShuffled(tracks)
 	}
 	a.batchDownloadButtons(c, tracks)
@@ -700,7 +701,7 @@ type trackKey struct{ source, id string }
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(c *ui.Context, tracks []music.Track, i int, covers bool, pid string) {
-	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.pl.PlayTrack(tracks, i) })
+	a.trackRowPlay(c, tracks, i, covers, pid, false, func() { a.playTrackFrom(a.playSourceName(), tracks, i) })
 }
 
 // 列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
@@ -752,7 +753,13 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 			}
 		})
 		if covers {
-			a.cover(c, tr.Album.ImageURL, 96, 38, 6)
+			cover := a.cover(c, tr.Album.ImageURL, 96, 38, 6)
+			if b := cover.LayoutBounds(); b.W > 0 {
+				if a.rowCovers == nil {
+					a.rowCovers = map[trackKey]ui.Rect{}
+				}
+				a.rowCovers[trackKey{tr.Source, tr.ID}] = b
+			}
 		}
 		ui.Column(c).Grow(3).Basis(0).MinWidth(0).Gap(3).Children(func() {
 			name := p.text
@@ -810,6 +817,10 @@ func (a *app) trackRowPlay(c *ui.Context, tracks []music.Track, i int, covers bo
 		if selecting {
 			a.toggleTrackSelected(tr)
 		} else if !tr.Unavailable {
+			// 播放栏的封面从这一行飞过去，行与栏之间连起来。
+			if b, ok := a.rowCovers[trackKey{tr.Source, tr.ID}]; ok && covers {
+				a.startCoverFlight(c, tr.Album.ImageURL, b, a.npFrom)
+			}
 			play()
 		}
 	}

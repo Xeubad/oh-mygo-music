@@ -16,6 +16,10 @@ func (a *app) view(c *ui.Context) {
 	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
 		a.leaveWebStage()
 	}
+	// Now Playing 关掉后，下一次打开的墙回到播放队列。
+	if !a.nowPlaying {
+		a.wallBrowse = nil
+	}
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal
@@ -43,8 +47,8 @@ func (a *app) view(c *ui.Context) {
 	}
 	root := ui.Box(c).Fill()
 	a.updateStageControls(c, root)
-	if a.shortcutEdit.recording == "" && !c.Focused(a.searchBox) && !c.Focused(a.settingsSearchBox) && !a.stagePanelOpen &&
-		(a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open && !a.recognition.open &&
+	if a.shortcutEdit.recording == "" && !c.Focused(a.searchBox) && !c.Focused(a.settingsSearchBox) && !a.commandPalette.open &&
+		!a.stagePanelOpen && (a.sharing == nil || !a.sharing.open) && !a.sleep.open && !a.downloadPrompt.open && !a.recognition.open &&
 		a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
@@ -55,7 +59,7 @@ func (a *app) view(c *ui.Context) {
 		// button that had it.
 		c.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen := a.nowPlaying && a.pl.Current() != nil
+	npOpen := a.nowPlaying && (a.pl.Current() != nil || a.wallBrowse != nil)
 	npSettled := a.npAtRest(npOpen)
 	root.Children(func() {
 		if !(npOpen && npSettled) {
@@ -121,11 +125,21 @@ func (a *app) view(c *ui.Context) {
 	a.deletePlaylistDialog(c)
 	a.aggregateWriteDialog(c)
 	a.stagePanel(c)
+	a.stageVideoDialog(c)
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
 	a.recognitionDialog(c)
 	a.playlistPickView(c)
 	a.roamConfigView(c)
+	// 行封面飞向播放栏，画在页面之上、命令面板之下。
+	a.coverFlightView(c)
+	// 命令面板画在所有页面和弹窗之上。
+	a.commandPaletteView(c)
+	if a.wantSearchFocus {
+		a.wantSearchFocus = false
+		a.nowPlaying = false
+		a.searchBox.Focus(c)
+	}
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -139,6 +153,12 @@ func (a *app) view(c *ui.Context) {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
+	if a.commandPalette.open {
+		c.OnShortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
+		c.OnShortcut(0, ui.KeyEscape, a.closeCommandPalette)
+		return
+	}
+	c.OnShortcut(ui.Cmd, ui.KeyK, a.openCommandPalette)
 	if a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil {
 		c.OnShortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
@@ -165,6 +185,14 @@ func (a *app) shortcuts(c *ui.Context) {
 		}
 	}
 	if a.nowPlaying {
+		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
+		if a.npPane == paneWall && !a.wallState.settingsOpen {
+			c.OnShortcut(0, ui.KeyLeft, func() { a.wallStep(ui.KeyLeft) })
+			c.OnShortcut(0, ui.KeyRight, func() { a.wallStep(ui.KeyRight) })
+			c.OnShortcut(0, ui.KeyUp, func() { a.wallStep(ui.KeyUp) })
+			c.OnShortcut(0, ui.KeyDown, func() { a.wallStep(ui.KeyDown) })
+			c.OnShortcut(0, ui.KeyEnter, a.wallOpenFocused)
+		}
 		c.OnShortcut(0, ui.KeyEscape, func() {
 			if a.npPane == paneStage {
 				a.stageBack()
@@ -173,6 +201,12 @@ func (a *app) shortcuts(c *ui.Context) {
 			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
 			if a.wallState.settingsOpen {
 				a.wallCloseSettings()
+				return
+			}
+			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
+			if a.npPane == paneWall && a.wallBrowse != nil {
+				a.wallBrowse, a.nowPlaying = nil, false
+				a.wallReset()
 				return
 			}
 			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。
@@ -569,6 +603,11 @@ func (a *app) content(c *ui.Context) {
 			a.settingsContent(c, a.pal)
 		})
 	}
+	// 从队列的「播放自」回来：列表已经建好，滚到当前歌。
+	if loc := a.locate; loc != nil && loc.r == a.route {
+		a.locate = nil
+		a.trackList.ScrollTo(loc.row+1, ui.Start)
+	}
 }
 
 // centered shows a message, with a retry button if retry is set: what a
@@ -671,7 +710,7 @@ const listsFresh = 30 * time.Second
 func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 	if pl := lib.playlists[id]; pl != nil {
 		if thenPlay {
-			a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+			a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 		}
 		if !lib.freshPl[id] && time.Since(lib.plAt[id]) > listsFresh {
 			a.freshenPlaylist(lib, id)
@@ -700,7 +739,7 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 			a.sourceResult(lib, "Playlist", err)
 			lib.playlists[id], lib.plAt[id] = pl, at
 			if thenPlay {
-				a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+				a.playQueueFromRoute(route{page: pagePlaylist, src: lib.id, id: id}, pl.Name, pl.Tracks, firstPlayable(pl.Tracks))
 			}
 		})
 	}()

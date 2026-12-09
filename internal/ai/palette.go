@@ -125,4 +125,3 @@ func GenerateStagePalette(ctx context.Context, client *Client, title, artist, ex
 	}
 	return sanitizeStageTheme(theme, excerpt), nil
 }
-

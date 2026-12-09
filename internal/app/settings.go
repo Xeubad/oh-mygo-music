@@ -115,6 +115,8 @@ type settings struct {
 	CardTemplate            string          `json:"cardTemplate,omitempty"`
 	CardSquare              bool            `json:"cardSquare,omitempty"`
 	CardDirectory           string          `json:"cardDirectory,omitempty"`
+	StageVideoDirectory     string          `json:"stageVideoDirectory,omitempty"`
+	StageVideoLanguage      string          `json:"stageVideoLanguage,omitempty"`
 	// ShareServerURL is the user's own HTTPS service; its token is stored in the OS credential store.
 	ShareServerURL string `json:"shareServerUrl,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for

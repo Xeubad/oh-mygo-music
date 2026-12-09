@@ -114,10 +114,10 @@ type Player struct {
 	liveStage          string
 	liveTried          int
 	// trace 记录当前播放代的取流步骤，供详情按顺序展示；由 liveMu 保护。
-	trace         []TraceStep
-	traceGen      int
-	gen           int // counts loads, to drop the results of stale ones
-	loadCancel    context.CancelFunc
+	trace      []TraceStep
+	traceGen   int
+	gen        int // counts loads, to drop the results of stale ones
+	loadCancel context.CancelFunc
 	// 暂停预加载尚未开播，首次播放必须重新检查撤销和原始版本资格。
 	cooperativePrepared bool
 	coverCancel         context.CancelFunc
