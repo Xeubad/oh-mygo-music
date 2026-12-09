@@ -112,6 +112,7 @@ func (a *app) view(c *ui.Context) {
 	a.mvLoginDialog(c)
 	a.deletePlaylistDialog(c)
 	a.stagePanel(c)
+	a.stageVideoDialog(c)
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
 	a.recognitionDialog(c)

@@ -90,6 +90,9 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 		if tr.ShowID == "" && m.Item(T("Share Card…")).Icon(menuIcon(iconCopyImage)).Chosen() {
 			a.openShare(*tr)
 		}
+		if tr.ShowID == "" && m.Item(T("Export Stage Video…")).Icon(menuIcon(iconDownload)).Chosen() {
+			a.openStageVideoExport(*tr)
+		}
 		if m.Item(T("Copy Title")).Icon(menuIcon(iconCopy)).Chosen() {
 			copyText(tr.Name)
 		}

@@ -186,33 +186,35 @@ type app struct {
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
-	nowPlaying    bool
-	npT           float32 // how far open Now Playing last showed, 0 to 1
-	npShift       float32 // how far down it last showed, pulled
-	npPull        float32 // how far the pointer has pulled it down
-	npHeld        bool    // whether the pointer presses on it, to pull it
-	npStill       bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom        ui.Rect // the player bar's cover, which it grows out of
-	npPane        int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
-	npPrevPane    int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	lyricScroll   ui.ScrollState
-	lyricGlide    lyricGlide
-	lyricAt       int
-	lyricTrack    string
-	lyricDisplay  lyricDisplayCache
-	stageDisplay  stageLyricCache
-	stageLayouts  stageLayoutCache
-	fumePage      fumePage
-	stagePalette  stagePaletteState
-	stageWeb      stageWebHost
-	sharing       *shareDraft
-	queueOpen     bool
-	queueButton   ui.Handle
-	queueDrawer   queueViewState
-	queuePaneView queueViewState
-	queueAt       int // the row of the queue pane last scrolled to, -1 while it is hidden
-	comments      commentState
-	tabCount      rollState // the count on the comments' tab, as it rolls
+	nowPlaying      bool
+	npT             float32 // how far open Now Playing last showed, 0 to 1
+	npShift         float32 // how far down it last showed, pulled
+	npPull          float32 // how far the pointer has pulled it down
+	npHeld          bool    // whether the pointer presses on it, to pull it
+	npStill         bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npFrom          ui.Rect // the player bar's cover, which it grows out of
+	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
+	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	lyricScroll     ui.ScrollState
+	lyricGlide      lyricGlide
+	lyricAt         int
+	lyricTrack      string
+	lyricDisplay    lyricDisplayCache
+	stageDisplay    stageLyricCache
+	stageLayouts    stageLayoutCache
+	fumePage        fumePage
+	stagePalette    stagePaletteState
+	stageWeb        stageWebHost
+	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	stageVideoDraft stageVideoDraft
+	sharing         *shareDraft
+	queueOpen       bool
+	queueButton     ui.Handle
+	queueDrawer     queueViewState
+	queuePaneView   queueViewState
+	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
+	comments        commentState
+	tabCount        rollState // the count on the comments' tab, as it rolls
 
 	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
 

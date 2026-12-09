@@ -114,6 +114,9 @@ jobs:
             ${{ steps.go-env.outputs.mod }}
           key: go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-${{ matrix.name }}-
+      - name: Patch mygo
+        shell: bash
+        run: bash tools/mygo-screencast/patch.sh
       - name: Test
         run: go test ./internal/... -timeout 20m
       # On Windows, mygo downloads NSIS when it is not installed.

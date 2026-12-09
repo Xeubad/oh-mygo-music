@@ -122,8 +122,16 @@ func (a *app) registerStageProtocol() {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/analysis/"):
+			if a.serveStageVideoAnalysis(w, r) {
+				return
+			}
 			a.serveStageAnalysis(w, r)
-		case r.URL.Path == "/action/"+a.stageWeb.token && r.Method == http.MethodPost:
+		case strings.HasPrefix(r.URL.Path, "/action/") && r.Method == http.MethodPost:
+			token, ok := stageVideoActionPath(r.URL.Path)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
 			var msg struct {
 				Instance uint64
 				Action   string
@@ -135,7 +143,14 @@ func (a *app) registerStageProtocol() {
 				return
 			}
 			a.post(func() {
-				if msg.Instance == a.stageWeb.instance {
+				// 导出实例和主舞台各有自己的令牌，动作不能串台。
+				if job := a.stageVideo; job != nil && job.token == token {
+					if msg.Instance == job.instance {
+						a.stageVideoAction(job, msg.Action, msg.Epoch, msg.Value)
+					}
+					return
+				}
+				if token == a.stageWeb.token && msg.Instance == a.stageWeb.instance {
 					a.stageWebAction(msg.Action, msg.Epoch, msg.Value)
 				}
 			})

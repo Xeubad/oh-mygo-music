@@ -48,6 +48,24 @@ func TestMain(m *testing.M) {
 	// Nor their owners' pictures, for the tiles of plugins from GitHub.
 	ownerAvatar = func(string) string { return "" }
 	result := make(chan int)
+	if os.Getenv("MYGO_E2E") != "" {
+		// 真实 WebView 验收需要 MyGo 自己的消息循环；普通测试仍走下面的
+		// mainThread，不创建窗口。
+		mygo.App.OnWindowAllClosed(func() {})
+		code := 1
+		mygo.App.WhenReady(func() {
+			go func() {
+				code = m.Run()
+				mygo.App.Quit()
+			}()
+		})
+		if err := mygo.App.Run(); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.RemoveAll(dir)
+		os.Exit(code)
+	}
 	go func() { result <- m.Run() }()
 	code := 0
 	for running := true; running; {

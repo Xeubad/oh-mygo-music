@@ -51,6 +51,9 @@ jobs:
             ${{ steps.go-env.outputs.mod }}
           key: test-go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: test-go-${{ matrix.name }}-
+      - name: Patch mygo
+        shell: bash
+        run: bash tools/mygo-screencast/patch.sh
       - name: Build
         run: go build -o "$RUNNER_TEMP/mygo-music" .
       - name: Test
