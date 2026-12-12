@@ -16,6 +16,7 @@ import (
 	"mygo-music/internal/betterlyrics"
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
+	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
@@ -28,6 +29,116 @@ func bump(s *ui.Signal[int]) {
 	if s != nil {
 		s.Set(s.Peek() + 1)
 	}
+}
+
+// playerState 把 player.Player 镜像成信号，视图读一次也能跟着播放变化，
+// 不用每帧轮询。syncPlayer 是唯一写入方。
+type playerState struct {
+	track     *ui.Signal[*music.Track]
+	playing   *ui.Signal[bool]
+	loading   *ui.Signal[bool]
+	ready     *ui.Signal[bool]
+	err       *ui.Signal[string]
+	shuffle   *ui.Signal[bool]
+	repeat    *ui.Signal[player.RepeatMode]
+	radio     *ui.Signal[string]
+	stream    *ui.Signal[*music.Stream]
+	lyricsRev *ui.Signal[int]
+	queueRev  *ui.Signal[int]
+	seekRev   *ui.Signal[int]
+	pos       *ui.Signal[time.Duration]
+	dur       *ui.Signal[time.Duration]
+	rev       *ui.Signal[int]
+
+	lastLyricsLen    int
+	lastLyricsLoaded bool
+	lastLyricsPtr    *lyrics.Line
+	lastQueueLen     int
+	lastOrderLen     int
+	lastAt           int
+	lastQueuePtr     *music.Track
+	lastOrderPtr     *int
+	lastShuffle      bool
+	lastSeekRev      int
+}
+
+func newPlayerState() playerState {
+	return playerState{
+		track: ui.NewSignalFunc[*music.Track](nil, func(a, b *music.Track) bool {
+			return (a == nil && b == nil) || sameTrack(a, b)
+		}),
+		playing:   ui.NewSignal(false),
+		loading:   ui.NewSignal(false),
+		ready:     ui.NewSignal(false),
+		err:       ui.NewSignal(""),
+		shuffle:   ui.NewSignal(false),
+		repeat:    ui.NewSignal(player.RepeatOff),
+		radio:     ui.NewSignal(""),
+		stream:    ui.NewSignal[*music.Stream](nil),
+		lyricsRev: ui.NewSignal(0),
+		queueRev:  ui.NewSignal(0),
+		seekRev:   ui.NewSignal(0),
+		pos:       ui.NewSignal(time.Duration(0)),
+		dur:       ui.NewSignal(time.Duration(0)),
+		rev:       ui.NewSignal(0),
+		lastAt:    -1,
+	}
+}
+
+// syncPlayer 把播放器的当前状态写进信号，只在真的变了时推进修订号。
+func (a *app) syncPlayer() {
+	pl := a.pl
+	if pl == nil || a.ps.track == nil {
+		return
+	}
+	ps := &a.ps
+	prevTrack := ps.track.Peek()
+	prevPos := ps.pos.Peek()
+	tr := pl.Current()
+	ps.track.Set(tr)
+	ps.playing.Set(pl.Playing())
+	ps.loading.Set(pl.Loading())
+	ps.ready.Set(pl.Ready())
+	ps.err.Set(pl.Err())
+	ps.shuffle.Set(pl.Shuffle())
+	ps.repeat.Set(pl.Repeat())
+	ps.radio.Set(pl.Radio())
+	ps.stream.Set(pl.Stream())
+	pos := pl.Position()
+	ps.pos.Set(pos)
+	ps.dur.Set(pl.Duration())
+	seekGen := pl.SeekRev()
+	if pos != prevPos || seekGen != ps.lastSeekRev || !sameTrack(prevTrack, tr) {
+		ps.lastSeekRev = seekGen
+		bump(ps.seekRev)
+	}
+
+	lines, loaded := pl.Lyrics()
+	var lptr *lyrics.Line
+	if len(lines) > 0 {
+		lptr = &lines[0]
+	}
+	if len(lines) != ps.lastLyricsLen || loaded != ps.lastLyricsLoaded || lptr != ps.lastLyricsPtr {
+		ps.lastLyricsLen, ps.lastLyricsLoaded, ps.lastLyricsPtr = len(lines), loaded, lptr
+		bump(ps.lyricsRev)
+	}
+
+	q := pl.Queue()
+	order, at := pl.PlayOrder()
+	var qptr *music.Track
+	if len(q) > 0 {
+		qptr = &q[0]
+	}
+	var optr *int
+	if len(order) > 0 {
+		optr = &order[0]
+	}
+	if len(q) != ps.lastQueueLen || len(order) != ps.lastOrderLen || at != ps.lastAt || qptr != ps.lastQueuePtr || optr != ps.lastOrderPtr || pl.Shuffle() != ps.lastShuffle {
+		ps.lastQueueLen, ps.lastOrderLen, ps.lastAt = len(q), len(order), at
+		ps.lastQueuePtr, ps.lastOrderPtr, ps.lastShuffle = qptr, optr, pl.Shuffle()
+		bump(ps.queueRev)
+	}
+	bump(ps.rev)
 }
 
 // vibrancyForPlatform 决定窗口背景材质。Windows 上系统透明关闭时 Mica 会画成
@@ -87,6 +198,7 @@ type app struct {
 	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
 	art   *artCache
 	pl    *player.Player
+	ps    playerState
 	pal   palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
@@ -567,7 +679,13 @@ func Run() error {
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
-		a.pl = player.New(a.post)
+		a.ps = newPlayerState()
+		a.pl = player.New(func(fn func()) {
+			a.post(func() {
+				fn()
+				a.syncPlayer()
+			})
+		})
 		a.pl.LyricsOverride = func(track music.Track) *music.Lyrics {
 			return a.betterLyricsOverrides.Get(a.betterLyricsSongKey(track))
 		}

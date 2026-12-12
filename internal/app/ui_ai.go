@@ -408,9 +408,11 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.AIEnabled, T("Enable AI Suggestions")).Key("ai-enabled").Changed() {
+			enabled := ui.NewSignal(s.AIEnabled)
+			ui.Switch(enabled, T("Enable AI Suggestions")).Key("ai-enabled").OnChange(func() {
+				s.AIEnabled = enabled.Peek()
 				a.changed()
-			}
+			})
 		})
 		// 联网方式：off 关闭；native 让服务商在服务端联网；tavily /
 		// anysearch 由应用先搜一次再拼进提示词。
@@ -460,19 +462,22 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&on, T("Suggest After Like")).Key("ai-auto-suggest").Changed() {
-				s.AIAutoSuggestDisabled = !on
+			autoSuggest := ui.NewSignal(on)
+			ui.Switch(autoSuggest, T("Suggest After Like")).Key("ai-auto-suggest").OnChange(func() {
+				s.AIAutoSuggestDisabled = !autoSuggest.Peek()
 				a.changed()
-			}
+			})
 		})
 		row(T("Add When Confident"), T("Add the song to the suggested playlist at once when the model is at least 85 percent sure. You can undo for 10 seconds."), func() {
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.AIAutoAdd in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.AIAutoAdd, T("Add When Confident")).Key("ai-auto-add").Changed() {
+			autoAdd := ui.NewSignal(s.AIAutoAdd)
+			ui.Switch(autoAdd, T("Add When Confident")).Key("ai-auto-add").OnChange(func() {
+				s.AIAutoAdd = autoAdd.Peek()
 				a.changed()
-			}
+			})
 		})
 		// 手动和自动分开设置：手动请求值得多带样本，喜欢后的后台判断默认轻量。
 		row(T("Sample Songs"), T("How many songs of each playlist the model may see when you ask for a suggestion. More songs give better picks and use more tokens."), func() {

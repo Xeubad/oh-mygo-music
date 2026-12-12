@@ -88,16 +88,12 @@ func (a *app) recordShortcut(ev ui.InputEvent) bool {
 func (a *app) shortcutSettings(p palette, row settingsRow, block settingsBlock) {
 	manager := a.globalShortcuts
 	row(T("Global Shortcuts"), T("Control music while another app is in front"), func() {
-		on := manager.config.Enabled
-		// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
-		// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if ui.Switch(&on, T("Global Shortcuts")).Key("shortcuts-enabled").Disabled(a.shortcutEdit.recording != "").Changed() {
+		on := ui.NewSignal(manager.config.Enabled)
+		ui.Switch(on, T("Global Shortcuts")).Key("shortcuts-enabled").Disabled(a.shortcutEdit.recording != "").OnChange(func() {
 			cfg := manager.config.clone()
-			cfg.Enabled = on
+			cfg.Enabled = on.Peek()
 			a.applyShortcutConfig(cfg, true, "")
-		}
+		})
 	})
 	block(T("Shortcut Help"), func() {
 		ui.Column().Style(s.Padding(10, 16), s.Gap(5)).Children(func() {
@@ -199,17 +195,14 @@ func (a *app) shortcutSettingsRow(p palette, id shortcutAction, label string) {
 			} else {
 				ui.Button(shortcutDisplay(binding.Key)).Key("key").Label(Tf("Change %s shortcut", label)).Style(s.MinWidth(136)).
 					Disabled(editor.recording != "").OnClick(func() { a.startShortcutRecording(id) })
-				on := binding.Enabled
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on, Tf("Enable %s shortcut", label)).Key("enabled").Disabled(editor.recording != "").Changed() {
+				on := ui.NewSignal(binding.Enabled)
+				ui.Switch(on, Tf("Enable %s shortcut", label)).Key("enabled").Disabled(editor.recording != "").OnChange(func() {
 					cfg := manager.config.clone()
 					next := cfg.Bindings[id]
-					next.Enabled = on
+					next.Enabled = on.Peek()
 					cfg.Bindings[id] = next
 					a.applyShortcutConfig(cfg, true, id)
-				}
+				})
 				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				iconButton(iconRefresh, 14, p.muted, Tf("Restore %s shortcut", label)).Key("restore").
 					Disabled(editor.recording != "").OnClick(func() {

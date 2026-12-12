@@ -908,6 +908,9 @@ const seekGap = 30 * time.Millisecond
 // Seek moves to t. Playing, it pauses and plays again around the jump,
 // which the audio player fades over a few milliseconds, rather than
 // cutting from one sound to the other with a click.
+// SeekRev 在播放位置被显式改变（Seek/Hold）时递增，视图据此知道要重画。
+func (p *Player) SeekRev() int { return p.seekGen }
+
 func (p *Player) Seek(t time.Duration) {
 	p.commitTransitions()
 	// 听众自己选了位置，报告不再拿起播点兜底。
