@@ -289,14 +289,12 @@ func (a *app) roamConfigView() {
 	p := a.pal
 	ui.DialogBase(ensureSignal(&a.roam.config), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		sz := c.Size().Get()
-		w, _ := sz.Width, sz.Height
 		// 深色下内容底与遮罩几乎同色，用侧栏底色把面板托起来。
 		surface := p.bg
 		if p.dark {
 			surface = p.sidebar
 		}
-		panel.Style(s.Width(min(560, max(1, w-40))), s.Padding(18), s.Gap(12), s.Radius(18),
+		panel.Style(s.Width(func() float32 { return min(560, max(1, c.Size().Get().Width-40)) }), s.Padding(18), s.Gap(12), s.Radius(18),
 			s.Background(surface), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)}))
 		ui.Row().Key("roam-config-title").Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {

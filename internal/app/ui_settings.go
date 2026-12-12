@@ -247,11 +247,13 @@ func (a *app) settingsView() {
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
 		// Under the window buttons where they sit over the sidebar. Where nothing
 		// takes the press, it moves the window, as the title bar it reaches into would.
-		top := float32(14)
-		if c.TitleBar().Get().Left > 0 {
-			top = topBar() + 4
+		top := func() float32 {
+			if c.TitleBar().Get().Left > 0 {
+				return topBar() + 4
+			}
+			return 14
 		}
-		ui.Column().Style(mygostyle.Width(settingsSidebarWidth), mygostyle.NoShrink(true), mygostyle.Padding(top, 12, 14, 12), mygostyle.Gap(2), mygostyle.Background(p.sidebar)).DragWindow().Children(func() {
+		ui.Column().Style(mygostyle.Width(settingsSidebarWidth), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 14, 12), mygostyle.PaddingTop(top), mygostyle.Gap(2), mygostyle.Background(p.sidebar)).DragWindow().Children(func() {
 			a.settingsSearch(p)
 			ui.ScrollView().Key("settings-navigation").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Gap(2)).Children(func() {
 				ui.DynamicOn(a.settingsRev.Get, func(int) {
@@ -311,8 +313,8 @@ func (a *app) settingsView() {
 				}
 				// The + keeps clear of the window buttons where they sit at the
 				// right (Linux, Windows).
-				right := max(32, c.TitleBar().Get().Right+12)
-				header := ui.Row().Key("header").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar()), mygostyle.Padding(0, right, 0, 32), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).DragWindow()
+				right := func() float32 { return max(32, c.TitleBar().Get().Right+12) }
+				header := ui.Row().Key("header").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar()), mygostyle.PaddingLeft(32), mygostyle.PaddingRight(right), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).DragWindow()
 				header.Children(func() {
 					glyph := current.icon
 					if query != "" {
@@ -1173,8 +1175,9 @@ func (a *app) pluginEnabled(lib *library) bool { return slices.Contains(a.libs, 
 
 // pluginSwitch turns a plugin on or off; the last one on stays.
 func (a *app) pluginSwitch(lib *library) {
-	on := ui.NewSignal(a.pluginEnabled(lib))
-	last := on.Get() && len(a.libs) == 1
+	enabled := a.pluginEnabled(lib)
+	on := ui.NewSignal(enabled)
+	last := enabled && len(a.libs) == 1
 	ui.Switch(on, "").Label(Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).OnChange(func() {
 		a.setPluginEnabled(lib, on.Peek())
 	})

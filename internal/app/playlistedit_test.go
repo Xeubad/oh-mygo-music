@@ -610,12 +610,18 @@ func TestPlaylistPickSearchesPinyin(t *testing.T) {
 	if err := tt.Click("Search Playlists"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("hc")
+	// 缩放不能重挂输入框，后一个字仍应参与同一次筛选。
+	tt.Type("h")
+	tt.Resize(880, 620)
+	tt.Type("c")
 	tt.Frame()
 	if a.playlistPick.query != "hc" {
 		t.Fatalf("typed %q", a.playlistPick.query)
 	}
-	if choices := playlistPickChoices(a.library, a.playlistPick.query); len(choices) != 1 || choices[0].Name != "红尘客栈" {
-		t.Fatalf("the panel's query chose %v", choices)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "睡前"); ok {
+		t.Fatal("the dialog still offers a filtered-out playlist")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "红尘客栈"); !ok {
+		t.Fatal("the matched playlist disappeared after resizing")
 	}
 }

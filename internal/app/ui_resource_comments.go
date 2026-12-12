@@ -201,10 +201,8 @@ func (a *app) resourceCommentsView() {
 		if d == nil || !a.resourceCommentsCurrent(&d.comments) {
 			return
 		}
-		sz := c.Size().Get()
-		w, h := sz.Width, sz.Height
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		panel.Style(s.Width(min(640, w-32)), s.Height(min(600, h-32)), s.Padding(20), s.Gap(12), s.Radius(14), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Comments"))
+		panel.Style(s.Width(func() float32 { return min(640, c.Size().Get().Width-32) }), s.Height(func() float32 { return min(600, c.Size().Get().Height-32) }), s.Padding(20), s.Gap(12), s.Radius(14), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Comments"))
 		panel.Children(func() {
 			cs := &d.comments
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {

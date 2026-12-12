@@ -139,9 +139,7 @@ func (a *app) sourceDiagnosisView() {
 	p := a.pal
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		sz := c.Size().Get()
-		w, h := sz.Width, sz.Height
-		panel.Style(s.Width(min(560, w-24)), s.Height(min(460, h-24)), s.Padding(20), s.Radius(18), s.Gap(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).
+		panel.Style(s.Width(func() float32 { return min(560, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(460, c.Size().Get().Height-24) }), s.Padding(20), s.Radius(18), s.Gap(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).
 			Label(T("Source diagnostics")).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			if lib == nil {

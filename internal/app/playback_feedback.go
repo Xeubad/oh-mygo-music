@@ -400,9 +400,7 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 	c := ui.Current()
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover := th.pop, th.ink, th.muted, th.hover
-	sz := c.Size().Get()
-	w, _ := sz.Width, sz.Height
-	panelWidth := min(336, max(220, w-32))
+	panelWidth := func() float32 { return min(336, max(220, c.Size().Get().Width-32)) }
 	panel.Style(s.Margin(0, 0, 10, 0), s.Width(panelWidth), s.Padding(14), s.Gap(10), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(T("Playback details"))
 
 	title := T("Playback details")

@@ -72,9 +72,7 @@ func (a *app) playbackSwitchView() {
 		p := a.pal
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-			sz := c.Size().Get()
-			w, h := sz.Width, sz.Height
-			panel.Style(s.Width(min(480, w-24)), s.Height(min(380, h-24)), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Switch source"))
+			panel.Style(s.Width(func() float32 { return min(480, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(380, c.Size().Get().Height-24) }), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Switch source"))
 			panel.Children(func() {
 				ui.Text(T("Switch source")).Style(s.FontSize(15), s.FontWeight(700))
 				ui.Text(T("The selected version will play from the beginning.")).Style(s.FontSize(13), s.TextColor(p.muted))

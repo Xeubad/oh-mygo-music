@@ -109,65 +109,71 @@ func playlistHasTracks(lib *library, pl music.Playlist, tracks []music.Track) bo
 func (a *app) playlistPickView() {
 	c := ui.Current()
 	d := &a.playlistPick
-	if !ensureSignal(&d.open).Get() {
-		return
-	}
 	lib := d.lib
-	if lib == nil || !a.pluginEnabled(lib) {
-		ensureSignal(&d.open).Set(false) // 来源被停用或移除后，不再往它写
+	// 来源停用时关掉原弹窗，不能将已选择的曲目提交给其他来源。
+	ui.Watch(func() bool {
+		a.settingsRev.Get()
+		return lib != nil && a.pluginEnabled(lib)
+	}, func(enabled, _ bool) {
+		if !enabled {
+			d.open.Set(false)
+		}
+	})
+	if lib == nil {
 		return
 	}
 	p := a.pal
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		sz := c.Size().Get()
-		w, h := sz.Width, sz.Height
 		// 深色下内容底与遮罩几乎同色，用侧栏底色把面板托起来。
 		surface := p.bg
 		if p.dark {
 			surface = p.sidebar
 		}
-		panel.Style(s.Width(min(520, max(1, w-40))), s.Padding(18), s.Gap(12), s.Radius(18),
+		panel.Style(s.Width(func() float32 { return min(520, max(1, c.Size().Get().Width-40)) }), s.Padding(18), s.Gap(12), s.Radius(18),
 			s.Background(surface), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)}))
 		ui.Row().Key("title").Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text(T("Add to Playlist")).Style(s.FontSize(16), s.FontWeight(700), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			iconButton(iconX, 16, p.muted, T("Close")).Key("close").OnClick(func() { ensureSignal(&d.open).Set(false) })
 		})
-		draftInput(&d.query).Placeholder(T("Search Playlists")).Key("search").Ref(&d.box).
+		input := ui.NewSignal(d.query)
+		ui.TextInput(input).OnChange(func() { d.query = input.Peek() }).Placeholder(T("Search Playlists")).Key("search").Ref(&d.box).
 			Label(T("Search Playlists")).Style(s.FontSize(13))
-		query := strings.ToLower(strings.TrimSpace(d.query))
-		shown := 0
-		ui.ScrollView().Key("playlists").Style(s.Height(float32(min(520, max(220, h-240))))).Children(func() {
-			if lib.can("createPlaylist") && lib == a.library && len(d.tracks) == 1 &&
-				(query == "" || playlistMatch(query, T("New Playlist…"))) {
-				shown++
-				a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false).OnClick(func() {
-					tr := d.tracks[0]
-					ensureSignal(&d.open).Set(false)
-					a.newPlaylist(&tr)
-				})
-			}
-			for _, pl := range playlistPickChoices(lib, query) {
-				shown++
-				added := pl.ID == d.pid || playlistHasTracks(lib, pl, d.tracks)
-				note := ""
-				if pl.TrackCount > 0 {
-					note = Tf("%d songs", pl.TrackCount)
+		ui.DynamicOn(input.Get, func(value string) {
+			query := strings.ToLower(strings.TrimSpace(value))
+			shown := 0
+			ui.ScrollView().Key("playlists").Style(s.Height(func() float32 { return min(520, max(1, c.Size().Get().Height-240)) })).Children(func() {
+				if lib.can("createPlaylist") && lib == a.library && len(d.tracks) == 1 &&
+					(query == "" || playlistMatch(query, T("New Playlist…"))) {
+					shown++
+					a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false).OnClick(func() {
+						tr := d.tracks[0]
+						ensureSignal(&d.open).Set(false)
+						a.newPlaylist(&tr)
+					})
 				}
-				a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added).OnClick(func() {
-					pid := pl.ID
-					tracks := slices.Clone(d.tracks)
-					ensureSignal(&d.open).Set(false)
-					if len(tracks) == 1 {
-						a.addTo(lib, pid, &tracks[0])
-					} else {
-						a.batchPlaylistTracks(lib, pid, tracks, false)
+				for _, pl := range playlistPickChoices(lib, query) {
+					shown++
+					added := pl.ID == d.pid || playlistHasTracks(lib, pl, d.tracks)
+					note := ""
+					if pl.TrackCount > 0 {
+						note = Tf("%d songs", pl.TrackCount)
 					}
-				})
-			}
-			if shown == 0 {
-				ui.Text(T("No playlists match")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
-			}
+					a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added).OnClick(func() {
+						pid := pl.ID
+						tracks := slices.Clone(d.tracks)
+						ensureSignal(&d.open).Set(false)
+						if len(tracks) == 1 {
+							a.addTo(lib, pid, &tracks[0])
+						} else {
+							a.batchPlaylistTracks(lib, pid, tracks, false)
+						}
+					})
+				}
+				if shown == 0 {
+					ui.Text(T("No playlists match")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
+				}
+			})
 		})
 	})
 

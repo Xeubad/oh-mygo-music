@@ -135,9 +135,7 @@ func (a *app) alternativesView() {
 		p := a.pal
 		ui.DialogBase(open, func(backdrop, panel ui.Element) {
 			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-			sz := c.Size().Get()
-			w, h := sz.Width, sz.Height
-			panel.Style(s.Width(min(480, w-24)), s.Height(min(380, h-24)), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Other versions"))
+			panel.Style(s.Width(func() float32 { return min(480, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(380, c.Size().Get().Height-24) }), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Other versions"))
 			panel.Children(func() {
 				ui.Text(T("Other versions")).Style(s.FontSize(15), s.FontWeight(700))
 				ui.Text(d.seed.Name).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
