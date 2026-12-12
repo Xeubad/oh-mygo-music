@@ -39,8 +39,11 @@ func checkUploadSignedIn(platform string) (bool, error) {
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
-		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
+		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff, Untrusted: true},
 	})
+	if w == nil {
+		return false, upload.ErrWindowClosed
+	}
 	defer w.Destroy()
 	if platform == "douyin" {
 		return upload.DouyinSignedIn(ctx, w)
@@ -106,14 +109,21 @@ func (a *app) checkUploadAccount(platform string) {
 				acc.message = T("Could not check. Try again later.")
 				return
 			}
-			if a.settings.UploadSignedIn == nil {
-				a.settings.UploadSignedIn = map[string]bool{}
-			}
-			a.settings.UploadSignedIn[platform] = signedIn
-			acc.message = ""
-			a.changed()
+			a.setUploadSignedIn(platform, signedIn)
 		})
 	}()
+}
+
+func (a *app) setUploadSignedIn(platform string, signedIn bool) {
+	a.uploadAccount(platform).message = ""
+	if previous, known := a.settings.UploadSignedIn[platform]; known && previous == signedIn {
+		return
+	}
+	if a.settings.UploadSignedIn == nil {
+		a.settings.UploadSignedIn = map[string]bool{}
+	}
+	a.settings.UploadSignedIn[platform] = signedIn
+	a.changed()
 }
 
 // openUploadSignIn 打开可见的登录取码页；投稿窗口与它共用同一份浏览器配置，
@@ -124,7 +134,8 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 		over = a.settingsWin
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:  Tf("Sign in to %s", p.name),
+		Title:  Tf("Sign in to %s", T(p.name)),
+		Page:   mygo.PageOptions{Untrusted: true},
 		URL:    p.loginURL,
 		Width:  480,
 		Height: 680,

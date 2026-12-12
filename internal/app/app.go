@@ -325,6 +325,8 @@ type app struct {
 	shareListError      string
 	uploadAccounts      map[string]*uploadAccount
 	uploadAsk           *uploadAsk
+	uploadQueue         []*videoUpload
+	uploadHistoryPath   string
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -570,6 +572,7 @@ func Run() error {
 		a.pl.SetSpeed(a.settings.PlaybackSpeed)
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
+		a.restoreUploads(userDataDir("pending-uploads.json"))
 		a.pl.Changed = func() {
 			a.sourcePlaybackSucceeded()
 			a.bindLyricOffsetToRecording(a.pl.Current())

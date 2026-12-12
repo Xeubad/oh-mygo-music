@@ -43,6 +43,7 @@ type backgroundTask struct {
 	cancel        func()
 	retry         func()
 	retryLabel    string // 为同屏多个重试按钮提供稳定的无头测试和辅助技术名称。
+	upload        *videoUpload
 	failureAction *backgroundTaskAction
 	actions       []backgroundTaskAction
 }
@@ -128,6 +129,9 @@ func (a *app) removeBackgroundTask(task *backgroundTask) {
 		}
 	}
 	a.saveDownloads()
+	if task.upload != nil {
+		a.saveUploads()
+	}
 	if len(a.backgroundTasks) == 0 {
 		a.backgroundTasksOpen = false
 	}
@@ -137,6 +141,8 @@ func (a *app) stopBackgroundTasks() {
 	// 先保留运行中的快照；取消后的迟到回调不得把退出记录清成空列表。
 	a.saveDownloads()
 	a.downloads.history = false
+	// 退出后不再启动下一项，磁盘保留最后一次提交前的记录。
+	a.uploadQueue = nil
 	a.downloads.pending = nil
 	for _, task := range a.backgroundTasks {
 		task.removed = true
@@ -382,7 +388,7 @@ func (a *app) backgroundTaskFooter(c *ui.Context) {
 func (a *app) clearCompletedTasks() {
 	snapshot := append([]*backgroundTask(nil), a.backgroundTasks...)
 	for _, task := range snapshot {
-		if task.state != backgroundTaskRunning {
+		if task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled {
 			a.removeBackgroundTask(task)
 		}
 	}

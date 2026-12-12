@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"mygo-music/internal/upload"
 )
 
 // 勾了投稿平台就先确认一次公开投递，取消则不导出也不上传。
@@ -33,10 +36,10 @@ func stageVideoDraftForTest(a *app) stageVideoDraft {
 func TestStageVideoUploadContinuesTheSameTask(t *testing.T) {
 	a := newTestApp()
 	previous := uploadFileFunc
-	var got map[string]uploadPostFields
-	uploadFileFunc = func(video string, cover []byte, targets []string, posts map[string]uploadPostFields) ([]string, []string, error) {
-		got = posts
-		return []string{"Bilibili"}, nil, nil
+	var got uploadAttempt
+	uploadFileFunc = func(ctx context.Context, attempt uploadAttempt, progress upload.Progress) error {
+		got = attempt
+		return progress(upload.Verifying)
 	}
 	t.Cleanup(func() { uploadFileFunc = previous })
 
@@ -47,17 +50,22 @@ func TestStageVideoUploadContinuesTheSameTask(t *testing.T) {
 	}
 	job.task = a.newBackgroundTask("甲", "Stage video")
 	job.task.status = T("Video exported")
+	finished := 1.0
+	job.task.progress = &finished
 	ch := posts(a)
 	a.updateStageVideoTask(job)
-	until(t, ch, func() bool { return job.uploaded })
+	if job.task.progress != nil || job.task.cancel == nil || job.task.state != backgroundTaskRunning {
+		t.Fatal("录制的进度或取消按钮没有切换到投稿")
+	}
+	until(t, ch, func() bool { return job.task.state != backgroundTaskRunning })
 
 	if job.task.state != backgroundTaskSucceeded {
 		t.Fatalf("任务卡停在 %v", job.task.state)
 	}
-	if !strings.Contains(job.task.status, "Bilibili") {
+	if job.task.upload.results["bilibili"].State != uploadConfirmed || len(a.backgroundTasks) != 1 {
 		t.Fatalf("结案状态没提到上传结果: %q", job.task.status)
 	}
-	if fields, ok := got["bilibili"]; !ok || fields.title != "甲" {
+	if got.platform != "bilibili" || got.fields.title != "甲" {
 		t.Fatalf("投稿字段没按平台给到: %+v", got)
 	}
 }

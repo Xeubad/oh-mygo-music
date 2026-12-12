@@ -34,6 +34,7 @@ type stageVideoDraft struct {
 	portrait bool
 	// targets 是这次导出后要投稿的平台；空表示只导出不上传。
 	targets []string
+	posts   map[string]uploadPostFields
 }
 
 func (a *app) openStageVideoExport(tr music.Track) {
@@ -265,7 +266,6 @@ func (a *app) beginStageVideoExport(d stageVideoDraft) {
 // 主播放器完全不被占用。确认过公开投稿的调用也走到这里。
 func (a *app) exportStageVideoDraft(d stageVideoDraft) {
 	// 记住这次勾的平台，下次导出面板默认沿用。
-	a.setUploadTargets(d.targets)
 	output, err := a.pickStageVideoOutput(d.track)
 	if err != nil {
 		a.toast = T("Could not choose where to save")
@@ -274,6 +274,8 @@ func (a *app) exportStageVideoDraft(d stageVideoDraft) {
 	if output == "" {
 		return
 	}
+	a.setUploadTargets(d.targets)
+	d.posts = a.uploadPostsFor(d.track, d.targets)
 	a.settings.StageVideoLanguage = stageVideoLanguageID(d.language)
 	if err := a.settings.save(); err != nil {
 		log.Printf("stage video: saving the language: %v", err)
@@ -285,7 +287,7 @@ func stageVideoOptionsOf(d stageVideoDraft) stageVideoOptions {
 	return stageVideoOptions{
 		style: d.style, bg: d.bg, intensity: d.intensity,
 		language: d.language, beats: d.beats, lyrics: d.lyrics, height: d.height,
-		targets: d.targets, portrait: d.portrait,
+		targets: d.targets, posts: d.posts, portrait: d.portrait,
 	}
 }
 
@@ -328,22 +330,19 @@ func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
 		return
 	}
 	job.task = task
+	if job.status == "" {
+		job.status = T("Preparing…")
+	}
 	task.status = job.status
 	task.cancel = func() {
 		if task.update(task.generation, backgroundTaskCanceled, T("Canceled")) {
 			a.stopStageVideo(job)
 		}
 	}
-	task.actions = []backgroundTaskAction{
-		{label: T("Open"), run: func() { _ = mygo.Shell.OpenPath(output) }},
-		{label: T("Show in Folder"), run: func() { showDownloadedFile(output) }},
-		// 导出时没勾投稿，也能在这里补传本次结果。
-		{label: T("Upload"), run: func() { a.requestStageVideoUpload(job) }},
-	}
 }
 
 func (a *app) updateStageVideoTask(job *stageVideoJob) {
-	if job.task == nil || job.task.state != backgroundTaskRunning {
+	if job.task == nil || job.task.state != backgroundTaskRunning || job.task.removed || job.task.upload != nil {
 		return
 	}
 	if job.recordErr != nil {
@@ -355,20 +354,13 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 		job.task.status = job.status
 		return
 	}
-	// 导出成功后如果勾了投稿平台，同一张卡接着传；传完才结案。
-	if job.uploading {
-		job.task.status = job.uploadStatus
+	// 从这里起不再持有舞台场景和音频。补投和重试只使用导出的 MP4。
+	u := a.attachVideoUpload(job.task, job.track, job.outputPath, job.cover)
+	if len(job.options.targets) == 0 {
+		job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
 		return
 	}
-	if !job.uploaded && len(job.options.targets) > 0 {
-		a.beginStageVideoUpload(job, job.options.targets)
-		return
-	}
-	if job.uploaded {
-		job.task.update(job.task.generation, backgroundTaskSucceeded, job.uploadStatus)
-		return
-	}
-	job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
+	a.queueUpload(u, job.options.targets, job.options.posts)
 }
 
 func (a *app) restartStageVideo(job *stageVideoJob) {
@@ -376,7 +368,7 @@ func (a *app) restartStageVideo(job *stageVideoJob) {
 		track: job.track, style: job.options.style, bg: job.options.bg,
 		intensity: job.options.intensity, language: job.options.language,
 		beats: job.options.beats, lyrics: job.options.lyrics, height: job.options.height,
-		targets: job.options.targets, portrait: job.options.portrait,
+		targets: job.options.targets, posts: job.options.posts, portrait: job.options.portrait,
 	}
 	a.startStageVideoTask(d, job.outputPath)
 }

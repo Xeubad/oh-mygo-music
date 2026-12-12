@@ -42,6 +42,7 @@ type stageVideoOptions struct {
 	height    int
 	// targets 是这次导出后要投稿的平台，空表示只导出不上传。
 	targets []string
+	posts   map[string]uploadPostFields // 保存确认时的标题和署名，避免录制期间被设置页修改。
 	// portrait 为真时输出竖屏 9:16：舞台仍按横屏渲染，编码时上下补虚化背景。
 	portrait bool
 }
@@ -90,7 +91,6 @@ type stageVideoJob struct {
 	linesLoaded bool
 	cover       []byte
 	prepared    bool
-	prepErr     error
 
 	options stageVideoOptions
 	// width/height 是舞台渲染（也就是截图）的画幅；out* 是输出文件的画幅。
@@ -109,11 +109,6 @@ type stageVideoJob struct {
 	analysisReady bool
 	analysisTimer *time.Timer
 	task          *backgroundTask
-
-	// 导出成功后的投稿；uploaded 之后任务卡才结案。
-	uploading    bool
-	uploaded     bool
-	uploadStatus string
 }
 
 // stageVideoToken 给导出页面一个只属于本次任务的动作令牌。
@@ -196,11 +191,11 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 		}
 	})
 	go a.runStageVideoUpdates(job)
-	job.deadline = time.AfterFunc(20*time.Second, func() {
+	// 页面未就绪或素材准备一直没返回，也要让任务结束并允许重试。
+	job.deadline = time.AfterFunc(10*time.Minute, func() {
 		a.post(func() {
-			if a.stageVideo == job && !job.presented {
-				log.Print("stage video: no first frame")
-				a.stopStageVideo(job)
+			if a.stageVideo == job && job.scene == nil {
+				a.finishStageVideoRecording(job, errors.New("stage preparation timed out"))
 			}
 		})
 	})
@@ -228,7 +223,7 @@ func (a *app) runStageVideoUpdates(job *stageVideoJob) {
 				log.Printf("stage video: pushing a frame failed: %v", err)
 				a.post(func() {
 					if a.stageVideo == job {
-						a.stopStageVideo(job)
+						a.finishStageVideoRecording(job, err)
 					}
 				})
 				return
@@ -272,8 +267,7 @@ func (a *app) stageVideoAction(job *stageVideoJob, action string, epoch uint64, 
 		if epoch != 0 && epoch != job.epoch {
 			return
 		}
-		log.Printf("stage video: the page reported %s", value)
-		a.stopStageVideo(job)
+		a.finishStageVideoRecording(job, errors.New("stage renderer reported an error"))
 	case "events":
 		a.saveStageVideoEvents(job, value)
 		a.markStageVideoAnalysis(job)
@@ -373,6 +367,19 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		scene["bgTuning"] = json.RawMessage(key.bgTuning)
 	}
 	job.scene, job.last = scene, key
+	// 首帧依赖素材。编码器首次下载和音频准备可能远超过 20 秒，不能占用首帧预算。
+	if !job.presented {
+		if job.deadline != nil {
+			job.deadline.Stop()
+		}
+		job.deadline = time.AfterFunc(20*time.Second, func() {
+			a.post(func() {
+				if a.stageVideo == job && !job.presented {
+					a.finishStageVideoRecording(job, errors.New("stage did not present the first frame"))
+				}
+			})
+		})
+	}
 	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: stageWebClock{Epoch: job.epoch, Pos: 0, Rate: 1, Playing: true}})
 	a.tickStageVideo(job)
 	a.armStageVideoAnalysis(job)
@@ -436,7 +443,11 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 	if err != nil {
 		a.post(func() {
 			if a.stageVideo == job {
-				job.prepared, job.prepErr = true, err
+				if job.outputPath != "" {
+					a.finishStageVideoRecording(job, err)
+					return
+				}
+				job.prepared = true
 				if job.ready {
 					a.pushStageVideoScene(job)
 				}
@@ -753,6 +764,10 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 
 // finishStageVideoRecording 收尾一次录制，成功或失败都通知等待的人。
 func (a *app) finishStageVideoRecording(job *stageVideoJob, err error) {
+	// 取消、超时或页面报错后，迟到的编码回调不得再触发投稿。
+	if a.stageVideo != job {
+		return
+	}
 	job.recording = false
 	job.recordErr = err
 	if err != nil {
@@ -813,6 +828,8 @@ func (a *app) armStageVideoAnalysis(job *stageVideoJob) {
 	if !job.options.beats || job.analysisReady || job.analysisTimer != nil {
 		return
 	}
+	job.status = T("Analyzing the beat…")
+	a.updateStageVideoTask(job)
 	job.analysisTimer = time.AfterFunc(5*time.Minute, func() {
 		a.post(func() {
 			if a.stageVideo != job {
