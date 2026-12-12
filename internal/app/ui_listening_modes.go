@@ -30,44 +30,47 @@ func (a *app) listeningModes(d *browseData) bool {
 			return false
 		}
 	}
-	cols := a.columns(156)
-	top, bottom := a.insets()
-	sz := c.Size().Get()
-	_, height := sz.Width, sz.Height
-	width := a.pageWidth()
-	cardHeight := modeRowHeight(width, cols)
-	room := height - top - bottom - 2*pageGap - d.headingHeight
-	rows := 1
-	if d.headingHeight > 0 {
-		rows = max(1, int((room+modeRowGap)/(cardHeight+modeRowGap)))
-	}
-	capacity := cols * rows
-	// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
-		heading := ui.Column().Style(s.NoShrink(true))
-		if explore >= 0 {
-			ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])
-			ps.reflow(width, capacity)
-			// 测量内容高度而不是屏幕 Y，滚动不会额外增加页容量。尺寸稳定后不再请求帧。
-			heading.Draw(func(_ *ui.Painter, r ui.Rect) {
-				if r.H != d.headingHeight {
-					d.headingHeight = r.H
-					a.redraw()
+	headingHeight := ui.NewSignal(d.headingHeight)
+	ui.Dynamic(func() {
+		cols := a.columns(156)
+		top, bottom := a.insets()
+		height := c.Size().Get().Height
+		width := a.pageWidth()
+		cardHeight := modeRowHeight(width, cols)
+		room := height - top - bottom - 2*pageGap - headingHeight.Get()
+		rows := 1
+		if headingHeight.Get() > 0 {
+			rows = max(1, int((room+modeRowGap)/(cardHeight+modeRowGap)))
+		}
+		capacity := cols * rows
+		// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
+		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
+			heading := ui.Column().Style(s.NoShrink(true))
+			if explore >= 0 {
+				ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])
+				ps.reflow(width, capacity)
+				// 测量内容高度而不是屏幕 Y，滚动不会额外增加页容量。尺寸稳定后不再请求帧。
+				size := heading.Size()
+				ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
+					if h > 0 {
+						d.headingHeight = h
+						headingHeight.Set(h)
+					}
+				})
+			}
+			heading.Children(func() {
+				ui.Column().Style(s.Padding(0, 12, 0, 12)).Children(func() { a.browseHeader(d.page) })
+				if common >= 0 {
+					a.commonModes(d, &d.page.Sections[common], cols)
+				}
+				if explore >= 0 {
+					a.browseTitle(a.route.id, explore, capacity, &d.page.Sections[explore], common < 0)
 				}
 			})
-		}
-		heading.Children(func() {
-			ui.Column().Style(s.Padding(0, 12, 0, 12)).Children(func() { a.browseHeader(d.page) })
-			if common >= 0 {
-				a.commonModes(d, &d.page.Sections[common], cols)
-			}
 			if explore >= 0 {
-				a.browseTitle(a.route.id, explore, capacity, &d.page.Sections[explore], common < 0)
+				a.cardPager(a.route.id, explore, cols, capacity, &d.page.Sections[explore])
 			}
 		})
-		if explore >= 0 {
-			a.cardPager(a.route.id, explore, cols, capacity, &d.page.Sections[explore])
-		}
 	})
 	return true
 }

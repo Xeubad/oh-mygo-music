@@ -138,9 +138,7 @@ func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 	w, h := sz.Width, sz.Height
 	wide := w-sidebarWidth > 820
 	top, bottom := a.insets()
-	a.underTop, a.underBottom = false, true
 	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).Children(func() {
-		a.startMark()
 		header()
 		for i := range max(8, int(h/54)) {
 			ui.Row().Key(i).Style(style.Height(54), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(14), style.Align(style.Center)).Children(func() {

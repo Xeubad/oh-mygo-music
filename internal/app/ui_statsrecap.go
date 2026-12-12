@@ -116,19 +116,27 @@ func (a *app) statsRecapPage() {
 			}
 
 			// 让同屏初见的段落略微错开；一次滚动跨过多章时不排长队。
-			nextDelay := time.Duration(0)
+			var nextDelay time.Duration
+			var lastFrame time.Time
 			chapter := func(id string, body func()) {
 				box := ui.Column().Key(id).Style(s.Gap(26))
 				seen := a.statsRecap.chapterDelay
-				delay, read := seen[id]
-				if !read && box.InView(ui.InViewOptions{Amount: 0.1}).Get() {
-					read, delay = true, nextDelay
-					seen[id] = delay
-					nextDelay = min(nextDelay+45*time.Millisecond, 135*time.Millisecond)
-				}
-				// 减少动态效果时仍记住已读章节，关闭偏好后不补播。
-				if !c.Preferences().ReduceMotion {
-					box.Style(s.Pose(s.Transform{}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 280 * time.Millisecond, Delay: delay}}))
+				if _, read := seen[id]; !read {
+					visible := box.InView(ui.InViewOptions{Amount: 0.1})
+					fade := ui.NewAnimated(0, ui.Snappy)
+					box.Style(ui.LiveOpacity(fade.Get))
+					ui.Watch(visible.Get, func(in, _ bool) {
+						if _, read := seen[id]; !in || read {
+							return
+						}
+						if now := c.Now(); now != lastFrame {
+							lastFrame, nextDelay = now, 0
+						}
+						// 减少动态效果时 MyGo 立即完成动画，仍记住已读章节。
+						seen[id] = nextDelay
+						fade.Animate(1, ui.Animation{Duration: 280 * time.Millisecond, Delay: nextDelay})
+						nextDelay = min(nextDelay+45*time.Millisecond, 135*time.Millisecond)
+					})
 				}
 				box.Children(body)
 			}

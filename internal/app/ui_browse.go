@@ -279,7 +279,6 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 	artistCols := a.columns(artistCardMinWidth)
 	layout := browseLayout(page, pageID, cols, artistCols)
 	top, bottom := a.insets()
-	a.underTop, a.underBottom = true, true
 	rows := len(layout) + 1
 	keys := make([]any, rows)
 	keys[0] = "header"
@@ -301,7 +300,6 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		i := lr.Index()
 		if i == 0 {
 			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
-				a.startMark()
 				header()
 				// 首页是推荐流，选择按钮没有明确对象；批量操作留给有曲目列表的页面。
 				if pageID != "" {
@@ -316,9 +314,6 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 				}
 			})
 			return
-		}
-		if i == rows-1 {
-			defer a.endMark()
 		}
 		r := layout[i-1]
 		sec := &page.Sections[r.section]

@@ -370,14 +370,15 @@ func (a *app) sidebar() {
 	// traffic lights do; elsewhere, as close to the top as to the sides.
 	c := ui.Current()
 	top := float32(16)
-	if c.TitleBar().Get().Left > 0 {
+	left := c.TitleBar().Get().Left
+	if left > 0 {
 		top = max(16, topBar()+4)
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 12, 14), s.Gap(4)).DragWindow().Children(func() {
 		a.sidebarBrand()
-		a.sourceSwitcher()
+		a.sourceSwitcher(left)
 		if a.can("search") {
 			a.searchField()
 		}
@@ -487,33 +488,6 @@ func topBar() float32 {
 // topBarHeight is the least height of the strip along the top.
 const topBarHeight = 40
 
-// startMark marks where a page's content starts, first in what scrolls:
-// once it has moved up, content is under the bar at the top.
-func (a *app) startMark() {
-	b := ui.Box().Key("start-mark").Style(s.Height(0)).Bounds()
-	if b.W > 0 {
-		top, _ := a.insets()
-		a.underTop = b.Y < top+pageGap-0.5
-	}
-}
-
-// endMark marks where a page's content ends, last in what scrolls: while it
-// is below the top of the player, content is under the player.
-func (a *app) endMark() {
-	c := ui.Current()
-	b := ui.Box().Key("end-mark").Style(s.Height(0)).Bounds()
-	if b.W > 0 {
-		sz := c.Size().Get()
-		_, h := sz.Width, sz.Height
-		_, bottom := a.insets()
-		a.underBottom = b.Y > h-bottom+0.5
-	}
-}
-
-// edgeShown returns how much of a scroll edge shows over el: fully while
-// content is under its bar or the pointer is over it, and none at rest, as
-// AppKit shows its edges.
-
 // shellGlass 为悬浮玻璃侧栏、顶部导航胶囊与底部播放胶囊提供一致的浅/深色调色参数。
 func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, border, shade s.Color }) {
 	if dark {
@@ -558,8 +532,14 @@ func (a *app) pageTop() {
 func (a *app) content() {
 	// 切页动作可能发生在列表头构建中，等下一次构建再交换页面状态。
 	a.restorePagePosition()
-	// Pages mark where their content is, as they scroll.
-	a.underTop, a.underBottom = false, false
+	// 虚拟列表会卸载首尾行，边缘状态只跟随当前页面实际可滚动的距离。
+	scroll := a.pageScroll
+	ui.Watch(func() [2]bool {
+		y := scroll.Y()
+		return [2]bool{y > 0.5, scroll.MaxY()-y > 0.5}
+	}, func(edges, _ [2]bool) {
+		a.underTop, a.underBottom = edges[0], edges[1]
+	})
 	switch a.route.page {
 	case pageHome:
 		a.homePage()
@@ -876,8 +856,7 @@ func (a *app) builtinTitle(name string) string {
 // the strip they leave empty, and elsewhere just a line of text atop it. It
 // drops down a list of the sources, in the colors of the account menu, with a
 // check by the active one.
-func (a *app) sourceSwitcher() {
-	c := ui.Current()
+func (a *app) sourceSwitcher(left float32) {
 	if len(a.libs) < 2 {
 		return
 	}
@@ -887,7 +866,7 @@ func (a *app) sourceSwitcher() {
 	sel := ui.SelectBase(chosen)
 	b := sel.Trigger.Key("source").Style(s.Height(height), s.PaddingX(7), s.Gap(4), s.Radius(7), s.Align(s.Center)).
 		FocusRing(false).Label(T("Plugin"))
-	if left := c.TitleBar().Get().Left; left > 0 {
+	if left > 0 {
 		// 侧栏贴齐窗口上沿，来源选择器与窗口按钮在同一条水平线上。
 		b.Style(s.Position(s.Absolute), s.Top(max(4, (topBar()-height)/2)), s.Left(max(4, left+2)), s.MaxWidth(sidebarWidth-left-26))
 	} else {

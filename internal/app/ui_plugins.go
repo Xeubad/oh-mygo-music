@@ -122,8 +122,6 @@ func (a *app) pluginsPage() {
 	top, bottom := a.insets()
 	// Keyed by the page, not its tab, for the tabs' capsule to slide over.
 	ui.ScrollView().Key("plugins").TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
-		a.startMark()
-		defer a.endMark()
 		ui.Row().Style(style.Align(style.Center), style.Gap(12), style.Margin(0, 0, 18, 0)).Children(func() {
 			ui.Text(T("Plugins")).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
 			tab := 0

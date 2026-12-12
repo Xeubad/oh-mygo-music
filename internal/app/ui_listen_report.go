@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -54,7 +53,7 @@ func listenSectionsOf(page *music.Browse) (s listenSections, ok bool) {
 	return s, s.total != nil && len(s.total.Stats) > 0
 }
 
-// 浏览历史仍由宿主 ListState 管理；周期和图表选择只属于当前报告，不能泄漏给另一音源。
+// 页面滚动位置随浏览历史恢复；周期和图表选择只属于当前报告，不能泄漏给另一音源。
 type listenView struct {
 	period int
 	seen   map[string]bool
@@ -98,16 +97,9 @@ func (a *app) listenReport(page *music.Browse) bool {
 		if a.pageWidth() < 490 {
 			pad = 16
 		}
-		a.underTop, a.underBottom = true, true
 		a.rowKeys = trackRowKeys{}
 		list := ui.List(rows, func(r reportRow) reportRow { return r }, func(r reportRow, row ui.ListRow) {
 			i := row.Index()
-			if i == 0 {
-				a.startMark()
-			}
-			if i == len(rows)-1 {
-				defer a.endMark()
-			}
 			box := ui.Column().Key(r)
 			if r.index == 0 && i != 0 {
 				box.Style(style.Margin(26, 0, 0, 0))
@@ -167,26 +159,18 @@ func (a *app) listenReport(page *music.Browse) bool {
 }
 
 func (a *app) reportReveal(box ui.Element, view *listenView, part string) bool {
-	c := ui.Current()
-	if c.Preferences().ReduceMotion {
+	if view.seen[part] || ui.Current().Preferences().ReduceMotion {
 		return true
 	}
-	shown := view.seen[part]
-	if !shown {
-		top, bottom := a.insets()
-		sz := c.Size().Get()
-		_, h := sz.Width, sz.Height
-
-		// List 会预构建视口外的行。等到实际绘制且越过播放器边缘才起片，每一章只触发一次。
-		box.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if !view.seen[part] && r.Y < h-bottom && r.Y+r.H > top {
-				view.seen[part] = true
-				a.redraw()
-			}
-		})
-	}
-	box.Style(style.Pose(style.Transform{}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 400 * time.Millisecond}}))
-	return shown
+	// 列表会预建视口外的行，扣除两端遮挡后再记为已展示。
+	top, bottom := a.insets()
+	visible := box.InView(ui.InViewOptions{Margin: style.Pad(-top, 0, -bottom, 0)})
+	ui.Watch(visible.Get, func(in, _ bool) {
+		if in {
+			view.seen[part] = true
+		}
+	})
+	return false
 }
 
 func (a *app) reportPanel(body func()) {
@@ -235,7 +219,9 @@ func (a *app) reportCover(title string, stats []music.Stat, shown bool) {
 			})
 			ui.Text(T("Total listening")).Style(style.Margin(15, 0, 0, 0), style.FontSize(13), style.TextColor(ink.Alpha(0.83)))
 			metric := ui.RichText(func() {}).Style(style.FontSize(size), style.FontWeight(750), style.TextColor(ink), style.FontFeatures("tnum"), style.LineHeight(1.2))
-			metric.Style(style.Origin(0, 1), style.Pose(style.Transform{Scale: 1 - 0.07*b2f(!shown)}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
+			if !shown {
+				metric.Style(style.Origin(0, 1), style.Enter(style.Pose(style.Transform{Scale: 0.93})), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
+			}
 			metric.Children(func() {
 				for _, token := range strings.Fields(stats[0].Value) {
 					text := ui.Text(token + " ")

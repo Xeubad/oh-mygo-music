@@ -442,7 +442,7 @@ func (a *app) playerBar() {
 	bar.Children(func() {
 		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(1), style.Background(p.hairline)).PassThrough(true)
 		// What plays.
-		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(140)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(166)).Children(func() {
 			if tr == nil {
 				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 					ui.Box().Style(style.Width(48), style.Height(48), style.Radius(8), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {

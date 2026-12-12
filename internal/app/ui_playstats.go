@@ -230,8 +230,6 @@ func (a *app) playStatsPage() {
 
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
-		a.startMark()
-		defer a.endMark()
 
 		ui.Column().Key("stats-page").Style(style.MaxWidth(1040), style.Gap(18)).Children(func() {
 			a.statsPageHeader(localSelected)

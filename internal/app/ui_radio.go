@@ -157,8 +157,6 @@ func (a *app) stationsPage() {
 	}
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.startMark()
-		defer a.endMark()
 		// A few stations are ways of one radio, chosen with a switch by the heading;
 		// more are a grid of their own under the card.
 		few := len(lib.stations) > 1 && len(lib.stations) <= maxSwitchedStations

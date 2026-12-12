@@ -16,6 +16,14 @@ import (
 
 const pagePad = 40
 
+func wideTrackLayout() bool {
+	return ui.Current().Size().Get().Width-sidebarWidth > 820
+}
+
+func (a *app) showAlbumColumn() bool {
+	return a.route.page != pageAlbum && wideTrackLayout()
+}
+
 // columns returns how many cards of at least min DIPs fit across the page.
 func (a *app) columns(min float32) int {
 	c := ui.Current()
@@ -75,8 +83,6 @@ func (a *app) homePage() {
 	}
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+48, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
-		a.startMark()
-		defer a.endMark()
 		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.homeHello(now) })
 		if nothing {
 			a.homeSkeleton(a.pageShimmer(), lib.can("home"))
@@ -300,23 +306,25 @@ func (a *app) playlistPage() {
 
 func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch func()) {
 	p := a.pal
-	// 封套只在宽屏露出唱片，窄屏把空间让给歌名和操作。
-	size, out := float32(192), float32(46)
-	if ui.Current().Size().Get().Width-sidebarWidth < 820 {
-		size, out = 156, 0
-	}
 	ui.Row().Style(style.Gap(30), style.Align(style.Center), style.Padding(0, 12, 28, 12)).Children(func() {
-		ui.Box().Style(style.Width(size+out), style.Height(size), style.NoShrink(true)).Children(func() {
-			if out > 0 {
-				sleeveRecord(size, out)
+		// 只在跨过断点时更换封套，保留搜索和操作区的焦点。
+		ui.DynamicOn(wideTrackLayout, func(wide bool) {
+			size, out := float32(156), float32(0)
+			if wide {
+				size, out = 192, 46
 			}
-			sleeve := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(8), style.Background(p.subtle), style.Shadow(style.BoxShadow{Y: 10, Blur: 24, Spread: -6, Color: p.cardShade}))
-			sleeve.Children(func() {
-				a.coverFill(pl.ImageURL, 600, 8)
-				if pl.ImageURL == "" {
-					sleeve.Style(style.Align(style.Center), style.Justify(style.Center))
-					ui.Icon(iconNote).Style(style.Width(42), style.Height(42), style.TextColor(p.muted))
+			ui.Box().Style(style.Width(size+out), style.Height(size), style.NoShrink(true)).Children(func() {
+				if out > 0 {
+					sleeveRecord(size, out)
 				}
+				sleeve := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(8), style.Background(p.subtle), style.Shadow(style.BoxShadow{Y: 10, Blur: 24, Spread: -6, Color: p.cardShade}))
+				sleeve.Children(func() {
+					a.coverFill(pl.ImageURL, 600, 8)
+					if pl.ImageURL == "" {
+						sleeve.Style(style.Align(style.Center), style.Justify(style.Center))
+						ui.Icon(iconNote).Style(style.Width(42), style.Height(42), style.TextColor(p.muted))
+					}
+				})
 			})
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
@@ -639,7 +647,6 @@ func (a *app) trackRowsFixed(tracks []music.Track, covers bool, header func(), f
 
 func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header func(), footer ...func()) {
 	// A song's menu can take it out of the playlist it is listed in.
-	c := ui.Current()
 	var pid string
 	if a.route.page == pagePlaylist {
 		pid = a.route.id
@@ -648,9 +655,6 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 	if fixed {
 		top = 0
 	}
-	// Rows out of view are not built, their marks with them: a list
-	// scrolled away from its start or end has content under the bars.
-	a.underTop, a.underBottom = true, true
 	// 仅排行数据需要次数表头，普通曲目列表不额外占列。
 	plays := false
 	for _, tr := range tracks {
@@ -674,14 +678,11 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 		i := row.Index()
 		if i == 0 {
 			ui.Column().Children(func() {
-				a.startMark()
 				header()
 				if a.trackSelectActive() {
 					a.trackSelectionBar(tracks)
 				}
-				sz := c.Size().Get()
-				w, _ := sz.Width, sz.Height
-				if len(tracks) > 0 && w-sidebarWidth > 820 && a.route.page != pageAlbum {
+				ui.Show(func() bool { return len(tracks) > 0 && a.showAlbumColumn() }, func() {
 					ui.Column().Style(style.Gap(6), style.Padding(0, 12, 0, 12), style.Margin(0, 0, 6, 0)).Children(func() {
 						// 表头复用歌曲行的列宽与间距，使专辑作为元数据自然对齐。
 						ui.Row().Style(style.Height(28), style.Gap(14), style.Align(style.Center), style.TextColor(a.pal.muted), style.FontSize(12)).Children(func() {
@@ -700,12 +701,9 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 						})
 						ui.Box().Style(style.Height(0.5), style.Background(a.pal.hairline))
 					})
-				}
+				})
 			})
 			return
-		}
-		if i == rows-1 {
-			defer a.endMark()
 		}
 		if i > len(tracks) {
 			footer[i-len(tracks)-1]()
@@ -735,13 +733,8 @@ func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
 
 // 列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
 func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string, ranked bool, play func()) {
-	c := ui.Current()
 	p := a.pal
 	tr := &tracks[i]
-	sz := c.Size().Get()
-	w, _ := sz.Width, sz.Height
-	// An album's page has no column of the album its songs are on.
-	wide := w-sidebarWidth > 820 && a.route.page != pageAlbum
 	playing := ui.NewMemo(func() bool { return sameTrack(a.ps.track.Get(), tr) })
 	selecting := a.trackSelectActive()
 	selected := selecting && a.isTrackSelected(tr)
@@ -803,7 +796,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 				a.artistLinks(tr, p.muted, p.text).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			}
 		})
-		if wide {
+		ui.Show(a.showAlbumColumn, func() {
 			if tr.Album.ID == "" || !a.trackLib(tr).can("album") {
 				ui.Text(tr.Album.Name).Style(style.Grow(2), style.Basis(0), style.MinWidth(0), style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
 			} else {
@@ -817,7 +810,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 					a.openPage(route{page: pageAlbum, src: tr.Source, id: tr.Album.ID})
 				})
 			}
-		}
+		})
 		// A liked song's heart shows; the others' as the pointer is on them.
 		ui.Box().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Show(func() bool { return a.isLiked(tr) || hovered.Get() }, func() {
