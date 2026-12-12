@@ -374,7 +374,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 	block(T("AI Connection"), func() {
 		row(T("Base URL"), T("Any endpoint that answers the OpenAI chat completions protocol."), func() {
 			in := draftInput(&s.AIBaseURL)
-			in.Key("ai-base-url").Label(T("Base URL")).Style(style.FontSize(13))
+			in.Key("ai-base-url").Label(T("Base URL")).Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.FontSize(13))
 			in.OnChange(func() {
 				a.settings.save()
 				bump(a.settingEditsRev)
@@ -382,14 +382,14 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		})
 		row(T("Model"), "", func() {
 			in := draftInput(&s.AIModel)
-			in.Key("ai-model").Label(T("Model")).Style(style.FontSize(13))
+			in.Key("ai-model").Label(T("Model")).Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.FontSize(13))
 			in.OnChange(func() {
 				a.settings.save()
 				bump(a.settingEditsRev)
 			})
 		})
 		row(T("API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
-			ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
+			ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.Gap(6)).Children(func() {
 				draft := ensureSignal(&a.aiKeyDraft)
 				ui.TextInput(draft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
 				ui.Button(T("Save Key")).Key("ai-save-key").Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
@@ -413,11 +413,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 	settingsHeading(block, T("AI Playlist Suggestions"), iconSparkles)
 	block(T("AI Playlist Suggestions"), func() {
 		row(T("Enable AI Suggestions"), T("Let a chat completion service choose one of your own playlists for a song."), func() {
-			enabled := ui.NewSignal(s.AIEnabled)
-			ui.Switch(enabled, T("Enable AI Suggestions")).Key("ai-enabled").OnChange(func() {
-				s.AIEnabled = enabled.Peek()
-				a.changed()
-			})
+			switchSetting(&s.AIEnabled, "", a.changed).Label(T("Enable AI Suggestions")).Key("ai-enabled")
 		})
 		// 联网方式：off 关闭；native 让服务商在服务端联网；tavily /
 		// anysearch 由应用先搜一次再拼进提示词。
@@ -447,7 +443,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		// 应用侧搜索需要独立的搜索服务密钥；native 模式不需要。
 		if s.AIWebProvider == "tavily" || s.AIWebProvider == "anysearch" {
 			row(T("Search API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
-				ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
+				ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.Gap(6)).Children(func() {
 					draft := ensureSignal(&a.aiWebKeyDraft)
 					ui.TextInput(draft).Password(true).Key("ai-web-key").Label(T("Search API Key")).Style(style.FontSize(13))
 					ui.Button(T("Save Key")).Key("ai-web-save-key").
@@ -461,19 +457,14 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			})
 		}
 		row(T("Suggest After Like"), T("After a like, ask for a playlist in the background and show it only when the model is confident."), func() {
-			on := !s.AIAutoSuggestDisabled
-			autoSuggest := ui.NewSignal(on)
-			ui.Switch(autoSuggest, T("Suggest After Like")).Key("ai-auto-suggest").OnChange(func() {
+			autoSuggest := ui.NewSignal(!s.AIAutoSuggestDisabled)
+			ui.Switch(autoSuggest, "").Label(T("Suggest After Like")).Key("ai-auto-suggest").OnChange(func() {
 				s.AIAutoSuggestDisabled = !autoSuggest.Peek()
 				a.changed()
 			})
 		})
 		row(T("Add When Confident"), T("Add the song to the suggested playlist at once when the model is at least 85 percent sure. You can undo for 10 seconds."), func() {
-			autoAdd := ui.NewSignal(s.AIAutoAdd)
-			ui.Switch(autoAdd, T("Add When Confident")).Key("ai-auto-add").OnChange(func() {
-				s.AIAutoAdd = autoAdd.Peek()
-				a.changed()
-			})
+			switchSetting(&s.AIAutoAdd, "", a.changed).Label(T("Add When Confident")).Key("ai-auto-add")
 		})
 		// 手动和自动分开设置：手动请求值得多带样本，喜欢后的后台判断默认轻量。
 		row(T("Sample Songs"), T("How many songs of each playlist the model may see when you ask for a suggestion. More songs give better picks and use more tokens."), func() {

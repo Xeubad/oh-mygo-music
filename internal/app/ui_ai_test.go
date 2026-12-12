@@ -158,7 +158,7 @@ func TestLikingSuggestsPlaylistAfterSourceConfirms(t *testing.T) {
 	}
 }
 
-// Settings has an AI page for the listener to point the app at a service.
+// 从设置侧栏进入 AI 页后，按辅助名称操作开关应更新对应的推荐选项。
 func TestAISettingsPageExists(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.settingsView, 780, 900)
@@ -170,8 +170,20 @@ func TestAISettingsPageExists(t *testing.T) {
 	if a.settingsPage != "ai" {
 		t.Fatalf("settings page = %q, want ai; texts = %q", a.settingsPage, tt.Texts())
 	}
-	if !tt.HasText(T("AI Playlist Suggestions")) {
-		t.Fatalf("texts = %q", tt.Texts())
+	for _, option := range []struct {
+		label string
+		value *bool
+	}{
+		{"Enable AI Suggestions", &a.settings.AIEnabled},
+		{"Suggest After Like", &a.settings.AIAutoSuggestDisabled},
+		{"Add When Confident", &a.settings.AIAutoAdd},
+	} {
+		before := *option.value
+		clickSettingRole(t, tt, ui.RoleSwitch, T(option.label))
+		tt.Frame()
+		if *option.value == before {
+			t.Fatalf("%s did not change", option.label)
+		}
 	}
 }
 
@@ -400,6 +412,10 @@ func TestAIFrames(t *testing.T) {
 	}
 	settled(prefs)
 	saveFrame(t, dir, "ai-settings.png", prefs.Image())
+	prefs.Resize(640, 900)
+	prefs.SetDark(true)
+	settled(prefs)
+	saveFrame(t, dir, "ai-settings-compact-dark.png", prefs.Image())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
@@ -431,7 +447,7 @@ func TestAIFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return !b.aiSuggestion.busy })
-	view.Frame()
+	settled(view)
 	saveFrame(t, dir, "ai-suggestion.png", view.Image())
 	if err := view.Click("Adjust"); err != nil {
 		t.Fatal(err)
