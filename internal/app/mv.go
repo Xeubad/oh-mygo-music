@@ -132,7 +132,6 @@ func (st *mvState) hasPicture(tr *music.Track) bool {
 // 声音永远来自音频引擎，视频静音，只负责跟时间轴：小漂移微调播放速率，
 // 大漂移直接跳，和 ECHO 的三档方案一致；首版固定「平衡」档。
 func (a *app) mvSync(tr *music.Track) {
-	c := ui.Current()
 	st := &a.mv
 	if st.player == nil || !a.mvShown() {
 		return
@@ -143,8 +142,7 @@ func (a *app) mvSync(tr *music.Track) {
 		return
 	}
 	if !p.Ready() {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(120 * time.Millisecond)
+		// 首帧未到时由 watchMV 以更短的间隔重试，这里不再自己排帧。
 		return
 	}
 	// MV 只跟随音频与自己的音画偏移，歌词校准不能移动视频时间轴。
@@ -169,7 +167,7 @@ func (a *app) mvSync(tr *music.Track) {
 	if st.forceSync {
 		p.Seek(target)
 		p.SetRate(1)
-		st.syncAt = c.Now()
+		st.syncAt = a.currentTime()
 		st.forceSync = false
 	} else {
 		drift := target - p.Position()
@@ -183,16 +181,35 @@ func (a *app) mvSync(tr *music.Track) {
 			p.SetRate(min(max(rate, 1-mvMaxRate), 1+mvMaxRate))
 		case drift >= mvHardSeek || drift <= -mvHardSeek:
 			// 超过硬阈值才跳，1 秒冷却防抖。
-			if c.Now().Sub(st.syncAt) > time.Second {
+			if a.currentTime().Sub(st.syncAt) > time.Second {
 				p.Seek(target)
-				st.syncAt = c.Now()
+				st.syncAt = a.currentTime()
 			}
 		default:
 			p.SetRate(1)
 		}
 	}
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(400 * time.Millisecond)
+	// 下一次同步由 watchMV 的定时信号驱动。
+}
+
+// watchMV 按固定节奏把画面时间轴跟到音频上：首帧未到时更快重试，
+// 离开 MV 或播放器释放后自动停止。
+func (a *app) watchMV(tr *music.Track) {
+	watchTimer(func() string {
+		if !a.mvShown() || a.mv.player == nil {
+			return ""
+		}
+		return a.mv.key
+	}, func(key string) time.Duration {
+		if key == "" {
+			return 0
+		}
+		a.mvSync(tr)
+		if p := a.mv.player; p != nil && !p.Ready() {
+			return 120 * time.Millisecond
+		}
+		return 400 * time.Millisecond
+	})
 }
 
 func (a *app) mvOffset(tr *music.Track) int {

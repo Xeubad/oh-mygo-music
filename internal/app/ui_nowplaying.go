@@ -437,7 +437,7 @@ func (a *app) nowPlayingView() {
 // mvLayer 画 MV 背景与暗色遮罩，遮罩的形状照 ECHO：
 // 横向两边重、中间轻，纵向从上到下渐深，让歌词落在画面较暗的区域上。
 func (a *app) mvLayer(tr *music.Track, w, h float32) {
-	a.mvSync(tr)
+	a.watchMV(tr)
 	if a.mv.player == nil && a.mv.frame == nil {
 		return
 	}
