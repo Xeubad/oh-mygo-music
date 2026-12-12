@@ -560,7 +560,6 @@ func settingsRowView(p palette, label, desc string, control func()) {
 
 // settingsSections are the pages of the settings, those that apply here.
 func (a *app) settingsSections(p palette) []settingsSection {
-	c := ui.Current()
 	s := &a.settings
 	var sections []settingsSection
 	add := func(id, title string, icon *ui.SVG, build func(row settingsRow, block settingsBlock)) {

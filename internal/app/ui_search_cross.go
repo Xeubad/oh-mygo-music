@@ -209,7 +209,6 @@ func (a *app) sourceChip(key, label string, on bool) bool {
 // searchScopeControl switches between the active source and every source.
 // 跨源首版只搜歌曲，切过去时从别的分类回到歌曲。
 func (a *app) searchScopeControl() {
-	c := ui.Current()
 	at := 0
 	if a.settings.SearchAll {
 		at = 1

@@ -160,7 +160,6 @@ func (a *app) view() {
 }
 
 func (a *app) shortcuts() {
-	c := ui.Current()
 	if a.commandPalette.open {
 		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		ui.Shortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)

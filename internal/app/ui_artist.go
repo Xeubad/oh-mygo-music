@@ -241,7 +241,6 @@ func (a *app) empty(msg string) {
 const artistPhotoSize = 212
 
 func (a *app) artistHeader(d *artistData) {
-	c := ui.Current()
 	p := a.pal
 	ar := &d.page.Artist
 	songs := d.page.Tracks

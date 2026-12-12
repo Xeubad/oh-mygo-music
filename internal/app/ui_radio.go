@@ -199,7 +199,6 @@ const maxSwitchedStations = 5
 // stationSwitch chooses among a few stations. It shows the one playing, and
 // playing one, choosing another changes to it at once.
 func (a *app) stationSwitch(lib *library) {
-	c := ui.Current()
 	src, playing, _ := radioParts(a.pl.Radio())
 	labels := make([]string, len(lib.stations))
 	for i, st := range lib.stations {

@@ -23,7 +23,6 @@ func (a *app) downloadSourceName(id string) string {
 }
 
 func (a *app) downloadPage() {
-	c := ui.Current()
 	p := a.pal
 	top, bottom := a.insets()
 

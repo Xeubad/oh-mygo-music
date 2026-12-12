@@ -400,7 +400,6 @@ func (a *app) localStatisticsContent(sum playStatsSum, now time.Time, period pla
 }
 
 func (a *app) remotePeriodSelector(lib *library, data *music.Statistics) bool {
-	c := ui.Current()
 	available := make([]string, 0, len(data.Periods))
 	for _, period := range []string{"today", "week", "month", "year"} {
 		if slices.Contains(data.Periods, period) {

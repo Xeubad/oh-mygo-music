@@ -197,7 +197,6 @@ func (a *app) searchEmpty(d *searchData) {
 // searchHeader is what was searched for, and the tabs of what it may look for
 // instead, as far as the source has their pages.
 func (a *app) searchHeader(d *searchData) {
-	c := ui.Current()
 	r := a.route
 	sub := T("Search")
 	if d.page.loaded && r.kind == music.SearchTracks {

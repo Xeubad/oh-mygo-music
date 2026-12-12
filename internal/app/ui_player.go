@@ -366,7 +366,6 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 
 // transport is the row of controls: shuffle, previous, play, next, repeat.
 func (a *app) transport(color, dim, on style.Color, size float32) {
-	c := ui.Current()
 	pl := a.pl
 	ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		shuffle := dim

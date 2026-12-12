@@ -18,7 +18,6 @@ func (a *app) reportBlue() s.Color {
 }
 
 func (a *app) reportRhythm(view *listenView, week, month *music.Section, shown bool) {
-	c := ui.Current()
 	a.reportPanel(func() {
 		ui.Row().Style(s.Wrap(true), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 			a.reportHeading(T("Listening rhythm"), T("Daily duration"))

@@ -119,7 +119,6 @@ func (a *app) installedRepos() map[string]bool {
 
 // pluginsPage is the plugins installed, or those on GitHub, by its tab.
 func (a *app) pluginsPage() {
-	c := ui.Current()
 	p := a.pal
 	top, bottom := a.insets()
 	// Keyed by the page, not its tab, for the tabs' capsule to slide over.
