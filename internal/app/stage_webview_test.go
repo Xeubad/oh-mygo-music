@@ -411,7 +411,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 			}
 		}
 		mygo.App.WhenReady(func() {
-			var view *mygo.WebView
 			width, height := 1200, 800
 			if os.Getenv("MM_STAGE_MOTION") == "1" {
 				width, height = 900, 640
@@ -431,25 +430,17 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					return
 				}
 			}
-			win := mygo.NewWindow(mygo.WindowOptions{Title: "Stage frame test", Hidden: true, Width: width, Height: height,
-				Content: ui.View(func() {
-					if view != nil {
-						ui.WebView(view).Style(s.Width(s.Fill), s.Height(s.Fill))
-					}
-				})})
-			if win == nil {
+			// Windows 会把隐藏宿主的子 WebView 一并停画。与视频导出一样让页面直接占用隐藏窗口。
+			view := mygo.NewWindow(mygo.WindowOptions{
+				Title: "Stage frame test", Hidden: true, SkipTaskbar: true, Width: width, Height: height, UseContentSize: true,
+				URL:  origin + "/mygo/index.html?obs=1",
+				Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff},
+			})
+			if view == nil {
 				result = fmt.Errorf("no hidden host")
 				mygo.App.Quit()
 				return
 			}
-			var err error
-			view, err = win.NewWebView(mygo.WebViewOptions{URL: origin + "/mygo/index.html?obs=1", Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff}})
-			if err != nil {
-				result = err
-				mygo.App.Quit()
-				return
-			}
-			win.Invalidate()
 			go func() {
 				defer mygo.App.Quit()
 				page := view.Page()
@@ -467,6 +458,18 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						return
 					}
 					time.Sleep(100 * time.Millisecond)
+				}
+				// 模组有自己的异常处理，启动失败时外层容器和背景仍可能正常显示。
+				if _, err := page.EvalContext(ctx, `(() => {
+					const root = document.documentElement;
+					const fail = message => { root.dataset.stageError ||= String(message); };
+					window.addEventListener('error', e => fail(e.message));
+					window.addEventListener('unhandledrejection', e => fail(e.reason));
+					const log = console.error;
+					console.error = (...args) => { fail(args.join(' ')); log(...args); };
+				})()`); err != nil {
+					result = err
+					return
 				}
 				song := a.pl.Current()
 				scene := map[string]any{"epoch": 1, "seed": "tide", "mode": "fume", "bg": "latent", "title": song.Name, "artist": song.ArtistNames(), "duration": 42, "light": false, "subtitle": true, "lang": "zh-CN", "lines": webLines(fixture), "fontScale": 1,
@@ -499,7 +502,14 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					deadline := time.Now().Add(12 * time.Second)
 					for {
 						// 确认旧层离场，重型场景还须在自己的样式层完成画布初始化。
-						val, err := page.EvalContext(ctx, `(()=>{const layers=[...document.querySelectorAll('[data-visualizer-style]')];const layer=layers[0];return layers.length===1 && layer.dataset.visualizerStyle==='`+mode+`' && layer.childElementCount>0 && (!['machi','metaphor','lumiere','hanabi','sonnet','tempera','nebbia','diorama','fume','cadenza'].includes('`+mode+`') || !!layer.querySelector('canvas'));})()`)
+						val, err := page.EvalContext(ctx, `(() => {
+							const layers = document.querySelectorAll('[data-visualizer-style]');
+							const layer = layers[0];
+							if (layers.length !== 1 || layer.dataset.visualizerStyle !== '`+mode+`' || !layer.childElementCount) return false;
+							if (`+strconv.FormatBool(origin == stageOrigin)+` && (document.documentElement.dataset.held !== '1' || layer.querySelector('[data-picture-arriving]'))) return false;
+							const canvas = ['machi','metaphor','lumiere','hanabi','sonnet','tempera','nebbia','diorama','fume','cadenza','mod:visualizer52hz:rings','mod:sweet-lyrics:sweet-lyrics'];
+							return !canvas.includes(layer.dataset.visualizerStyle) || !!layer.querySelector('canvas');
+						})()`)
 						if err != nil {
 							result = err
 							return
@@ -514,13 +524,20 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(50 * time.Millisecond)
 					}
-					time.Sleep(600 * time.Millisecond)
+					if origin != stageOrigin {
+						// 对照版没有暂停标记，仍需给样式的入场动画留时间。
+						time.Sleep(600 * time.Millisecond)
+					}
+					if failure, err := page.EvalContext(ctx, `document.documentElement.dataset.stageError || ''`); err != nil || failure != "" {
+						result = fmt.Errorf("%s renderer error: %v, %v", mode, failure, err)
+						return
+					}
 					png, err := view.CapturePage()
 					if err != nil || len(png) < 500 {
 						result = fmt.Errorf("%s capture %d bytes: %v", mode, len(png), err)
 						return
 					}
-					if err = os.WriteFile(filepath.Join(dir, mode+".png"), png, 0644); err != nil {
+					if err = os.WriteFile(filepath.Join(dir, strings.ReplaceAll(mode, ":", "-")+".png"), png, 0644); err != nil {
 						result = err
 						return
 					}
@@ -593,7 +610,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						b, _ := json.MarshalIndent(metrics, "", "  ")
-						if err = os.WriteFile(filepath.Join(dir, mode+"-performance.json"), b, 0644); err != nil {
+						if err = os.WriteFile(filepath.Join(dir, strings.ReplaceAll(mode, ":", "-")+"-performance.json"), b, 0644); err != nil {
 							result = err
 							return
 						}
@@ -682,8 +699,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 					}
-					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume"}, mode) {
-						// 逐个测四个主打主题，防止只有循环最后一项接受暂停验收。
+					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume", "nebbia", "mod:visualizer52hz:rings", "mod:iron-time:iron-time"}, mode) {
+						// 逐个测主打主题和曾在暂停时空白的样式，防止只有循环最后一项接受暂停验收。
 						if result = checkStagePause(ctx, page, view, mode); result != nil {
 							return
 						}
@@ -700,8 +717,22 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 	}
 }
 
-func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.WebView, label string) error {
-	time.Sleep(800 * time.Millisecond)
+func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.Window, label string) error {
+	// 背景淡入用的是浏览器合成动画，可能比歌词的帧时钟更晚结束。
+	until := time.Now().Add(8 * time.Second)
+	for {
+		stopped, err := page.EvalContext(ctx, `document.documentElement.dataset.held === '1' && !document.getAnimations().some(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))`)
+		if err != nil {
+			return err
+		}
+		if stopped == true {
+			break
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("%s did not settle after pause", label)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	before, err := page.EvalContext(ctx, `ohStage.frames()`)
 	if err != nil {
 		return err
@@ -723,7 +754,7 @@ func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.WebView, l
 }
 
 // 静态通用背景以前会同时丢失图形和暗角；在页面上逐项确认两层独立显隐。
-func checkStaticCommonBackground(ctx context.Context, page *mygo.Page, view *mygo.WebView, scene map[string]any) error {
+func checkStaticCommonBackground(ctx context.Context, page *mygo.Page, view *mygo.Window, scene map[string]any) error {
 	common := make(map[string]any, len(scene))
 	for k, v := range scene {
 		common[k] = v
@@ -854,8 +885,8 @@ func checkStageReading(ctx context.Context, page *mygo.Page, mode string, scene 
 	return err
 }
 
-func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.WebView, dir, mode string, scene map[string]any) error {
-	folder := filepath.Join(dir, mode)
+func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.Window, dir, mode string, scene map[string]any) error {
+	folder := filepath.Join(dir, strings.ReplaceAll(mode, ":", "-"))
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return err
 	}

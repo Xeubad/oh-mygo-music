@@ -6,6 +6,7 @@ import { visualizersRegistry } from '../src/mods/folium/registries/visualizers';
 import { FOLIUM_LYRICS_HELPERS, FOLIUM_THEME_HELPERS } from '../src/mods/folium/sharedHelpers';
 import { FOLIUM_ONE_VERSION } from '../src/mods/folium/shared';
 import type { FoliumVisualizerDef } from '../src/mods/folium/contract';
+import { loadPixi } from '../src/components/visualizer/pixi/loadPixi';
 
 const base = new URL('./mods/', document.baseURI);
 
@@ -19,9 +20,20 @@ const modApi = (modId: string) => ({
 	host: { folium: { major: FOLIUM_ONE_VERSION.major, minor: FOLIUM_ONE_VERSION.minor }, folia: null },
 	env: { context: 'renderer' },
 	log: { debug: noop, info: noop, warn: console.warn, error: console.error },
+	loadPixi,
 	registries: {
 		visualizers: {
-			register: (def: FoliumVisualizerDef) => visualizersRegistry.register(modId, def),
+			register: (def: FoliumVisualizerDef) => visualizersRegistry.register(modId, {
+				...def,
+				mount(container, ctx) {
+					// Folium 1 的旧名字仍要走宿主的订阅，切换样式时才能一并释放。
+					const currentTime = Object.freeze({
+						get: ctx.lyricTime.get,
+						on: (_event: 'change', listener: (seconds: number) => void) => ctx.onLyricTime(listener),
+					});
+					return def.mount(container, Object.freeze({ ...ctx, currentTime, subscribe: ctx.onChange }));
+				},
+			}),
 			unregister: (name: string) => visualizersRegistry.unregister(`${modId}:${name}`),
 		},
 	},
