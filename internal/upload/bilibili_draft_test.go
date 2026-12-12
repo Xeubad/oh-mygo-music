@@ -129,13 +129,14 @@ func TestBilibiliDraft(t *testing.T) {
 	})
 	defer w.Destroy()
 	t.Logf("保存不公开的草稿：%s", post.Title)
+	since := time.Now()
 	if err := SubmitBilibiliDraft(ctx, w, post); err != nil {
 		t.Fatalf("save draft: %v (%s)", err, bilibiliSnapshot(w))
 	}
 	if err := w.Page().LoadURL(BilibiliManageURL); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitBilibiliRecord(ctx, w, []string{post.Title, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video))}, "草稿"); err != nil {
+	if err := waitBilibiliRecord(ctx, w, post, true, since); err != nil {
 		t.Fatalf("draft not persisted: %v (%s)", err, bilibiliSnapshot(w))
 	}
 	t.Log("重新打开管理页后仍能找到本次草稿，未执行公开投稿")
@@ -225,6 +226,52 @@ editor.querySelector('.submit').onclick = () => {
 // 只在内存里的测试页面提供平台地址，生产脚本始终检查真实来源。
 func localCreatorPage(origin, script string) string {
 	return "((location) => " + script + ")(new URL(" + jsString(origin) + "))"
+}
+
+// 同名旧稿、相邻稿件的时间以及仍在传输的作品都不能当作本次提交的回执。
+func TestSubmissionReceipt(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<body><script>Date.now = () => new Date(2025, 2, 4, 18, 5).getTime(); window.ready = true;</script>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2025, 3, 4, 18, 2, 51, 0, time.Local)
+	const old = "2025年03月04日 18:02:50"
+	const fresh = "2025年03月04日 18:02:53"
+	const menu = "Live\n编辑作品\n设置权限\n作品置顶\n分享\n删除作品\n"
+	for _, tc := range []struct {
+		name, page, body string
+		draft, want      bool
+	}{
+		{"old draft", BilibiliManageURL, "草稿 2\nsample\n" + old + "\nAnother\n" + fresh, true, false},
+		{"new draft", BilibiliManageURL, "草稿 2\nsample\n" + fresh + "\nsample\n" + old, true, true},
+		{"draft only", BilibiliManageURL, "已发布 1\n草稿 1\nLive\n" + fresh, false, false},
+		{"old published", BilibiliManageURL, "Live\n已发布\n" + old + "\nAnother\n已发布\n" + fresh, false, false},
+		{"in review", BilibiliManageURL, "Live\n审核中\n" + fresh, false, true},
+		{"wrong page", BilibiliUploadURL, "Live\n已发布\n" + fresh, false, false},
+		{"douyin old", DouyinManageURL, menu + "2025年03月04日 18:01", false, false},
+		{"douyin uploading", DouyinManageURL, "作品上传中，请勿关闭页面\n" + menu + fresh, false, false},
+		{"douyin complete", DouyinManageURL, menu + "2025年03月04日 18:02", false, true},
+	} {
+		titles, url := []string{"Live"}, BilibiliManageURL
+		if tc.draft {
+			titles = append(titles, "sample")
+		}
+		if tc.page == DouyinManageURL {
+			url = DouyinManageURL
+		}
+		script := localCreatorPage(tc.page, recordJS(url, titles, tc.draft, since))
+		got, err := w.Page().EvalContext(ctx, "document.body.innerText = "+jsString(tc.body)+"; return "+script)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
 }
 
 // 抖音重绘时可能把描述重置为标题，点击前要确保署名和话题仍在。

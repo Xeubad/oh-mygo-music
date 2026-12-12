@@ -2,6 +2,7 @@ package upload
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -146,6 +147,41 @@ func clickSubmit(ctx context.Context, w *mygo.Window, script string) error {
 		return errors.Join(ErrNotClicked, ErrForm)
 	}
 	return errors.New("upload: no submission result")
+}
+
+// 管理页可能已经有同名作品。只认同一条记录里不早于这次提交的时间；
+// 抖音只展示到分钟，B 站草稿有秒。无法核对时保留待核对状态。
+func recordJS(manageURL string, titles []string, draft bool, since time.Time) string {
+	names, _ := json.Marshal(titles)
+	return guardedPageJS(fmt.Sprintf(`(() => {
+		if (location.origin + location.pathname !== %s) return false;
+		const lines = document.body.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+		const titles = %s, draft = %t, since = %d;
+		const recent = line => {
+			const m = /^(\d{4})[年-](\d{1,2})[月-](\d{1,2})日?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(line);
+			if (!m) return false;
+			const stamp = new Date(+m[1], m[2]-1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+			return stamp <= Date.now() && stamp + (m[6] ? 1000 : 60000) > since;
+		};
+		if (location.origin === 'https://creator.douyin.com') {
+			if (lines.some(s => s.includes('作品上传中'))) return false;
+			if (!titles[0]) return lines.includes('发布成功');
+			return lines.some((s, i) => {
+				if (s !== titles[0] || lines[i+1] !== '编辑作品') return false;
+				let j = i+2;
+				while (['设置权限','作品置顶','取消置顶','分享','删除作品'].includes(lines[j])) j++;
+				return recent(lines[j]);
+			});
+		}
+		const status = line => line === '已发布' || line === '审核中';
+		if (draft && !lines.some(s => /^草稿(?:\s+\d+)?$/.test(s))) return false;
+		return lines.some((s, i) => {
+			if (!titles.includes(s)) return false;
+			if (draft) return recent(lines[i+1]);
+			return (status(lines[i+1]) && recent(lines[i+2])) ||
+				(recent(lines[i+1]) && (status(lines[i-1]) || status(lines[i+2])));
+		});
+	})()`, jsString(manageURL), names, draft, since.UnixMilli()))
 }
 
 // waitJS 给单次脚本执行也传入截止时间，页面卡住时取消仍能打断等待。

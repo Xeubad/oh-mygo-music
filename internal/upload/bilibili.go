@@ -136,14 +136,11 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if err := waitJS(ctx, w, bilibiliButtonJS(post, action, false), 10*time.Minute); err != nil {
 		return err
 	}
+	since := time.Now()
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, bilibiliButtonJS(post, action, true))
 	}, func() error {
-		if !published {
-			// 草稿列表有时只显示不带扩展名的文件名，公开投稿只能按标题核验。
-			return waitBilibiliRecord(ctx, w, []string{post.Title, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video))}, "草稿")
-		}
-		return waitBilibiliRecord(ctx, w, []string{post.Title}, "已发布")
+		return waitBilibiliRecord(ctx, w, post, !published, since)
 	})
 }
 
@@ -367,18 +364,13 @@ func waitBilibiliNotChallenged(ctx context.Context, w *mygo.Window) error {
 	return waitJS(ctx, w, guardedPageJS("true"), 4*time.Second)
 }
 
-func waitBilibiliRecord(ctx context.Context, w *mygo.Window, ids []string, state string) error {
-	patterns := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if id != "" {
-			patterns = append(patterns, jsString(id))
-		}
+func waitBilibiliRecord(ctx context.Context, w *mygo.Window, post BilibiliPost, draft bool, since time.Time) error {
+	titles := []string{post.Title}
+	if draft {
+		// 草稿有时只显示去掉扩展名的文件名，公开投稿只能按标题核验。
+		titles = append(titles, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video)))
 	}
-	return waitJS(ctx, w, guardedPageJS(fmt.Sprintf(`(() => {
-		if (location.origin + location.pathname !== %s) return false;
-		const lines = document.body.innerText.split('\n').map(s => s.trim());
-		return lines.some(s => s === %s || s.startsWith(%s + ' ')) && lines.some(s => [%s].includes(s));
-	})()`, jsString(BilibiliManageURL), jsString(state), jsString(state), strings.Join(patterns, ","))), 3*time.Minute)
+	return waitJS(ctx, w, recordJS(BilibiliManageURL, titles, draft, since), 3*time.Minute)
 }
 
 func bilibiliSnapshot(w *mygo.Window) string {

@@ -82,14 +82,12 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	if err := waitJS(ctx, w, douyinButtonJS(post, false), 10*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin publish button: %w", err)
 	}
+	since := time.Now()
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, douyinButtonJS(post, true))
 	}, func() error {
 		// 作品管理页也可能在后台传输，不能提前销毁窗口。
-		return waitJS(ctx, w, guardedPageJS(fmt.Sprintf(`location.origin + location.pathname === %s &&
-			!document.body.innerText.includes('作品上传中') &&
-			(%s ? document.body.innerText.split('\n').some(s => s.trim() === %s) : document.body.innerText.includes('发布成功'))`,
-			jsString(DouyinManageURL), jsString(post.Title), jsString(post.Title))), 15*time.Minute)
+		return waitJS(ctx, w, recordJS(DouyinManageURL, []string{post.Title}, false, since), 15*time.Minute)
 	})
 }
 
