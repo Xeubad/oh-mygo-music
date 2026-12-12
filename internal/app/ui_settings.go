@@ -848,10 +848,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if s.DownloadDirectory != "" && ui.Button(T("Reset")).Key("reset-download-folder").Clicked() {
+				s.DownloadDirectory != "" && ui.Button(T("Reset")).Key("reset-download-folder").OnClick(func() {
 					s.DownloadDirectory = ""
 					a.changed()
-				}
+				})
 				ui.Button(T("Browse…")).Key("choose-download-folder").OnClick(func() {
 					go func() {
 						picked := pickDownloadFolder(a)
@@ -1030,9 +1030,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 				// 插件登录只作建议，用户点了才复用。
 				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-				if a.mvPluginAvailable && pillButton(nil, T("Use the plugin's sign-in"), p.hover.Over(p.bg), p.text).Key("mv-account-plugin").Clicked() {
+				a.mvPluginAvailable && pillButton(nil, T("Use the plugin's sign-in"), p.hover.Over(p.bg), p.text).Key("mv-account-plugin").OnClick(func() {
 					a.useMVPluginLogin()
-				}
+				})
 				pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("mv-account-in").OnClick(func() {
 					a.openMVLoginInline()
 				})

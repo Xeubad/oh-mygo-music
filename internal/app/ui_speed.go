@@ -58,13 +58,13 @@ func (a *app) speedButton(kind string, color s.Color, dark, centerAnchor bool) {
 	button.Children(func() {
 		ui.Text(speedText(speed)).Style(s.FontSize(11.5), s.FontWeight(650), s.FontFeatures("tnum"), s.SingleLine(true))
 	})
-	if button.Clicked() {
+	button.OnClick(func() {
 		if a.speedOpen && a.speedAnchor == kind {
 			a.speedOpen = false
 		} else {
 			a.speedOpen, a.speedAnchor = true, kind
 		}
-	}
+	})
 	open := a.speedOpen && a.speedAnchor == kind
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it

@@ -451,14 +451,14 @@ func (a *app) localCard(lib *library, p palette) {
 	}, func() {
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if enabled && len(folders) > 0 && ui.Button(T("Rescan")).Key("rescan").Disabled(a.local.Scanning()).Clicked() {
+		enabled && len(folders) > 0 && ui.Button(T("Rescan")).Key("rescan").Disabled(a.local.Scanning()).OnClick(func() {
 			a.local.Rescan()
-		}
+		})
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if enabled && ui.Button(T("Add Folder…")).Key("add-folder").Clicked() {
+		enabled && ui.Button(T("Add Folder…")).Key("add-folder").OnClick(func() {
 			a.addMusicFolder()
-		}
+		})
 		a.pluginSwitch(lib)
 	}, body)
 }
@@ -815,9 +815,11 @@ func (a *app) listingCard(l *plugin.Listing, installed bool) {
 			}
 			b := ui.Button(label).Key("install").Label(Tf("Install %s", l.Name)).Disabled(busy)
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			if b.Clicked() && !busy {
-				a.installRepo(l.Repo)
-			}
+			b.OnClick(func() {
+				if !busy {
+					a.installRepo(l.Repo)
+				}
+			})
 		})
 	})
 }

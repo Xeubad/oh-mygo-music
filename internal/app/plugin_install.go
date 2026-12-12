@@ -643,9 +643,11 @@ func (a *app) installDialog(p palette) {
 					ok.Disabled(true).Style(ui.LiveOpacity(0.5))
 				}
 				// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-				if ok.Clicked() && !disabled {
-					do()
-				}
+				ok.OnClick(func() {
+					if !disabled {
+						do()
+					}
+				})
 			})
 		}
 		problem := func() {

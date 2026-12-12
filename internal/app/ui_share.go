@@ -162,12 +162,12 @@ func (a *app) shareDialog() {
 					// TODO(mygo 1.0): .TextColor(palette.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(T("Drag the QR code to move it.")).Style(style.FontSize(11), style.TextColor(palette.muted))
 					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					if draft.qr != nil && ui.Button(T("Reset QR Position")).Clicked() {
+					draft.qr != nil && ui.Button(T("Reset QR Position")).OnClick(func() {
 						draft.qr = nil
 						// 换一个拖动节点，复位后从默认角落直接开始，不继承旧偏移。
 						draft.qrDrag, draft.qrGeneration = ui.Point{}, draft.qrGeneration+1
 						a.requestShareRender()
-					}
+					})
 				}
 			})
 		})

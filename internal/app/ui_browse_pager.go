@@ -361,9 +361,9 @@ func (a *app) pageArrows(prefix string, at, pages int, problem string, next bool
 			ui.Text(glyph).Style(s.FontSize(15), s.TextColor(color))
 		})
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		if on && b.Clicked() {
+		on && b.OnClick(func() {
 			turn(dir)
-		}
+		})
 	}
 	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		arrow("pager-back", "Previous page", "‹", at > 0, -1)

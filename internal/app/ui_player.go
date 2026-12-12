@@ -536,10 +536,12 @@ func (a *app) playerBar() {
 			}
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			if iconButton(iconLyrics, 16, lyr, label).Key("lyrics").Clicked() && tr != nil {
-				a.nowPlaying.Set(true)
-				a.npPane = a.lyricsPaneChosen()
-			}
+			iconButton(iconLyrics, 16, lyr, label).Key("lyrics").OnClick(func() {
+				if tr != nil {
+					a.nowPlaying.Set(true)
+					a.npPane = a.lyricsPaneChosen()
+				}
+			})
 			a.queueDrawerButton()
 			a.speedButton("bar", p.muted, a.pal.dark, false)
 			a.sleepTimerButton("bar", p.muted, a.pal.dark, false)

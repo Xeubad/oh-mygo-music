@@ -246,7 +246,9 @@ func (a *app) albumCard(al *music.Album) {
 		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 	})
 	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	if card.Clicked() && a.can("album") {
-		a.open(route{page: pageAlbum, id: al.ID})
-	}
+	card.OnClick(func() {
+		if a.can("album") {
+			a.open(route{page: pageAlbum, id: al.ID})
+		}
+	})
 }

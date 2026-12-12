@@ -207,9 +207,10 @@ func (a *app) searchHeader(d *searchData) {
 	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
 		ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-			if b := a.wallBrowseButton(T("Search Results"), d.res.Tracks); b.Clicked() {
+			b := a.wallBrowseButton(T("Search Results"), d.res.Tracks)
+			b.OnClick(func() {
 				a.browseWall(T("Search Results"), d.res.Tracks)
-			}
+			})
 		})
 	}
 	var kinds []music.SearchKind
@@ -262,7 +263,9 @@ func (a *app) artistCard(ar *music.Artist) {
 		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
 	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	if card.Clicked() && a.can("artist") {
-		a.open(route{page: pageArtist, id: ar.ID})
-	}
+	card.OnClick(func() {
+		if a.can("artist") {
+			a.open(route{page: pageArtist, id: ar.ID})
+		}
+	})
 }

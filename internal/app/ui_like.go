@@ -266,7 +266,7 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 	b.Scale(scale, scale)
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
 	burst := ui.NewSignal(time.Time{})
-	if b.Clicked() {
+	b.OnClick(func() {
 		switch {
 		case lib.signedOut():
 		case liked:
@@ -276,7 +276,7 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 			burst.Set(c.Now())
 		}
 		a.toggleLike(tr)
-	}
+	})
 	if !burst.Get().IsZero() {
 		start, accent := burst.Get(), a.pal.accent
 		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {

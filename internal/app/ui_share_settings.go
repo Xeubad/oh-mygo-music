@@ -19,7 +19,7 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 				Label(T("Share Service Address")).Style(s.FontSize(13))
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Button(T("Save Address")).Key("save-share-server").Clicked() {
+			ui.Button(T("Save Address")).Key("save-share-server").OnClick(func() {
 				normalized, err := normalizeShareServerURL(a.settings.ShareServerURL)
 				if err != nil {
 					a.shareSettingsStatus = T("Enter a valid HTTPS share address")
@@ -28,7 +28,7 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 				a.settings.ShareServerURL = normalized
 				a.changed()
 				a.shareSettingsStatus = T("Share address saved")
-			}
+			})
 		})
 	})
 	row(T("Share Service Token"), T("Stored in the operating system credential store, not settings.json."), func() {
@@ -97,17 +97,17 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 						ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
 					})
 					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					if item.URL != "" && ui.Button(T("Copy Link")).Key("copy").Clicked() {
+					item.URL != "" && ui.Button(T("Copy Link")).Key("copy").OnClick(func() {
 						if err := copyText(item.URL); err != nil {
 							a.toast = T("Could not copy link")
 						} else {
 							a.toast = T("Link copied")
 						}
-					}
+					})
 					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					if item.Status != "revoked" && item.Status != "expired" && ui.Button(T("Revoke")).Key("revoke").Clicked() {
+					item.Status != "revoked" && item.Status != "expired" && ui.Button(T("Revoke")).Key("revoke").OnClick(func() {
 						a.revokeShare(item.ID)
-					}
+					})
 				})
 			}
 		})

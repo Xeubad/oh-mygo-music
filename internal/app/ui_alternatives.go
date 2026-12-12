@@ -173,11 +173,13 @@ func (a *app) alternativesView() {
 						}
 					})
 					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					if row.Clicked() && a.alternativesCurrent(d) {
-						// shortcut: 其他版本直接替换队列，需要保留原队列时再升级为插入或单项替换。
-						a.pl.PlayTrack(d.tracks, i)
-						open.Set(false)
-					}
+					row.OnClick(func() {
+						if a.alternativesCurrent(d) {
+							// shortcut: 其他版本直接替换队列，需要保留原队列时再升级为插入或单项替换。
+							a.pl.PlayTrack(d.tracks, i)
+							open.Set(false)
+						}
+					})
 				}
 			})
 			ui.Row().Style(s.Justify(s.End)).Children(func() {

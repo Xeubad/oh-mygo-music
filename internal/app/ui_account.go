@@ -271,9 +271,9 @@ func (a *app) signInDialog(p palette) {
 				}
 			})
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			if !waiting && pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("ok").Clicked() {
+			!waiting && pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("ok").OnClick(func() {
 				a.startSignIn()
-			}
+			})
 		})
 	})
 
@@ -480,9 +480,9 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		})
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		if canCreate && iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).Clicked() {
+		canCreate && iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
 			a.newPlaylist(nil)
-		}
+		})
 	})
 	if *collapsed {
 		return

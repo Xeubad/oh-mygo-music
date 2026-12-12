@@ -414,9 +414,9 @@ func (a *app) batchDownloadButtons(tracks []music.Track) {
 	p := a.pal
 	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-	if a.countDownloadable(tracks) > 0 && pillButton(iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Key("batch-download").Clicked() {
+	a.countDownloadable(tracks) > 0 && pillButton(iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Key("batch-download").OnClick(func() {
 		a.downloadBatch(tracks)
-	}
+	})
 	a.trackSelectButton()
 }
 

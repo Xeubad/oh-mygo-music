@@ -105,9 +105,11 @@ func (a *app) failureView() {
 			})
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Button(T("Open Logs")).Key("failure-logs").Clicked() && a.logPath != "" {
-				_ = mygo.Shell.OpenPath(filepath.Dir(a.logPath))
-			}
+			ui.Button(T("Open Logs")).Key("failure-logs").OnClick(func() {
+				if a.logPath != "" {
+					_ = mygo.Shell.OpenPath(filepath.Dir(a.logPath))
+				}
+			})
 		})
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.logPath != "" {

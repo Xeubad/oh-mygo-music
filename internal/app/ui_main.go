@@ -561,9 +561,9 @@ func (a *app) pageTop() {
 				a.back()
 			})
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			if len(a.forward) > 0 && iconButton(iconForward, 17, a.pal.text.Alpha(0.75), T("Forward")).Key("forward").Clicked() {
+			len(a.forward) > 0 && iconButton(iconForward, 17, a.pal.text.Alpha(0.75), T("Forward")).Key("forward").OnClick(func() {
 				a.goForward()
-			}
+			})
 		})
 	}
 }
@@ -631,9 +631,9 @@ func (a *app) centered(err string, retry func()) {
 			a.remedy()
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if retry != nil && ui.Button(T("Retry")).Key("retry").Clicked() {
+			retry != nil && ui.Button(T("Retry")).Key("retry").OnClick(func() {
 				retry()
-			}
+			})
 		})
 	})
 }

@@ -371,7 +371,7 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 			}
 		})
 	}
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		if a.playbackDetailsOpen && a.playbackDetailsAnchor == kind {
 			a.playbackDetailsOpen = false
 		} else if tr != nil {
@@ -381,7 +381,7 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 			a.playbackDetailsSource = tr.Source
 			a.playbackDetailsFailure = fb.Failure
 		}
-	}
+	})
 	open := a.playbackDetailsOpen && a.playbackDetailsAnchor == kind
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it

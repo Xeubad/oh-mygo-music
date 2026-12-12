@@ -620,21 +620,24 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 		// 浏览墙没有「当前播放」可回，也不聊切歌重排。
 		if a.wallBrowse == nil {
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-			if b := a.wallToolButton("wall-locate", iconTarget, T("Back to Now Playing")); b.Clicked() {
+			b := a.wallToolButton("wall-locate", iconTarget, T("Back to Now Playing"))
+			b.OnClick(func() {
 				a.wallState.followNow = true
-			}
+			})
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-			if b := a.wallReshuffleButton(); b.Clicked() {
+			b := a.wallReshuffleButton()
+			b.OnClick(func() {
 				on := !a.pl.ReshuffleOnSwitch()
 				a.pl.SetReshuffleOnSwitch(on)
 				a.settings.WallReshuffle = on
 				a.settings.save()
-			}
+			})
 		}
 		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-		if b := a.wallToolButton("wall-settings", iconSettings, T("Wall Settings")); b.Clicked() {
+		b := a.wallToolButton("wall-settings", iconSettings, T("Wall Settings"))
+		b.OnClick(func() {
 			a.wallToggleSettings()
-		}
+		})
 	})
 	if a.wallState.settingsOpen || a.wallState.settingsClosing() {
 		a.wallSettings(w)
