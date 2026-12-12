@@ -60,10 +60,14 @@ func (a *app) enterTrackSelect() {
 		route:    a.route,
 		selected: make(map[string]bool),
 	}
+	bump(a.pageRev)
 }
 
 func (a *app) exitTrackSelect() {
-	a.trackSelect = trackSelectState{}
+	if a.trackSelect.active {
+		a.trackSelect = trackSelectState{}
+		bump(a.pageRev)
+	}
 }
 
 func (a *app) isTrackSelected(tr *music.Track) bool {
@@ -83,6 +87,7 @@ func (a *app) toggleTrackSelected(tr *music.Track) {
 	} else {
 		a.trackSelect.selected[key] = true
 	}
+	bump(a.pageRev)
 }
 
 func (a *app) selectAllTracks(tracks []music.Track) {
@@ -92,11 +97,13 @@ func (a *app) selectAllTracks(tracks []music.Track) {
 	for i := range tracks {
 		a.trackSelect.selected[a.trackSelectionKey(&tracks[i])] = true
 	}
+	bump(a.pageRev)
 }
 
 func (a *app) clearTrackSelection() {
 	if a.trackSelectActive() {
 		a.trackSelect.selected = make(map[string]bool)
+		bump(a.pageRev)
 	}
 }
 

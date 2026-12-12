@@ -213,10 +213,8 @@ func settingsMatch(query string, texts ...string) bool {
 
 func (a *app) settingsView() {
 	c := ui.Current()
-	t := *c.Theme()
-	p := paletteFor(&t)
-	useAccent(&t, p)
-	c.SetTheme(&t)
+	c.SetThemes(appThemes())
+	p := appPalette
 	c.Root().Style(mygostyle.Background(p.bg))
 	ui.Watch(c.WindowActive().Get, func(active, _ bool) {
 		if !active {

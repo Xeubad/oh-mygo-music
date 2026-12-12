@@ -25,14 +25,11 @@ func (a *app) queueDrawerButton() {
 			a.queueDrawer.current = 0
 		}
 	})
-	sz := c.Size().Get()
-	_, height := sz.Width, sz.Height
 	ui.PopoverBase(button, a.queueOpen, func(panel ui.Element) {
-		sz := c.Size().Get()
-		width, _ := sz.Width, sz.Height
+		size := c.Size()
 		panel.Style(
-			s.Margin(10, 0, 10, 0), s.Width(min(400, width-sidebarWidth-24)),
-			s.Height(max(200, height-playerBarHeight-topBar()-32)),
+			s.Margin(10, 0, 10, 0), s.Width(func() float32 { return min(400, size.Get().Width-sidebarWidth-24) }),
+			s.Height(func() float32 { return max(200, size.Get().Height-playerBarHeight-topBar()-32) }),
 			s.Radius(14), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline),
 			s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)}),
 			s.TextColor(p.text), s.Padding(12), s.Gap(10))

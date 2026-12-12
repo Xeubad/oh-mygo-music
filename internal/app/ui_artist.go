@@ -101,6 +101,7 @@ func (a *app) loadArtist(lib *library, id string) {
 			if !a.libraryCurrent(lib, epoch) || lib.artists[id] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.loading = false
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this artist"), "Artist")
@@ -125,6 +126,7 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 	ar := &d.page.Artist
 	follow := !ar.Following
 	ar.Following, d.following = follow, true
+	bump(a.pageRev)
 	id := ar.ID
 	go func() {
 		err := lib.src.FollowArtist(id, follow)
@@ -132,6 +134,7 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 			d.following = false
 			if err != nil {
 				ar.Following = !follow
+				bump(a.pageRev)
 				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Follow Artist")
 				return
 			}
@@ -156,7 +159,10 @@ func (a *app) artistPage() {
 	}
 	if d.page == nil {
 		if !d.loading {
-			a.centered(d.err, func() { a.loadArtist(lib, id) })
+			a.centered(d.err, func() {
+				a.loadArtist(lib, id)
+				bump(a.pageRev)
+			})
 			return
 		}
 		s := a.pageShimmer()
@@ -275,7 +281,10 @@ func (a *app) artistHeader(d *artistData) {
 		ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
 		ui.Spacer()
 		if len(songs) > 0 && len(d.page.Albums) > 0 {
-			segmented(&d.tab, func(i int) { d.tab = i }, T("Songs"), T("Albums")).Key("tab")
+			segmented(&d.tab, func(i int) {
+				d.tab = i
+				bump(a.pageRev)
+			}, T("Songs"), T("Albums")).Key("tab")
 		}
 	})
 }

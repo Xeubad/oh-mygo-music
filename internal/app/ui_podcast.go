@@ -50,6 +50,7 @@ func (a *app) loadEpisodes(lib *library, id string) {
 			if !a.libraryCurrent(lib, epoch) || lib.shows[id] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.page.loading = false
 			if err != nil {
 				d.page.err, d.thenPlay = a.problem(lib, err, T("Couldn't load this podcast"), "Podcast"), false

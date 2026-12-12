@@ -469,9 +469,8 @@ func TestPlaylistEditsGoBack(t *testing.T) {
 	a := editTestApp()
 	ch := posts(a)
 	fake(a).rename = func(string, string) error { return offline }
-	a.naming.open.Set(true)
+	a.startRename(a.editable("11"))
 	a.naming.name = "助眠"
-	a.naming.rename = "11"
 	a.submitName()
 	if a.mine[1].Name != "助眠" {
 		t.Fatal("not renamed at once")
@@ -484,8 +483,7 @@ func TestPlaylistEditsGoBack(t *testing.T) {
 	a = editTestApp()
 	ch = posts(a)
 	fake(a).remove = func(string) error { return offline }
-	a.deleting.open.Set(true)
-	a.deleting.id, a.deleting.name = "11", "睡前"
+	a.confirmDelete(a.editable("11"))
 	a.deleteChosen()
 	if a.editable("11") != nil {
 		t.Fatal("not deleted at once")

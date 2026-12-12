@@ -35,6 +35,7 @@ func (a *app) loadAlbum(lib *library, id string) {
 			if !a.libraryCurrent(lib, epoch) || lib.albums[id] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.loading = false
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this album"), "Album")

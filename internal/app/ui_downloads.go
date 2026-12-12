@@ -214,13 +214,10 @@ func (a *app) downloadPromptDialog() {
 	c := ui.Current()
 	p := a.pal
 	d := &a.downloadPrompt
-	sz := c.Size().Get()
-	width, _ := sz.Width, sz.Height
-	panelWidth := float32(440)
-	if width > 0 && width-32 < panelWidth {
-		panelWidth = max(280, width-32)
-	}
-	ui.DialogBase(d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
+		panelWidth := func() float32 {
+			return max(280, min(440, c.Size().Get().Width-32))
+		}
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		panel.Style(s.Width(panelWidth), s.Padding(24), s.Radius(18), s.Gap(14),
 			s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))

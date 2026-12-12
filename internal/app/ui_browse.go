@@ -263,6 +263,12 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 			rows = append(rows, browseRow{rowEmpty, s, 0, 0})
 		}
 	}
+	// 只有一个推荐区时，直接列出歌曲，避免首页下半屏空着还要点进第二页选歌。
+	if len(rows) == 1 && rows[0].kind == rowFeature {
+		for i := range page.Sections[0].Tracks {
+			rows = append(rows, browseRow{rowTrack, 0, i, i})
+		}
+	}
 	return rows
 }
 

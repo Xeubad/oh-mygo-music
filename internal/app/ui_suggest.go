@@ -106,7 +106,7 @@ func (a *app) searchField() {
 	query := ui.NewSignal(a.query)
 	focus := ui.NewSignal(false)
 	field := ui.Row().Style(style.Height(34), style.Radius(9), style.Align(style.Stretch), style.Margin(0, 0, 14, 0),
-		style.Background(p.hover), style.BorderWidth(1), style.BorderColor(p.hairline),
+		style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.15)})))
 	field.Children(func() {
 		cb := ui.ComboboxBase(query)

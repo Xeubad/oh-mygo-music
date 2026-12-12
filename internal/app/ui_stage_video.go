@@ -132,7 +132,7 @@ func (a *app) stageVideoBackgroundButton(d *stageVideoDraft, choices *ui.Signal[
 func (a *app) stageVideoDialog() {
 	c := ui.Current()
 	d := &a.stageVideoDraft
-	if !ensureSignal(&d.open).Get() {
+	if !ensureSignal(&d.open).Peek() {
 		return
 	}
 
