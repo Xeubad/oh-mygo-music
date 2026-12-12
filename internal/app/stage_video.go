@@ -11,13 +11,10 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"io"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,7 +80,6 @@ type stageVideoJob struct {
 	quality     string
 	duration    time.Duration
 	dir         string
-	audioMu     sync.RWMutex // audioPath 会被 HTTP handler 和主线程同时读
 	audioPath   string
 	levels      [][player.Bands]float32
 	lines       []lyrics.Line
@@ -343,10 +339,11 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		"beatMode":       "", "modelsReady": false, "analysisKey": song.key,
 		"lines": webLines(lines),
 	}
-	if job.audioFile() != "" {
-		scene["audio"] = "/analysis/" + job.token + "/" + strconv.FormatUint(job.epoch, 10) + "/audio"
-	}
-	if job.options.beats && len(job.levels) > 0 && song.key != "" && job.audioFile() != "" {
+	if job.options.beats && len(job.levels) > 0 && song.key != "" && job.audioPath != "" {
+		audio := newStageAudioFile(job.token, job.epoch)
+		audio.path = job.audioPath
+		a.stageWeb.beats.video.Store(audio)
+		scene["audio"] = audio.address
 		scene["beatMode"] = "on"
 		scene["exporting"] = true
 		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
@@ -492,7 +489,7 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 			return
 		}
 		job.dir = dir
-		job.setAudioPath(audioPath)
+		job.audioPath = audioPath
 		job.levels, job.cover = levels, cover
 		job.ffmpegPath = ffmpegPath
 		// 当前播放歌的歌词已经在启动时快照过，不能用准备阶段取回的空值覆盖。
@@ -535,6 +532,7 @@ func (a *app) stopStageVideo(job *stageVideoJob) {
 		return
 	}
 	if a.stageVideo == job {
+		a.stageWeb.beats.video.Store(nil)
 		a.stageVideo = nil
 	}
 	if job.deadline != nil {
@@ -568,86 +566,6 @@ func (a *app) stopStageVideo(job *stageVideoJob) {
 func stageVideoActionPath(path string) (token string, ok bool) {
 	token, ok = strings.CutPrefix(path, "/action/")
 	return token, ok && token != ""
-}
-
-func (j *stageVideoJob) setAudioPath(path string) {
-	j.audioMu.Lock()
-	j.audioPath = path
-	j.audioMu.Unlock()
-}
-
-func (j *stageVideoJob) audioFile() string {
-	j.audioMu.RLock()
-	defer j.audioMu.RUnlock()
-	return j.audioPath
-}
-
-// serveStageVideoAnalysis 给导出页提供音频和已经保存的节拍事件，返回它是否
-// 认领了这个请求；其他 /analysis/ 路径仍归主舞台。
-func (a *app) serveStageVideoAnalysis(w http.ResponseWriter, r *http.Request) bool {
-	job := a.stageVideo
-	if job == nil || r.Method != http.MethodGet {
-		return false
-	}
-	rest, ok := strings.CutPrefix(r.URL.Path, "/analysis/"+job.token+"/")
-	if !ok {
-		return false
-	}
-	switch {
-	case rest == "audio":
-		path := job.audioFile()
-		if path == "" {
-			http.NotFound(w, r)
-			return true
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return true
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			http.NotFound(w, r)
-			return true
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeContent(w, r, "audio", info.ModTime(), file)
-		return true
-	case modelFile(rest):
-		path := filepath.Join(a.stageWeb.beats.dir, rest)
-		file, err := os.Open(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return true
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			http.NotFound(w, r)
-			return true
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeContent(w, r, rest, info.ModTime(), file)
-		return true
-	case rest == "events":
-		key := r.URL.Query().Get("key")
-		digest, err := hex.DecodeString(key)
-		if err != nil || len(digest) != 32 {
-			http.NotFound(w, r)
-			return true
-		}
-		file, err := os.Open(filepath.Join(a.stageWeb.beats.dir, key+".json"))
-		if err != nil {
-			http.NotFound(w, r)
-			return true
-		}
-		defer file.Close()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, io.LimitReader(file, 2<<20))
-		return true
-	}
-	return true
 }
 
 // saveStageVideoEvents 把导出页算好的节拍写进主舞台共用的分析缓存，下次
@@ -686,11 +604,11 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 	if job.options.beats && !job.analysisReady {
 		return
 	}
-	if job.ffmpegPath == "" || job.audioFile() == "" {
+	if job.ffmpegPath == "" || job.audioPath == "" {
 		a.finishStageVideoRecording(job, errors.New("the video encoder is unavailable"))
 		return
 	}
-	encoder, err := stagevideo.StartEncoder(job.ctx, job.ffmpegPath, job.audioFile(), job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
+	encoder, err := stagevideo.StartEncoder(job.ctx, job.ffmpegPath, job.audioPath, job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
 	if err != nil {
 		a.finishStageVideoRecording(job, err)
 		return
@@ -793,16 +711,6 @@ func (a *app) pickStageVideoOutput(track music.Track) (string, error) {
 		log.Printf("stage video: saving the directory: %v", saveErr)
 	}
 	return path, nil
-}
-
-// modelFile 判断导出页请求的是不是节拍分析模型。
-func modelFile(name string) bool {
-	for _, model := range stageModels {
-		if model.name == name {
-			return true
-		}
-	}
-	return false
 }
 
 // armStageVideoAnalysis 给页面一段分析整首歌的时间；超时后照常录制，
