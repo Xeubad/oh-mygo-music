@@ -110,7 +110,7 @@ func (a *app) statsRecapPage() {
 	}
 	// TODO(mygo 1.0): .Background(t.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	// TODO(mygo 1.0): .Padding(top + 20) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key(a.route).TrackScroll(&a.pageScroll).Style(s.Grow(1), s.Background(t.bg), s.Padding(top+20, inset, bottom+36, inset)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Background(t.bg), s.Padding(top+20, inset, bottom+36, inset)).Children(func() {
 		ui.Column().Key("recap").Style(s.Width(s.Percent(100)), s.MaxWidth(820), s.AlignSelf(s.Center), s.Gap(26)).Children(func() {
 			if d.Sum.Plays == 0 {
 				a.recapEmpty(t)

@@ -101,10 +101,7 @@ func (a *app) listenReport(page *music.Browse) bool {
 		}
 		a.underTop, a.underBottom = true, true
 		a.rowKeys = trackRowKeys{}
-		a.trackList.Key = func(i int) any { return rows[i] }
-		// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
-		// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.List(&a.trackList, len(rows), func(i int) {
+		list := ui.List(make([]int, len(rows)), func(i int) any { return rows[i] }, func(i int, _ ui.ListRow) {
 			r := rows[i]
 			if i == 0 {
 				a.startMark()
@@ -162,8 +159,11 @@ func (a *app) listenReport(page *music.Browse) bool {
 					}
 				}
 			})
-		}).Key("pressing").
+		})
+		list.Key("pressing").
 			Style(style.Grow(1), style.Padding(top+pageGap, pad, bottom+32, pad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+		list.TrackScroll(a.pageScroll)
+		a.trackList = list
 	})
 	return true
 }

@@ -309,7 +309,7 @@ func (a *app) settingsView() {
 		ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 			// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确：
 			// 后者会把标题顶到窗口最上沿，被悬浮标题栏盖住。
-			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(&a.settingsScroll).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(pad, 28, 32, 28), mygostyle.Gap(8)).Children(func() {
+			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.settingsScroll).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(pad, 28, 32, 28), mygostyle.Gap(8)).Children(func() {
 				mark := ui.Box().Key("start-mark").Style(mygostyle.Height(0)).Bounds()
 				if mark.W > 0 {
 					a.settingsUnderTop = mark.Y < pad-0.5
@@ -383,10 +383,10 @@ func (a *app) settingsSearch(p palette) {
 		// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep a.settingsQuery in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
 		input := ui.TextInputBase(&a.settingsQuery).
-			Placeholder(T("Search")).Key("search").Bind(&a.settingsSearchBox).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.PaddingStart(29), mygostyle.PaddingEnd(9), mygostyle.FontSize(13)).Label(T("Search Settings"))
+			Placeholder(T("Search")).Key("search").Ref(&a.settingsSearchBox).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.PaddingStart(29), mygostyle.PaddingEnd(9), mygostyle.FontSize(13)).Label(T("Search Settings"))
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		if input.Changed() {
-			a.settingsScroll.Y = 0 // 新结果从顶部看起
+			a.settingsScroll.ScrollTo(0, 0) // 新结果从顶部看起
 		}
 		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconSearch).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(p.muted), mygostyle.Position(mygostyle.Absolute), mygostyle.Left(9), mygostyle.Top(7.5)).IgnoreInput(true)
@@ -416,7 +416,7 @@ func (a *app) settingsNavItem(p palette, sec settingsSection, selected bool) {
 		a.endShortcutRecording()
 		a.shortcutEdit.confirm = false
 		a.settingsPage, a.settingsQuery = sec.id, ""
-		a.settingsScroll.Y = 0
+		a.settingsScroll.ScrollTo(0, 0)
 		a.settingsTOCAt = ""
 	})
 }
@@ -471,7 +471,7 @@ func (a *app) settingsGroup(p palette, sec settingsSection, title, query string)
 			}
 			if a.settingsJump == text {
 				a.settingsJump = ""
-				a.settingsScroll.Y = max(0, a.settingsScroll.Y+el.Bounds().Y-a.settingsTop)
+				a.settingsScroll.ScrollTo(0, max(0, a.settingsScroll.Y()+el.Bounds().Y-a.settingsTop))
 			}
 			if el.Bounds().Y <= a.settingsTop {
 				a.settingsTOCAt = text

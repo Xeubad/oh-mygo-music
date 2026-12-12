@@ -74,7 +74,7 @@ func (a *app) homePage() {
 	}
 	top, bottom := a.insets()
 	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key(a.route).TrackScroll(&a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+48, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+48, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
 		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.homeHello(now) })
@@ -256,14 +256,16 @@ func (a *app) coverCardWith(name, cover string, icon *ui.SVG, sub string, play f
 // The cover rounds itself rather than its parent clipping it: a clip moved
 // by a transform, as a card lifting under the pointer, is drawn on the CPU.
 func (a *app) coverFill(url string, px int, radius float32) {
-	bmp := bitmap(a.art.get(sized(url, px), false))
+	bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(url, px), false)) })
 	box := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius))
-	in := artIn(box, bmp)
-	if in < 1 {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		box.Style(style.Background(a.pal.hover))
-	}
-	box.Children(func() { artImage(bmp, radius, in) })
+	in := artIn(bmp.Get)
+	box.Style(style.Background(func() style.Color {
+		if in.Get() < 1 {
+			return a.pal.hover
+		}
+		return style.Transparent
+	}))
+	box.Children(func() { artImage(bmp.Get, radius, in) })
 }
 
 // coverPlayButton plays a playlist or a show from its card, without
@@ -664,18 +666,16 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 	rows := len(tracks) + 1 + len(footer)
 	a.rowKeys.update(tracks)
 	keys := a.rowKeys.keys
-	a.trackList.Key = func(row int) any {
+	rowKeys := func(row int) any {
 		if row == 0 {
 			return "header"
 		}
-		if row > 0 && row <= len(keys) {
+		if row <= len(keys) {
 			return keys[row-1]
 		}
 		return row - len(keys) // 页头与页尾不与歌曲键共用身份。
 	}
-	// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.List(&a.trackList, rows, func(i int) {
+	list := ui.List(make([]int, rows), rowKeys, func(i int, _ ui.ListRow) {
 		if i == 0 {
 			ui.Column().Children(func() {
 				a.startMark()
@@ -719,8 +719,11 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 			return
 		}
 		a.trackRow(tracks, i-1, covers, pid)
-	}).Key(a.route).
+	})
+	list.Key(a.route).
 		Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	list.TrackScroll(a.pageScroll)
+	a.trackList = list
 }
 
 // sameTrack reports whether two tracks are one: IDs are their source's.

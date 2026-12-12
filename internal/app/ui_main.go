@@ -375,7 +375,7 @@ func (a *app) sidebar() {
 		}
 		a.recognitionEntry()
 
-		ui.ScrollView().Key("nav").TrackScroll(&a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4)).Children(func() {
+		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4)).Children(func() {
 			for _, n := range a.sidebarItems() {
 				a.navItem(n.icon, n.label, n.route)
 			}
@@ -613,7 +613,9 @@ func (a *app) content() {
 	// 从队列的「播放自」回来：列表已经建好，滚到当前歌。
 	if loc := a.locate; loc != nil && loc.r == a.route {
 		a.locate = nil
-		a.trackList.ScrollTo(loc.row+1, s.Start)
+		if a.trackList != nil {
+			a.trackList.ScrollTo(loc.row+1, s.Start)
+		}
 	}
 }
 

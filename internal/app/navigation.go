@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -10,12 +11,19 @@ import (
 
 const pagePositionLimit = 32
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
-// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
+// trackList is the list of the page showing, which the app scrolls and
+// reads without knowing the type of its rows.
+type trackList interface {
+	ScrollTo(i int, align s.Alignment, a ...ui.Animation)
+	Visible() (first, last int)
+}
+
+// pagePosition is where a page was left. A page's list is made again each
+// build, so it is the scroll state it is bound to that keeps its place, as
+// the row that had the focus keeps it.
 type pagePosition struct {
 	page      pageIdentity
-	list      ui.ListState
-	scroll    ui.ScrollState
+	scroll    *ui.ScrollState
 	focus     trackRowFocus
 	artistTab int
 }
@@ -50,7 +58,7 @@ func (a *app) restorePagePosition() {
 	if lib := a.libOf(a.scrolled.src); lib != nil && lib == a.scrolled.owner && lib.listener() == a.scrolled.listener {
 		focus := a.pageFocus
 		focus.restore = false
-		if focus.valid && len(a.rowKeys.keys) > 0 {
+		if focus.valid && len(a.rowKeys.keys) > 0 && a.trackList != nil {
 			first, last := a.trackList.Visible()
 			row := slices.Index(a.rowKeys.keys, focus.key) + 1
 			focus.restore = row > 0 && row >= first && row <= last
@@ -60,14 +68,12 @@ func (a *app) restorePagePosition() {
 			a.positions = slices.Delete(a.positions, 0, 1)
 		}
 		a.positions = append(a.positions, pagePosition{
-			page: a.scrolled, list: a.trackList, scroll: a.pageScroll,
+			page: a.scrolled, scroll: a.pageScroll,
 			focus: focus, artistTab: a.artistTab,
 		})
 	}
-	a.pageFocusHandle.CancelFocus()
-	// 只有一个浏览容器在场，复用句柄，避免每次访问新页面都向窗口注册永久句柄。
-	next.list.Handle, next.scroll.Handle = a.trackList.Handle, a.pageScroll.Handle
-	a.trackList, a.pageScroll, a.scrolled = next.list, next.scroll, page
+	// 列表每次构建时重新绑定到页面自己的滚动状态，历史里只留状态。
+	a.pageScroll, a.scrolled = next.scroll, page
 	a.rowKeys = trackRowKeys{}
 	a.pageFocus = next.focus
 	a.artistTab, a.restoreArtistTab = next.artistTab, next.artistTab >= 0
@@ -105,15 +111,18 @@ func (a *app) trackFocus(row ui.Element, tracks []music.Track, index int) {
 	}
 	focus := &a.pageFocus
 	key := a.rowKeys.keys[index]
-	focused := row.FocusWithin()
-	if focused {
+	// 1.0 的视图只构建一次，焦点要靠回调记下来。
+	row.OnFocus(func(focused bool) {
+		if !focused {
+			return
+		}
 		focus.key = key
 		focus.valid = true
 		focus.restore = false
-	}
+	})
 	if focus.restore && focus.valid && focus.key == key {
 		// 只在需要恢复焦点时绑定目标行，避免同一帧内焦点移向新行时重复绑定同一句柄。
-		row.Bind(&a.pageFocusHandle)
+		row.Ref(&a.pageFocusHandle)
 		a.pageFocusHandle.Focus()
 		focus.restore = false
 	}

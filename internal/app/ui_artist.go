@@ -179,8 +179,10 @@ func (a *app) artistPage() {
 	defer func() {
 		if a.artistTab >= 0 && a.artistTab != d.tab {
 			// 显式切换内容从顶部开始；历史恢复则沿用对应列表或卡片的独立位置。
-			a.pageScroll.Y = 0
-			a.trackList.ScrollTo(0, style.Start)
+			a.pageScroll.ScrollTo(0, 0)
+			if a.trackList != nil {
+				a.trackList.ScrollTo(0, style.Start)
+			}
 		}
 		a.artistTab = d.tab
 	}()
@@ -224,7 +226,7 @@ func (a *app) scrollPage(content func()) {
 	a.rowKeys = trackRowKeys{}
 	top, bottom := a.insets()
 	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key(a.route).TrackScroll(&a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
 		content()

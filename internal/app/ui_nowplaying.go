@@ -1258,12 +1258,10 @@ func (a *app) stageBar(tr *music.Track, art *artwork, accent mygostyle.Color) {
 		a.npRise(a.scrubber(&a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
 		ui.Row().Style(mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
 			ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if bmp := bitmap(art); bmp != nil {
-					cov := a.npMorph(ui.Box().Key(tr.ID).Style(mygostyle.Width(44), mygostyle.Height(44)))
-					in := artIn(cov, bmp)
-					cov.Children(func() { artImage(bmp, a.npRadius(8, 44), in) })
-				}
+				bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(tr.Album.ImageURL, 600), true)) })
+				cov := a.npMorph(ui.Box().Key(tr.ID).Style(mygostyle.Width(44), mygostyle.Height(44)))
+				in := artIn(bmp.Get)
+				cov.Children(func() { artImage(bmp.Get, a.npRadius(8, 44), in) })
 				// All but the cover, which flies to the bar's, fade as the
 				// rest of Now Playing does.
 				a.npRise(ui.Row().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)), 3).Children(func() {
@@ -1350,11 +1348,11 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 	if key := tr.Source + "\x00" + tr.ID; a.lyricTrack != key {
 		a.lyricTrack, a.lyricAt = key, -2
 		// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
-		a.lyricScroll, a.lyricGlide = ui.ScrollState{}, lyricGlide{}
+		a.lyricScroll, a.lyricGlide = ui.NewScrollState(), lyricGlide{}
 	}
 	lag := a.lyricGlide.step(&a.lyricScroll)
 
-	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.Padding(0, 8, h*0.5, 0)).TrackScroll(&a.lyricScroll)
+	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.Padding(0, 8, h*0.5, 0)).TrackScroll(a.lyricScroll)
 	dim, quiet := a.quietShown(scroll, tr, lines, loaded)
 	if dim > 0.98 {
 		// Under the hot comment, gone, not drawn faint.
@@ -1520,13 +1518,13 @@ func (a *app) timedLines(scroll ui.Element, lines []lyrics.Line, pos time.Durati
 		if active.Valid() {
 			// Where the glide is going, without where it still is.
 			if lb := active.LayoutBounds(); lb.H > 0 && box.H > 0 {
-				target = lb.Y - box.Y + a.lyricScroll.Y - box.H*0.3
+				target = lb.Y - box.Y + a.lyricScroll.Y() - box.H*0.3
 			} else {
 				return // not laid out yet: the next frame scrolls
 			}
 		}
 		a.lyricAt = cur
-		a.lyricGlide.to(&a.lyricScroll, min(max(0, target), a.lyricScroll.MaxY))
+		a.lyricGlide.to(a.lyricScroll, min(max(0, target), a.lyricScroll.MaxY()))
 	}
 }
 
@@ -1588,15 +1586,17 @@ func (g *lyricGlide) to(s *ui.ScrollState, target float32) {
 func (g *lyricGlide) step(s *ui.ScrollState) float32 {
 	c := ui.Current()
 	if g.pending {
-		s.Y, g.set, g.pending = g.target, g.target, false
+		s.ScrollTo(0, g.target)
+		g.set, g.pending = g.target, false
 	}
 	if !g.on {
 		return 0
 	}
 	lag, v := g.at(c.Now())
-	if s.Y != g.set {
+	if s.Y() != g.set {
 		// The listener took over: the offset takes what showed.
-		s.Y, g.on = max(0, min(s.Y+float32(lag), s.MaxY)), false
+		s.ScrollTo(0, max(0, min(s.Y()+float32(lag), s.MaxY())))
+		g.on = false
 		return 0
 	}
 	if math.Abs(lag) < 0.5 && math.Abs(v) < 20 {

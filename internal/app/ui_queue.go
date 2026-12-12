@@ -7,7 +7,7 @@ import (
 
 // TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
 type queueViewState struct {
-	list      ui.ListState
+	list      *ui.ListElement[int, uint64]
 	current   uint64
 	following bool
 }
@@ -21,7 +21,7 @@ func (a *app) queueDrawerButton() {
 	}
 	// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-	button := iconButton(iconQueue, 16, color, T("Queue")).Key("queue").Bind(&a.queueButton)
+	button := iconButton(iconQueue, 16, color, T("Queue")).Key("queue").Ref(&a.queueButton)
 	// TODO(mygo 1.0): this handler changes a.queueOpen.Peek(), a.queueDrawer.current, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
 		a.queueOpen.Set(!a.queueOpen.Peek())
@@ -76,38 +76,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		})
 		return
 	}
-	current := uint64(0)
-	if at >= 0 && at < len(order) {
-		current = pl.QueueEntryID(order[at])
-	}
-	if state.current == 0 {
-		state.following = true
-		state.list.ScrollTo(max(at, 0), s.Start)
-	} else {
-		first, last := state.list.Visible()
-		previous := at
-		if current != state.current {
-			previous = -1
-			for row, index := range order {
-				if pl.QueueEntryID(index) == state.current {
-					previous = row
-					break
-				}
-			}
-		}
-		if previous >= 0 && (previous < first || previous > last) {
-			// 用户已离开当前项时停止跟随，不能因自然切歌抢回浏览位置。
-			state.following = false
-		}
-		if current != state.current && state.following && at >= 0 {
-			state.list.ScrollIntoView(at)
-		}
-	}
-	state.current = current
-	state.list.Key = func(row int) any { return pl.QueueEntryID(order[row]) }
-	// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
-	// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
-	ui.List(&state.list, len(order), func(rowIndex int) {
+	list := ui.List(order, func(row int) uint64 { return pl.QueueEntryID(order[row]) }, func(rowIndex int, _ ui.ListRow) {
 		index := order[rowIndex]
 		entryID := pl.QueueEntryID(index)
 		track := pl.Queue()[index]
@@ -135,13 +104,44 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 			iconButton(iconX, 14, ink.Alpha(0.5), Tf("Remove from Queue: %s", track.Name)).Key("remove").
 				OnClick(func() { pl.RemoveQueued(entryID) })
 		})
-	}).Key("queue").
-		Style(s.Grow(1), s.MinHeight(0), s.Padding(4, 0, 12, 0), s.Gap(2)).
-		HandleInput(func(event ui.InputEvent) bool {
-			// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
-			if event.Kind == ui.InputScroll || event.Kind == ui.InputPointerDown {
-				state.following = false
+	})
+	list.Key("queue").
+		Style(s.Grow(1), s.MinHeight(0), s.Padding(4, 0, 12, 0), s.Gap(2))
+	current := uint64(0)
+	if at >= 0 && at < len(order) {
+		current = pl.QueueEntryID(order[at])
+	}
+	if state.current == 0 {
+		state.following = true
+		list.ScrollTo(max(at, 0), s.Start)
+	} else {
+		first, last := 0, -1
+		if state.list != nil {
+			first, last = state.list.Visible()
+		}
+		previous := at
+		if current != state.current {
+			previous = -1
+			for row, index := range order {
+				if pl.QueueEntryID(index) == state.current {
+					previous = row
+					break
+				}
 			}
-			return false
-		})
+		}
+		if previous >= 0 && (previous < first || previous > last) {
+			// 用户已离开当前项时停止跟随，不能因自然切歌抢回浏览位置。
+			state.following = false
+		}
+		if current != state.current && state.following && at >= 0 {
+			list.Reveal(at, 0, 1)
+		}
+	}
+	state.current = current
+	// 用户滚动或按下列表后停止跟随。
+	list.OnScroll(func(ui.ScrollEvent) bool {
+		state.following = false
+		return false
+	}).OnPointer(func(ui.PointerEvent) { state.following = false })
+	state.list = list
 }

@@ -133,7 +133,7 @@ func TestStatsRecapEndFrame(t *testing.T) {
 	tt := ui.NewTesterWith(a.view, 1000, 1500, ui.TesterOptions{Dark: true})
 	settled(tt)
 	// 容器会把 MaxFloat32 夹到最大偏移，这就是故事的最后一屏。
-	a.pageScroll.Y = math.MaxFloat32
+	a.pageScroll.ScrollTo(0, math.MaxFloat32)
 	settled(tt)
 	saveFrame(t, dir, "stats-recap-end.png", tt.Image())
 }
@@ -160,7 +160,7 @@ func TestStatsRecapLightEndFrame(t *testing.T) {
 	tt := ui.NewTesterWith(a.view, 1000, 1500, ui.TesterOptions{Dark: false})
 	settled(tt)
 	// 容器会把 MaxFloat32 夹到最大偏移，这就是故事的最后一屏。
-	a.pageScroll.Y = math.MaxFloat32
+	a.pageScroll.ScrollTo(0, math.MaxFloat32)
 	settled(tt)
 	saveFrame(t, dir, "stats-recap-light-end.png", tt.Image())
 }

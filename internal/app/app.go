@@ -331,34 +331,34 @@ type app struct {
 	settingSaves   map[*library]<-chan struct{} // source save order, main thread only
 	settingPending map[string]*settingWrite     // last queued value per source/key
 
-	trackList        ui.ListState
+	trackList        trackList
 	rowKeys          trackRowKeys
 	pageFocus        trackRowFocus
-	pageFocusHandle  ui.Handle
+	pageFocusHandle  ui.Element
 	artistTab        int
 	restoreArtistTab bool
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
-	pageScroll ui.ScrollState
-	navScroll  ui.ScrollState
+	pageScroll *ui.ScrollState
+	navScroll  *ui.ScrollState
 	scrolled   pageIdentity // the page trackList and pageScroll are of
 	positions  []pagePosition
 
 	mineCollapsed, savedCollapsed bool
 
 	query     string
-	searchBox ui.Handle
+	searchBox ui.Element
 	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
 	localSearch localSearchState
 
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
-	settingsSearchBox     ui.Handle
+	settingsSearchBox     ui.Element
 	settingsUnderTop      bool    // the settings' page has scrolled under its top edge
 	settingsTop           float32 // where the settings' content starts under its header
 	settingsTOCAt         string  // the section the page's table of contents marks
 	settingsJump          string  // the section a table of contents click asked to show
-	settingsScroll        ui.ScrollState
+	settingsScroll        *ui.ScrollState
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
 	betterLyricsOverrides *betterlyrics.OverrideStore
@@ -398,7 +398,7 @@ type app struct {
 	npFrom          ui.Rect // the player bar's cover, which it grows out of
 	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
 	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	lyricScroll     ui.ScrollState
+	lyricScroll     *ui.ScrollState
 	lyricGlide      lyricGlide
 	lyricAt         int
 	lyricTrack      string
@@ -412,7 +412,7 @@ type app struct {
 	stageVideoDraft stageVideoDraft
 	sharing         *shareDraft
 	queueOpen       *ui.Signal[bool]
-	queueButton     ui.Handle
+	queueButton     ui.Element
 	queueDrawer     queueViewState
 	queuePaneView   queueViewState
 	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
@@ -728,6 +728,8 @@ func Run() error {
 		lyricAt:     -1,
 		queueAt:     -1,
 		cacheUsed:   -1,
+		pageScroll:  ui.NewScrollState(),
+		navScroll:   ui.NewScrollState(),
 		logPath:     logPath,
 	}
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))

@@ -21,7 +21,7 @@ type localSearchState struct {
 	open    *ui.Signal[bool]
 	query   string
 	applied string // 上一次用于过滤的关键词，变化时列表回到顶部
-	box     ui.Handle
+	box     ui.Element
 
 	// 歌单只载入了第一页时，可以按需再拉一页继续搜；noMore 由音源的
 	// 回答或空页确定，避免按钮点了却不再前进。
@@ -135,7 +135,7 @@ func (a *app) pageSearchRow(tracks []music.Track, shown *[]music.Track, loading 
 			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep s.query in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
 			in := ui.TextInput(&s.query).
-				Placeholder(placeholder).Key("page-search").Bind(&s.box).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(28), style.FontSize(13)).
+				Placeholder(placeholder).Key("page-search").Ref(&s.box).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(28), style.FontSize(13)).
 				Label(placeholder).AutoFocus()
 			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(8.5)).IgnoreInput(true)
@@ -179,7 +179,9 @@ func (a *app) pageSearchRow(tracks []music.Track, shown *[]music.Track, loading 
 		// 结果位置随行数变化，换了关键词就回到列表顶部。
 		if q != s.applied {
 			s.applied = q
-			a.trackList.ScrollTo(0, style.Start)
+			if a.trackList != nil {
+				a.trackList.ScrollTo(0, style.Start)
+			}
 		}
 		*shown = filterTracks(q, tracks)
 		if loading {

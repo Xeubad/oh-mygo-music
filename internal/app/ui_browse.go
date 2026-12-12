@@ -295,12 +295,10 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 			keys[index+1] = key
 		}
 	}
-	a.trackList.Key = func(index int) any { return keys[index] }
 	a.rowKeys = trackRowKeys{}
 	now := c.Now()
-	// TODO(mygo 1.0): ui.List takes the items and a key in 1.0, not a *ListState: ui.List(items, func(it T) K { … }, func(it T, r ui.ListRow) { … }); what ListState held are the list's methods (.Select, .SelectMany, .FollowEnd, .RowHeight…)
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.List(&a.trackList, rows, func(i int) {
+	list := ui.List(keys, func(key any) any { return key }, func(_ any, lr ui.ListRow) {
+		i := lr.Index()
 		if i == 0 {
 			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
 				a.startMark()
@@ -337,8 +335,11 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		default:
 			a.browseSectionRow(pageID, sec, r, cols, artistCols)
 		}
-	}).Key(a.route).
+	})
+	list.Key(a.route).
 		Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	list.TrackScroll(a.pageScroll)
+	a.trackList = list
 }
 
 // browseSectionRow 让详情页追加区块沿用浏览页的卡片、链接和交互。
