@@ -467,11 +467,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 			*collapsed = !*collapsed
 		})
 		b.Expanded(!*collapsed)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if b.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			b.Style(style.Background(p.hover))
-		}
+		b.Style(style.Hover(style.Background(p.hover)))
 		b.Children(func() {
 			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))

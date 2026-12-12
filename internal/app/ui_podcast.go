@@ -388,11 +388,7 @@ func (a *app) episodeRow(d *showData, i int, cur *music.Track) {
 func (a *app) showRow(show *music.Show) {
 	p := a.pal
 	row := ui.ButtonBase().Style(style.Padding(10, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(show.Name)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if row.Hovered() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row.Style(style.Background(p.hover))
-	}
+	row.Style(style.Hover(style.Background(p.hover)))
 	row.Children(func() {
 		a.cover(show.ImageURL, 160, 64, 8)
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {

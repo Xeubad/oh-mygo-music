@@ -341,11 +341,7 @@ func (a *app) mvDialogView() {
 							lastSource = source
 						}
 						item := ui.ButtonBase().Key(i).Style(style.Width(style.Fill), style.Height(style.Fill), style.Direction(style.Vertical), style.Align(style.Start), style.Padding(10, 12), style.Radius(10), style.Gap(3)).FocusRing(false).Label(row.Title)
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if item.Hovered() {
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							item.Style(style.Background(p.hover.Over(p.bg)))
-						}
+						item.Style(style.Hover(style.Background(p.hover.Over(p.bg))))
 						item.Children(func() {
 							ui.Text(row.Title).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
 							if row.Uploader != "" {

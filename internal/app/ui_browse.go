@@ -538,11 +538,7 @@ func (a *app) browseHeading(sec *music.Section, margin float32, controls func())
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if sec.MorePage != "" {
 			more := ui.ButtonBase().Key("more").Style(style.Padding(2, 8), style.Radius(6)).FocusRing(false).Label(T("See All"))
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if more.Hovered() {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				more.Style(style.Background(a.pal.hover))
-			}
+			more.Style(style.Hover(style.Background(a.pal.hover)))
 			more.Children(func() {
 				// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("See All")).Style(style.FontSize(13), style.TextColor(a.pal.muted))
