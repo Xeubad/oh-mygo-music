@@ -244,9 +244,9 @@ func (a *app) uploadAskDialog() {
 	for _, id := range ask.targets {
 		names = append(names, T(platformName(id)))
 	}
-	open := true
+	open := ui.NewSignal(true)
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
 		panel.Style(s.Width(420)).Padding(18, 20).Gap(12).Radius(16).
 			Background(p.bg).Border(1, p.hairline).TextColor(p.text)
@@ -260,7 +260,7 @@ func (a *app) uploadAskDialog() {
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(T("Cancel")).Key("upload-ask-cancel").OnClick(func() {
-				open = false
+				open.Set(false)
 			})
 			// TODO(mygo 1.0): this handler changes a.settings.UploadSkipPublicConfirm, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(T("Publish")).Key("upload-ask-go").OnClick(func() {
@@ -269,12 +269,12 @@ func (a *app) uploadAskDialog() {
 					a.changed()
 				}
 				ask.run(ask.targets)
-				open = false
+				open.Set(false)
 			})
 		})
-	}).Key("upload-ask")
+	})
 
-	if !open {
+	if !open.Get() {
 		a.uploadAsk = nil
 	}
 }

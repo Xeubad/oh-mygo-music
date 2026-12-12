@@ -19,7 +19,7 @@ func (a *app) recognitionEntry() {
 	p := a.pal
 	b := ui.ButtonBase().Key("recognize-song").Style(style.Height(32), style.Radius(9), style.Padding(0, 10, 0, 10), style.Gap(8), style.Align(style.Center), style.Margin(0, 0, 14, 0)).FocusRing(false).
 		Label(T("Listen for a song")).Tooltip(T("Recognize the song that's playing"))
-	if a.recognition.open {
+	if ensureSignal(a.recognition.open).Get() {
 		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 		b.Style(style.Background(p.accent.Alpha(0.14))).Border(1, p.accent.Alpha(0.5))
@@ -30,7 +30,7 @@ func (a *app) recognitionEntry() {
 	}
 	b.Children(func() {
 		color := p.muted
-		if a.recognition.open {
+		if ensureSignal(a.recognition.open).Get() {
 			color = p.accent
 		}
 		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -60,7 +60,7 @@ func (a *app) recognitionDialog() {
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(10)).Children(func() { a.recognitionBody(d) })
 		})
-	}).Key("recognition")
+	})
 
 	if wasOpen && !a.recognition.open {
 		a.stopRecognition()

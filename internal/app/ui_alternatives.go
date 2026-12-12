@@ -113,10 +113,10 @@ func (a *app) loadAlternatives(d *alternativeState, finder music.AlternativeFind
 func (a *app) alternativesView() {
 	c := ui.Current()
 	d := a.alternatives
-	open := d != nil && a.alternativesCurrent(d)
+	open := ui.NewSignal(d != nil && a.alternativesCurrent(d))
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
@@ -176,20 +176,20 @@ func (a *app) alternativesView() {
 					if row.Clicked() && a.alternativesCurrent(d) {
 						// shortcut: 其他版本直接替换队列，需要保留原队列时再升级为插入或单项替换。
 						a.pl.PlayTrack(d.tracks, i)
-						open = false
+						open.Set(false)
 					}
 				}
 			})
 			ui.Row().Style(s.Justify(s.End)).Children(func() {
 				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				ui.Button(T("Close")).Key("close").OnClick(func() {
-					open = false
+					open.Set(false)
 				})
 			})
 		})
-	}).Key("other-versions-dialog")
+	})
 
-	if !open {
+	if !open.Get() {
 		a.alternatives = nil
 	}
 }

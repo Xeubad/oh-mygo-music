@@ -53,10 +53,10 @@ func (a *app) playbackSwitchCurrent(d *playbackSwitchDialog) bool {
 func (a *app) playbackSwitchView() {
 	c := ui.Current()
 	d := a.playbackSwitch
-	open := d != nil && a.playbackSwitchCurrent(d)
+	open := ui.NewSignal(d != nil && a.playbackSwitchCurrent(d))
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
@@ -119,7 +119,7 @@ func (a *app) playbackSwitchView() {
 							}
 						}) {
 							a.toast = T("Switching source…")
-							open = false
+							open.Set(false)
 						}
 					}
 				}
@@ -131,13 +131,13 @@ func (a *app) playbackSwitchView() {
 			ui.Row().Style(s.Justify(s.End)).Children(func() {
 				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				ui.Button(T("Close")).Key("close").OnClick(func() {
-					open = false
+					open.Set(false)
 				})
 			})
 		})
-	}).Key("playback-source-switch")
+	})
 
-	if !open {
+	if !open.Get() {
 		a.playbackSwitch = nil
 	}
 }

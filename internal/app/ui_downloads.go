@@ -343,7 +343,7 @@ func (a *app) downloadPromptDialog() {
 				a.confirmDownloadPrompt()
 			})
 		})
-	}).Key("download-prompt")
+	})
 
 }
 

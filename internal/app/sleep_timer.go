@@ -30,7 +30,7 @@ type sleepTimerState struct {
 	mode          sleepMode
 	deadline      time.Time // 使用 Round(0) 剥离单调时钟，确保系统休眠期间按实际墙钟时间流逝
 	waitingForEnd bool      // 倒计时已结束，正在等待当前播放曲目播完
-	open          bool
+	open          *ui.Signal[bool]
 	anchor        string
 	customMinutes string
 	customError   string
@@ -268,15 +268,15 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 		})
 	}
 	if button.Clicked() {
-		if a.sleep.open && a.sleep.anchor == kind {
-			a.sleep.open = false
+		if a.sleep.open.Get() && a.sleep.anchor == kind {
+			ensureSignal(a.sleep.open).Set(false)
 		} else {
-			a.sleep.open = true
+			ensureSignal(a.sleep.open).Set(true)
 			a.sleep.anchor = kind
 			a.sleep.customError = ""
 		}
 	}
-	open := a.sleep.open && a.sleep.anchor == kind
+	open := a.sleep.open.Get() && a.sleep.anchor == kind
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(button, &open, func(panel ui.Element) {
@@ -284,7 +284,7 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("sleep-timer-popover")
 
 	if wasOpen && !open {
-		a.sleep.open = false
+		ensureSignal(a.sleep.open).Set(false)
 	}
 }
 

@@ -185,10 +185,10 @@ func (a *app) postResourceComment(cs *commentState) {
 func (a *app) resourceCommentsView() {
 	c := ui.Current()
 	d := a.resourceComments
-	open := d != nil && a.resourceCommentsCurrent(&d.comments)
+	open := ui.NewSignal(d != nil && a.resourceCommentsCurrent(&d.comments))
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
 		w, h := sz.Width, sz.Height
@@ -206,7 +206,7 @@ func (a *app) resourceCommentsView() {
 				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				iconButton(iconX, 18, p.muted, T("Close")).Key("close-resource-comments").OnClick(func() {
-					open = false
+					open.Set(false)
 				})
 			})
 			a.commentBox(cs)
@@ -244,9 +244,9 @@ func (a *app) resourceCommentsView() {
 				})
 			})
 		})
-	}).Key("resource-comments-dialog")
+	})
 
-	if !open {
+	if !open.Get() {
 		a.resourceComments = nil
 	}
 }

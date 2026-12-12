@@ -18,7 +18,7 @@ import (
 // 是否展开，默认收起，页面顶部不占位置。
 type localSearchState struct {
 	key     string
-	open    bool
+	open    *ui.Signal[bool]
 	query   string
 	applied string // 上一次用于过滤的关键词，变化时列表回到顶部
 	box     ui.Handle
@@ -54,11 +54,11 @@ func (a *app) localSearchFor() *localSearchState {
 // toggleLocalSearch shows or puts away the page's find bar.
 func (a *app) toggleLocalSearch() {
 	s := a.localSearchFor()
-	if s.open {
+	if ensureSignal(s.open).Get() {
 		a.closeLocalSearch()
 		return
 	}
-	s.open = true
+	ensureSignal(s.open).Set(true)
 }
 
 func (a *app) closeLocalSearch() {

@@ -18,7 +18,7 @@ var cardTemplates = []struct{ id, label string }{
 func (a *app) shareDialog() {
 	c := ui.Current()
 	draft := a.sharing
-	if draft == nil || !draft.open {
+	if draft == nil || !!ensureSignal(draft.open).Get() {
 		return
 	}
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
@@ -26,9 +26,9 @@ func (a *app) shareDialog() {
 	width, height := sz.Width, sz.Height
 	palette := a.pal
 	// 面板可见性与任务生命周期分离，Escape 或遮罩只关闭编辑页。
-	open := draft.open
+	open := ensureSignal(draft.open)
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.5)))
 		panel.Style(style.Width(min(1040, width-48))).Padding(20, 24).Radius(20).Gap(14).Background(palette.bg).Border(1, palette.hairline)
 		ui.Row().Style(style.Align(style.Center), style.Gap(16)).Children(func() {
@@ -44,7 +44,7 @@ func (a *app) shareDialog() {
 			// TODO(mygo 1.0): this handler changes draft.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			iconButton(iconX, 20, palette.muted, T("Close Share Card")).Key("close-share").OnClick(func() {
-				draft.open = false
+				ensureSignal(draft.open).Set(false)
 			})
 		})
 		a.shareControls(draft)
@@ -208,12 +208,12 @@ func (a *app) shareDialog() {
 				})
 			})
 		})
-	}).Key("share-card")
+	})
 
-	if !open {
-		draft.open = false
+	if !open.Get() {
+		ensureSignal(draft.open).Set(false)
 	}
-	if !draft.open {
+	if !!ensureSignal(draft.open).Get() {
 		a.stopSharePreview(draft)
 		if a.sharing == draft && draft.backgroundTask == nil {
 			a.sharing = nil

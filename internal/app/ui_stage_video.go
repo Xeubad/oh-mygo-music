@@ -22,7 +22,7 @@ var findStageVideoFFmpeg = stagevideo.FindFFmpeg
 
 // stageVideoDraft 是导出面板里正在选的值；开始导出前不写回任何全局设置。
 type stageVideoDraft struct {
-	open      bool
+	open      *ui.Signal[bool]
 	track     music.Track
 	style     string
 	bg        string
@@ -129,7 +129,7 @@ func (a *app) stageVideoBackgroundButton(d *stageVideoDraft) ui.Element {
 func (a *app) stageVideoDialog() {
 	c := ui.Current()
 	d := &a.stageVideoDraft
-	if !d.open {
+	if !!ensureSignal(d.open).Get() {
 		return
 	}
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
@@ -139,7 +139,7 @@ func (a *app) stageVideoDialog() {
 	p := a.pal
 	open := d.open
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
 		panel.Style(s.Width(width)).Height(min(620, h-32)).Padding(16, 20).Gap(12).
 			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
@@ -156,7 +156,7 @@ func (a *app) stageVideoDialog() {
 			// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			iconButton(iconX, 18, p.muted, T("Close")).Key("close").OnClick(func() {
-				open = false
+				open.Set(false)
 			})
 		})
 		// 和律动设置用同一个带预览、可折叠分组的样式网格。
@@ -264,14 +264,14 @@ func (a *app) stageVideoDialog() {
 			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("You can keep listening while it exports")).Style(s.FontSize(11.5), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 			ui.Button(T("Cancel")).Key("cancel").OnClick(func() {
-				open = false
+				open.Set(false)
 			})
 			ui.Button(T("Export")).Key("start").OnClick(func() {
 				a.beginStageVideoExport(*d)
-				open = false
+				open.Set(false)
 			})
 		})
-	}).Key("stage-video")
+	})
 
 	d.open = open
 }
@@ -279,7 +279,7 @@ func (a *app) stageVideoDialog() {
 // beginStageVideoExport 先让听众选保存位置，再把任务挂到后台；导出期间
 // 主播放器完全不被占用。
 func (a *app) beginStageVideoExport(d stageVideoDraft) {
-	a.stageVideoDraft.open = false
+	ensureSignal(a.stageVideoDraft.open).Set(false)
 	// 勾了投稿平台就先确认一次公开投递，用户可以在对话框里关掉以后的询问。
 	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
 		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {
@@ -420,7 +420,7 @@ func (a *app) stageVideoDownloadDialog() {
 	p := a.pal
 	open := true
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(&open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -443,7 +443,7 @@ func (a *app) stageVideoDownloadDialog() {
 				a.beginStageVideoTask(d, out)
 			})
 		})
-	}).Key("stagevideo-ffmpeg-dialog")
+	})
 
 	if !open {
 		a.stageVideoDownload = nil

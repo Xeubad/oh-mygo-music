@@ -17,7 +17,7 @@ import (
 
 // nameDialog asks for a playlist's name: a new one's, or one's new name.
 type nameDialog struct {
-	open   bool
+	open   *ui.Signal[bool]
 	name   string
 	rename string       // the playlist renamed, or "" to make one
 	add    *music.Track // the song to add to the playlist made, if any
@@ -26,7 +26,7 @@ type nameDialog struct {
 
 // deleteDialog asks whether to delete one of the listener's playlists.
 type deleteDialog struct {
-	open bool
+	open *ui.Signal[bool]
 	id   string
 	name string
 }
@@ -164,12 +164,12 @@ func (a *app) newPlaylist(tr *music.Track) {
 	if !a.can("createPlaylist") {
 		return
 	}
-	a.naming = nameDialog{open: true, add: tr}
+	a.naming = nameDialog{open: ui.NewSignal(true), add: tr}
 }
 
 // startRename asks for a new name for the listener's playlist pl.
 func (a *app) startRename(pl *music.Playlist) {
-	a.naming = nameDialog{open: true, name: pl.Name, rename: pl.ID}
+	a.naming = nameDialog{open: ui.NewSignal(true), name: pl.Name, rename: pl.ID}
 }
 
 // submitName makes the playlist named, or renames one: at once in the app,
@@ -183,7 +183,7 @@ func (a *app) submitName() {
 	}
 	if d.rename != "" {
 		id := d.rename
-		d.open = false
+		ensureSignal(d.open).Set(false)
 		pl := a.editable(id)
 		if pl == nil || pl.Name == name {
 			return
@@ -214,7 +214,7 @@ func (a *app) submitName() {
 				return
 			}
 			a.sourceResult(lib, "Create Playlist", err)
-			a.naming.open = false
+			ensureSignal(a.naming.open).Set(false)
 			pl.Mine = true
 			lib.mine = slices.Insert(slices.Clone(lib.mine), 0, *pl)
 			pl.Tracks = nil
@@ -229,7 +229,7 @@ func (a *app) submitName() {
 
 // confirmDelete asks whether to delete the listener's playlist pl.
 func (a *app) confirmDelete(pl *music.Playlist) {
-	a.deleting = deleteDialog{open: true, id: pl.ID, name: pl.Name}
+	a.deleting = deleteDialog{open: ui.NewSignal(true), id: pl.ID, name: pl.Name}
 }
 
 // deleteChosen deletes the playlist the dialog asked about: at once from
@@ -238,7 +238,7 @@ func (a *app) confirmDelete(pl *music.Playlist) {
 func (a *app) deleteChosen() {
 	id := a.deleting.id
 	lib := a.library
-	a.deleting.open = false
+	ensureSignal(a.deleting.open).Set(false)
 	i := slices.IndexFunc(lib.mine, func(pl music.Playlist) bool { return pl.ID == id })
 	if i < 0 {
 		return
@@ -509,7 +509,7 @@ func (a *app) playlistNameDialog() {
 	p := a.pal
 	d := &a.naming
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -532,7 +532,7 @@ func (a *app) playlistNameDialog() {
 			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				d.open = false
+				ensureSignal(d.open).Set(false)
 			})
 			ok := pillButton(nil, action, p.accent, p.onAccent).Key("ok")
 			if strings.TrimSpace(d.name) == "" {
@@ -543,7 +543,7 @@ func (a *app) playlistNameDialog() {
 				a.submitName()
 			})
 		})
-	}).Key("playlist-name")
+	})
 
 }
 
@@ -553,7 +553,7 @@ func (a *app) deletePlaylistDialog() {
 	p := a.pal
 	d := &a.deleting
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -566,12 +566,12 @@ func (a *app) deletePlaylistDialog() {
 			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				d.open = false
+				ensureSignal(d.open).Set(false)
 			})
 			pillButton(nil, T("Delete"), p.accent, p.onAccent).Key("ok").OnClick(func() {
 				a.deleteChosen()
 			})
 		})
-	}).Key("playlist-delete")
+	})
 
 }

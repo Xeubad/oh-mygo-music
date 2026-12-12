@@ -57,7 +57,7 @@ func playlistMatch(query, name string) bool {
 // playlists: searchable for a long list, which a submenu overflowed, and
 // saying which playlists the songs are already in.
 type playlistPickState struct {
-	open   bool
+	open   *ui.Signal[bool]
 	lib    *library
 	tracks []music.Track
 	pid    string // the playlist the songs are listed in, if any
@@ -70,7 +70,7 @@ func (a *app) openPlaylistPick(lib *library, pid string, tracks ...music.Track) 
 	if lib == nil || len(tracks) == 0 || !lib.can("addToPlaylist") {
 		return
 	}
-	a.playlistPick = playlistPickState{open: true, lib: lib, pid: pid, tracks: slices.Clone(tracks)}
+	a.playlistPick = playlistPickState{open: ui.NewSignal(true), lib: lib, pid: pid, tracks: slices.Clone(tracks)}
 }
 
 // playlistPickChoices are the playlists the dialog offers for query: the listener's
@@ -108,17 +108,17 @@ func playlistHasTracks(lib *library, pl music.Playlist, tracks []music.Track) bo
 func (a *app) playlistPickView() {
 	c := ui.Current()
 	d := &a.playlistPick
-	if !d.open {
+	if !!ensureSignal(d.open).Get() {
 		return
 	}
 	lib := d.lib
 	if lib == nil || !a.pluginEnabled(lib) {
-		d.open = false // 来源被停用或移除后，不再往它写
+		ensureSignal(d.open).Set(false) // 来源被停用或移除后，不再往它写
 		return
 	}
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
@@ -148,7 +148,7 @@ func (a *app) playlistPickView() {
 				shown++
 				if a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false) {
 					tr := d.tracks[0]
-					d.open = false
+					ensureSignal(d.open).Set(false)
 					a.newPlaylist(&tr)
 				}
 			}
@@ -162,7 +162,7 @@ func (a *app) playlistPickView() {
 				if a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added) {
 					pid := pl.ID
 					tracks := slices.Clone(d.tracks)
-					d.open = false
+					ensureSignal(d.open).Set(false)
 					if len(tracks) == 1 {
 						a.addTo(lib, pid, &tracks[0])
 					} else {
@@ -175,7 +175,7 @@ func (a *app) playlistPickView() {
 				ui.Text(T("No playlists match")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
 			}
 		})
-	}).Key("playlist-pick")
+	})
 
 }
 

@@ -16,7 +16,7 @@ type roamState struct {
 	picks    map[string]string        // 来源 -> 站点 ID；有值即参与
 	weights  map[string]int           // 每个来源每轮取几首，1–3
 	closed   map[string]bool          // 用户主动关掉的来源，站点晚到也不自动补回
-	config   bool                     // 来源配置弹层打开
+	config   *ui.Signal[bool]         // 来源配置弹层打开
 	starting bool                     // 正在等第一批推荐
 	started  bool                     // 首批已开播
 	epoch    uint64                   // 本轮启动，丢弃上一轮迟到的回包
@@ -308,12 +308,12 @@ func (a *app) roamPlatforms() {
 // roamConfigView 是来源配置弹层：每个平台一张卡，选站点、频率或关闭。
 func (a *app) roamConfigView() {
 	c := ui.Current()
-	if !a.roam.config {
+	if !a.roam.config.Get() {
 		return
 	}
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep a.roam.config in a *ui.Signal and pass it
-	ui.DialogBase(&a.roam.config, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(a.roam.config), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
@@ -368,7 +368,7 @@ func (a *app) roamConfigView() {
 				ui.Text(T("No source can roam yet")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
 			}
 		})
-	}).Key("roam-config")
+	})
 
 }
 

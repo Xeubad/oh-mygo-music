@@ -307,7 +307,7 @@ func (a *app) playlistPage() {
 	s := a.localSearchFor()
 	var tracks []music.Track
 	header := func() { a.playlistHeader(pl, tracks, a.toggleLocalSearch) }
-	if !s.open {
+	if !!ensureSignal(s.open).Get() {
 		tracks = pl.Tracks
 		// 推荐只追加到普通列表；搜索结果与继续搜索操作保留自己的页尾。
 		a.trackRows(tracks, true, header, a.resourceSectionRows(pl.Sections)...)
@@ -368,7 +368,7 @@ func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch 
 				}
 				if len(tracks) > 0 {
 					color := p.muted
-					if a.localSearch.open {
+					if ensureSignal(a.localSearch.open).Get() {
 						color = p.accent
 					}
 					iconButton(iconSearch, 16, color, T("Search Songs")).Key("search-songs").OnClick(func() {
@@ -513,7 +513,7 @@ func (a *app) likedPage() {
 					ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
 						a.playButtons(tracks)
 						color := p.muted
-						if s.open {
+						if ensureSignal(s.open).Get() {
 							color = p.accent
 						}
 						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
@@ -537,11 +537,11 @@ func (a *app) likedPage() {
 		a.pageFoot(&lib.likedPaged, func() { a.loadLikedPage(lib) })
 		if len(lib.likedList) == 0 {
 			a.empty(T("Songs you like will show here"))
-		} else if s.open && len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
+		} else if ensureSignal(s.open).Get() && len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
 			a.noMatchNote()
 		}
 	}
-	if !s.open {
+	if !!ensureSignal(s.open).Get() {
 		tracks = lib.likedList
 		a.trackRows(tracks, true, header, footer)
 		return

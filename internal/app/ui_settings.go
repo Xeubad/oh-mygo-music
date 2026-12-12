@@ -1040,7 +1040,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		})
 		// 设置是独立窗口，登录内容在分组里展开，主窗口的弹窗看不到这里。
 		block(T("Bilibili Account"), func() {
-			if !a.mvLogin.open || !a.mvLogin.inline {
+			if !a.mvLogin.open.Get() || !a.mvLogin.inline {
 				return
 			}
 			ui.Column().Style(mygostyle.Padding(12, 16), mygostyle.Gap(10)).Children(func() {
@@ -1337,7 +1337,7 @@ func (a *app) pluginEnabled(lib *library) bool { return slices.Contains(a.libs, 
 // pluginSwitch turns a plugin on or off; the last one on stays.
 func (a *app) pluginSwitch(lib *library) {
 	on := ui.NewSignal(a.pluginEnabled(lib))
-	last := on && len(a.libs) == 1
+	last := on.Get() && len(a.libs) == 1
 	// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 	// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too

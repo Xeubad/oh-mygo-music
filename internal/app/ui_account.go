@@ -27,7 +27,7 @@ func mygoOpenFolders(a *app) ([]string, error) {
 // signInDialog is signing in to a source. The source does it its own way, in
 // the listener's browser or wherever, which can take minutes.
 type signInDialog struct {
-	open    bool
+	open    *ui.Signal[bool]
 	lib     *library
 	waiting bool
 	gen     int // counts the ones started, to tell the last
@@ -115,7 +115,7 @@ func (a *app) promptSignIn(lib *library) {
 		return
 	}
 	a.showMain()
-	a.signIn = signInDialog{open: true, lib: lib, gen: a.signIn.gen + 1}
+	a.signIn = signInDialog{open: ui.NewSignal(true), lib: lib, gen: a.signIn.gen + 1}
 }
 
 // startSignIn signs in to the source asked about, off the main thread: it
@@ -161,7 +161,7 @@ func (a *app) startSignIn() {
 				return
 			}
 			if current {
-				a.signIn.open = false
+				ensureSignal(a.signIn.open).Set(false)
 			}
 			lib.account = acc
 			a.afterAccount(lib)
@@ -211,7 +211,7 @@ func (a *app) signInDialog(p palette) {
 	c := ui.Current()
 	d := &a.signIn
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// What it holds changes its height, and it follows at once: a spring
 		// moved it, and its text with it, by fractions of a pixel for as long
@@ -263,7 +263,7 @@ func (a *app) signInDialog(p palette) {
 			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				d.open = false
+				ensureSignal(d.open).Set(false)
 				// Its page goes too. Put away otherwise, the dialog leaves it to
 				// finish signing in on.
 				if d.lib != nil {
@@ -275,7 +275,7 @@ func (a *app) signInDialog(p palette) {
 				a.startSignIn()
 			}
 		})
-	}).Key("sign-in")
+	})
 
 }
 

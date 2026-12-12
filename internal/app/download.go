@@ -155,7 +155,7 @@ type downloadPromptItem struct {
 
 // downloadPromptState 保存单曲或批量下载前确认弹窗的临时状态。
 type downloadPromptState struct {
-	open          bool
+	open          *ui.Signal[bool]
 	generation    uint64
 	batch         bool
 	items         []downloadPromptItem

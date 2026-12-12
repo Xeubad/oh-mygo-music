@@ -15,7 +15,7 @@ import (
 // mvDialogState 是 MV 绑定面板的状态。搜索和写入绑定都在后台，
 // 结果通过 post 回到主线程，避免网络请求卡住视图。
 type mvDialogState struct {
-	open       bool
+	open       *ui.Signal[bool]
 	track      *music.Track
 	query      string
 	busy       bool
@@ -185,7 +185,7 @@ func (a *app) openMVDialog(tr *music.Track) {
 	}
 	query := strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
 	track := *tr
-	a.mvDialog = mvDialogState{open: true, track: &track, query: query}
+	a.mvDialog = mvDialogState{open: ui.NewSignal(true), track: &track, query: query}
 	a.ensureMVStore()
 	if a.mvStore != nil && a.mvStore.HasOtherSourceBinding(track.Source, track.Name, track.ArtistNames()) {
 		a.mvDialog.hint = T("Another source has an MV for this song.")
@@ -255,7 +255,7 @@ func (a *app) bindMV(c mv.Candidate) {
 		d.bindErr = T("Couldn't save the MV.")
 		return
 	}
-	d.open = false
+	ensureSignal(d.open).Set(false)
 	a.closeMV()
 }
 
@@ -263,7 +263,7 @@ func (a *app) mvDialogView() {
 	p := a.pal
 	d := &a.mvDialog
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -290,7 +290,7 @@ func (a *app) mvDialogView() {
 							a.signOutMV()
 						})
 					} else if pillButton(nil, T("Sign In"), p.hover.Over(p.bg), p.text).Key("mv-login-open").Clicked() {
-						a.mvDialog.open = false
+						ensureSignal(a.mvDialog.open).Set(false)
 						a.openMVLogin()
 					}
 				})
@@ -366,12 +366,12 @@ func (a *app) mvDialogView() {
 				ui.Row().Style(style.Justify(style.End)).Children(func() {
 					// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 					pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("mv-close").OnClick(func() {
-						d.open = false
+						ensureSignal(d.open).Set(false)
 					})
 				})
 			})
 		})
-	}).Key("mv-binding")
+	})
 
 }
 

@@ -111,7 +111,7 @@ const (
 
 // recognitionState is the panel and the round behind it. Main thread only.
 type recognitionState struct {
-	open       bool
+	open       *ui.Signal[bool]
 	phase      recPhase
 	internal   bool      // 识别的是应用内正在播放的音频，而不是周围的声音
 	source     recSource // 用户显式选的来源；recSourceAuto 表示跟随隐式默认

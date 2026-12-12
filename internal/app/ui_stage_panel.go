@@ -102,7 +102,7 @@ func (a *app) saveStageDisplay() {
 
 func (a *app) stagePanel() {
 	c := ui.Current()
-	if !a.stagePanelOpen {
+	if !a.stagePanelOpen.Get() {
 		a.stagePreview = stagePreviewMotion{}
 		return
 	}
@@ -116,7 +116,7 @@ func (a *app) stagePanel() {
 	width := min(816, w-32)
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep a.stagePanelOpen in a *ui.Signal and pass it
-	ui.DialogBase(&a.stagePanelOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(a.stagePanelOpen), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, .38)))
 		panel.Label(T("Stage Style")).Width(width).Height(min(582, h-32)).Padding(16, 20).Gap(12).
 			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
@@ -148,7 +148,7 @@ func (a *app) stagePanel() {
 			a.saveStageChoice(id, "")
 		})
 		a.stagePanelOptions()
-	}).Key("stage-panel")
+	})
 
 }
 

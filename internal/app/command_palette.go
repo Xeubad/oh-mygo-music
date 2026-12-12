@@ -13,7 +13,7 @@ import (
 
 // TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 type commandPaletteState struct {
-	open      bool
+	open      *ui.Signal[bool]
 	query     string
 	at        int
 	lastQuery string
@@ -36,7 +36,7 @@ const (
 
 func (a *app) openCommandPalette() {
 	st := &a.commandPalette
-	if st.open {
+	if ensureSignal(st.open).Get() {
 		return
 	}
 	st.open, st.query, st.at, st.lastQuery = true, "", 0, ""
@@ -168,7 +168,7 @@ func (a *app) runCommandAt(i int) {
 func (a *app) commandPaletteView() {
 	c := ui.Current()
 	st := &a.commandPalette
-	if !st.open {
+	if !!ensureSignal(st.open).Get() {
 		return
 	}
 	p := a.pal
