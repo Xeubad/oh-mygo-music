@@ -36,7 +36,7 @@ func TestStageVideoAnalysisWaitsOnlyWhenRequested(t *testing.T) {
 	a := newTestApp()
 	a.stageWeb.beats.dir = t.TempDir()
 	job := &stageVideoJob{track: song("1", "demo"), options: stageVideoOptions{beats: true}, out: make(chan stageWebUpdate, 2)}
-	job.setAudioPath("tone.wav")
+	job.audioPath = "tone.wav"
 	a.stageVideo = job
 	defer a.stopStageVideo(job)
 	a.pushStageVideoScene(job)

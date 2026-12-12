@@ -33,6 +33,7 @@ var stageModels = []stageModel{
 }
 
 type stageAudioFile struct {
+	token                    string
 	track                    music.Track
 	path, recording, address string
 	cache                    *player.Cache
@@ -41,6 +42,7 @@ type stageBeatState struct {
 	dir    string
 	ready  atomic.Bool
 	audio  atomic.Pointer[stageAudioFile]
+	video  atomic.Pointer[stageAudioFile] // 导出和播放各持有一份只读快照，协议线程不直接读取当前任务。
 	cancel context.CancelFunc
 }
 
@@ -140,13 +142,18 @@ func (a *app) stageBeatMenu(m *ui.Menu) {
 	}
 }
 
+func newStageAudioFile(token string, epoch uint64) *stageAudioFile {
+	return &stageAudioFile{token: token, address: fmt.Sprintf("/analysis/%s/%d/audio", token, epoch)}
+}
+
 func (a *app) setStageAnalysisTrack(tr *music.Track, epoch uint64) {
 	s := &a.stageWeb
 	s.beats.audio.Store(nil)
 	if a.settings.StageBeatMode != "on" || !s.beats.ready.Load() {
 		return
 	}
-	audio := &stageAudioFile{track: *tr, cache: a.pl.Cache, address: fmt.Sprintf("/analysis/%s/%d/audio", s.token, epoch)}
+	audio := newStageAudioFile(s.token, epoch)
+	audio.track, audio.cache = *tr, a.pl.Cache
 	if tr.Source == local.ID && a.local != nil {
 		audio.path = a.local.TrackPath(tr.ID)
 	}
@@ -159,6 +166,12 @@ func (a *app) setStageAnalysisTrack(tr *music.Track, epoch uint64) {
 func (a *app) serveStageAnalysis(w http.ResponseWriter, r *http.Request) {
 	s := &a.stageWeb
 	rest, ok := strings.CutPrefix(r.URL.Path, "/analysis/"+s.token+"/")
+	audio := s.beats.audio.Load()
+	if !ok {
+		if audio = s.beats.video.Load(); audio != nil {
+			rest, ok = strings.CutPrefix(r.URL.Path, "/analysis/"+audio.token+"/")
+		}
+	}
 	if !ok || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
@@ -185,7 +198,7 @@ func (a *app) serveStageAnalysis(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f *os.File
-	if audio := s.beats.audio.Load(); audio != nil && audio.address == r.URL.Path {
+	if audio != nil && audio.address == r.URL.Path {
 		if audio.path != "" {
 			f, _ = os.Open(audio.path)
 		} else if audio.cache != nil {

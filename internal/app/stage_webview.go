@@ -123,9 +123,6 @@ func (a *app) registerStageProtocol() {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/analysis/"):
-			if a.serveStageVideoAnalysis(w, r) {
-				return
-			}
 			a.serveStageAnalysis(w, r)
 		case strings.HasPrefix(r.URL.Path, "/action/") && r.Method == http.MethodPost:
 			token, ok := stageVideoActionPath(r.URL.Path)
