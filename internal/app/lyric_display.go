@@ -99,13 +99,7 @@ func (a *app) lyricDisplayButton(track *music.Track) {
 	if button.Hovered() {
 		foreground = white
 	}
-	pose := s.Transform{}
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	if button.Pressed() {
-		pose.Scale = 0.97
-	}
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	button.AnimatePose(pose, ui.Snappy)
+	button.Style(s.Pressed(s.Scale(0.97)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 	button.Children(func() {
 		// TODO(mygo 1.0): .TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond})) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)

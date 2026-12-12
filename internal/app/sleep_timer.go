@@ -257,11 +257,7 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 			bg = accent.Alpha(0.22)
 		}
 		button.Style(style.Background(button.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})))
-		pose := style.Transform{}
-		if button.Pressed() {
-			pose.Scale = 0.94
-		}
-		button.AnimatePose(pose, ui.Snappy)
+		button.Style(style.Pressed(style.Scale(0.94)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 		button.Children(func() {
 			ui.Icon(iconSleep).Style(style.Width(14), style.Height(14))
 			ui.Text(status).Style(style.FontSize(11.5), style.FontWeight(650), style.FontFeatures("tnum"), style.SingleLine(true))
@@ -408,17 +404,8 @@ func (a *app) sleepTimerPopover(panel ui.Element, dark bool) {
 		for _, mins := range sleepPresetMinutes {
 			label := Tf("%dm", mins)
 			btn := ui.ButtonBase().Key(mins).Style(style.Grow(1), style.Basis(0), style.Height(30), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Label(label).FocusRing(false)
-			bg, fg := hover, ink
-			// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if btn.Pressed() {
-				bg = press
-			} else if btn.Hovered() {
-				bg = press
-			}
-			// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			btn.Style(style.Background(bg)).TextColor(fg).Children(func() {
+			// 悬停与按下是同一档底色，用状态样式表表达，不再逐帧查询。
+			btn.Style(style.Background(hover), style.Hover(style.Background(press)), style.Pressed(style.Background(press)), style.TextColor(ink)).Children(func() {
 				ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.SingleLine(true))
 			})
 			btn.OnClick(func() {
@@ -469,15 +456,8 @@ func (a *app) sleepTimerPopover(panel ui.Element, dark bool) {
 	if a.sleep.active {
 		cancelBtn := ui.ButtonBase().Key("sleep-cancel").Style(style.Height(32), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).
 			Label(T("Cancel Timer")).FocusRing(false)
-		bg := hover
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		if cancelBtn.Hovered() || cancelBtn.Pressed() {
-			bg = press
-		}
-		// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		cancelBtn.Style(style.Background(bg)).TextColor(ink).Children(func() {
+		// 悬停与按下是同一档底色，用状态样式表表达。
+		cancelBtn.Style(style.Background(hover), style.Hover(style.Background(press)), style.Pressed(style.Background(press)), style.TextColor(ink)).Children(func() {
 			ui.Text(T("Cancel Timer")).Style(style.FontSize(12.5), style.FontWeight(600), style.SingleLine(true))
 		})
 		cancelBtn.OnClick(func() {

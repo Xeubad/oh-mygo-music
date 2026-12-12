@@ -402,16 +402,14 @@ func (a *app) shareAction(label string, icon *ui.SVG, disabled, primary bool) ui
 	return button
 }
 
+// shareButtonFace 用状态样式表表达按下与悬停的底色，替掉 0.9 里逐帧
+// 查询 Pressed()/Hovered() 再算颜色的写法。
 func shareButtonFace(button ui.Element, base, hover, pressed style.Color) {
-	fill := base
-	if !button.IsDisabled() {
-		if button.Pressed() {
-			fill = pressed
-		} else if button.Hovered() {
-			fill = hover
-		}
-	}
-	button.Style(style.Background(button.AnimateColor("fill", fill, ui.Animation{Duration: 120 * time.Millisecond})))
+	button.Style(
+		style.Background(base),
+		style.Hover(style.Background(hover)),
+		style.Pressed(style.Background(pressed)),
+	)
 }
 
 func (a *app) shareField(title, value string, disabled bool, checked *bool) ui.Element {

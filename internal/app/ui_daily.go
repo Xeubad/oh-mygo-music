@@ -346,13 +346,7 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 	// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
 	b.Style(style.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond})))
-	pose := style.Transform{}
-	// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-	if b.Pressed() {
-		pose.Scale = 0.95
-	}
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	b.AnimatePose(pose, ui.Snappy)
+	b.Style(style.Pressed(style.Scale(0.95)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 	label := T("Play")
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 	switch {
