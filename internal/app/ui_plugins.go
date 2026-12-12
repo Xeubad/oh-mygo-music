@@ -43,7 +43,7 @@ type communityState struct {
 	pages    int // how many pages of it came
 	paged    paged
 	gen      int       // counts the lists asked for, for an answer about one before to be dropped
-	box      ui.Handle // the search field's input
+	box      ui.Element // the search field's input
 }
 
 // loadCommunity shows the list of the Community tab, asking GitHub for it anew
@@ -123,7 +123,7 @@ func (a *app) pluginsPage() {
 	top, bottom := a.insets()
 	// Keyed by the page, not its tab, for the tabs' capsule to slide over.
 	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key("plugins").TrackScroll(&a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key("plugins").TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
 		ui.Row().Style(style.Align(style.Center), style.Gap(12), style.Margin(0, 0, 18, 0)).Children(func() {
@@ -237,7 +237,7 @@ func (a *app) communitySearch(p palette) {
 	field.Children(func() {
 		// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep d.query in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-		in := ui.TextInputBase(&d.query).Key("search-plugins").Bind(&d.box)
+		in := ui.TextInputBase(&d.query).Key("search-plugins").Ref(&d.box)
 		// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
 		submitted = in.Submitted()
 		// TODO(mygo 1.0): .FontSize is an attribute now: put s.FontSize(…) in the element's Style, given a signal or a function of the state
@@ -728,17 +728,17 @@ func pluginIcon(lib *library) string {
 // pluginTile is the square at the start of a plugin's card: its icon, fading in
 // over its monogram, which stays where there's none, or it doesn't load.
 func (a *app) pluginTile(lib *library) {
-	var bmp *ui.Bitmap
-	if icon := pluginIcon(lib); icon != "" {
-		bmp = bitmap(a.art.get(sized(icon, pluginTileSize*3), false))
-	}
-	box := ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.NoShrink(true))
-	in := artIn(box, bmp)
-	box.Children(func() {
-		if in < 1 {
-			monogram(lib.name(), lib.id)
+	bmp := ui.NewMemo(func() *ui.Bitmap {
+		if icon := pluginIcon(lib); icon != "" {
+			return bitmap(a.art.watch(sized(icon, pluginTileSize*3), false))
 		}
-		artImage(bmp, 10, in)
+		return nil
+	})
+	box := ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.NoShrink(true))
+	in := artIn(bmp.Get)
+	box.Children(func() {
+		ui.Show(func() bool { return in.Get() < 1 }, func() { monogram(lib.name(), lib.id) })
+		artImage(bmp.Get, 10, in)
 	})
 }
 

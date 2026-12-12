@@ -10,7 +10,7 @@ type shortcutEditor struct {
 	recording shortcutAction
 	candidate string
 	held      ui.Key
-	handle    ui.Handle
+	handle    ui.Element
 	hadFocus  bool
 	confirm   bool
 	error     error
@@ -180,7 +180,7 @@ func (a *app) shortcutSettingsRow(p palette, id shortcutAction, label string) {
 				// TODO(mygo 1.0): .Border(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-				recorder := ui.ButtonBase().Key("recorder").Bind(&editor.handle).Label(Tf("Record %s", label)).
+				recorder := ui.ButtonBase().Key("recorder").Ref(&editor.handle).Label(Tf("Record %s", label)).
 					Style(s.MinWidth(136), s.Padding(6, 9), s.Radius(6), s.BorderWidth(1), s.BorderColor(p.accent), s.Background(p.hover))
 				recorder.Children(func() {
 					// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

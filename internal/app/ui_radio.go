@@ -157,7 +157,7 @@ func (a *app) stationsPage() {
 	}
 	top, bottom := a.insets()
 	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key(a.route).TrackScroll(&a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
 		// A few stations are ways of one radio, chosen with a switch by the heading;
@@ -241,19 +241,20 @@ func (a *app) radioCard(lib *library) {
 	if onRadio {
 		tr = pl.Current()
 	}
-	var art *artwork
-	if tr != nil {
-		art = a.art.get(sized(tr.Album.ImageURL, 600), true)
-	}
+	bg := ui.NewMemo(func() *ui.Bitmap {
+		if tr == nil {
+			return nil
+		}
+		return backdrop(a.art.watch(sized(tr.Album.ImageURL, 600), true))
+	})
 	// TODO(mygo 1.0): .Shadow(a.pal.cardShade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Box().Key("radio-card").Style(s.Height(320), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}))
-	in := artIn(card, backdrop(art))
+	in := artIn(bg.Get)
 	card.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if in < 1 {
+		ui.Show(func() bool { return in.Get() < 1 }, func() {
 			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Radius(24), ui.GradientFill(ui.LinearGradient{Angle: 135, Oklab: true, From: s.Oklch(0.42, 0.14, 20), To: s.Oklch(0.3, 0.1, 300)}))
-		}
-		artImage(backdrop(art), 24, in)
+		})
+		artImage(bg.Get, 24, in)
 		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Radius(24), ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 			{Color: s.RGBA(0, 0, 0, 0.35), At: 0},
 			{Color: s.RGBA(0, 0, 0, 0.1), At: 1},

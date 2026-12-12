@@ -308,12 +308,7 @@ func (a *app) cover(url string, px int, size, radius float32) ui.Element {
 	}
 	// Still loading: subscribe to this cover's signal and fade in when ready.
 	bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(key, false)) })
-	in := ui.AnimateTo(func() float32 {
-		if bmp.Get() != nil {
-			return 1
-		}
-		return 0
-	}, artFade)
+	in := artIn(bmp.Get)
 	showPlaceholder := ui.NewMemo(func() bool { return in.Get() < 1 })
 	box.Style(style.Background(func() style.Color {
 		if showPlaceholder.Get() {
@@ -328,46 +323,9 @@ func (a *app) cover(url string, px int, size, radius float32) ui.Element {
 				ui.LiveOpacity(func() float32 { return 1 - in.Get() }),
 			)
 		})
-		ui.Show(func() bool { return bmp.Get() != nil }, func() {
-			ui.Image(func() ui.ImageSource { return bmp.Get() }).Fit(ui.Cover).Style(
-				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-				style.Radius(radius),
-				ui.LiveOpacity(in),
-			)
-		})
+		artImage(bmp.Get, radius, in)
 	})
 	return box
-}
-
-// bitmap returns the cover of art, nil while it loads.
-func bitmap(art *artwork) *ui.Bitmap {
-	if art == nil {
-		return nil
-	}
-	return art.bmp
-}
-
-// backdrop returns the blurred cover of art, nil while it loads.
-func backdrop(art *artwork) *ui.Bitmap {
-	if art == nil {
-		return nil
-	}
-	return art.backdrop
-}
-
-// artFade is how an artwork fades in over its placeholder.
-var artFade = ui.Animation{Duration: 320 * time.Millisecond}
-
-// artImage fills its parent with bmp, its corners rounded by radius, fading in
-// via in (or shown directly if in is nil).
-func artImage(bmp *ui.Bitmap, radius float32) {
-	if bmp == nil {
-		return
-	}
-	ui.Image(bmp).Fit(ui.Cover).Style(
-		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-		style.Radius(radius),
-	)
 }
 
 // clock formats a duration as minutes and seconds.

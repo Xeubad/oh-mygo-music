@@ -49,14 +49,11 @@ func (a *app) coverFlightView() {
 	// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	box := ui.Box().Key("cover-flight").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(size), s.Height(size), s.Radius(radius), s.Overflow(s.Clip), s.Background(a.pal.hover))
 	box.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if bmp := bitmap(a.art.get(sized(f.img, 120), false)); bmp != nil {
-			artImage(bmp, radius, 1)
-		} else {
-			// TODO(mygo 1.0): .Size(size * 0.3) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(a.pal.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(f.img, 120), false)) })
+		artImage(bmp.Get, radius, nil)
+		ui.Show(func() bool { return bmp.Get() == nil }, func() {
 			ui.Icon(iconNote).Style(s.Width(size*0.3), s.Height(size*0.3), s.Align(s.Center), s.Justify(s.Center), s.TextColor(a.pal.faint))
-		}
+		})
 	})
 	// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 	c.Invalidate()

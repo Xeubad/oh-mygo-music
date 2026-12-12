@@ -130,7 +130,7 @@ func (a *app) searchField() {
 		}
 		// TODO(mygo 1.0): ui.ComboboxBase takes a signal in 1.0, not a pointer: keep a.query in a *ui.Signal and pass it
 		cb := ui.ComboboxBase(&a.query).Key("search")
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(10).MarginEnd(margin).
+		in := cb.Input.Ref(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(10).MarginEnd(margin).
 			Placeholder(T("Search")).FontSize(13).Label(T("Search"))
 		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(10), style.Top(8)).IgnoreInput(true)

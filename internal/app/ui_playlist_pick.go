@@ -62,7 +62,7 @@ type playlistPickState struct {
 	tracks []music.Track
 	pid    string // the playlist the songs are listed in, if any
 	query  string
-	box    ui.Handle
+	box    ui.Element
 }
 
 // openPlaylistPick asks which playlist to put tracks in.
@@ -139,7 +139,7 @@ func (a *app) playlistPickView() {
 		})
 		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.query in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-		ui.TextInput(&d.query).Placeholder(T("Search Playlists")).Key("search").Bind(&d.box).
+		ui.TextInput(&d.query).Placeholder(T("Search Playlists")).Key("search").Ref(&d.box).
 			Label(T("Search Playlists")).Style(s.FontSize(13))
 		query := strings.ToLower(strings.TrimSpace(d.query))
 		shown := 0

@@ -17,7 +17,7 @@ type commandPaletteState struct {
 	query     string
 	at        int
 	lastQuery string
-	box       ui.Handle
+	box       ui.Element
 	focus     bool
 	matches   []paletteItem
 }
@@ -225,7 +225,7 @@ func (a *app) commandPaletteView() {
 			// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep st.query in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
 			ui.TextInputBase(&st.query).
-				Placeholder(T("Type a command or song")).Key("command-query").Bind(&st.box).Style(s.Grow(1), s.MinWidth(0), s.FontSize(16), s.PaddingStart(10)).Label(T("Search"))
+				Placeholder(T("Type a command or song")).Key("command-query").Ref(&st.box).Style(s.Grow(1), s.MinWidth(0), s.FontSize(16), s.PaddingStart(10)).Label(T("Search"))
 			if st.focus {
 				st.box.Focus()
 				st.focus = false

@@ -441,14 +441,16 @@ func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 
 // avatar shows a listener's picture, round, over empty while it loads.
 func (a *app) avatar(url string, size float32, empty style.Color) {
-	bmp := bitmap(a.art.get(sized(url, int(size*3)), false))
+	bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(url, int(size*3)), false)) })
 	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/2), style.NoShrink(true))
-	in := artIn(box, bmp)
-	if in < 1 {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		box.Style(style.Background(empty))
-	}
-	box.Children(func() { artImage(bmp, size/2, in) })
+	in := artIn(bmp.Get)
+	box.Style(style.Background(func() style.Color {
+		if in.Get() < 1 {
+			return empty
+		}
+		return style.Transparent
+	}))
+	box.Children(func() { artImage(bmp.Get, size/2, in) })
 }
 
 // myPlaylists lists the listener's playlists under a header that opens

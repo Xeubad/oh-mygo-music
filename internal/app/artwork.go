@@ -51,6 +51,8 @@ type artCache struct {
 	// was rather than loading again.
 	gone map[string]weak.Pointer[artwork]
 	busy map[string]bool
+	// 只保留加载中的通知，完成后由订阅方持有信号，缓存可正常淘汰封面。
+	waiting map[string]*ui.Signal[*artwork]
 	// loads are the covers loading, by their key of sized, and sources the
 	// data they are of, by url: the sizes of a cover asked for at once
 	// fetch it once between them, and a backdrop decodes with the cover
@@ -86,6 +88,10 @@ func newArtCache(post func(func())) *artCache {
 func (c *artCache) add(key string, a *artwork) {
 	c.art[key] = a
 	c.size += a.size
+	if ready := c.waiting[key]; ready != nil {
+		delete(c.waiting, key)
+		ready.Set(a)
+	}
 	if c.size <= c.limit {
 		return
 	}
@@ -108,6 +114,26 @@ func (c *artCache) add(key string, a *artwork) {
 		c.size -= a.size
 		c.gone[key] = weak.Make(a)
 	}
+}
+
+// watch 订阅同一封面的加载结果，成功和失败都由主线程通知。
+func (c *artCache) watch(url string, backdrop bool) *artwork {
+	if art := c.get(url, backdrop); art != nil || url == "" {
+		return art
+	}
+	key := url
+	if backdrop {
+		key += "#backdrop"
+	}
+	if c.waiting == nil {
+		c.waiting = make(map[string]*ui.Signal[*artwork])
+	}
+	ready := c.waiting[key]
+	if ready == nil {
+		ready = ui.NewSignal[*artwork](nil)
+		c.waiting[key] = ready
+	}
+	return ready.Get()
 }
 
 // get returns the cover at url, or nil while it loads.

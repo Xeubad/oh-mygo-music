@@ -45,7 +45,7 @@ func (a *app) listeningModes(d *browseData) bool {
 	capacity := cols * rows
 	// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
 	// TODO(mygo 1.0): .Margin(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.ScrollView().Key(a.route).TrackScroll(&a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
 		heading := ui.Column().Style(s.NoShrink(true))
 		if explore >= 0 {
 			ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])

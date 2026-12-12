@@ -442,6 +442,8 @@ func addFake(a *app, src music.Source) *library {
 func newTestApp() *app {
 	a := &app{signInOver: new(atomic.Pointer[mygo.Window]), settings: defaultSettings(), settingText: map[string]*string{}, lyricAt: -1, queueAt: -1}
 	a.ps = newPlayerState()
+	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
+	a.settingsScroll, a.lyricScroll = ui.NewScrollState(), ui.NewScrollState()
 	a.nowPlaying = ui.NewSignal(false)
 	a.stagePanelOpen = ui.NewSignal(false)
 	a.aiPrefs = newPreferenceStore("")
