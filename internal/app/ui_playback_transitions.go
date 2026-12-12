@@ -68,7 +68,7 @@ func (a *app) transitionDuration(row settingsRow, key, label string, value *int,
 		}
 		slices.Sort(values)
 		labels := make([]string, len(values))
-		selected := ""
+		selected := ui.NewSignal("")
 		for index, duration := range values {
 			if maximum > 1000 {
 				labels[index] = fmt.Sprintf("%.1f s", float64(duration)/1000)
@@ -83,7 +83,7 @@ func (a *app) transitionDuration(row settingsRow, key, label string, value *int,
 		// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep selected in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if ui.Select(&selected, labels).Key(key).Label(label).Style(s.Width(170)).Disabled(disabled).Changed() {
+		ui.Select(selected, labels).Key(key).Label(label).Style(s.Width(170)).Disabled(disabled).OnChange(func(selected string) {
 			for index, option := range labels {
 				if option == selected {
 					*value = values[index]
@@ -91,6 +91,6 @@ func (a *app) transitionDuration(row settingsRow, key, label string, value *int,
 					break
 				}
 			}
-		}
+		})
 	})
 }

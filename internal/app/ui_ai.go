@@ -419,7 +419,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		row(T("Web Search"), T("How the suggestion may look the song up: the service's own search, or an app-side search API. Searching sends the song's name, artists and album only."), func() {
 			names := []string{T("Off"), T("Service's own"), "Tavily", "AnySearch"}
 			values := []string{"off", "native", "tavily", "anysearch"}
-			chosen := names[0]
+			chosen := ui.NewSignal(names[0])
 			for index, value := range values {
 				if value == s.AIWebProvider || (s.AIWebProvider == "" && value == "off") {
 					chosen = names[index]
@@ -428,7 +428,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Select(&chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).Changed() {
+			ui.Select(chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).OnChange(func(chosen string) {
 				for index, name := range names {
 					if name == chosen {
 						s.AIWebProvider = values[index]
@@ -436,7 +436,7 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 					}
 				}
 				a.changed()
-			}
+			})
 		})
 		// 应用侧搜索需要独立的搜索服务密钥；native 模式不需要。
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic

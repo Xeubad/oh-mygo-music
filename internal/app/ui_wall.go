@@ -2087,38 +2087,38 @@ func (a *app) wallSettings(w float32) {
 					s.save()
 				}
 			})
-			index := !s.WallIndexOff
+			index := ui.NewSignal(!s.WallIndexOff)
 			row(T("Show Numbers"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep index in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if ui.Switch(&index, T("Show Numbers")).Key("wall-index").Changed() {
+				ui.Switch(index, T("Show Numbers")).Key("wall-index").OnChange(func(index bool) {
 					s.WallIndexOff = !index
 					s.save()
-				}
+				})
 			})
-			translation := !s.WallTranslationOff
+			translation := ui.NewSignal(!s.WallTranslationOff)
 			row(T("Show Lyrics Translation"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep translation in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if ui.Switch(&translation, T("Show Lyrics Translation")).Key("wall-translation").Changed() {
+				ui.Switch(translation, T("Show Lyrics Translation")).Key("wall-translation").OnChange(func(translation bool) {
 					s.WallTranslationOff = !translation
 					s.save()
-				}
+				})
 			})
-			follow := !s.WallFollowOff
+			follow := ui.NewSignal(!s.WallFollowOff)
 			row(T("Follow the Song"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep follow in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if ui.Switch(&follow, T("Follow the Song")).Key("wall-follow").Changed() {
+				ui.Switch(follow, T("Follow the Song")).Key("wall-follow").OnChange(func(follow bool) {
 					s.WallFollowOff = !follow
 					s.save()
-				}
+				})
 			})
 		})
 	})

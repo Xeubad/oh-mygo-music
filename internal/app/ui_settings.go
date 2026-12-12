@@ -188,17 +188,17 @@ func choice(key, label string, labels []string, at int) (int, bool) {
 	for i, l := range labels {
 		names[i] = T(l)
 	}
-	chosen := names[max(at, 0)]
+	chosen := ui.NewSignal(names[max(at, 0)])
 	// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if ui.Select(&chosen, names).Key(key).Label(label).Style(mygostyle.Width(170)).Changed() {
+	ui.Select(chosen, names).Key(key).Label(label).Style(mygostyle.Width(170)).OnChange(func(chosen string) {
 		for i, n := range names {
 			if n == chosen {
 				return i, true
 			}
 		}
-	}
+	})
 	return at, false
 }
 
@@ -578,7 +578,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		row(T("Language"), "", func() {
 			follow := T("Follow System")
 			names := []string{follow}
-			chosen := follow
+			chosen := ui.NewSignal(follow)
 			for _, l := range i18n.Languages {
 				names = append(names, l.Name)
 				if l.Code == s.Language {
@@ -588,7 +588,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Select(&chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).Changed() {
+			ui.Select(chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).OnChange(func(chosen string) {
 				code := i18n.System
 				for _, l := range i18n.Languages {
 					if l.Name == chosen {
@@ -596,7 +596,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					}
 				}
 				a.setLanguage(code)
-			}
+			})
 		})
 		row(T("Appearance"), "", func() {
 			modes := []string{"system", "light", "dark"}
@@ -907,15 +907,15 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			}
 		})
 		row(T("Save Cover With Downloads"), T("Write the cover beside each download, named after the song and keeping the source's format"), func() {
-			on := !s.DownloadCoverOff
+			on := ui.NewSignal(!s.DownloadCoverOff)
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&on, T("Save Cover With Downloads")).Key("download-cover").Changed() {
+			ui.Switch(on, T("Save Cover With Downloads")).Key("download-cover").OnChange(func(on bool) {
 				s.DownloadCoverOff = !on
 				a.changed()
-			}
+			})
 		})
 		row(T("Download Tags"), T("MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags."), func() {})
 		row(T("Even Out Loudness"), T("Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other"), func() {
@@ -1136,14 +1136,14 @@ func (a *app) settingsSections(p palette) []settingsSection {
 	if a.canReportPlay() {
 		add("playreport", T("Playback Reporting"), iconGlobe, func(row settingsRow, block settingsBlock) {
 			row(T("Report Plays to the Source"), T("Let a plugin tell its service how much of a song you heard, so it shows in your listening history there. What's sent is the track and how long it played."), func() {
-				on := !s.PlayReportOff
+				on := ui.NewSignal(!s.PlayReportOff)
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on, T("Report Plays to the Source")).Key("play-report").Changed() {
+				ui.Switch(on, T("Report Plays to the Source")).Key("play-report").OnChange(func(on bool) {
 					s.PlayReportOff = !on
 					a.changed()
-				}
+				})
 			})
 			for _, lib := range a.libs {
 				if !lib.src.Can("played") && !lib.src.Can("stopped") {
@@ -1151,18 +1151,18 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				}
 				name := lib.src.Info().Name
 				row(name, T("Report plays from this source"), func() {
-					on := !slices.Contains(s.PlayReportOffSources, lib.id)
+					on := ui.NewSignal(!slices.Contains(s.PlayReportOffSources, lib.id))
 					// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 					// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-					if ui.Switch(&on, name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).Changed() {
+					ui.Switch(on, name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).OnChange(func(on bool) {
 						if on {
 							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
 						} else {
 							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
 						}
 						a.changed()
-					}
+					})
 				})
 			}
 		})
@@ -1170,15 +1170,15 @@ func (a *app) settingsSections(p palette) []settingsSection {
 
 	add("playstats", T("Listening Stats"), iconCharts, func(row settingsRow, block settingsBlock) {
 		row(T("Record Listening on This Device"), T("Keep a local record of what you play, for stats and export. It stays on this device and is never uploaded."), func() {
-			on := !s.PlayStatsOff
+			on := ui.NewSignal(!s.PlayStatsOff)
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&on, T("Record Listening on This Device")).Key("play-stats").Changed() {
+			ui.Switch(on, T("Record Listening on This Device")).Key("play-stats").OnChange(func(on bool) {
 				s.PlayStatsOff = !on
 				a.changed()
-			}
+			})
 		})
 		row(T("Export Listening Stats"), T("Save every play as JSON or CSV, or copy a prompt for an AI annual report."), func() {
 			ui.Row().Style(mygostyle.Gap(8)).Children(func() {
@@ -1255,32 +1255,32 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				desc = Tf("Check for a new version once a day. Last checked: %s", i18n.Ago(t, time.Now()))
 			}
 			row(T("Check for Updates Automatically"), desc, func() {
-				on := updateChecks()
+				on := ui.NewSignal(updateChecks())
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on, T("Check for Updates Automatically")).Key("update-checks").Changed() {
+				ui.Switch(on, T("Check for Updates Automatically")).Key("update-checks").OnChange(func(on bool) {
 					setUpdateChecks(on)
-				}
+				})
 			})
 			row(T("Download and Install Automatically"), T("Download new versions in the background, to take effect the next time the app opens"), func() {
-				on := updateDownloads()
+				on := ui.NewSignal(updateDownloads())
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on, T("Download and Install Automatically")).Key("update-downloads").Disabled(!updateChecks()).Changed() {
+				ui.Switch(on, T("Download and Install Automatically")).Key("update-downloads").Disabled(!updateChecks()).OnChange(func(on bool) {
 					setUpdateDownloads(on)
-				}
+				})
 			})
 			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
-				on := !s.PluginAutoUpdateOff
+				on := ui.NewSignal(!s.PluginAutoUpdateOff)
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&on, T("Update Plugins Automatically")).Key("plugin-auto-update").Changed() {
+				ui.Switch(on, T("Update Plugins Automatically")).Key("plugin-auto-update").OnChange(func(on bool) {
 					s.PluginAutoUpdateOff = !on
 					a.changed()
-				}
+				})
 			})
 			row(Tf("Current Version %s", mygo.App.Version()), "", func() {
 				ui.Button(T("Check for Updates")).Key("check-updates").OnClick(func() {
@@ -1336,15 +1336,15 @@ func (a *app) pluginEnabled(lib *library) bool { return slices.Contains(a.libs, 
 
 // pluginSwitch turns a plugin on or off; the last one on stays.
 func (a *app) pluginSwitch(lib *library) {
-	on := a.pluginEnabled(lib)
+	on := ui.NewSignal(a.pluginEnabled(lib))
 	last := on && len(a.libs) == 1
 	// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 	// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if ui.Switch(&on, Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).Changed() {
+	ui.Switch(on, Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).OnChange(func(on bool) {
 		a.setPluginEnabled(lib, on)
-	}
+	})
 }
 
 // guarded is a source with permissions: a plugin.
