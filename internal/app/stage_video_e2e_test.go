@@ -151,12 +151,17 @@ func TestStageVideoExportsMP4(t *testing.T) {
 		a.pl.SetLyrics(lyrics.Build("[00:01]第一句\n[00:02]第二句", ""))
 		a.settings.StageStyle = "cadenza"
 		a.settings.StageBackground = "latent"
-		a.beginStageVideoTask(stageVideoDraft{track: tr, lyrics: true, height: 1080}, output)
+		// Cadenza 没有节拍特效，开启智能动感也必须在分析超时前交付。
+		a.beginStageVideoTask(stageVideoDraft{track: tr, style: "cadenza", bg: "latent", lyrics: true, beats: true, height: 1080}, output)
 	})
 	local := a.backgroundTasks[0]
+	localJob := a.stageVideo
 	wait(local)
 	if local.state != backgroundTaskSucceeded || a.stageVideo != nil || len(attempts) != 0 {
 		t.Fatalf("local export: %s, uploads: %d", local.status, len(attempts))
+	}
+	if localJob == nil || localJob.scene["beatMode"] != "on" || !localJob.analysisReady {
+		t.Fatal("export did not exercise the renderer's beat analysis response")
 	}
 	info, err := os.Stat(output)
 	if err != nil {

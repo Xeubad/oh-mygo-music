@@ -268,8 +268,8 @@ func (a *app) stageVideoAction(job *stageVideoJob, action string, epoch uint64, 
 	case "events":
 		a.saveStageVideoEvents(job, value)
 		a.markStageVideoAnalysis(job)
-	case "analysis-unavailable":
-		// 没有分析模型时页面只说一句；导出继续用频谱律动。
+	case "analysis-ready", "analysis-unavailable":
+		// 舞台已读取缓存、无需节拍特效或无法分析时，都可以开始录制。
 		a.markStageVideoAnalysis(job)
 	default:
 		// 导出画面没有播控和设置，交互动作一律忽略。
@@ -343,19 +343,16 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		"beatMode":       "", "modelsReady": false, "analysisKey": song.key,
 		"lines": webLines(lines),
 	}
-	if len(job.levels) > 0 && job.options.beats {
-		// 律动分析由页面按音频自己做；这里只把音频地址交给它。
-		scene["beatMode"] = "on"
-		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
-	}
 	if job.audioFile() != "" {
 		scene["audio"] = "/analysis/" + job.token + "/" + strconv.FormatUint(job.epoch, 10) + "/audio"
 	}
-	// 页面会先读分析缓存；缓存已经在盘上时不用等它再 POST 一次。
-	if job.options.beats && song.key != "" {
-		if _, err := os.Stat(filepath.Join(a.stageWeb.beats.dir, song.key+".json")); err == nil {
-			job.analysisReady = true
-		}
+	if job.options.beats && len(job.levels) > 0 && song.key != "" && job.audioFile() != "" {
+		scene["beatMode"] = "on"
+		scene["exporting"] = true
+		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
+	} else {
+		// 没有发起分析时，页面不会回传完成事件。
+		job.analysisReady = true
 	}
 	if key.tuning != "" {
 		scene["tuning"] = json.RawMessage(key.tuning)

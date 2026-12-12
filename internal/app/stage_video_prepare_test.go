@@ -31,6 +31,34 @@ func TestStageVideoClockFollowsOutputFrames(t *testing.T) {
 	}
 }
 
+// 没有频谱时不会发起分析，正常发起时要等到舞台明确通知就绪，不能光凭磁盘有缓存就录制。
+func TestStageVideoAnalysisWaitsOnlyWhenRequested(t *testing.T) {
+	a := newTestApp()
+	a.stageWeb.beats.dir = t.TempDir()
+	job := &stageVideoJob{track: song("1", "demo"), options: stageVideoOptions{beats: true}, out: make(chan stageWebUpdate, 2)}
+	job.setAudioPath("tone.wav")
+	a.stageVideo = job
+	defer a.stopStageVideo(job)
+	a.pushStageVideoScene(job)
+	if !job.analysisReady || job.analysisTimer != nil {
+		t.Fatal("waiting for an analysis that was never requested")
+	}
+	key := a.stageSong(&job.track).key
+	if err := os.WriteFile(filepath.Join(a.stageWeb.beats.dir, key+".json"), []byte(`{"beats":[0.5]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job.analysisReady = false
+	job.levels = make([][player.Bands]float32, 1)
+	a.pushStageVideoScene(job)
+	if job.analysisReady || job.analysisTimer == nil {
+		t.Fatal("started before the stage applied its cached beats")
+	}
+	a.stageVideoAction(job, "analysis-ready", job.epoch, nil)
+	if !job.analysisReady || job.analysisTimer != nil {
+		t.Fatal("renderer confirmation left the analysis timer running")
+	}
+}
+
 // 准备阶段要把音源的文件下载到临时目录，再算出整首的离线频谱；这是导出
 // 画面有律动、且不占用播放器的前提。
 func TestPrepareStageVideoAnalyzesAudio(t *testing.T) {
