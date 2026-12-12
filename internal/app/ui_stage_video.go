@@ -189,14 +189,14 @@ func (a *app) stageVideoDialog() {
 				ui.Text(T("Beat effects")).Style(s.FontSize(12.5), s.TextColor(p.muted))
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep d.beats in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				ui.Switch(&d.beats).Key("video-beats")
+				switchSetting(&d.beats, "", nil).Key("video-beats")
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Lyrics")).Style(s.FontSize(12.5), s.TextColor(p.muted))
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep d.lyrics in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				ui.Switch(&d.lyrics).Key("video-lyrics")
+				switchSetting(&d.lyrics, "", nil).Key("video-lyrics")
 			})
 			language := pillButton(iconDown, stageVideoLanguageLabel(d.language), p.sidebar, p.text).Key("video-language").
 				Label(T("Stage Language")).Disabled(!d.lyrics)

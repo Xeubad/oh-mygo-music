@@ -32,20 +32,20 @@ func (a *app) playbackTransitionSettings(row settingsRow, block settingsBlock) {
 	row(T("Crossfade"), T("Blend the end of a song into the next on automatic track changes"), func() {
 		// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep preferences.CrossfadeEnabled in a *ui.Signal and pass it
 		// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label", T("Crossfade"))
-		ui.Switch(&preferences.CrossfadeEnabled).Key("crossfade").OnClick(func() { a.savePlaybackTransitions() })
+		switchSetting(&preferences.CrossfadeEnabled, "", a.savePlaybackTransitions).Key("crossfade")
 	})
 	a.transitionDuration(row, "crossfade-duration", T("Crossfade duration"), &preferences.CrossfadeDurationMs, 1000, 12000, 500, !preferences.CrossfadeEnabled)
 	// 自动混音只改淡化长度，不做变速；节奏测不准时仍用上面的时长。
 	row(T("Automatic mixing"), T("Fit the crossfade to the beat; falls back to the duration above when the beat is unclear"), func() {
 		// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep preferences.AutoMixEnabled in a *ui.Signal and pass it
 		// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label", T("Automatic mixing"))
-		ui.Switch(&preferences.AutoMixEnabled).Key("auto-mix").Disabled(!preferences.CrossfadeEnabled).OnClick(func() { a.savePlaybackTransitions() })
+		switchSetting(&preferences.AutoMixEnabled, "", a.savePlaybackTransitions).Key("auto-mix").Disabled(!preferences.CrossfadeEnabled)
 	})
 	settingsHeading(block, T("Play and Pause"), iconVolumeLow)
 	row(T("Fade playback and pause"), T("Fade in when starting or resuming, and fade out before pausing"), func() {
 		// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep preferences.PlaybackFadeEnabled in a *ui.Signal and pass it
 		// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label", T("Fade playback and pause"))
-		ui.Switch(&preferences.PlaybackFadeEnabled).Key("playback-fade").OnClick(func() { a.savePlaybackTransitions() })
+		switchSetting(&preferences.PlaybackFadeEnabled, "", a.savePlaybackTransitions).Key("playback-fade")
 	})
 	a.transitionDuration(row, "pause-fade-duration", T("Pause fade out"), &preferences.PauseFadeOutMs, 50, 1000, 50, !preferences.PlaybackFadeEnabled)
 	a.transitionDuration(row, "play-fade-duration", T("Playback fade in"), &preferences.PlayFadeInMs, 50, 1000, 50, !preferences.PlaybackFadeEnabled)
@@ -83,9 +83,9 @@ func (a *app) transitionDuration(row settingsRow, key, label string, value *int,
 		// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep selected in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		ui.Select(selected, labels).Key(key).Label(label).Style(s.Width(170)).Disabled(disabled).OnChange(func(selected string) {
+		ui.Select(selected, labels).Key(key).Label(label).Style(s.Width(170)).Disabled(disabled).OnChange(func() {
 			for index, option := range labels {
-				if option == selected {
+				if option == selected.Peek() {
 					*value = values[index]
 					a.savePlaybackTransitions()
 					break

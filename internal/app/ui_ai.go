@@ -428,9 +428,9 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			ui.Select(chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).OnChange(func(chosen string) {
+			ui.Select(chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).OnChange(func() {
 				for index, name := range names {
-					if name == chosen {
+					if name == chosen.Peek() {
 						s.AIWebProvider = values[index]
 						break
 					}

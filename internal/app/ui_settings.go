@@ -192,9 +192,9 @@ func choice(key, label string, labels []string, at int) (int, bool) {
 	// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	ui.Select(chosen, names).Key(key).Label(label).Style(mygostyle.Width(170)).OnChange(func(chosen string) {
+	ui.Select(chosen, names).Key(key).Label(label).Style(mygostyle.Width(170)).OnChange(func() {
 		for i, n := range names {
-			if n == chosen {
+			if n == chosen.Peek() {
 				return i, true
 			}
 		}
@@ -588,10 +588,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			ui.Select(chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).OnChange(func(chosen string) {
+			ui.Select(chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).OnChange(func() {
 				code := i18n.System
 				for _, l := range i18n.Languages {
-					if l.Name == chosen {
+					if l.Name == chosen.Peek() {
 						code = l.Code
 					}
 				}
@@ -617,9 +617,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.CoverBackdrop, T("Cover Backdrop")).Key("cover-backdrop").Changed() {
+			switchSetting(&s.CoverBackdrop, T("Cover Backdrop"), func() {
 				a.changed()
-			}
+			}).Key("cover-backdrop")
 		})
 		coverStyleDisabled := !s.CoverBackdrop || s.Fog
 		presetHint := T("For Now Playing")
@@ -700,14 +700,14 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				enabled := startupEnabled
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep enabled in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label", label)
-				ui.Switch(&enabled).Key("open-at-login").OnClick(func() {
+				switchSetting(&enabled, "", func() {
 					err := setOpenAtLogin(enabled)
 					a.startupFailed = err != nil
 					if err != nil {
 						log.Printf("launch at login: %v", err)
 					}
 					a.redraw()
-				})
+				}).Key("open-at-login")
 			})
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.startupFailed {
@@ -723,8 +723,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			row(T("Start in background at login"), T("Do not open the main window when the app starts at login"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.LaunchAtLoginBackground in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				ui.Switch(&s.LaunchAtLoginBackground).Key("open-at-login-background").
-					Label(T("Start in background at login")).Disabled(!startupEnabled).OnClick(func() {
+				switchSetting(&s.LaunchAtLoginBackground, T("Start in background at login"), func() {
 					err := s.save()
 					a.startupBackgroundFailed = err != nil
 					if err != nil {
@@ -732,7 +731,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 						log.Printf("save background startup setting: %v", err)
 					}
 					a.redraw()
-				})
+				}).Key("open-at-login-background").Disabled(!startupEnabled)
 			})
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.startupBackgroundFailed {
@@ -783,25 +782,25 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.Notch in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&s.Notch, T("Show the Notch Player")).Key("notch").Changed() {
+				switchSetting(&s.Notch, T("Show the Notch Player"), func() {
 					a.changed()
-				}
+				}).Key("notch")
 			})
 			row(T("Show Activity While Playing"), T("The cover and levels beside the notch, which can cover menu bar icons there"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.NotchActivity in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&s.NotchActivity, T("Show Activity While Playing")).Key("activity").Disabled(!s.Notch).Changed() {
+				switchSetting(&s.NotchActivity, T("Show Activity While Playing"), func() {
 					a.changed()
-				}
+				}).Key("activity").Disabled(!s.Notch)
 			})
 			row(T("Keep It Showing Without a Notch"), T("When off, move the pointer to the top center of the screen to bring it up, without covering the menu bar"), func() {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.NotchVirtual in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&s.NotchVirtual, T("Keep It Showing Without a Notch")).Key("virtual").Disabled(!s.Notch).Changed() {
+				switchSetting(&s.NotchVirtual, T("Keep It Showing Without a Notch"), func() {
 					a.changed()
-				}
+				}).Key("virtual").Disabled(!s.Notch)
 			})
 		})
 	}
@@ -879,9 +878,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.PromptDownload, T("Ask Before Downloading")).Key("prompt-download").Changed() {
+			switchSetting(&s.PromptDownload, T("Ask Before Downloading"), func() {
 				a.changed()
-			}
+			}).Key("prompt-download")
 		})
 		row(T("Download File Name"), T("Naming used for new single and batch downloads"), func() {
 			labels := []string{"Artist - Title", "Title - Artist", "Title Only"}
@@ -902,9 +901,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.DownloadLyrics, T("Save Lyrics With Downloads")).Key("download-lyrics").Changed() {
+			switchSetting(&s.DownloadLyrics, T("Save Lyrics With Downloads"), func() {
 				a.changed()
-			}
+			}).Key("download-lyrics")
 		})
 		row(T("Save Cover With Downloads"), T("Write the cover beside each download, named after the song and keeping the source's format"), func() {
 			on := ui.NewSignal(!s.DownloadCoverOff)
@@ -912,8 +911,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			ui.Switch(on, T("Save Cover With Downloads")).Key("download-cover").OnChange(func(on bool) {
-				s.DownloadCoverOff = !on
+			ui.Switch(on, T("Save Cover With Downloads")).Key("download-cover").OnChange(func() {
+				s.DownloadCoverOff = !on.Peek()
 				a.changed()
 			})
 		})
@@ -923,10 +922,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.Normalize, T("Even Out Loudness")).Key("normalize").Changed() {
+			switchSetting(&s.Normalize, T("Even Out Loudness"), func() {
 				a.setPlayerVolume(a.volume)
 				a.changed()
-			}
+			}).Key("normalize")
 		})
 		a.playbackTransitionSettings(row, block)
 		betterLyricsDescription := T("Share the current track, position and source lyrics on this computer")
@@ -938,21 +937,20 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.BetterLyricsIntegration, T("Share with BetterLyrics")).Key("betterlyrics").Changed() {
+			switchSetting(&s.BetterLyricsIntegration, T("Share with BetterLyrics"), func() {
 				a.changed()
 				a.setBetterLyricsIntegration()
-			}
+			}).Key("betterlyrics")
 		})
 		row(T("Allow BetterLyrics to Change Lyrics"), T("Save manually selected lyrics on this computer"), func() {
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.BetterLyricsLyricsWrite in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.BetterLyricsLyricsWrite).Key("betterlyrics-write").
-				Label(T("Allow BetterLyrics to Change Lyrics")).Disabled(!s.BetterLyricsIntegration).Changed() {
+			switchSetting(&s.BetterLyricsLyricsWrite, T("Allow BetterLyrics to Change Lyrics"), func() {
 				a.changed()
 				a.setBetterLyricsIntegration()
-			}
+			}).Key("betterlyrics-write").Disabled(!s.BetterLyricsIntegration)
 		})
 		row(T("Restore Current Song Lyrics"), T("Clear the manual choice and use the original source"), func() {
 			hasOverride := a.betterLyricsOverrides != nil && a.pl != nil && a.pl.Current() != nil &&
@@ -968,9 +966,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.HotComments in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				if ui.Switch(&s.HotComments, T("Top Comments in Quiet Parts")).Key("hot-comments").Changed() {
+				switchSetting(&s.HotComments, T("Top Comments in Quiet Parts"), func() {
 					a.changed()
-				}
+				}).Key("hot-comments")
 			})
 		}
 		settingsHeading(block, T("MV"), iconVideo)
@@ -979,12 +977,12 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.MVBackground, T("MV Background")).Key("mv-background").Changed() {
+			switchSetting(&s.MVBackground, T("MV Background"), func() {
 				if !s.MVBackground {
 					a.closeMV()
 				}
 				a.changed()
-			}
+			}).Key("mv-background")
 		})
 		row(T("Preferred MV Source"), T("Search and automatic matching try this source first; the other is the fallback when it has nothing playable."), func() {
 			values := []string{string(mv.SourceNetease), string(mv.SourceBilibili)}
@@ -1005,9 +1003,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.MVAutoMatch, T("Find MVs Automatically")).Key("mv-auto-match").Changed() {
+			switchSetting(&s.MVAutoMatch, T("Find MVs Automatically"), func() {
 				a.changed()
-			}
+			}).Key("mv-auto-match")
 		})
 		account := T("Sign in to get higher quality MV streams.")
 		if a.mvFromPlugin {
@@ -1064,10 +1062,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.MV60FPS, T("Prefer 60 fps for MV")).Key("mv-60fps").Changed() {
+			switchSetting(&s.MV60FPS, T("Prefer 60 fps for MV"), func() {
 				a.closeMV()
 				a.changed()
-			}
+			}).Key("mv-60fps")
 		})
 		row(T("MV Scale"), T("Zoom the MV background. Drag the video to reposition it."), func() {
 			a.mvSettingSlider("mv-scale", T("MV Scale"), &s.MVScale, 100, 220)
@@ -1086,9 +1084,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.MVHideLyrics, T("Hide MV Lyrics")).Key("mv-hide-lyrics").Changed() {
+			switchSetting(&s.MVHideLyrics, T("Hide MV Lyrics"), func() {
 				a.changed()
-			}
+			}).Key("mv-hide-lyrics")
 		})
 		row(T("Reset MV Position"), T("Return the MV background to the center."), func() {
 			// TODO(mygo 1.0): this handler changes s.MVPanX, s.MVPanY, a.mv.pan, a.mv.panKey, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
@@ -1140,8 +1138,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				ui.Switch(on, T("Report Plays to the Source")).Key("play-report").OnChange(func(on bool) {
-					s.PlayReportOff = !on
+				ui.Switch(on, T("Report Plays to the Source")).Key("play-report").OnChange(func() {
+					s.PlayReportOff = !on.Peek()
 					a.changed()
 				})
 			})
@@ -1155,8 +1153,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 					// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 					// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-					ui.Switch(on, name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).OnChange(func(on bool) {
-						if on {
+					ui.Switch(on, name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).OnChange(func() {
+						if on.Peek() {
 							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
 						} else {
 							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
@@ -1175,8 +1173,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			ui.Switch(on, T("Record Listening on This Device")).Key("play-stats").OnChange(func(on bool) {
-				s.PlayStatsOff = !on
+			ui.Switch(on, T("Record Listening on This Device")).Key("play-stats").OnChange(func() {
+				s.PlayStatsOff = !on.Peek()
 				a.changed()
 			})
 		})
@@ -1223,27 +1221,27 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.Smoke, T("Smoke on the Progress Bar")).Key("smoke").Changed() {
+			switchSetting(&s.Smoke, T("Smoke on the Progress Bar"), func() {
 				a.changed()
-			}
+			}).Key("smoke")
 		})
 		row(T("Fog Backdrop"), T("Now Playing's backdrop turns into fog in the cover's colors, rising with the bass. Still being polished; uses a little more power."), func() {
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.Fog in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.Fog, T("Fog Backdrop")).Key("fog").Changed() {
+			switchSetting(&s.Fog, T("Fog Backdrop"), func() {
 				a.changed()
-			}
+			}).Key("fog")
 		})
 		row(T("Grow From the Cover"), T("Now Playing opens out of the cover in the player bar and shrinks back into it, rather than sliding up from the bottom"), func() {
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.GrowFromCover in a *ui.Signal and pass it
 			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if ui.Switch(&s.GrowFromCover, T("Grow From the Cover")).Key("grow-from-cover").Changed() {
+			switchSetting(&s.GrowFromCover, T("Grow From the Cover"), func() {
 				a.changed()
-			}
+			}).Key("grow-from-cover")
 		})
 	})
 
@@ -1259,8 +1257,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				ui.Switch(on, T("Check for Updates Automatically")).Key("update-checks").OnChange(func(on bool) {
-					setUpdateChecks(on)
+				ui.Switch(on, T("Check for Updates Automatically")).Key("update-checks").OnChange(func() {
+					setUpdateChecks(on.Peek())
 				})
 			})
 			row(T("Download and Install Automatically"), T("Download new versions in the background, to take effect the next time the app opens"), func() {
@@ -1268,8 +1266,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				ui.Switch(on, T("Download and Install Automatically")).Key("update-downloads").Disabled(!updateChecks()).OnChange(func(on bool) {
-					setUpdateDownloads(on)
+				ui.Switch(on, T("Download and Install Automatically")).Key("update-downloads").Disabled(!updateChecks()).OnChange(func() {
+					setUpdateDownloads(on.Peek())
 				})
 			})
 			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
@@ -1277,8 +1275,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				ui.Switch(on, T("Update Plugins Automatically")).Key("plugin-auto-update").OnChange(func(on bool) {
-					s.PluginAutoUpdateOff = !on
+				ui.Switch(on, T("Update Plugins Automatically")).Key("plugin-auto-update").OnChange(func() {
+					s.PluginAutoUpdateOff = !on.Peek()
 					a.changed()
 				})
 			})
@@ -1342,8 +1340,8 @@ func (a *app) pluginSwitch(lib *library) {
 	// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 	// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	ui.Switch(on, Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).OnChange(func(on bool) {
-		a.setPluginEnabled(lib, on)
+	ui.Switch(on, Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).OnChange(func() {
+		a.setPluginEnabled(lib, on.Peek())
 	})
 }
 

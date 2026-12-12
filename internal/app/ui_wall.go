@@ -2078,9 +2078,9 @@ func (a *app) wallSettings(w float32) {
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				if ui.Switch(&s.WallLightsOut, T("Lights Out")).Key("wall-lights-out").Changed() {
+				switchSetting(&s.WallLightsOut, T("Lights Out"), func() {
 					s.save()
-				}
+				}).Key("wall-lights-out")
 			})
 			index := ui.NewSignal(!s.WallIndexOff)
 			row(T("Show Numbers"), func() {
@@ -2088,8 +2088,8 @@ func (a *app) wallSettings(w float32) {
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				ui.Switch(index, T("Show Numbers")).Key("wall-index").OnChange(func(index bool) {
-					s.WallIndexOff = !index
+				ui.Switch(index, T("Show Numbers")).Key("wall-index").OnChange(func() {
+					s.WallIndexOff = !index.Peek()
 					s.save()
 				})
 			})
@@ -2099,8 +2099,8 @@ func (a *app) wallSettings(w float32) {
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				ui.Switch(translation, T("Show Lyrics Translation")).Key("wall-translation").OnChange(func(translation bool) {
-					s.WallTranslationOff = !translation
+				ui.Switch(translation, T("Show Lyrics Translation")).Key("wall-translation").OnChange(func() {
+					s.WallTranslationOff = !translation.Peek()
 					s.save()
 				})
 			})
@@ -2110,8 +2110,8 @@ func (a *app) wallSettings(w float32) {
 				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
 				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				ui.Switch(follow, T("Follow the Song")).Key("wall-follow").OnChange(func(follow bool) {
-					s.WallFollowOff = !follow
+				ui.Switch(follow, T("Follow the Song")).Key("wall-follow").OnChange(func() {
+					s.WallFollowOff = !follow.Peek()
 					s.save()
 				})
 			})
