@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"mygo-music/internal/music"
 	"mygo-music/internal/upload"
 )
 
@@ -166,6 +167,35 @@ func TestUploadReplacedFile(t *testing.T) {
 	if !errors.Is(err, errUploadFile) {
 		t.Fatal(err)
 	}
+}
+
+// 导出失败重试必须复用原卡和确认过的目标；旧回调不能取消或再次启动新任务。
+func TestStageVideoRetryUsesOriginalCard(t *testing.T) {
+	a := newTestApp()
+	prev, find := startStageVideoFunc, findStageVideoFFmpeg
+	t.Cleanup(func() { startStageVideoFunc, findStageVideoFFmpeg = prev, find })
+	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
+	starts := 0
+	startStageVideoFunc = func(a *app, tr music.Track, output string, opts stageVideoOptions) (*stageVideoJob, error) {
+		starts++
+		a.stageVideo = &stageVideoJob{track: tr, outputPath: output, options: opts, recordDone: make(chan struct{})}
+		return a.stageVideo, nil
+	}
+	d := stageVideoDraftForTest(a)
+	d.targets = []string{"douyin"}
+	d.posts = a.uploadPostsFor(d.track, d.targets)
+	a.beginStageVideoTask(d, "demo.mp4")
+	first := a.stageVideo
+	cancel := first.task.cancel
+	a.finishStageVideoRecording(first, errors.New("render"))
+	retry := first.task.retry
+	retry()
+	cancel()
+	retry()
+	if starts != 2 || len(a.backgroundTasks) != 1 || a.stageVideo == nil || a.stageVideo.task != first.task || first.task.state != backgroundTaskRunning || a.stageVideo.options.posts["douyin"].title != "甲" {
+		t.Fatal("retry duplicated or lost the export")
+	}
+	a.stageVideo.task.cancel()
 }
 
 // 页面主动报错后释放导出槽位，晚到的成功回调不能启动投稿或覆盖失败结果。

@@ -453,6 +453,7 @@ var zhCN = map[string]string{
 	"Waiting for audio":                     "等待上传音频",
 	"Uploading":                             "正在上传",
 	"Accounts & Upload":                     "账号与上传",
+	"Saving video…": "正在保存视频…",
 	"Sending video…": "正在上传视频…",
 	"Filling in post details…": "正在填写投稿信息…",
 	"Setting cover…": "正在设置封面…",

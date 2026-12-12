@@ -2,6 +2,7 @@ package stagevideo
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -40,7 +41,7 @@ func TestEncoderWritesMP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "out.mp4")
-	encoder, err := StartEncoder(ffmpeg, audio, out, 640, 360, 30, "标题", "歌手")
+	encoder, err := StartEncoder(t.Context(), ffmpeg, audio, out, 640, 360, 30, "标题", "歌手")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestStageVideoFilterPortrait(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "portrait.mp4")
-	encoder, err := StartEncoder(ffmpeg, audio, out, 1080, 1920, 30, "标题", "歌手")
+	encoder, err := StartEncoder(t.Context(), ffmpeg, audio, out, 1080, 1920, 30, "标题", "歌手")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +106,44 @@ func TestStageVideoFilterPortrait(t *testing.T) {
 	data, _ := probe.CombinedOutput()
 	if !strings.Contains(string(data), "1080x1920") || !strings.Contains(string(data), "SAR 1:1") {
 		t.Fatalf("portrait output is not 1080x1920 with square pixels: %s", data)
+	}
+}
+
+// 取消后立即导出到同一路径，旧任务的清理不能删掉新任务的文件或覆盖已有视频。
+func TestEncoderCancelAndRestart(t *testing.T) {
+	ffmpeg := os.Getenv("MM_FFMPEG")
+	if ffmpeg == "" {
+		t.Skip("set MM_FFMPEG")
+	}
+	dir := t.TempDir()
+	audio, out := filepath.Join(dir, "tone.wav"), filepath.Join(dir, "saved.mp4")
+	if err := os.WriteFile(audio, testToneWAV(44100, 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start := func(ctx context.Context) *Encoder {
+		e, err := StartEncoder(ctx, ffmpeg, audio, out, 640, 360, 30, "", " ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	old := start(ctx)
+	cancel()
+	next := start(t.Context())
+	defer next.Kill()
+	old.Kill()
+	if _, err := os.Stat(next.temp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old.temp); !os.IsNotExist(err) {
+		t.Fatal("left a partial video")
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != "original" {
+		t.Fatalf("original video changed: %v", err)
 	}
 }
 

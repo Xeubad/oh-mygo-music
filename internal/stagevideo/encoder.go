@@ -2,10 +2,12 @@ package stagevideo
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 )
 
@@ -49,6 +51,7 @@ func stageVideoFilter(width, height int) string {
 
 // Encoder 把采样器写出的 JPEG 帧接给 ffmpeg，和音频一起封装成 MP4。
 type Encoder struct {
+	ctx    context.Context
 	cmd    *exec.Cmd
 	in     io.WriteCloser
 	stderr bytes.Buffer
@@ -59,11 +62,20 @@ type Encoder struct {
 
 // StartEncoder 启动 ffmpeg。输出先写临时文件，Close 成功后才原子替换
 // 目标，失败不会留下半成品。
-func StartEncoder(ffmpeg, audioPath, outputPath string, width, height, fps int, title, artist string) (*Encoder, error) {
+func StartEncoder(ctx context.Context, ffmpeg, audioPath, outputPath string, width, height, fps int, title, artist string) (*Encoder, error) {
 	if fps <= 0 {
 		fps = 30
 	}
-	temp := outputPath + ".part.mp4"
+	// 取消后可以立即重试。旧进程退出时只能清理自己的临时文件。
+	f, err := os.CreateTemp(filepath.Dir(outputPath), ".mygo-*.part.mp4")
+	if err != nil {
+		return nil, err
+	}
+	temp := f.Name()
+	if err := f.Close(); err != nil {
+		os.Remove(temp)
+		return nil, err
+	}
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-f", "image2pipe", "-framerate", strconv.Itoa(fps), "-i", "-",
@@ -78,15 +90,17 @@ func StartEncoder(ffmpeg, audioPath, outputPath string, width, height, fps int, 
 		"-metadata", "title=" + title, "-metadata", "artist=" + artist,
 		temp,
 	}
-	cmd := exec.Command(ffmpeg, args...)
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	hideWindow(cmd)
-	encoder := &Encoder{cmd: cmd, output: outputPath, temp: temp}
+	encoder := &Encoder{ctx: ctx, cmd: cmd, output: outputPath, temp: temp}
 	cmd.Stderr = &encoder.stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
+		os.Remove(temp)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		os.Remove(temp)
 		in.Close()
 		return nil, err
 	}
@@ -120,6 +134,10 @@ func (e *Encoder) Close() error {
 		os.Remove(e.temp)
 		return fmt.Errorf("stagevideo: ffmpeg: %v: %s", err, tailText(e.stderr.String(), 2048))
 	}
+	if err := e.ctx.Err(); err != nil {
+		os.Remove(e.temp)
+		return err
+	}
 	if err := os.Rename(e.temp, e.output); err != nil {
 		os.Remove(e.temp)
 		return err
@@ -136,6 +154,7 @@ func (e *Encoder) Kill() {
 		e.in.Close()
 		e.in = nil
 	}
+	_ = e.cmd.Wait()
 	os.Remove(e.temp)
 }
 

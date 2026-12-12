@@ -101,8 +101,6 @@ type stageVideoJob struct {
 	outputPath    string
 	ffmpegPath    string
 	recording     bool
-	sampler       *stagevideo.Sampler
-	encoder       *stagevideo.Encoder
 	recordDone    chan struct{}
 	recordErr     error
 	status        string
@@ -567,10 +565,7 @@ func (a *app) stopStageVideo(job *stageVideoJob) {
 		job.analysisTimer.Stop()
 		job.analysisTimer = nil
 	}
-	if job.encoder != nil {
-		job.encoder.Kill()
-		job.encoder = nil
-	}
+	// 只通过上下文结束编码进程，输入管道和临时文件统一由录制协程收尾。
 	if job.cancel != nil {
 		job.cancel()
 		job.cancel = nil
@@ -704,7 +699,7 @@ const (
 // startStageVideoRecording 在页面首帧画出来后启动 screencast、采样器和
 // ffmpeg。录制按真实时间推进，采样器再把帧固定成 30fps 交给编码器。
 func (a *app) startStageVideoRecording(job *stageVideoJob) {
-	if job.recording || job.encoder != nil || job.outputPath == "" {
+	if job.recording || job.outputPath == "" {
 		return
 	}
 	// 有节拍特效时先等页面把整首分析完，否则录到的前段没有律动。
@@ -715,18 +710,19 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 		a.finishStageVideoRecording(job, errors.New("the video encoder is unavailable"))
 		return
 	}
-	encoder, err := stagevideo.StartEncoder(job.ffmpegPath, job.audioFile(), job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
+	encoder, err := stagevideo.StartEncoder(job.ctx, job.ffmpegPath, job.audioFile(), job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
 	if err != nil {
 		a.finishStageVideoRecording(job, err)
 		return
 	}
 	sampler := stagevideo.NewSampler(stageVideoFPS, job.duration, encoder.Write)
-	job.encoder, job.sampler, job.recording = encoder, sampler, true
+	job.recording = true
 	// 时钟重置到录制起点，页面和音频都从 0 开始。
 	job.started = time.Now()
 	if err := job.win.StartScreencast(85, job.width, job.height, func(jpeg []byte) {
 		sampler.Push(jpeg, 0)
 	}); err != nil {
+		encoder.Kill()
 		a.finishStageVideoRecording(job, err)
 		return
 	}
@@ -739,6 +735,11 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 		}
 		a.post(func() {
 			if a.stageVideo != job || job.task == nil || job.task.state != backgroundTaskRunning || total <= 0 {
+				return
+			}
+			if done == total {
+				job.task.progress = nil
+				job.task.status = T("Saving video…")
 				return
 			}
 			value := float64(done) / float64(total)

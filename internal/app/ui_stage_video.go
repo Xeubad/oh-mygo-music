@@ -33,8 +33,9 @@ type stageVideoDraft struct {
 	// portrait 为真时输出竖屏 9:16；舞台仍按横屏渲染，编码时上下补虚化背景。
 	portrait bool
 	// targets 是这次导出后要投稿的平台；空表示只导出不上传。
-	targets []string
-	posts   map[string]uploadPostFields
+	targets   []string
+	posts     map[string]uploadPostFields
+	retryTask *backgroundTask // 经过编码器下载确认后仍复用原卡。
 }
 
 func (a *app) openStageVideoExport(tr music.Track) {
@@ -320,7 +321,22 @@ func (a *app) stageVideoFFmpegReady() bool {
 }
 
 func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
-	task := a.newBackgroundTask(d.track.Name, T("Stage video"))
+	if a.stageVideo != nil {
+		a.toast = T("A stage video is already exporting")
+		return
+	}
+	task := d.retryTask
+	if task == nil {
+		task = a.newBackgroundTask(d.track.Name, T("Stage video"))
+		d.retryTask = task
+	} else {
+		if task.removed || task.state != backgroundTaskFailed || task.upload != nil {
+			return
+		}
+		task.generation++
+		task.state, task.retry = backgroundTaskRunning, nil
+	}
+	generation := task.generation
 	task.status = T("Preparing…")
 	job, err := startStageVideoFunc(a, d.track, output, stageVideoOptionsOf(d))
 	if err != nil {
@@ -335,7 +351,7 @@ func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
 	}
 	task.status = job.status
 	task.cancel = func() {
-		if task.update(task.generation, backgroundTaskCanceled, T("Canceled")) {
+		if task.update(generation, backgroundTaskCanceled, T("Canceled")) {
 			a.stopStageVideo(job)
 		}
 	}
@@ -347,7 +363,9 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 	}
 	if job.recordErr != nil {
 		job.task.update(job.task.generation, backgroundTaskFailed, T("Could not export the video"))
-		job.task.retry = func() { a.restartStageVideo(job) }
+		// 只保留导出配置，避免失败的卡片一直持有歌词、封面和整首频谱。
+		d, output := retryStageVideoDraft(job), job.outputPath
+		job.task.retry = func() { a.startStageVideoTask(d, output) }
 		return
 	}
 	if job.recordDone != nil {
@@ -363,14 +381,11 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 	a.queueUpload(u, job.options.targets, job.options.posts)
 }
 
-func (a *app) restartStageVideo(job *stageVideoJob) {
-	d := stageVideoDraft{
-		track: job.track, style: job.options.style, bg: job.options.bg,
-		intensity: job.options.intensity, language: job.options.language,
-		beats: job.options.beats, lyrics: job.options.lyrics, height: job.options.height,
-		targets: job.options.targets, posts: job.options.posts, portrait: job.options.portrait,
-	}
-	a.startStageVideoTask(d, job.outputPath)
+func retryStageVideoDraft(job *stageVideoJob) stageVideoDraft {
+	o := job.options
+	return stageVideoDraft{track: job.track, style: o.style, bg: o.bg, intensity: o.intensity,
+		language: o.language, beats: o.beats, lyrics: o.lyrics, height: o.height, portrait: o.portrait,
+		targets: o.targets, posts: o.posts, retryTask: job.task}
 }
 
 // stageVideoDownloadDialog 在下载编码器前问用户一次，说明大小和来源。
