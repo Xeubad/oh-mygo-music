@@ -34,11 +34,12 @@ type uploadAccount struct {
 var uploadSignedInFunc = checkUploadSignedIn
 
 // checkUploadSignedIn 用一个隐藏窗口读一次平台登录态；不显示、不抢焦点。
+// MYGO_UPLOAD_HEADFUL 打开时窗口可见，方便排查登录态判断为什么不对。
 func checkUploadSignedIn(platform string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Hidden: true, Width: 1180, Height: 900, UseContentSize: true,
+		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
 		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 	})
 	defer w.Destroy()
@@ -46,6 +47,19 @@ func checkUploadSignedIn(platform string) (bool, error) {
 		return upload.DouyinSignedIn(ctx, w)
 	}
 	return upload.BilibiliSignedIn(ctx, w)
+}
+
+// uploadPreset 取出一个平台的投稿预设，第一次用时建一份空的。
+func (a *app) uploadPreset(platform string) *uploadPreset {
+	if a.settings.UploadPresets == nil {
+		a.settings.UploadPresets = map[string]*uploadPreset{}
+	}
+	preset := a.settings.UploadPresets[platform]
+	if preset == nil {
+		preset = &uploadPreset{}
+		a.settings.UploadPresets[platform] = preset
+	}
+	return preset
 }
 
 func (a *app) uploadAccount(platform string) *uploadAccount {
@@ -127,6 +141,7 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 // uploadSettings 是设置页的「账号与上传」：两个平台的登录状态、登录入口，
 // 以及公开投稿前是否还要确认一次。
 func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
+	settingsHeading(block, T("Upload Accounts"), iconSettings)
 	block(T("Upload Accounts"), func() {
 		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, platform := range uploadPlatforms {
@@ -144,6 +159,34 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 			})
 		}
 	})
+	for _, platform := range uploadPlatforms {
+		platform := platform
+		preset := a.uploadPreset(platform.id)
+		settingsHeading(block, Tf("%s Post", T(platform.name)), iconSparkles)
+		block(Tf("%s Post", T(platform.name)), func() {
+			row(T("Title"), T("Empty means \"artist - song\". {song} and {artist} are filled in."), func() {
+				value := ui.NewSignal(preset.Title)
+				ui.TextInput(value).Key("upload-title-"+platform.id).Label(T("Title")).Style(s.FontSize(13)).OnChange(func() {
+					preset.Title = value.Peek()
+					a.changed()
+				})
+			})
+			row(T("Description"), T("What the post says. {song} and {artist} are filled in."), func() {
+				value := ui.NewSignal(preset.Description)
+				ui.TextInput(value).Key("upload-desc-"+platform.id).Label(T("Description")).Style(s.FontSize(13)).OnChange(func() {
+					preset.Description = value.Peek()
+					a.changed()
+				})
+			})
+			row(T("Tags"), T("Separate tags with commas. Douyin writes them as #topics."), func() {
+				value := ui.NewSignal(preset.Tags)
+				ui.TextInput(value).Key("upload-tags-"+platform.id).Label(T("Tags")).Style(s.FontSize(13)).OnChange(func() {
+					preset.Tags = value.Peek()
+					a.changed()
+				})
+			})
+		})
+	}
 	row(T("Ask Before Publishing Publicly"),
 		T("Uploads are public by default. With this on, ask once before the first public upload."),
 		func() {

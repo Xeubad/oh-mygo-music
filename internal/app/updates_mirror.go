@@ -18,14 +18,11 @@ import (
 // 更新镜像：GitHub 直连之外再挂多路代理，参考 myMusic 的多源更新。
 // 只改变"从哪里取字节"，清单里的 Ed25519 签名仍由 mygo.Updater 用构建时的公钥校验，
 // 镜像改过内容会被拒绝安装，所以多挂几路不降低安全性。
+// 只留实测能稳定给出带宽的两路；限流（429）、超时或只有几十 KB/s 的
+// 线路以前会拖慢甚至打断下载，留着纯属噪音。
 var updateMirrorPrefixes = []string{
-	"https://gh-proxy.com/",
-	"https://gh-proxy.org/",
 	"https://ghfast.top/",
-	"https://ghfile.geekertao.top/",
 	"https://gh.3w.pm/",
-	"https://cors.isteed.cc/",
-	"https://ghproxy.net/",
 }
 
 // updateProbeTimeout 是测速的总时限：某一路半天不回就按不可用处理，
@@ -107,7 +104,11 @@ func (m mirrorSource) get(ctx context.Context, url string, probe func(context.Co
 			}
 			continue
 		}
-		mb := &mirrorBody{ctx: ctx, candidates: candidates[i+1:], body: body}
+		mb := &mirrorBody{
+			ctx: ctx, candidates: candidates[i+1:], body: body,
+			// 候选用完后再探一轮：线路会在下载途中才挂掉，第一次排序时看着都正常。
+			refresh: func() []string { return probe(ctx, append([]string{url}, mirrorURLs(url)...)) },
+		}
 		mb.armGate()
 		return mb, nil
 	}
@@ -160,6 +161,8 @@ type mirrorBody struct {
 	offset     int64       // 已经交给上层的字节数
 	connBytes  int64       // 本条连接交给上层的字节数，门槛用
 	gate       *time.Timer // 速度门槛的计时器
+	// refresh 重新探测并排定线路，候选用完时再试一次；nil 表示不重探。
+	refresh func() []string
 }
 
 func (m *mirrorBody) Read(p []byte) (int, error) {
@@ -191,10 +194,16 @@ func (m *mirrorBody) Close() error {
 	return m.body.Close()
 }
 
-// next 换到下一条线路，从已读位置续传。没有可用线路时返回 false。
+// next 换到下一条线路，从已读位置续传。候选用完时重探一轮，
+// 再没有可用线路才返回 false。
 func (m *mirrorBody) next() bool {
 	m.stopGate()
 	m.body.Close()
+	if len(m.candidates) == 0 && m.refresh != nil {
+		refresh := m.refresh
+		m.refresh = nil
+		m.candidates = refresh()
+	}
 	for len(m.candidates) > 0 {
 		url := m.candidates[0]
 		m.candidates = m.candidates[1:]

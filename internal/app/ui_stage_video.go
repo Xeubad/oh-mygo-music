@@ -33,7 +33,7 @@ type stageVideoDraft struct {
 	height    int
 	// portrait 为真时输出竖屏 9:16；舞台仍按横屏渲染，编码时上下补虚化背景。
 	portrait bool
-	// targets 是这次导出后要投稿的平台，空表示只导出不上传。
+	// targets 为空时只导出，不发起投稿。
 	targets []string
 }
 
@@ -59,7 +59,7 @@ func (a *app) stageVideoDraftFor(tr music.Track, followStage bool) stageVideoDra
 		}
 	}
 	return stageVideoDraft{
-		open: !followStage, track: tr,
+		open: ui.NewSignal(!followStage), track: tr,
 		style:     stageStyleID(a.stageStyleFor(&tr)),
 		bg:        a.stageBackgroundFor(&tr),
 		intensity: intensity,
@@ -141,8 +141,8 @@ func (a *app) stageVideoDialog() {
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
-		panel.Style(s.Width(width)).Height(min(620, h-32)).Padding(16, 20).Gap(12).
-			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
+		panel.Style(s.Width(width), s.Height(min(620, h-32)), s.Padding(16, 20), s.Gap(12),
+			s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Text(T("Export Stage Video")).Style(s.FontSize(20), s.FontWeight(700))
@@ -206,12 +206,10 @@ func (a *app) stageVideoDialog() {
 					if option.id == "translation" {
 						item.Subtitle(T("Use original lyrics when a translation is missing"))
 					}
-					if item.Chosen() {
-						d.language = option.id
-					}
+					item.OnClick(func() { d.language = option.id })
 				}
 			})
-			ui.Box().Style(s.Grow(1))
+			ui.Spacer()
 			// 画幅先选：竖屏仍按横屏渲染，编码时再补成 9:16。
 			for _, option := range []struct {
 				portrait bool
@@ -252,10 +250,10 @@ func (a *app) stageVideoDialog() {
 			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, platform := range uploadPlatforms {
 				id := platform.id
-				checked := uploadTargetChosen(d.targets, id)
+				checked := ui.NewSignal(uploadTargetChosen(d.targets, id))
 				// TODO(mygo 1.0): this handler changes d.targets, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				// TODO(mygo 1.0): ui.Checkbox takes a signal in 1.0, not a pointer: keep checked in a *ui.Signal and pass it
-				ui.Checkbox(&checked, platform.name).Key("video-upload-" + id).OnClick(func() {
+				ui.Checkbox(checked, platform.name).Key("video-upload-" + id).OnChange(func() {
 					d.targets = toggleUploadTarget(d.targets, id)
 				})
 			}
@@ -418,14 +416,15 @@ func (a *app) stageVideoDownloadDialog() {
 		return
 	}
 	p := a.pal
-	open := true
+	open := ui.NewSignal(true)
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(s.Width(400)).Padding(24).Radius(18).Gap(12).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, s.RGBA(0, 0, 0, 0.4)).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(s.Width(400), s.Padding(24), s.Radius(18), s.Gap(12), s.Background(p.bg),
+			s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)}),
+			s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		ui.Text(T("Download the video encoder?")).Style(s.FontSize(17), s.FontWeight(700))
 		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Exporting a stage video needs ffmpeg (about 80 MB). It is downloaded once and stays on this computer.")).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
@@ -445,7 +444,9 @@ func (a *app) stageVideoDownloadDialog() {
 		})
 	})
 
-	if !open {
-		a.stageVideoDownload = nil
-	}
+	ui.Watch(open.Get, func(shown, _ bool) {
+		if !shown && a.stageVideoDownload == pending {
+			a.stageVideoDownload = nil
+		}
+	})
 }
