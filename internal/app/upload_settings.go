@@ -33,11 +33,12 @@ type uploadAccount struct {
 var uploadSignedInFunc = checkUploadSignedIn
 
 // checkUploadSignedIn 用一个隐藏窗口读一次平台登录态；不显示、不抢焦点。
+// MYGO_UPLOAD_HEADFUL 打开时窗口可见，方便排查登录态判断为什么不对。
 func checkUploadSignedIn(platform string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Hidden: true, Width: 1180, Height: 900, UseContentSize: true,
+		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
 		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 	})
 	defer w.Destroy()

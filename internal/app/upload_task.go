@@ -174,37 +174,52 @@ func uploadExportedVideo(video string, cover []byte, targets []string, posts map
 			defer os.Remove(path)
 		}
 	}
+	// 投稿窗口平时隐藏；设了 MYGO_UPLOAD_HEADFUL 就显示出来，
+	// 方便盯着自动化走完每一步，卡住时能直接看到停在哪个页面。
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Hidden: true, Width: 1180, Height: 900, UseContentSize: true,
+		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
 		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 	})
 	defer w.Destroy()
 	for _, target := range targets {
 		fields := posts[target]
+		started := time.Now()
+		log.Printf("upload: %s: starting", platformName(target))
 		switch target {
 		case "bilibili":
 			post := upload.BilibiliPost{Video: video, Title: fields.title, Tags: fields.tags, Description: fields.description, Cover: coverPath}
 			if pubErr := upload.PublishBilibili(ctx, w, post); pubErr != nil {
-				log.Printf("upload: bilibili: %v", pubErr)
+				log.Printf("upload: bilibili: failed after %s: %v", time.Since(started).Round(time.Second), pubErr)
 				failed = append(failed, platformName(target))
 				continue
 			}
 		case "douyin":
 			post := upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags}
 			if pubErr := upload.PublishDouyin(ctx, w, video, post); pubErr != nil {
-				log.Printf("upload: douyin: %v", pubErr)
+				log.Printf("upload: douyin: failed after %s: %v", time.Since(started).Round(time.Second), pubErr)
 				failed = append(failed, platformName(target))
 				continue
 			}
 		default:
 			continue
 		}
+		log.Printf("upload: %s: done in %s", platformName(target), time.Since(started).Round(time.Second))
 		done = append(done, platformName(target))
 	}
 	if len(done) == 0 && len(failed) > 0 {
 		return nil, failed, errUploadFailed
 	}
 	return done, failed, nil
+}
+
+// uploadHeadful 报告是否显示投稿窗口。调试自动化时设 MYGO_UPLOAD_HEADFUL=1，
+// 正常播放时窗口保持隐藏，不打断听歌。
+func uploadHeadful() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MYGO_UPLOAD_HEADFUL"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func platformName(id string) string {

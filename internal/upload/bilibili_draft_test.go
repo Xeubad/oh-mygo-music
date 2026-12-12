@@ -16,6 +16,17 @@ import (
 )
 
 // 清理用户明确授权删除的固定数量未提交视频；提示数量或按钮结构不符则不操作。
+
+// debugHeadful 让真实投稿窗口显示出来：设 MYGO_UPLOAD_HEADFUL=1 时，
+// 自动化走到哪一步都能直接看见，卡住时截图就是现场。
+func debugHeadful() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MYGO_UPLOAD_HEADFUL"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 func TestBilibiliClearPendingQueue(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" || os.Getenv("MM_BILI_CLEAR_QUEUE") == "" {
 		t.Skip("set MYGO_E2E=1 MM_BILI_CLEAR_QUEUE=1 MM_BILI_CLEAR_COUNT=N to clear the authorized pending queue")
@@ -27,7 +38,7 @@ func TestBilibiliClearPendingQueue(t *testing.T) {
 	phrase := "本地浏览器存在" + count + "个未提交的视频"
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: !debugHeadful(), Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
 	defer w.Destroy()
 	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
 		t.Fatal(err)
@@ -70,7 +81,7 @@ func TestBilibiliPendingUploadQueueSnapshot(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: !debugHeadful(), Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
 	defer w.Destroy()
 	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
 		t.Fatal(err)
@@ -114,7 +125,7 @@ func TestBilibiliDraft(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Hidden: true, Width: 1180, Height: 900, UseContentSize: true,
+		Hidden: !debugHeadful(), Width: 1180, Height: 900, UseContentSize: true,
 		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 	})
 	defer w.Destroy()
