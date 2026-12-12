@@ -46,11 +46,11 @@ func (a *app) lyricTimingControls(track *music.Track, global bool) {
 }
 
 func (a *app) lyricTimingButton(track *music.Track) {
+	hot := ui.NewSignal(false)
 	button := a.npStageGlassControl(ui.ButtonBase().Key("lyric-timing").Style(s.Padding(6, 12)).FocusRing(false).
-		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing")))
+		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing"))).OnHover(hot.Set)
 	button.Children(func() {
-		// TODO(mygo 1.0): .TextColor(a.npStageControlText(button)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(a.npStageControlText(button)))
+		ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color { return a.npStageControlText(hot) }))
 	})
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
 	open := ui.Local(button, "open", func() bool { return false })

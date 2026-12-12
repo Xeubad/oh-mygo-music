@@ -126,15 +126,15 @@ func stageStyleID(id string) string {
 
 func (a *app) stageStyleButton() {
 	selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
+	hot := ui.NewSignal(false)
 	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-style").Style(style.Padding(6, 12), style.Gap(4), style.Align(style.Center)).
-		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style")))
-	fg := a.npStageControlText(b)
+		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style"))).OnHover(hot.Set)
+	fg := ui.AnimateColorTo(func() style.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond})) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-		ui.Text(T(selected.label)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond})))
-		// TODO(mygo 1.0): .TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond})) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond})))
+		// TODO(mygo 1.0): .TextColor(fg.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(T(selected.label)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(fg.Get))
+		// TODO(mygo 1.0): .TextColor(fg.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(fg.Get))
 	})
 	// TODO(mygo 1.0): this handler changes a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {

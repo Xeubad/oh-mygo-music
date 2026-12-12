@@ -973,11 +973,12 @@ func (a *app) npStageGlassControl(e ui.Element) ui.Element {
 	return e
 }
 
-func (a *app) npStageControlText(e ui.Element) mygostyle.Color {
+// npStageControlText 是舞台控件的文字色：指针在上面时纯白，否则略淡。
+func (a *app) npStageControlText(hot *ui.Signal[bool]) mygostyle.Color {
 	if a.stageChromeLight() {
 		return a.stagePalette.ink.primary
 	}
-	if e.Hovered() {
+	if hot.Get() {
 		return white
 	}
 	return white.Alpha(0.82)
@@ -1135,15 +1136,14 @@ func (a *app) upNextModes(seg ui.Element, width float32) {
 				{paneWall, T("Wall mode"), iconWall},
 			} {
 				pane, label, icon := m.pane, m.label, m.icon
-				row := ui.ButtonBase().Key(npModeKey(pane)).Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Radius(8), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).FocusRing(false)
-				bg := mygostyle.Transparent
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if row.Hovered() {
-					bg = hover
-				}
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-				row.Style(mygostyle.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})))
+				hot := ui.NewSignal(false)
+				row := ui.ButtonBase().Key(npModeKey(pane)).Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Radius(8), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).FocusRing(false).OnHover(hot.Set)
+				row.Style(mygostyle.Background(ui.AnimateColorTo(func() mygostyle.Color {
+					if hot.Get() {
+						return hover
+					}
+					return mygostyle.Transparent
+				}, ui.Animation{Duration: 120 * time.Millisecond})))
 				chosen := a.npPane == pane
 				row.Children(func() {
 					// 两种模式都带自己的图标；打勾留在选中项的右边。
@@ -1202,20 +1202,31 @@ func (a *app) chooseUpNext(pane int) {
 // its cross, leaves the radio, playing on the song.
 func (a *app) radioChip(name string) {
 	exit := Tf("Leave %s", radioLabel(name))
-	chip := ui.ButtonBase().Key("radio-chip").Style(mygostyle.Gap(5), mygostyle.Padding(3, 6, 3, 8), mygostyle.Margin(0, 0, 4, -8), mygostyle.Radius(999), mygostyle.Align(mygostyle.Center), mygostyle.AlignSelf(mygostyle.Start)).FocusRing(false).Label(exit).Tooltip(exit)
-	bg, fg, cross := mygostyle.Transparent, white.Alpha(0.6), float32(0.5)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if chip.Hovered() {
-		bg, fg, cross = white.Alpha(0.12), white.Alpha(0.85), 1
-	}
-	// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-	chip.Style(mygostyle.Background(chip.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))).TextColor(fg)
+	hot := ui.NewSignal(false)
+	chip := ui.ButtonBase().Key("radio-chip").Style(mygostyle.Gap(5), mygostyle.Padding(3, 6, 3, 8), mygostyle.Margin(0, 0, 4, -8), mygostyle.Radius(999), mygostyle.Align(mygostyle.Center), mygostyle.AlignSelf(mygostyle.Start)).FocusRing(false).Label(exit).Tooltip(exit).OnHover(hot.Set)
+	chip.Style(
+		mygostyle.Background(ui.AnimateColorTo(func() mygostyle.Color {
+			if hot.Get() {
+				return white.Alpha(0.12)
+			}
+			return mygostyle.Transparent
+		}, ui.Animation{Duration: 120 * time.Millisecond})),
+		mygostyle.TextColor(func() mygostyle.Color {
+			if hot.Get() {
+				return white.Alpha(0.85)
+			}
+			return white.Alpha(0.6)
+		}),
+	)
 	chip.Children(func() {
 		ui.Icon(iconRadio).Style(mygostyle.Width(12), mygostyle.Height(12))
 		ui.Text(radioLabel(name)).Style(mygostyle.FontSize(11.5), mygostyle.FontWeight(700), mygostyle.LetterSpacing(0.3))
-		ui.Icon(iconX).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.Opacity(cross))
+		ui.Icon(iconX).Style(mygostyle.Width(11), mygostyle.Height(11), mygostyle.Opacity(func() float32 {
+			if hot.Get() {
+				return 1
+			}
+			return 0.5
+		}))
 	})
 	chip.OnClick(func() {
 		a.exitRadio()
