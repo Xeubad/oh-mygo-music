@@ -477,10 +477,9 @@ func (a *app) settingsTOC(p palette, titles []string, headings map[string]ui.Ele
 }
 
 func settingsHeading(block settingsBlock, title string, glyph *ui.SVG) {
-	c := ui.Current()
 	block(title, func() {
-		theme := *c.Theme()
-		colors := paletteFor(&theme)
+		// 切换明暗模式时设置页仍在原位，标题和行内容要在绘制时一起取色。
+		colors := appPalette
 		ui.Row().Style(mygostyle.Padding(10, 16), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Background(colors.hover)).Children(func() {
 			ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(colors.muted)).IgnoreInput(true)
 			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(colors.muted))
