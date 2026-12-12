@@ -1167,6 +1167,8 @@ func TestWallFrames(t *testing.T) {
 			a.pl.Queue()[i].Album.ImageURL = url
 			giveCover(a, url, coverImage(colors[i%len(colors)], colors[(i+2)%len(colors)]))
 		}
+		// 测试直接填入封面缓存，模拟正式加载完成后的通知。
+		bump(a.wallState.tick)
 		if n == 300 {
 			if a.art.get(sized("art0", 600), false) == nil {
 				t.Fatal("the fixture cover is not in the cache")
@@ -1185,7 +1187,7 @@ func TestWallFrames(t *testing.T) {
 		}
 		if n == 300 {
 			// 展开另一张封面：记录弹簧长大的几帧和落定后的预览形态。
-			r := wallRectInView(t, a, 41)
+			r := wallRectInView(t, a, wallSongOnScreen(t, a, 0, false))
 			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Frame()
 			saveFrame(t, dir, "wall-grow-0.png", tt.Image())
@@ -1517,7 +1519,8 @@ func TestWallFeedsAroundTheGapInView(t *testing.T) {
 	// 还看得见空位就接着补；补进来的歌不挪已经上墙的卡。
 	stayed := wallSongOnScreen(t, a, 1, false)
 	moved := wallRectInView(t, a, stayed)
-	tt.Advance(2 * time.Second)
+	// Tester 会逐帧执行定时回调，在第一个续取周期内观察，避免跨过两次到期。
+	tt.Advance(time.Second)
 	tt.Frame()
 	if got := len(a.pl.Queue()); got != 28 {
 		t.Fatalf("the wall stopped asking while the gap was still in view: %d songs", got)

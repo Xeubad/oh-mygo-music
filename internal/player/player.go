@@ -342,7 +342,7 @@ func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 		p.radioIDs[id] = true
 	}
 	p.refill()
-	p.syncSystemMedia()
+	p.sync()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -380,10 +380,8 @@ func (p *Player) EndRadio() {
 	if awaiting {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
-		p.sync()
-	} else {
-		p.syncSystemMedia()
 	}
+	p.sync()
 }
 
 func (p *Player) endRadio() {
@@ -426,7 +424,8 @@ func (p *Player) fetchFeed() {
 		p.appendTracks(more)
 		switch {
 		case !p.awaiting:
-			p.syncSystemMedia()
+			// 续取不切歌，也要让队列和封面墙看到新条目。
+			p.sync()
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
@@ -487,6 +486,7 @@ func (p *Player) ToggleShuffle() {
 	p.commitTransitions()
 	p.cancelTransitionPreparation()
 	p.shuffle = !p.shuffle
+	defer p.sync()
 	if len(p.order) == 0 {
 		return
 	}
@@ -571,6 +571,7 @@ func (p *Player) CycleRepeat() {
 	p.cancelTransitionPreparation()
 	p.repeat = (p.repeat + 1) % 3
 	p.prepareTransition()
+	p.sync()
 }
 
 // Current returns the track playing or loading, or nil.
