@@ -56,26 +56,6 @@ func (a *app) stageBack() {
 func (a *app) updateStageControls(root ui.Element) {
 	c := ui.Current()
 	s := &a.stageControls
-	active := a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.ps.track.Get() != nil
-	overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
-		ensureSignal(&a.sleep.open).Get() || a.playbackDetailsOpen
-	if s.overlay && !overlay {
-		// 面板或弹出层关闭后，让仍停在控件附近的指针再获得一个完整展示周期。
-		s.wake = true
-	}
-	s.overlay = overlay
-	if !active {
-		if s.fullScreen {
-			a.setStageFullScreen(false)
-		}
-		*s = stageControlState{}
-		ensureSignal(&a.controlsVisible).Set(false)
-		return
-	}
-	if a.win != nil {
-		s.fullScreen = a.win.IsFullScreen()
-	}
-	s.active = true
 	visible := ensureSignal(&a.controlsVisible)
 	popup := ensureSignal(&a.controlsPopup)
 	var cancel func()
@@ -106,7 +86,7 @@ func (a *app) updateStageControls(root ui.Element) {
 		s.over = y < topBar()+npTabsHeight+16 || y > c.Size().Get().Height-110
 		wake()
 	}).OnHover(func(in bool) {
-		if !in && s.over {
+		if s.active && !in && s.over {
 			s.over = false
 			wake()
 		}
@@ -123,9 +103,32 @@ func (a *app) updateStageControls(root ui.Element) {
 			wake()
 		}
 	})
-	ui.Watch(func() bool { return popup.Get() || ensureSignal(&a.npScrub.held).Get() || c.WindowHidden().Get() }, func(held, wasHeld bool) {
-		// Watch 挂载时也会执行，首次进入舞台仍等指针移动再显示。
-		if held || wasHeld || s.wake || s.shown {
+	// 输入处理只绑定一次，退出舞台时再撤销预约，不在构建控件时改写可见性。
+	type visibility struct{ active, overlay, held, hidden bool }
+	ui.Watch(func() visibility {
+		active := a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.ps.track.Get() != nil
+		if !active {
+			return visibility{}
+		}
+		overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
+			ensureSignal(&a.sleep.open).Get() || a.playbackDetailsOpen
+		return visibility{true, overlay, popup.Get() || ensureSignal(&a.npScrub.held).Get(), c.WindowHidden().Get()}
+	}, func(state, prev visibility) {
+		if !state.active {
+			stop()
+			if s.fullScreen {
+				a.setStageFullScreen(false)
+			}
+			*s = stageControlState{}
+			visible.Set(false)
+			return
+		}
+		if a.win != nil {
+			s.fullScreen = a.win.IsFullScreen()
+		}
+		s.active, s.overlay = true, state.overlay
+		// 初次进入等待指针移动，关掉弹窗或结束拖动后重新计时。
+		if s.wake || s.shown || state.held || prev.held || prev.overlay || state.hidden || prev.hidden {
 			wake()
 		}
 	})
@@ -184,9 +187,11 @@ func (a *app) stageControlLayers(tr *music.Track, art *artwork, accent style.Col
 			if a.stageControls.fullScreen {
 				icon, label = iconExitFullScreen, T("Exit Full Screen")
 			}
-			left := float32(20)
-			if bar := c.TitleBar().Get(); bar.Left > 0 {
-				left = bar.Left + 12
+			left := func() float32 {
+				if bar := c.TitleBar().Get(); bar.Left > 0 {
+					return bar.Left + 12
+				}
+				return 20
 			}
 			iconButton(icon, 18, a.stagePalette.ink.primary, label).Key("stage-fullscreen").
 				Style(style.Position(style.Absolute), style.Top(max(4, (topBar()-32)/2)), style.Left(left), style.Width(32), style.Height(32)).Tooltip(label + " (F11)").

@@ -97,6 +97,7 @@ func TestFoliaStageFrames(t *testing.T) {
 	settled(tt)
 	for _, style := range []string{"cadenza", "fume", "", "partita"} {
 		a.settings.StageStyle = style
+		bump(a.settingsRev)
 		name := style
 		if name == "" {
 			name = "flow"
@@ -112,14 +113,18 @@ func TestFoliaStageFrames(t *testing.T) {
 	}
 	a.settings.AIBaseURL, a.settings.AIModel = "http://127.0.0.1:1", "fixture"
 	a.settings.StageStyle = "cadenza"
+	bump(a.settingsRev)
 	tt.Frame()
+	// 连续采样期间播控会自动隐藏，像用户一样移动指针再打开菜单。
+	tt.MoveTo(ui.Point{X: 600, Y: 200})
+	settled(tt)
 	if err := tt.Click(T("Stage Style")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click(T("Song Colors")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem(T("Use Cover Colors")); err != nil {
+	if err := tt.Click(T("Use Cover Colors")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -141,6 +146,7 @@ func TestFoliaStageFrames(t *testing.T) {
 			tt.SetScale(scale)
 			for _, style := range []string{"cadenza", "fume"} {
 				a.settings.StageStyle = style
+				bump(a.settingsRev)
 				a.pl.Seek(15900 * time.Millisecond)
 				tt.Frame()
 				saveFrame(t, dir, fmt.Sprintf("folio-%s-%dx%d-%d.png", style, size[0], size[1], int(scale*100)), tt.Image())

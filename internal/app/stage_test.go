@@ -11,7 +11,6 @@ import (
 
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 // 模组样式在浅色外观下仍用深色舞台，内置样式跟随应用明暗。
@@ -124,13 +123,13 @@ func TestStageStylePanel(t *testing.T) {
 	if err := tt.Click("Stage background"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Common"); err != nil || a.stageBackgroundFor(a.pl.Current()) != "common" {
+	if err := tt.Click("Common"); err != nil || a.stageBackgroundFor(a.pl.Current()) != "common" {
 		t.Fatalf("background option did not apply: %q, %v", a.stageBackgroundFor(a.pl.Current()), err)
 	}
 	if err := tt.Click("Beat effects"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
+	if err := tt.Click("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
 		t.Fatalf("beat option did not apply: %q, %v", a.settings.StageBeatMode, err)
 	}
 	// 面板按律动方式分节，首屏能看到第一组的卡片。
@@ -381,8 +380,7 @@ func TestRemovedStageStylesFallBackToFlow(t *testing.T) {
 func TestTimedLyricsReachTheStage(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	fake(a).lyrics = func(string) (*music.Lyrics, error) {
 		return &music.Lyrics{Lines: []music.LyricLine{
 			{Start: 1000, End: 3000, Translation: "你好世界", Words: []music.LyricWord{{Start: 1000, End: 2000, Text: "hello "}, {Start: 2000, End: 3000, Text: "world"}}},

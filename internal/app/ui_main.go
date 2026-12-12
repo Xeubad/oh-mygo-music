@@ -58,7 +58,7 @@ func (a *app) mainView() {
 		return s.Attr{}
 	}))
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-	ui.Dynamic(func() { a.updateStageControls(root) })
+	a.updateStageControls(root)
 	// 输入框与弹窗优先处理空格，关闭后再恢复全局播放快捷键。
 	canToggle := func() bool {
 		return !a.searchBox.Focused() && !ensureSignal(&a.commandPalette.open).Peek() && !a.stagePanelOpen.Peek() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Peek()) && !ensureSignal(&a.sleep.open).Peek() && !ensureSignal(&a.recognition.open).Peek() && a.playbackSwitch == nil && a.alternatives == nil && !a.resourceCommentsOpen.Peek()

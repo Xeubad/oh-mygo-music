@@ -44,7 +44,7 @@ func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
 	if !tt.HasText("潮声") {
 		t.Fatal("saved colors did not show the highlighted lyric")
 	}
-	if err := tt.ChooseMenuItem("Use Cover Colors"); err != nil {
+	if err := tt.Click("Use Cover Colors"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Song Colors"); err != nil {

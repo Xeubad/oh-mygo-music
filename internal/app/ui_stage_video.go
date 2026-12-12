@@ -140,6 +140,7 @@ func (a *app) stageVideoDialog() {
 	open := d.open
 	choices := ui.NewSignal(0)
 	expanded := ui.NewSignal(false)
+	styleScroll := ui.NewScrollState()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		ui.Dynamic(func() {
 			choices.Get()
@@ -163,7 +164,7 @@ func (a *app) stageVideoDialog() {
 				})
 			})
 			// 和律动设置用同一个带预览、可折叠分组的样式网格。
-			a.stageStyleGrid("video-styles", width, d.style, expanded, func(id string) {
+			a.stageStyleGrid("video-styles", width >= stageTwoColumnWidth, d.style, expanded, styleScroll, func(id string) {
 				d.style = id
 				bump(choices)
 			})
