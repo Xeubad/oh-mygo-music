@@ -25,27 +25,43 @@ import (
 	"mygo-music/internal/plugin"
 )
 
-// 有绑定的歌在歌词页打开时请求 MV；切走后释放。
+// 点击 MV 页签加载已绑定的视频，切到未绑定的歌时取消旧请求。
 func TestMVOpensForBoundTrackAndClosesOnTrackChange(t *testing.T) {
 	a := newTestApp()
 	a.settings.MVBackground = true
-	tr := a.pl.Current()
-	if tr == nil {
-		t.Skip("no current track in the test app")
-	}
+	a.settings.MVAutoMatch = false
+	tr := music.Track{Source: "fake", ID: "bound", Name: "晴天"}
+	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
+
+	// 让解析一直等到切歌取消请求，避免真实联网和固定时长等待。
+	started := make(chan context.Context, 1)
+	old := mvResolve
+	mvResolve = func(ctx context.Context, _ mv.SourceID, _ string, _ mv.QualityOptions, _ string) (*mv.Resolved, error) {
+		started <- ctx
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	defer func() { mvResolve = old }()
+	defer a.closeMV()
 	a.nowPlaying.Set(true)
-	a.npPane.Set(paneMV)
-	a.openMV()
-	if a.mv.key != bindingKeyOf(tr) {
-		t.Fatalf("mv key %q, want %q", a.mv.key, bindingKeyOf(tr))
+	a.npPane.Set(paneLyrics)
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	if err := tt.Click("MV"); err != nil {
+		t.Fatal(err)
 	}
-	// 解析是异步的，这里只验证请求发起，不验证真实流。
-	if !a.mv.loading {
-		t.Fatal("mv did not start loading")
+	tt.Frame()
+	if a.mv.key != bindingKeyOf(&tr) || !a.mv.loading {
+		t.Fatalf("MV not loading for bound track: key=%q loading=%t", a.mv.key, a.mv.loading)
 	}
-	a.closeMV()
-	if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
+	ctx := wait(t, started, "MV request")
+	a.pl.Cue([]music.Track{{Source: "fake", ID: "next", Name: "雨天"}})
+	tt.Frame()
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("previous MV request after track change: %v", ctx.Err())
+	}
+	if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" || a.mv.loading {
 		t.Fatalf("mv state not cleared: %+v", a.mv)
 	}
 }
@@ -56,7 +72,8 @@ func TestMVSkipsUnboundTrack(t *testing.T) {
 	a.settings.MVBackground = true
 	// 自动匹配会为没绑定的歌联网搜索，这条只验证手动路径不发请求。
 	a.settings.MVAutoMatch = false
-	a.mvStore = newTestMVStore(t, "other", "other")
+	a.pl.Cue([]music.Track{{Source: "fake", ID: "unbound", Name: "晴天"}})
+	a.mvStore = newTestMVStore(t, "fake", "other")
 	a.nowPlaying.Set(true)
 	a.npPane.Set(paneMV)
 	a.openMV()
