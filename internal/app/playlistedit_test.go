@@ -578,7 +578,10 @@ func TestFixedPlaylist(t *testing.T) {
 		t.Error("the sidebar offered to delete the fixed playlist")
 	}
 	tt.Frame()
-	a.route = route{page: pagePlaylist, src: "fake", id: "5"}
+	// 直接改 route 不会通知已挂载的页面，和用户一样从侧栏打开固定歌单。
+	if err := tt.Click("我喜欢的音乐"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.RightClick("晴天"); err != nil {
 		t.Fatal(err)
