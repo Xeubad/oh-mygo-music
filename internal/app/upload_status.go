@@ -7,6 +7,11 @@ import (
 	"mygo-music/internal/upload"
 )
 
+var (
+	errUploadInterrupted  = errors.New("upload interrupted")
+	errUploadNotSubmitted = errors.New("user confirmed no submission")
+)
+
 func uploadStepText(step upload.Step) string {
 	switch step {
 	case upload.Transferring:
@@ -31,6 +36,10 @@ func uploadStepText(step upload.Step) string {
 // 卡片提示用户下一步能做的事。页面错误和技术细节只进日志。
 func uploadProblem(err error, step upload.Step) string {
 	switch {
+	case errors.Is(err, errUploadInterrupted):
+		return T("Interrupted · review before retrying")
+	case errors.Is(err, errUploadNotSubmitted):
+		return T("Not submitted · ready to retry")
 	case errors.Is(err, upload.ErrBilibiliSignInRequired), errors.Is(err, upload.ErrSignInRequired):
 		return T("Sign in and retry")
 	case errors.Is(err, upload.ErrPendingVideos):

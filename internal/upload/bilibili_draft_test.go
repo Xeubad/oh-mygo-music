@@ -40,7 +40,7 @@ func TestBilibiliClearPendingQueue(t *testing.T) {
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{Hidden: !debugHeadful(), Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
 	defer w.Destroy()
-	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
+	if err := w.Page().LoadURL(BilibiliUploadURL); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitBilibiliUploadPage(ctx, w); err != nil {
@@ -83,7 +83,7 @@ func TestBilibiliPendingUploadQueueSnapshot(t *testing.T) {
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{Hidden: !debugHeadful(), Width: 1180, Height: 900, UseContentSize: true, Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff}})
 	defer w.Destroy()
-	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
+	if err := w.Page().LoadURL(BilibiliUploadURL); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitBilibiliUploadPage(ctx, w); err != nil {
@@ -133,7 +133,7 @@ func TestBilibiliDraft(t *testing.T) {
 	if err := SubmitBilibiliDraft(ctx, w, post); err != nil {
 		t.Fatalf("save draft: %v (%s)", err, bilibiliSnapshot(w))
 	}
-	if err := w.Page().LoadURL(bilibiliManageURL); err != nil {
+	if err := w.Page().LoadURL(BilibiliManageURL); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitBilibiliRecord(ctx, w, []string{post.Title, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video))}, "草稿"); err != nil {

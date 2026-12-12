@@ -13,14 +13,15 @@ import (
 
 // uploadPlatform 是导出面板能勾选的投稿平台，顺序即界面顺序。
 type uploadPlatform struct {
-	id       string
-	name     string
-	loginURL string
+	id        string
+	name      string
+	loginURL  string
+	manageURL string
 }
 
 var uploadPlatforms = []uploadPlatform{
-	{id: "bilibili", name: "Bilibili", loginURL: "https://passport.bilibili.com/login"},
-	{id: "douyin", name: "Douyin", loginURL: "https://creator.douyin.com/"},
+	{id: "bilibili", name: "Bilibili", loginURL: "https://passport.bilibili.com/login", manageURL: upload.BilibiliManageURL},
+	{id: "douyin", name: "Douyin", loginURL: "https://creator.douyin.com/", manageURL: upload.DouyinManageURL},
 }
 
 // uploadAccount 是一个平台的检查状态，只在主线程读写。
@@ -141,6 +142,10 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 		Height: 680,
 		Parent: over,
 	})
+	if win == nil {
+		a.uploadAccount(p.id).message = T("Could not open the sign-in page")
+		return
+	}
 	// 关掉登录页后再检查一次，省得用户回到设置里手动点。
 	win.OnClosed(func() {
 		a.post(func() { a.checkUploadAccount(p.id) })
@@ -148,58 +153,80 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 	a.uploadAccount(p.id).message = T("Sign in, then close the window")
 }
 
-// uploadSettings 是设置页的「账号与上传」：两个平台的登录状态、登录入口，
-// 以及公开投稿前是否还要确认一次。
+func (a *app) openUploadSettings() {
+	a.endShortcutRecording()
+	a.shortcutEdit.confirm = false
+	a.settingsPage, a.settingsQuery, a.settingsJump, a.settingsTOCAt = "upload", "", "", ""
+	a.settingsScroll.Y = 0
+	a.openSettings()
+}
+
+// 和投稿窗口共用账号，避免系统浏览器打开另一个账号导致用户核对错稿件。
+func (a *app) openCreatorPage(p uploadPlatform, url string) {
+	if mygo.NewWindow(mygo.WindowOptions{Title: Tf("%s Creator Center", T(p.name)), URL: url, Width: 1180, Height: 900, Page: mygo.PageOptions{Untrusted: true}}) == nil {
+		a.toast = T("Could not open Creator Center")
+	}
+}
+
 func (a *app) uploadSettings(c *ui.Context, p palette, row settingsRow, block settingsBlock) {
 	settingsHeading(c, block, T("Upload Accounts"), iconSettings)
-	block(T("Upload Accounts"), func() {
-		for _, platform := range uploadPlatforms {
-			platform := platform
-			acc := a.uploadAccount(platform.id)
-			row(T(platform.name), a.uploadAccountStatus(platform.id, acc), func() {
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c.Key("upload-check-"+platform.id), T("Check")).Disabled(acc.checking).Clicked() {
-						a.checkUploadAccount(platform.id)
-					}
-					if ui.Button(c.Key("upload-signin-"+platform.id), T("Open Sign-in Page")).Clicked() {
-						a.openUploadSignIn(platform)
-					}
-				})
-			})
-		}
-	})
 	for _, platform := range uploadPlatforms {
-		platform := platform
-		preset := a.uploadPreset(platform.id)
-		settingsHeading(c, block, Tf("%s Post", T(platform.name)), iconSparkles)
-		block(Tf("%s Post", T(platform.name)), func() {
-			row(T("Title"), T("Empty means \"artist - song\". {song} and {artist} are filled in."), func() {
-				in := ui.TextInput(c.Key("upload-title-"+platform.id), &preset.Title).Label(T("Title")).FontSize(13)
-				if in.Changed() {
-					a.changed()
+		acc := a.uploadAccount(platform.id)
+		row(T(platform.name), a.uploadAccountStatus(platform.id, acc), func() {
+			ui.Row(c).Gap(6).Wrap().Children(func() {
+				if ui.Button(c.Key("upload-check-"+platform.id), T("Check")).Disabled(acc.checking).Clicked() {
+					a.checkUploadAccount(platform.id)
 				}
-			})
-			row(T("Description"), T("What the post says. {song} and {artist} are filled in."), func() {
-				in := ui.TextInput(c.Key("upload-desc-"+platform.id), &preset.Description).Label(T("Description")).FontSize(13)
-				if in.Changed() {
-					a.changed()
+				if ui.Button(c.Key("upload-signin-"+platform.id), T("Open Sign-in Page")).Clicked() {
+					a.openUploadSignIn(platform)
 				}
-			})
-			row(T("Tags"), T("Separate tags with commas. Douyin writes them as #topics."), func() {
-				in := ui.TextInput(c.Key("upload-tags-"+platform.id), &preset.Tags).Label(T("Tags")).FontSize(13)
-				if in.Changed() {
-					a.changed()
+				if ui.Button(c.Key("upload-creator-"+platform.id), T("Creator Center")).Clicked() {
+					a.openCreatorPage(platform, platform.manageURL)
 				}
 			})
 		})
 	}
-	row(T("Ask Before Publishing Publicly"),
-		T("Uploads are public by default. With this on, ask once before the first public upload."),
-		func() {
-			ask := !a.settings.UploadSkipPublicConfirm
-			if ui.Switch(c.Key("upload-ask-public"), &ask).Label(T("Ask Before Publishing Publicly")).Changed() {
-				a.settings.UploadSkipPublicConfirm = !ask
-				a.changed()
-			}
+	settingsHeading(c, block, T("Publishing"), iconQueue)
+	row(T("Ask Before Publishing Publicly"), T("Preview each post before export. Manual uploads and retries always ask."), func() {
+		ask := !a.settings.UploadSkipPublicConfirm
+		if ui.Switch(c.Key("upload-ask-public"), &ask).Label(T("Ask Before Publishing Publicly")).Changed() {
+			a.settings.UploadSkipPublicConfirm = !ask
+			a.changed()
+		}
+	})
+	row(T("Show upload window"), T("Watch the platform page during submission. It closes when the attempt ends."), func() {
+		if ui.Switch(c.Key("upload-visible"), &a.settings.UploadShowWindow).Label(T("Show upload window")).Changed() {
+			a.changed()
+		}
+	})
+	for _, platform := range uploadPlatforms {
+		title := Tf("%s Post", T(platform.name))
+		settingsHeading(c, block, title, iconSparkles)
+		block(title+" "+T("Title")+" "+T("Description")+" "+T("Tags"), func() {
+			preset := a.uploadPreset(platform.id)
+			ui.Column(c.Key("preset-"+platform.id)).Padding(12, 16).Gap(8).AlignItems(ui.Stretch).Children(func() {
+				ui.Text(c, T("Use {song} and {artist} for the current song and artist.")).FontSize(12).TextColor(p.muted)
+				for _, field := range []struct {
+					key, label, hint string
+					value            *string
+				}{
+					{"title", T("Title"), "{artist} - {song}", &preset.Title},
+					{"desc", T("Description"), T("Optional · supports multiple lines"), &preset.Description},
+					{"tags", T("Tags"), T("Separate tags with commas. Douyin writes them as #topics."), &preset.Tags},
+				} {
+					ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
+						ui.Text(c, field.label).Width(76).FontSize(13).Margin(6, 0, 0, 0)
+						key := c.Key("upload-" + field.key + "-" + platform.id)
+						if field.key == "desc" {
+							if ui.TextArea(key, field.value).Label(field.label).Placeholder(field.hint).FontSize(13).MinWidth(0).Grow(1).Height(74).Changed() {
+								a.changed()
+							}
+						} else if ui.TextInput(key, field.value).Label(field.label).Placeholder(field.hint).FontSize(13).MinWidth(0).Grow(1).Changed() {
+							a.changed()
+						}
+					})
+				}
+			})
 		})
+	}
 }

@@ -222,13 +222,21 @@ func backgroundTaskCountSummary(counts [4]int) string {
 	return strings.Join(parts, " · ")
 }
 
-// backgroundTaskRep 挑一个最能说明情况的任务放进收起胶囊。
+// 优先显示实际运行中的任务，避免后入队的卡片遮住当前平台的进度。
 func (a *app) backgroundTaskRep() *backgroundTask {
 	for _, state := range backgroundTaskGroupOrder {
+		var waiting *backgroundTask
 		for _, task := range a.backgroundTasks {
-			if task.state == state {
+			if task.state != state {
+				continue
+			}
+			if !task.waiting {
 				return task
 			}
+			waiting = task
+		}
+		if waiting != nil {
+			return waiting
 		}
 	}
 	return nil
@@ -283,13 +291,24 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 		contentHeight += 20
 		for _, task := range group.tasks {
 			contentHeight += 76
+			if task.upload != nil {
+				contentHeight += float32(8 + len(task.upload.results)*28)
+			}
 			// 运行中的分享多一条进度条，估算高度要把它算进去，否则会被滚动区裁掉。
 			if task.progress != nil && task.state == backgroundTaskRunning {
 				contentHeight += 10
 			}
 		}
 	}
-	panelHeight := min(float32(480), max(float32(120), contentHeight+86))
+	// 没有可清理的记录或下载入口时，任务列表用满底部空间。
+	counts := a.backgroundTaskCounts()
+	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
+	showFooter := terminal > 0 || len(a.downloads.tasks) > 0
+	fixedHeight := float32(47) // 标题和分隔线
+	if showFooter {
+		fixedHeight += 41
+	}
+	panelHeight := min(float32(480), max(float32(120), contentHeight+fixedHeight))
 	panelHeight = min(panelHeight, available)
 	ui.Column(c.Key("background-tasks")).Absolute().Right(18).Bottom(bottom).
 		Width(panelWidth).Height(panelHeight).AlignItems(ui.Stretch).
@@ -308,7 +327,7 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 			ui.Icon(c, iconDown).Size(14, 14).TextColor(a.pal.muted)
 		})
 		ui.Box(c).Height(1).Background(a.pal.hairline)
-		ui.Scroll(c.Key("background-task-list")).Height(max(0, panelHeight-86)).Children(func() {
+		ui.Scroll(c.Key("background-task-list")).Height(max(0, panelHeight-fixedHeight)).Children(func() {
 			// 拉伸到面板宽度：进度条是没有内容宽度的盒子，父级不拉伸就会宽 0。
 			ui.Column(c).AlignItems(ui.Stretch).Children(func() {
 				for groupIndex, group := range groups {
@@ -316,7 +335,16 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 						ui.Box(c).Height(1).Background(a.pal.hairline).Margin(0, 14)
 					}
 					ui.Row(c).Height(20).PaddingX(14).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Text(c, backgroundTaskStateLabel(group.state)).FontSize(10.5).
+						label := backgroundTaskStateLabel(group.state)
+						if group.state == backgroundTaskFailed {
+							for _, t := range group.tasks {
+								if t.upload != nil {
+									label = T("Needs attention")
+									break
+								}
+							}
+						}
+						ui.Text(c, label).FontSize(10.5).
 							FontWeight(600).TextColor(a.pal.muted)
 						ui.Text(c, fmt.Sprint(len(group.tasks))).FontSize(10.5).TextColor(a.pal.faint)
 					})
@@ -329,8 +357,10 @@ func (a *app) backgroundTasksLayer(c *ui.Context) {
 				}
 			})
 		})
-		ui.Box(c).Height(1).Background(a.pal.hairline)
-		a.backgroundTaskFooter(c)
+		if showFooter {
+			ui.Box(c).Height(1).Background(a.pal.hairline)
+			a.backgroundTaskFooter(c, terminal)
+		}
 	})
 }
 
@@ -342,6 +372,9 @@ func (a *app) backgroundTaskCollapsedPill(c *ui.Context) {
 		if rep != nil {
 			a.backgroundTaskIcon(c, rep, 14)
 			line := backgroundTaskStateLabel(rep.state)
+			if rep.upload != nil && rep.state == backgroundTaskFailed {
+				line = T("Needs attention")
+			}
 			if rep.title != "" {
 				line += " · " + rep.title
 			}
@@ -355,15 +388,17 @@ func (a *app) backgroundTaskCollapsedPill(c *ui.Context) {
 		})
 		ui.Icon(c, iconDown).Size(13, 13).Rotate(180).TextColor(a.pal.muted)
 	})
-	if summary := backgroundTaskCountSummary(counts); summary != "" {
+	summary := backgroundTaskCountSummary(counts)
+	if rep != nil && rep.upload != nil {
+		summary = rep.status
+	}
+	if summary != "" {
 		ui.Text(c, summary).FontSize(11.5).TextColor(a.pal.muted).SingleLine().
 			PaddingStart(22).MinWidth(0)
 	}
 }
 
-func (a *app) backgroundTaskFooter(c *ui.Context) {
-	counts := a.backgroundTaskCounts()
-	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
+func (a *app) backgroundTaskFooter(c *ui.Context, terminal int) {
 	ui.Row(c).Height(40).PaddingX(16).AlignItems(ui.Center).Children(func() {
 		if terminal > 0 {
 			ui.ButtonBase(c.Key("clear-completed")).
@@ -403,6 +438,10 @@ func (a *app) backgroundTaskIcon(c *ui.Context, task *backgroundTask, size float
 	case task.state == backgroundTaskSucceeded:
 		ui.Icon(c, iconCheck).Size(size, size).TextColor(a.pal.accent)
 	case task.state == backgroundTaskFailed:
+		if task.upload != nil {
+			ui.Icon(c, iconQueue).Size(size, size).TextColor(a.pal.accent)
+			return
+		}
 		ui.Icon(c, iconX).Size(size, size).TextColor(a.pal.accent)
 	default:
 		ui.Icon(c, iconX).Size(size, size).TextColor(a.pal.muted)
@@ -433,6 +472,10 @@ func (a *app) backgroundTaskCard(c *ui.Context, task *backgroundTask) {
 				})
 			}
 		})
+		if task.upload != nil {
+			a.uploadCard(c, task.upload)
+			return
+		}
 		ui.Row(c).Height(25).Padding(0, 38).AlignItems(ui.Center).Gap(6).Children(func() {
 			color := a.pal.muted
 			if task.state == backgroundTaskFailed {

@@ -229,17 +229,29 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 			for _, platform := range uploadPlatforms {
 				id := platform.id
 				checked := uploadTargetChosen(d.targets, id)
-				if ui.Checkbox(c.Key("video-upload-"+id), &checked, platform.name).Clicked() {
+				if ui.Checkbox(c.Key("video-upload-"+id), &checked, T(platform.name)).Clicked() {
 					d.targets = toggleUploadTarget(d.targets, id)
 				}
+				ui.Text(c, a.uploadAccountStatus(id, a.uploadAccount(id))).FontSize(11.5).TextColor(p.muted)
+			}
+			ui.Box(c).Grow(1)
+			if ui.Button(c.Key("upload-settings"), T("Accounts & Upload")).FontSize(12).Clicked() {
+				a.openUploadSettings()
 			}
 		})
+		label, info := T("Export"), T("Save an MP4 locally. You can upload it later from Background Tasks.")
+		if len(d.targets) > 0 {
+			label, info = T("Continue"), T("Review your posts before exporting.")
+			if a.settings.UploadSkipPublicConfirm {
+				label, info = T("Export and publish"), Tf("The video will be public on %s straight away.", platformNames(d.targets))
+			}
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, T("You can keep listening while it exports")).FontSize(11.5).TextColor(p.muted).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, info).FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0).MaxLines(2)
 			if ui.Button(c.Key("cancel"), T("Cancel")).Clicked() {
 				open = false
 			}
-			if ui.Button(c.Key("start"), T("Export")).Clicked() {
+			if ui.Button(c.Key("start"), label).Clicked() {
 				a.beginStageVideoExport(*d)
 				open = false
 			}
@@ -256,10 +268,12 @@ func (a *app) beginStageVideoExport(d stageVideoDraft) {
 	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
 		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {
 			d.targets = targets
+			d.posts = a.uploadPostsFor(d.track, targets)
 			a.exportStageVideoDraft(d)
 		}}
 		return
 	}
+	d.posts = a.uploadPostsFor(d.track, d.targets)
 	a.exportStageVideoDraft(d)
 }
 
@@ -276,7 +290,6 @@ func (a *app) exportStageVideoDraft(d stageVideoDraft) {
 		return
 	}
 	a.setUploadTargets(d.targets)
-	d.posts = a.uploadPostsFor(d.track, d.targets)
 	a.settings.StageVideoLanguage = stageVideoLanguageID(d.language)
 	if err := a.settings.save(); err != nil {
 		log.Printf("stage video: saving the language: %v", err)

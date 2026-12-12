@@ -82,7 +82,7 @@ func (a *app) restoreUploads(path string) {
 			case r.State == uploadUncertain || r.Step == upload.Submitting || r.Step == upload.Verifying:
 				r.State = uploadUncertain
 			case r.State == uploadQueued || r.State == uploadActive || r.retryable():
-				r.State, r.message = uploadFailed, T("Interrupted · review before retrying")
+				r.State, r.problem = uploadFailed, errUploadInterrupted
 			default:
 				r.State = uploadUncertain
 			}
@@ -97,7 +97,6 @@ func (a *app) restoreUploads(path string) {
 		task := a.newQuietBackgroundTask(tr.Name, T("Stage video"))
 		u := a.attachVideoUpload(task, tr, record.Video, nil)
 		u.results, u.size, u.modified = results, record.Size, record.Modified
-		u.restored = true
 		a.setUploadOutcome(u)
 	}
 }

@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	bilibiliUploadURL = "https://member.bilibili.com/platform/upload/video/frame"
-	bilibiliManageURL = "https://member.bilibili.com/platform/upload-manager/article"
+	BilibiliUploadURL = "https://member.bilibili.com/platform/upload/video/frame"
+	BilibiliManageURL = "https://member.bilibili.com/platform/upload-manager/article"
 )
 
 // ErrBilibiliSignInRequired 表示投稿窗口没有可用的 B 站登录态。
@@ -51,7 +51,7 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if err := post.Progress.advance(ctx, Checking); err != nil {
 		return err
 	}
-	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
+	if err := w.Page().LoadURL(BilibiliUploadURL); err != nil {
 		return fmt.Errorf("upload: bilibili open upload page: %w", err)
 	}
 	if err := waitBilibiliUploadPage(ctx, w); err != nil {
@@ -182,7 +182,7 @@ func waitBilibiliUploadPage(ctx context.Context, w *mygo.Window) error {
 
 // BilibiliSignedIn 只有在投稿页加载成功后才视为已登录。
 func BilibiliSignedIn(ctx context.Context, w *mygo.Window) (bool, error) {
-	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
+	if err := w.Page().LoadURL(BilibiliUploadURL); err != nil {
 		return false, err
 	}
 	err := waitBilibiliUploadPage(ctx, w)
@@ -419,7 +419,7 @@ func waitBilibiliRecord(ctx context.Context, w *mygo.Window, ids []string, state
 		if (location.origin + location.pathname !== %s) return false;
 		const lines = document.body.innerText.split('\n').map(s => s.trim());
 		return lines.some(s => s === %s || s.startsWith(%s + ' ')) && lines.some(s => [%s].includes(s));
-	})()`, jsString(bilibiliManageURL), jsString(state), jsString(state), strings.Join(patterns, ","))), 3*time.Minute)
+	})()`, jsString(BilibiliManageURL), jsString(state), jsString(state), strings.Join(patterns, ","))), 3*time.Minute)
 }
 
 func bilibiliSnapshot(w *mygo.Window) string {

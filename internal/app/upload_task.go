@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"mygo-music/internal/music"
 )
 
@@ -15,6 +13,7 @@ type uploadAsk struct {
 	track    music.Track
 	targets  []string
 	remember bool
+	review   *uploadPlatform
 	upload   *videoUpload
 	run      func(targets []string)
 }
@@ -190,52 +189,4 @@ func (a *app) requestStageVideoUpload(u *videoUpload) {
 			a.queueUpload(u, chosen, a.uploadPostsFor(u.track, chosen))
 		}
 	}}
-}
-
-// uploadAskDialog 在公开投稿前问一次，用户可以顺手关掉以后的询问。
-func (a *app) uploadAskDialog(c *ui.Context) {
-	ask := a.uploadAsk
-	if ask == nil {
-		return
-	}
-	p := a.pal
-	open := true
-	ui.DialogBase(c.Key("upload-ask"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(420).Padding(18, 20).Gap(12).Radius(16).
-			Background(p.bg).Border(1, p.hairline).TextColor(p.text)
-		ui.Text(c, T("Publish this video?")).FontSize(17).FontWeight(700)
-		if ask.upload == nil {
-			ui.Text(c, Tf("The video will be public on %s straight away.", platformNames(ask.targets))).FontSize(12.5).TextColor(p.muted).LineHeight(1.5)
-			ui.Checkbox(c.Key("upload-ask-remember"), &ask.remember, T("Don't ask again")).FontSize(12.5)
-		} else {
-			ui.Text(c, T("Choose where to publish")).FontSize(12.5).TextColor(p.muted)
-			for _, p := range uploadPlatforms {
-				r := ask.upload.results[p.id]
-				if r != nil && !r.retryable() {
-					continue
-				}
-				checked := uploadTargetChosen(ask.targets, p.id)
-				if ui.Checkbox(c.Key("ask-"+p.id), &checked, T(p.name)).Clicked() {
-					ask.targets = toggleUploadTarget(ask.targets, p.id)
-				}
-			}
-		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c.Key("upload-ask-cancel"), T("Cancel")).Clicked() {
-				open = false
-			}
-			if ui.Button(c.Key("upload-ask-go"), T("Publish")).Disabled(len(ask.targets) == 0).Clicked() {
-				if ask.remember {
-					a.settings.UploadSkipPublicConfirm = true
-					a.changed()
-				}
-				ask.run(ask.targets)
-				open = false
-			}
-		})
-	})
-	if !open {
-		a.uploadAsk = nil
-	}
 }

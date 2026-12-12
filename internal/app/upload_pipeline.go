@@ -20,10 +20,11 @@ import (
 type uploadResult struct {
 	State        string      `json:"state"`
 	Step         upload.Step `json:"step,omitempty"`
+	Title        string      `json:"title,omitempty"` // 重启后核对原稿，不能用后来修改的模板重算。
 	DefaultCover bool        `json:"defaultCover,omitempty"`
 	started      time.Time
 	elapsed      time.Duration
-	message      string
+	problem      error // 运行时据此提供对应操作，不把页面错误写入恢复记录。
 }
 
 const (
@@ -50,7 +51,6 @@ type videoUpload struct {
 	posts          map[string]uploadPostFields
 	cancel         context.CancelFunc
 	stopping       bool
-	restored       bool
 }
 
 func (a *app) attachVideoUpload(task *backgroundTask, tr music.Track, path string, cover []byte) *videoUpload {
@@ -60,11 +60,7 @@ func (a *app) attachVideoUpload(task *backgroundTask, tr music.Track, path strin
 	}
 	task.upload, task.progress, task.cancel = u, nil, nil
 	task.open = func() { showDownloadedFile(path) }
-	task.actions = []backgroundTaskAction{
-		{label: T("Open"), run: func() { _ = mygo.Shell.OpenPath(path) }},
-		{label: T("Show in Folder"), run: task.open},
-		{label: T("Upload"), run: func() { a.requestStageVideoUpload(u) }, disabled: func() bool { return !u.canUpload() }},
-	}
+	task.summary = T("Video saved")
 	return u
 }
 
@@ -93,7 +89,7 @@ func (a *app) queueUpload(u *videoUpload, targets []string, fields map[string]up
 		if r := u.results[p.id]; r != nil && !r.retryable() {
 			continue
 		}
-		u.results[p.id] = &uploadResult{State: uploadQueued}
+		u.results[p.id] = &uploadResult{State: uploadQueued, Title: fields[p.id].title}
 		queued = true
 	}
 	if !queued {
@@ -208,11 +204,12 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		case err == nil:
 			r.State = uploadConfirmed
 		case r.Step == upload.Submitting || r.Step == upload.Verifying:
+			// 包括提交后由用户取消等待。此时平台可能已经收到了稿件。
 			r.State = uploadUncertain
 		case u.stopping || errors.Is(err, context.Canceled):
 			r.State = uploadCanceled
 		default:
-			r.State, r.message = uploadFailed, uploadProblem(err, r.Step)
+			r.State, r.problem = uploadFailed, err
 		}
 		if errors.Is(err, upload.ErrSignInRequired) || errors.Is(err, upload.ErrBilibiliSignInRequired) {
 			a.setUploadSignedIn(id, false)
@@ -240,6 +237,7 @@ func (a *app) finishUpload(u *videoUpload) {
 func (a *app) setUploadOutcome(u *videoUpload) {
 	task := u.task
 	task.waiting = false
+	task.retry = nil
 	var done []string
 	var uncertain, failed, stopped bool
 	for _, p := range uploadPlatforms {

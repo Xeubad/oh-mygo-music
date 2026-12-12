@@ -69,6 +69,7 @@ func TestUploadCrashAtSubmit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pending.json")
 	a.restoreUploads(path)
 	u := uploadForTest(t, a, "demo")
+	a.uploadPreset("bilibili").Title = "{song} - Live"
 	fakeUpload(t, func(ctx context.Context, attempt uploadAttempt, progress upload.Progress) error {
 		if err := progress(upload.Submitting); err != nil {
 			return err
@@ -88,6 +89,9 @@ func TestUploadCrashAtSubmit(t *testing.T) {
 	task := b.backgroundTasks[0]
 	if task.state != backgroundTaskFailed || task.upload.results["bilibili"].State != uploadUncertain || task.retry == nil {
 		t.Fatalf("restored: %+v", task)
+	}
+	if task.upload.results["bilibili"].Title != "demo - Live" {
+		t.Fatal("restart lost the original submission title")
 	}
 	task.retry()
 	if !slices.Equal(b.uploadAsk.targets, []string{"douyin"}) {
