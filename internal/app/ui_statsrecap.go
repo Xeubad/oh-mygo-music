@@ -434,13 +434,7 @@ func (a *app) recapButton(key, label string, t statsRecapTheme, primary bool) bo
 	if primary {
 		fill, fg = t.accent, t.accentInk
 	}
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() {
-		fill = fill.Mix(t.hover, 0.14)
-	}
-	// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	b.Style(s.Background(fill)).TextColor(fg)
+	b.Style(s.Background(fill), s.TextColor(fg), s.Hover(s.Background(fill.Mix(t.hover, 0.14))))
 	if !primary {
 		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 		b.Style(s.BorderWidth(1), s.BorderColor(t.hairline))

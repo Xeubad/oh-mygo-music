@@ -407,25 +407,24 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false)
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	selectedBg, hoverBg := selected, !selected && b.Hovered()
+	hot := ui.NewSignal(false)
+	b.OnHover(hot.Set)
 	color := p.text
 	if selected {
 		color = p.accent
 	}
 	b.Children(func() {
-		fadeLayer(p.press, selectedBg, 8)
-		fadeLayer(p.hover, hoverBg, 8)
+		fadeLayer(p.press, func() bool { return selected }, 8)
+		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
 		// 选中指示条同样靠淡入淡出，选中时展开到可见。
 		// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		marker := ui.Box().Key("nav-active").Style(s.Position(s.Absolute), s.Left(-1), s.Top(9), s.Width(3), s.Height(16), s.Radius(2), s.Background(p.accent))
-		markerFade := float32(1)
-		if selected {
-			markerFade = 0
-		}
-		// TODO(mygo 1.0): style.Transform has no Fade: fade with s.Opacity(1 - fade) (Fade markerFade was left out)
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		marker.AnimatePose(s.Transform{}, ui.Animation{Duration: 160 * time.Millisecond})
+		marker.Style(s.Opacity(func() float32 {
+			if selected {
+				return 1
+			}
+			return 0
+		}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}}))
 		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(color))
 		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -894,57 +893,52 @@ func (a *app) sourceSwitcher() {
 	}
 	p := a.pal
 	const height = 24
-	chosen := a.library.id
-	// TODO(mygo 1.0): ui.SelectBase takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
-	sel := ui.SelectBase(&chosen).Key("source")
-	b := sel.Trigger.Height(height).PaddingX(7).Gap(4).Radius(7).AlignItems(s.Center).
+	chosen := ui.NewSignal(a.library.id)
+	sel := ui.SelectBase(chosen)
+	b := sel.Trigger.Key("source").Style(s.Height(height), s.PaddingX(7), s.Gap(4), s.Radius(7), s.Align(s.Center)).
 		FocusRing(false).Label(T("Plugin"))
-	if left := c.TitleBar().Left; left > 0 {
-		// 悬浮侧栏外层已有 10px 边距，macOS 窗口按钮旁的来源选择器坐标同步扣除外边距。
-		b.Absolute().Top(max(4, (topBar()-height)/2-10)).Left(max(4, left+2)).MaxWidth(sidebarWidth - left - 26)
+	if left := c.TitleBar().Get().Left; left > 0 {
+		// 外层已有 10px 边距，窗口按钮旁的来源选择器也扣除这段外边距。
+		b.Style(s.Position(s.Absolute), s.Top(max(4, (topBar()-height)/2-10)), s.Left(max(4, left+2)), s.MaxWidth(sidebarWidth-left-26))
 	} else {
-		b.AlignSelf(s.Start).Margin(0, 0, 4, -7).MaxWidth(sidebarWidth - 32)
+		b.Style(s.AlignSelf(s.Start), s.Margin(0, 0, 4, -7), s.MaxWidth(sidebarWidth-32))
 	}
-	color := p.muted
-	if b.Hovered() || sel.Open() {
-		b.Background(p.hover)
-		color = p.text
-	}
+	hot := ui.NewSignal(false)
+	b.OnHover(hot.Set)
+	b.Style(s.Background(func() s.Color {
+		if hot.Get() || sel.Open() {
+			return p.hover
+		}
+		return s.Transparent
+	}))
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(a.name()).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(color), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(a.name()).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(func() s.Color {
+			if hot.Get() || sel.Open() {
+				return p.text
+			}
+			return p.muted
+		}), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		ui.Icon(iconUpDown).Style(s.Width(11), s.Height(11), s.TextColor(p.faint))
 	})
 	pop := popoverColors(p.dark)
 	sel.Popup(func(panel ui.Element) {
-		panel.Style(s.Margin(6, 0, 0, 0)).Padding(5).Gap(1).MinWidth(180).MaxWidth(sidebarWidth+60).
-			Radius(12).Background(pop.fill).Border(0.5, pop.edge).Shadow(0, 8, 24, -4, s.RGBA(0, 0, 0, 0.2))
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+		panel.Style(s.Margin(6, 0, 0, 0), s.Padding(5), s.Gap(1), s.MinWidth(180), s.MaxWidth(sidebarWidth+60),
+			s.Radius(12), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge),
+			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: s.RGBA(0, 0, 0, 0.2)}))
 		for _, lib := range a.libs {
 			name := lib.name()
-			// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Gap is an attribute now: put s.Gap(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .PaddingX is an attribute now: put s.PaddingX(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Height is an attribute now: put s.Height(…) in the element's Style, given a signal or a function of the state
-			item := sel.Item(lib.id).Label(name).Height(30).PaddingX(8).Gap(8).Radius(7).AlignItems(s.Center)
-			if item.Highlighted() {
-				item.Background(p.press)
-			}
+			item := sel.Item(lib.id).Label(name).Style(s.Height(30), s.PaddingX(8), s.Gap(8), s.Radius(7), s.Align(s.Center),
+				s.Hover(s.Background(p.press)), s.FocusVisible(s.Background(p.press)))
 			item.Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				check := ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.text), s.NoShrink(true))
-				if lib != a.library {
-					// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-					check.Style(ui.LiveOpacity(0))
-				}
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.text), s.NoShrink(true), s.Opacity(func() float32 {
+					if chosen.Get() == lib.id {
+						return 1
+					}
+					return 0
+				}))
 				ui.Text(name).Style(s.FontSize(13), s.TextColor(p.text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			})
 		}
 	})
-	if b.Changed() {
-		a.switchSource(chosen)
-	}
+	b.OnChange(func() { a.switchSource(chosen.Peek()) })
 }

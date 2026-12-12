@@ -327,17 +327,15 @@ func (a *app) episodeRow(d *showData, i int, cur *music.Track) {
 	selected := selecting && a.isTrackSelected(tr)
 	row := ui.ButtonBase().Style(style.Height(60), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(8), style.Align(style.Center)).FocusRing(false).
 		Label(tr.Name).Disabled(tr.Unavailable && !selecting).ContextMenu(a.songItems(tr, ""))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
+	hot := ui.NewSignal(false)
+	row.OnHover(hot.Set)
 	switch {
 	case selected:
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 		row.Style(style.Background(p.accent.Alpha(0.12)))
 	case playing:
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 		row.Style(style.Background(p.accent.Alpha(0.08)))
-	case row.Hovered():
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row.Style(style.Background(p.hover))
+	default:
+		row.Style(style.Hover(style.Background(p.hover)))
 	}
 	a.wantLike(tr)
 	row.Children(func() {
@@ -366,11 +364,9 @@ func (a *app) episodeRow(d *showData, i int, cur *music.Track) {
 		}
 		// A liked episode's heart shows; the others' as the pointer is on them.
 		ui.Box().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if a.isLiked(tr) || row.Hovered() {
-				// TODO(mygo 1.0): likeButton no longer takes a context: give the key to the element it makes with .Key
+			ui.Show(func() bool { return a.isLiked(tr) || hot.Get() }, func() {
 				a.likeButton(tr, 15, p.muted)
-			}
+			})
 		})
 		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(clock(time.Duration(tr.Duration)*time.Millisecond)).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(p.muted))

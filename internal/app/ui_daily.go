@@ -338,30 +338,31 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 	// As wide hovered as not: narrower, it would leave the pointer, and flicker
 	// between the two.
 	b := ui.ButtonBase().Style(style.Height(38), style.MinWidth(112), style.Padding(0, 20, 0, 20), style.Gap(8), style.Radius(999), style.Align(style.Center), style.TextColor(ink), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: style.RGBA(0, 0, 0, 0.35)}))
-	fill := white
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() {
-		fill = style.Hex("#f2f2f4")
-	}
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-	b.Style(style.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond})))
-	b.Style(style.Pressed(style.Scale(0.95)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
-	label := T("Play")
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	switch {
-	case playing && b.Hovered():
-		label = T("Pause")
-	case playing:
-		label = T("Playing")
-	case ours:
-		label = T("Resume")
+	hot := ui.NewSignal(false)
+	b.OnHover(hot.Set)
+	fill := ui.AnimateColorTo(func() style.Color {
+		if hot.Get() {
+			return style.Hex("#f2f2f4")
+		}
+		return white
+	}, ui.Animation{Duration: 120 * time.Millisecond})
+	b.Style(style.Background(fill.Get), style.Pressed(style.Scale(0.95)),
+		ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
+	label := func() string {
+		switch {
+		case playing && hot.Get():
+			return T("Pause")
+		case playing:
+			return T("Playing")
+		case ours:
+			return T("Resume")
+		default:
+			return T("Play")
+		}
 	}
 	b.Label(label)
 	b.Children(func() {
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if playing && !b.Hovered() {
+		ui.Show(func() bool { return playing && !hot.Get() }, func() {
 			accent := a.pal.accent
 			ui.Box().Style(style.Width(14), style.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
 				lv, live := a.pl.Levels()
@@ -371,13 +372,13 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 					p.AnimationFrameRate(dailyRate)
 				}
 			})
-		} else {
+		}, func() {
 			icon := iconPlay
 			if playing {
 				icon = iconPause
 			}
 			ui.Icon(icon).Style(style.Width(14), style.Height(14))
-		}
+		})
 		ui.Text(label).Style(style.FontSize(14), style.FontWeight(650), style.SingleLine(true))
 	})
 	b.OnClick(func() {
@@ -398,14 +399,8 @@ func (a *app) dailyPicks(title string, songs []music.Track, ours bool) {
 			tr := &songs[i]
 			row := ui.ButtonBase().Key(tr.ID).Style(style.Direction(style.Horizontal), style.Gap(12), style.Padding(7, 12), style.Radius(12), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 				ContextMenu(a.songItems(tr, ""))
-			bg := white.Alpha(0)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if row.Hovered() {
-				bg = white.Alpha(0.1)
-			}
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-			row.Style(style.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond})))
+			row.Style(style.Background(white.Alpha(0)), style.Hover(style.Background(white.Alpha(0.1))),
+				ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 			current := ours && sameTrack(cur, tr)
 			row.Children(func() {
 				ui.Box().Style(style.Width(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {

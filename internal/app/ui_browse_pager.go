@@ -345,12 +345,10 @@ func (a *app) pageArrows(prefix string, at, pages int, problem string, next bool
 	p := a.pal
 	arrow := func(key, label, glyph string, on bool, dir int) {
 		b := ui.ButtonBase().Key(key).Style(s.Padding(2, 8), s.Radius(6)).FocusRing(false).Label(prefix + T(label))
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		if !on {
 			b.Disabled(true)
-		} else if b.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			b.Style(s.Background(p.hover))
+		} else {
+			b.Style(s.Hover(s.Background(p.hover)))
 		}
 		b.Children(func() {
 			color := p.muted

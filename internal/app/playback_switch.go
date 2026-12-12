@@ -100,11 +100,7 @@ func (a *app) playbackSwitchView() {
 						}
 						label := strings.Join(meta, " · ")
 						row := ui.ButtonBase(group.Key(i)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if row.Hovered() {
-							// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-							row.Style(s.Background(p.hover))
-						}
+						row.Style(s.Hover(s.Background(p.hover)))
 						row.Children(func() {
 							ui.Text(track.Name).Key(g.lib.id).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

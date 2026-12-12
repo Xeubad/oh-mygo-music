@@ -313,11 +313,12 @@ func (a *app) accountRow() {
 		return
 	}
 	b := ui.ButtonBase().Key("account").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(10), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() || a.accountOpen.Peek() && lib.account != nil {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(style.Background(p.hover))
-	}
+	b.Style(style.Background(func() style.Color {
+		if a.accountOpen.Get() && lib.account != nil {
+			return p.hover
+		}
+		return style.Transparent
+	}), style.Hover(style.Background(p.hover)))
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if lib.account == nil {
 		a.accountOpen.Set(false)
@@ -423,11 +424,7 @@ func (a *app) openMyPage(lib *library) {
 func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 	p := a.pal
 	b := ui.ButtonBase().Key(label).Role(ui.RoleMenuItem).Label(label).Style(style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(9), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() || b.FocusVisible() {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(style.Background(p.press))
-	}
+	b.Style(style.Hover(style.Background(p.press)), style.FocusVisible(style.Background(p.press)))
 	b.Children(func() {
 		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
@@ -492,14 +489,10 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		pl := &lists[i]
 		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying.Get()
 		b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		switch {
-		case selected:
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		if selected {
 			b.Style(style.Background(p.press))
-		case b.Hovered():
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			b.Style(style.Background(p.hover))
+		} else {
+			b.Style(style.Hover(style.Background(p.hover)))
 		}
 		b.Children(func() {
 			a.cover(pl.ImageURL, 80, 22, 5)

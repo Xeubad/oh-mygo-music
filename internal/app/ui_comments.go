@@ -347,16 +347,14 @@ func (a *app) commentLike(cs *commentState, cm *music.Comment) {
 		label, fg = T("Unlike"), a.pal.accent
 	}
 	b := ui.ButtonBase().Style(style.Gap(4), style.Padding(3, 6), style.Margin(-3, -6), style.Radius(999), style.Align(style.Center)).FocusRing(false).Label(label).Disabled(!can)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() && !cm.Liked && can {
-		fg = white.Alpha(0.75)
+	b.Style(style.TextColor(fg), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
+	if !cm.Liked && can {
+		hover := white.Alpha(0.75)
 		if cs.kind != "" {
-			fg = a.pal.text
+			hover = a.pal.text
 		}
+		b.Style(style.Hover(style.TextColor(hover)))
 	}
-	// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): animations keyed on an element are gone: ui.AnimateColorTo(func() style.Color { … }, a) or ui.NewAnimatedColor, made once (see docs/ui/migration.md#animation)
-	b.Style(style.TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond})))
 	b.Children(func() {
 		icon := iconThumb
 		if cm.Liked {

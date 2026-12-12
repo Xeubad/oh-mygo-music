@@ -166,10 +166,8 @@ func (a *app) recognitionSourcePicker(d *recognitionState) {
 			}
 			// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			b := ui.ButtonBase().Key(s.key).Style(style.Height(30), style.Radius(8), style.Padding(0, 12, 0, 12), style.Align(style.Center), style.Background(bg)).FocusRing(false).Label(s.label).Tooltip(s.tooltip)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			if b.Hovered() && !selected {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				b.Style(style.Background(p.hover.Over(p.bg)))
+			if !selected {
+				b.Style(style.Hover(style.Background(p.hover.Over(p.bg))))
 			}
 			b.Children(func() {
 				// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

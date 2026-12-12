@@ -183,10 +183,8 @@ func (a *app) playlistPickView() {
 // the songs aren't in yet. A playlist shows its cover, the row taller for it.
 func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, label, note string, added bool) bool {
 	b := ui.ButtonBase().Key("pick-"+key).Style(s.Height(56), s.Radius(10), s.Padding(0, 12, 0, 12), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label).Disabled(added)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() && !added {
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(s.Background(p.hover))
+	if !added {
+		b.Style(s.Hover(s.Background(p.hover)))
 	}
 	color := p.muted
 	b.Children(func() {

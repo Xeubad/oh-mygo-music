@@ -310,14 +310,13 @@ func (a *app) statsTabs(libraries []*library, selected string) {
 		add := func(id, label string) {
 			active := selected == id
 			b := ui.ButtonBase().Key("stats-tab-"+id).Style(style.Height(32), style.Padding(0, 2, 0, 2), style.Align(style.Center), style.Justify(style.Center)).Label(label)
+			ink := p.muted
+			if active {
+				ink = p.text
+			}
+			b.Style(style.TextColor(ink), style.Hover(style.TextColor(p.text)))
 			b.Children(func() {
-				ink := p.muted
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if active || b.Hovered() {
-					ink = p.text
-				}
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(label).Style(style.FontSize(14), style.FontWeight(650), style.TextColor(ink))
+				ui.Text(label).Style(style.FontSize(14), style.FontWeight(650))
 				if active {
 					// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					line := ui.Box().Style(style.Position(style.Absolute), style.Bottom(0), style.Left(2), style.Right(2), style.Height(3), style.Radius(2), style.Background(p.accent)).PassThrough(true)
@@ -860,18 +859,6 @@ func (a *app) statsSongsCard(key string, items []statsRowItem) {
 			}
 		})
 	})
-}
-
-// 只移动行内文字，不移动命中区，避免指针停在边缘时明暗来回闪。
-func statsRankHover(row ui.Element, tint style.Color) {
-	c := ui.Current()
-	hot := row.Hovered()
-	if hot {
-		row.Style(style.Radius(6)).Background(tint)
-	}
-	if !c.Preferences().ReduceMotion {
-		row.Style(style.Padding(0, 0, 0, 3*row.AnimateTo("indent", b2f(hot), ui.Animation{Duration: 130 * time.Millisecond})))
-	}
 }
 
 func (a *app) statsSongRow(key string, index int, item statsRowItem) {

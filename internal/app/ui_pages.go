@@ -215,21 +215,21 @@ func (a *app) coverCardWith(name, cover string, icon *ui.SVG, sub string, play f
 	// From the top: a grid stretches the cards of a row as tall as the
 	// tallest, whose name or line under it takes two lines.
 	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).FocusRing(false).Label(name)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hovered := card.Hovered()
+	hovered := ui.NewSignal(false)
+	card.OnHover(hovered.Set)
 	card.Children(func() {
 		art := ui.Box().Style(style.AspectRatio(1), style.Radius(10))
-		lift := style.Transform{}
-		if hovered {
-			lift = style.Transform{Y: -3}
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-			art.Style(style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}))
-		} else {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-			art.Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}))
-		}
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		art.AnimatePose(lift, ui.Snappy)
+		art.Style(style.Y(func() float32 {
+			if hovered.Get() {
+				return -3
+			}
+			return 0
+		}), style.Shadow(func() style.BoxShadow {
+			if hovered.Get() {
+				return style.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+			}
+			return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+		}), ui.Animate(&ui.Transition{Pose: true, Shadow: true, Animation: ui.Snappy}))
 		art.Children(func() {
 			a.coverFill(cover, 400, 10)
 			if cover == "" {
@@ -268,22 +268,11 @@ func (a *app) coverFill(url string, px int, radius float32) {
 
 // coverPlayButton plays a playlist or a show from its card, without
 // opening it.
-func (a *app) coverPlayButton(shown bool, play func()) {
+func (a *app) coverPlayButton(shown *ui.Signal[bool], play func()) {
 	// TODO(mygo 1.0): .Background(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	b := ui.ButtonBase().Key("play").Style(style.Position(style.Absolute), style.Bottom(10), style.Right(10), style.Width(38), style.Height(38), style.Radius(999), style.Align(style.Center), style.Justify(style.Center), style.Background(a.pal.accent), style.TextColor(style.RGB(255, 255, 255)), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.3)})).Label(T("Play")).FocusRing(false)
 
-	// TODO(mygo 1.0): style.Transform has no Fade: fade with s.Opacity(1 - fade) (Fade 1 was left out)
-	pose := style.Transform{Scale: 0.8, Y: 6}
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if shown || b.Hovered() {
-		pose = style.Transform{Scale: 1}
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if b.Hovered() {
-			pose.Scale = 1.05
-		}
-	}
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	b.AnimatePose(pose, ui.Snappy)
+	coverPlayLook(b, shown.Get)
 	b.Children(func() { ui.Icon(iconPlay).Style(style.Width(15), style.Height(15), style.Margin(0, 0, 0, 2)) })
 	b.OnClick(func() {
 		play()
@@ -748,20 +737,6 @@ func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
 	a.trackRowPlay(tracks, i, covers, pid, false, func() { a.playTrackFrom(a.playSourceName(), tracks, i) })
 }
 
-// fadeLayer 是一层常驻的纯色叠层，用姿态的淡入淡出来表现状态变化。
-// AnimatePose 只在绘制的帧里跑，不像 AnimateColor 那样每帧重建视图。
-func fadeLayer(color style.Color, shown bool, radius float32) {
-	fade := float32(1)
-	if shown {
-		fade = 0
-	}
-	layer := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.Background(color)).PassThrough(true)
-
-	// TODO(mygo 1.0): style.Transform has no Fade: fade with s.Opacity(1 - fade) (Fade fade was left out)
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	layer.AnimatePose(style.Transform{}, ui.Animation{Duration: 120 * time.Millisecond})
-}
-
 // 列表可单独准备入队身份，行展示与菜单仍使用原始来源记录。
 func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string, ranked bool, play func()) {
 	c := ui.Current()
@@ -779,14 +754,12 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	row := ui.ButtonBase().Key(trackKey{tr.Source, tr.ID}).Role(ui.RoleGroup).Style(style.Height(54), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 		ContextMenu(a.songItems(tr, pid))
 	a.trackFocus(row, tracks, i)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hovered := row.Hovered()
-	// 行底色用三层常驻叠层：选中、播放中、悬停各一层，按状态淡入淡出。
-	// 它们只在绘制帧里变化，不像 AnimateColor 那样每帧重建整份视图。
-	// 选中优先于播放中，播放中优先于悬停：叠层只开一层，避免颜色叠加变深。
-	selectedLayer := selected
-	playingLayer := playing && !selected
-	hoverLayer := (hovered || row.Focused()) && !selected && !playing
+	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
+	row.OnHover(hovered.Set).OnFocus(focused.Set)
+	// 选中、播放中、悬停只亮一层，避免叠色。
+	selectedLayer := func() bool { return selected }
+	playingLayer := func() bool { return playing && !selected }
+	hoverLayer := func() bool { return (hovered.Get() || focused.Get()) && !selected && !playing }
 	if tr.Unavailable && !selecting {
 		// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
 		row.Style(ui.LiveOpacity(0.42))
@@ -797,27 +770,24 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 		fadeLayer(p.accent.Alpha(0.09), playingLayer, 10)
 		fadeLayer(p.hover, hoverLayer, 10)
 		ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			switch {
-			case selecting:
-				a.trackSelectionMark(selected)
-			case ranked:
-				// 月榜的名次是报告数据；鼠标移入或开始播放也不替换成播放图标。
-				ink := p.muted
-				if i < 3 {
-					ink = a.reportBlue()
+			ui.Dynamic(func() {
+				switch {
+				case selecting:
+					a.trackSelectionMark(selected)
+				case ranked:
+					ink := p.muted
+					if i < 3 {
+						ink = a.reportBlue()
+					}
+					ui.Textf("%02d", i+1).Style(style.FontSize(17), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(ink))
+				case playing:
+					a.nowPlayingBars()
+				case hovered.Get() && !tr.Unavailable:
+					ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
+				default:
+					ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint))
 				}
-				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Textf("%02d", i+1).Style(style.FontSize(17), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(ink))
-			case playing:
-				a.nowPlayingBars()
-			case hovered && !tr.Unavailable:
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
-			default:
-				// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Textf("%d", i+1).Style(style.FontSize(13), style.FontFeatures("tnum"), style.TextColor(p.faint))
-			}
+			})
 		})
 		if covers {
 			cover := a.cover(tr.Album.ImageURL, 96, 38, 6)
@@ -853,14 +823,9 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 			} else {
 				album := ui.ButtonBase().Key("album").Style(style.Grow(2), style.Basis(0), style.MinWidth(0), style.Height(32), style.Radius(4)).
 					Label(tr.Album.Name).Tooltip(Tf("Go to Album: %s", tr.Album.Name))
-				color := p.muted
-				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-				if album.Hovered() || album.Focused() {
-					color = p.text
-				}
+				album.Style(style.TextColor(p.muted), style.Hover(style.TextColor(p.text)), style.Focused(style.TextColor(p.text)))
 				album.Children(func() {
-					// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(tr.Album.Name).Style(style.Grow(1), style.MinWidth(0), style.FontSize(12.5), style.TextColor(color), style.SingleLine(true))
+					ui.Text(tr.Album.Name).Style(style.Grow(1), style.MinWidth(0), style.FontSize(12.5), style.SingleLine(true))
 				})
 				album.OnClick(func() {
 					a.openPage(route{page: pageAlbum, src: tr.Source, id: tr.Album.ID})
@@ -869,10 +834,9 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 		}
 		// A liked song's heart shows; the others' as the pointer is on them.
 		ui.Box().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			if a.isLiked(tr) || hovered {
-				// TODO(mygo 1.0): likeButton no longer takes a context: give the key to the element it makes with .Key
+			ui.Show(func() bool { return a.isLiked(tr) || hovered.Get() }, func() {
 				a.likeButton(tr, 15, p.muted)
-			}
+			})
 		})
 		if tr.PlayCount > 0 {
 			ink := p.faint

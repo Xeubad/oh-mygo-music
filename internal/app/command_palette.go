@@ -242,14 +242,10 @@ func (a *app) commandPaletteView() {
 		for i, item := range st.matches {
 			index := i
 			row := ui.ButtonBase().Key("command-"+item.title).Style(s.Direction(s.Horizontal), s.Gap(10), s.Height(38), s.Padding(0, 16), s.Align(s.Center)).FocusRing(false).Label(item.title)
-			// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-			switch {
-			case i == st.at:
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+			if i == st.at {
 				row.Style(s.Background(p.accent.Alpha(0.14)))
-			case row.Hovered():
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				row.Style(s.Background(p.hover))
+			} else {
+				row.Style(s.Hover(s.Background(p.hover)))
 			}
 			row.Children(func() {
 				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

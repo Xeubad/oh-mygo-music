@@ -151,11 +151,7 @@ func (a *app) alternativesView() {
 				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for i, track := range d.tracks {
 					row := ui.ButtonBase().Key(i).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(8), s.Radius(6), s.Gap(3)).Label(track.Name)
-					// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-					if row.Hovered() {
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-						row.Style(s.Background(p.hover))
-					}
+					row.Style(s.Hover(s.Background(p.hover)))
 					row.Children(func() {
 						ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 						var meta []string

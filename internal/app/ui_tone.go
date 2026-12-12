@@ -137,17 +137,11 @@ func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key
 	for _, option := range setting.Options {
 		selected := option.Value == current
 		row := ui.ButtonBase().Key(option.Value).Style(s.Height(32), s.Padding(0, 10, 0, 10), s.Radius(8)).Label(option.Label)
-		bg, fg := s.Transparent, muted
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		switch {
-		case selected:
-			bg, fg = a.pal.accent.Alpha(0.16), ink
-		case row.Hovered():
-			bg, fg = hover, ink
+		if selected {
+			row.Style(s.Background(a.pal.accent.Alpha(0.16)), s.TextColor(ink))
+		} else {
+			row.Style(s.TextColor(muted), s.Hover(s.Background(hover), s.TextColor(ink)))
 		}
-		// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		row.Style(s.Background(bg)).TextColor(fg)
 		row.Children(func() {
 			ui.Text(option.Label).Style(s.FontSize(12.5), s.FontWeight(600), s.Grow(1), s.SingleLine(true))
 			if selected {

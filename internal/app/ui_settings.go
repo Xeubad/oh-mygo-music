@@ -397,14 +397,10 @@ func (a *app) settingsSearch(p palette) {
 func (a *app) settingsNavItem(p palette, sec settingsSection, selected bool) {
 	b := ui.ButtonBase().Key(sec.id).Style(mygostyle.Height(32), mygostyle.Padding(0, 9, 0, 9), mygostyle.Gap(9), mygostyle.Radius(8), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).
 		FocusRing(false).Label(sec.title)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	switch {
-	case selected:
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+	if selected {
 		b.Style(mygostyle.Background(p.press))
-	case b.Hovered():
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(mygostyle.Background(p.hover))
+	} else {
+		b.Style(mygostyle.Hover(mygostyle.Background(p.hover)))
 	}
 	color := p.muted
 	if selected {
@@ -505,12 +501,8 @@ func (a *app) settingsTOC(p palette, titles []string) {
 			active = title == titles[0] // 还没滚过任何标题时，第一段就是当前章节
 		}
 		b := ui.ButtonBase().Key("toc-"+title).Style(mygostyle.Height(26), mygostyle.PaddingStart(30), mygostyle.PaddingEnd(9), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).FocusRing(false).Label(title)
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if b.Hovered() {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			b.Style(mygostyle.Background(p.hover))
-		} else if active {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
+		b.Style(mygostyle.Hover(mygostyle.Background(p.hover)))
+		if active {
 			b.Style(mygostyle.Background(p.press))
 		}
 		color := p.muted
