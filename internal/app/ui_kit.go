@@ -438,15 +438,18 @@ var (
 // segmented is a segmented control as AppKit draws one: segments of one
 // width in a small gray track, divided by hairlines, the one chosen raised
 // on a capsule that slides to the next as it changes.
-func segmented(selected *ui.Signal[int], onChange func(int), labels ...string) {
+// segmented draws labels as a tab bar that keeps *selected: the signal the base
+// follows is made here, and onChange runs when the user picks another.
+func segmented(selected *int, onChange func(int), labels ...string) ui.Element {
 	const height, inset, radius = 24, 2, 6
 	width := float32(0)
 	for _, l := range labels {
 		w := ui.ShapeText(l, style.FontSize(13), 0).Width
 		width = max(width, w+26)
 	}
-	parts := ui.SegmentedBase(selected)
-	at := ui.AnimateTo(func() float32 { return float32(selected.Get()) }, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
+	sig := ui.NewSignal(*selected)
+	parts := ui.SegmentedBase(sig)
+	at := ui.AnimateTo(func() float32 { return float32(sig.Get()) }, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
 	n := len(labels)
 	parts.Group.Style(
 		style.Height(height), style.Padding(inset), style.Radius(radius), style.Background(segTrack),
@@ -489,9 +492,10 @@ func segmented(selected *ui.Signal[int], onChange func(int), labels ...string) {
 	})
 	if onChange != nil {
 		parts.Group.OnChange(func() {
-			onChange(selected.Peek())
+			onChange(sig.Peek())
 		})
 	}
+	return parts.Group
 }
 
 // paged is how a list loaded a page at a time is coming along.

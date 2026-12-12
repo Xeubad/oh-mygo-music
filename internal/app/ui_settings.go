@@ -607,11 +607,11 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					i = k
 				}
 			}
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			if segmented(c.Key("appearance"), &i, T("System"), T("Light"), T("Dark")) {
+			segmented(&i, func(v int) {
+				i = v
 				s.Appearance = modes[i]
 				a.changed()
-			}
+			}, T("System"), T("Light"), T("Dark")).Key("appearance")
 		})
 		row(T("Cover Backdrop"), T("Add a cover glow to browsing and show the full cover behind Now Playing"), func() {
 			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.CoverBackdrop in a *ui.Signal and pass it

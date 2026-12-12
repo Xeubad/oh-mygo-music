@@ -379,7 +379,7 @@ func (a *app) transport(color, dim, on style.Color, size float32) {
 		iconButton(iconPrev, size*0.85, color, T("Previous")).Key("prev").OnClick(func() {
 			pl.Prev()
 		})
-		playButton(c.Key("play"), pl.Playing(), size*1.25, color).OnClick(func() {
+		playButton(pl.Playing(), size*1.25, color).Key("play").OnClick(func() {
 			pl.TogglePlay()
 		})
 		iconButton(iconNext, size*0.85, color, T("Next")).Key("next").OnClick(func() {

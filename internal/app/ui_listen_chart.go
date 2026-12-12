@@ -24,7 +24,7 @@ func (a *app) reportRhythm(view *listenView, week, month *music.Section, shown b
 			a.reportHeading(T("Listening rhythm"), T("Daily duration"))
 			if week != nil && month != nil {
 				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-				segmented(c.Key("period"), &view.period, T("This week"), T("This month"))
+				segmented(&view.period, func(i int) { view.period = i }, T("This week"), T("This month")).Key("period")
 			}
 		})
 		sec := week

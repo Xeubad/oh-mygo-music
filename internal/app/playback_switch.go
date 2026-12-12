@@ -74,17 +74,15 @@ func (a *app) playbackSwitchView() {
 					if !a.libraryCurrent(g.lib, g.epoch) {
 						continue
 					}
-					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-					group := c.Key(g.lib.id)
-					ui.Text(group, g.lib.name()).Style(s.FontSize(12), s.FontWeight(700))
+					ui.Text(g.lib.name()).Key(g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
 					switch {
 					case g.page.loading:
 						searching = true
 						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(group, T("Searching…")).Style(s.FontSize(12), s.TextColor(p.muted))
+						ui.Text(T("Searching…")).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
 					case g.page.err != "":
 						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(group, g.page.err).Style(s.FontSize(12), s.TextColor(p.muted))
+						ui.Text(g.page.err).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
 					}
 					for i, track := range g.res.Tracks {
 						if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
@@ -108,9 +106,9 @@ func (a *app) playbackSwitchView() {
 							row.Style(s.Background(p.hover))
 						}
 						row.Children(func() {
-							ui.Text(group, track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+							ui.Text(track.Name).Key(g.lib.id).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(group, label).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+							ui.Text(label).Key(g.lib.id).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
 						})
 						// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 						if open && row.Clicked() && a.pl.SwitchSource(d.failure, track, func(err error) {

@@ -227,12 +227,12 @@ func (a *app) searchHeader(d *searchData) {
 	}
 	if len(kinds) >= 2 {
 		ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			if segmented(c.Key("kind"), &at, labels...) {
+			segmented(&at, func(i int) {
+				at = i
 				r.kind = kinds[at]
 				a.resetPagePosition(r)
 				a.show(r)
-			}
+			}, labels...).Key("kind")
 		})
 	}
 	a.searchScopeControl()

@@ -215,19 +215,18 @@ func (a *app) searchScopeControl() {
 		at = 1
 	}
 	ui.Row().Style(s.Margin(0, 0, 14, 0)).Children(func() {
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		if !segmented(c.Key("search-scope"), &at, T("This Source"), T("All Sources")) {
-			return
-		}
-		a.settings.SearchAll = at == 1
-		a.settings.save()
-		r := a.route
-		if a.settings.SearchAll && r.kind != music.SearchTracks {
-			r.kind = music.SearchTracks
-			a.resetPagePosition(r)
-			a.show(r)
-		}
-		a.changed()
+		segmented(&at, func(i int) {
+			at = i
+			a.settings.SearchAll = at == 1
+			a.settings.save()
+			r := a.route
+			if a.settings.SearchAll && r.kind != music.SearchTracks {
+				r.kind = music.SearchTracks
+				a.resetPagePosition(r)
+				a.show(r)
+			}
+			a.changed()
+		}, T("This Source"), T("All Sources")).Key("search-scope")
 	})
 }
 

@@ -133,10 +133,10 @@ func (a *app) pluginsPage() {
 			if a.route.id == communityTab {
 				tab = 1
 			}
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			if segmented(c.Key("tab"), &tab, T("Installed"), T("Community")) {
+			segmented(&tab, func(i int) {
+				tab = i
 				a.choosePluginsTab(tab == 1)
-			}
+			}, T("Installed"), T("Community")).Key("tab")
 			ui.Box().Style(style.Margin(0, -8, 0, 0)).Children(func() { a.installMenu(p) })
 		})
 		if a.route.id == communityTab {

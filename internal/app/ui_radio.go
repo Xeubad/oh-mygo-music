@@ -211,13 +211,13 @@ func (a *app) stationSwitch(lib *library) {
 	a.stationAt = min(a.stationAt, len(labels)-1)
 	at := a.stationAt
 	ui.Box().Style(s.Margin(0, 0, 22, 0)).Children(func() {
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		if segmented(c.Key("station"), &at, labels...) {
+		segmented(&at, func(i int) {
+			at = i
 			a.stationAt = at
 			if src == lib.id {
 				a.playStation(lib, &lib.stations[at])
 			}
-		}
+		}, labels...).Key("station")
 	})
 }
 

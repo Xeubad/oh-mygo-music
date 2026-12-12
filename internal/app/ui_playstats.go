@@ -241,8 +241,8 @@ func (a *app) playStatsPage() {
 				a.statsTabs(libraries, selected)
 				if localSelected {
 					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-					segmented(c.Key("stats-period"), (*int)(&a.statsPage.period),
-						T("Today"), T("This week"), T("This month"), T("This year"), T("All"))
+					segmented((*int)(&a.statsPage.period), func(i int) { a.statsPage.period = playStatsPeriod(i) },
+						T("Today"), T("This week"), T("This month"), T("This year"), T("All")).Key("stats-period")
 				} else if active != nil && periodOptions != nil {
 					showRemote = a.remotePeriodSelector(active, periodOptions)
 				}
@@ -434,12 +434,12 @@ func (a *app) remotePeriodSelector(lib *library, data *music.Statistics) bool {
 	for i, period := range available {
 		names[i] = labels[period]
 	}
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-	if segmented(c.Key("platform-period"), &index, names...) {
+	segmented(&index, func(i int) {
+		index = i
 		next, _ := statisticsPeriod(available[index])
 		a.statsPage.platformPeriod = next
 		a.loadRemoteStatistics(lib, available[index], false)
-	}
+	}, names...).Key("platform-period")
 	return true
 }
 

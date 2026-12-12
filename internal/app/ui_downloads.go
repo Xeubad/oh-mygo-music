@@ -57,7 +57,7 @@ func (a *app) downloadPage() {
 
 		ui.Row().Style(s.Wrap(true), s.Gap(10), s.Align(s.Center), s.Margin(0, 0, 20, 0)).Children(func() {
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			segmented(c.Key("download-filter"), &a.downloads.tab, T("All"), T("In progress"), T("Completed"), T("Failed"))
+			segmented(&a.downloads.tab, func(i int) { a.downloads.tab = i }, T("All"), T("In progress"), T("Completed"), T("Failed")).Key("download-filter")
 			ui.Spacer()
 			if running > 0 {
 				ui.Button(T("Cancel All")).Key("cancel-all").OnClick(a.cancelAllDownloads)

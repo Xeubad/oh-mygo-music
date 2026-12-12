@@ -163,7 +163,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 				for i, color := range []mygostyle.Color{ink.bg, ink.primary, ink.secondary, ink.accent} {
 					// TODO(mygo 1.0): .Background(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .Border(item.Muted.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box(c.Key(i)).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Radius(4), mygostyle.Background(color), mygostyle.BorderWidth(1), mygostyle.BorderColor(item.Muted.Alpha(0.45)))
+					ui.Box().Key(i).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Radius(4), mygostyle.Background(color), mygostyle.BorderWidth(1), mygostyle.BorderColor(item.Muted.Alpha(0.45)))
 				}
 			})
 			if word.Word != "" {
