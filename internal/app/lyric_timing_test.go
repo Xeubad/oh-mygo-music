@@ -454,6 +454,11 @@ func TestLyricTimingFrames(t *testing.T) {
 			tester.SetDark(true)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
+			if pane == paneStage {
+				// 律动页初始隐藏播控，先移动指针唤出校准入口。
+				tester.MoveTo(ui.Point{X: float32(size.w) / 2, Y: float32(size.h) / 2})
+				tester.Advance(250 * time.Millisecond)
+			}
 			if err := tester.Click(T("Lyric Timing")); err != nil {
 				t.Fatal(err)
 			}
