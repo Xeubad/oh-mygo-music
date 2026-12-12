@@ -1,6 +1,6 @@
 --- a/window.go
 +++ b/window.go
-@@ -2331,3 +2331,82 @@
+@@ -2331,3 +2331,88 @@
  		}
  	}
  }
@@ -16,19 +16,22 @@
 +// thread and must return quickly, and frames arrive faster than the page's
 +// refresh rate allows for. Call StopScreencast to end it.
 +func (w *Window) StartScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error {
-+	s, ok := w.native.(windowScreencaster)
-+	if !ok {
-+		return errors.New("mygo: screencast is not supported on this platform")
-+	}
-+	onMain(func() { _ = s.StartScreencast(quality, maxWidth, maxHeight, cb) })
-+	return nil
++	return onMainValue(func() error {
++		s, ok := w.native.(windowScreencaster)
++		if !ok {
++			return errors.New("mygo: screencast is not supported on this platform")
++		}
++		return s.StartScreencast(quality, maxWidth, maxHeight, cb)
++	})
 +}
 +
 +// StopScreencast ends the stream StartScreencast started.
 +func (w *Window) StopScreencast() {
-+	if s, ok := w.native.(windowScreencaster); ok {
-+		onMain(s.StopScreencast)
-+	}
++	onMain(func() {
++		if s, ok := w.native.(windowScreencaster); ok {
++			s.StopScreencast()
++		}
++	})
 +}
 +
 +// windowFilePaster is a platform window that can fill its page's file input.
@@ -46,12 +49,13 @@
 +// shortcut: only the Windows web view fills file inputs; another platform
 +// needs its own implementation.
 +func (w *Window) SetFileInputFiles(selector string, paths []string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: filling a file input is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.SetFileInputFiles(selector, paths, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: filling a file input is not supported on this platform")
++		}
++		return p.SetFileInputFiles(selector, paths, done)
++	})
 +}
 +
 +// DropFiles drops the files at paths on the element matched by selector, the
@@ -61,12 +65,13 @@
 +// shortcut: only the Windows web view drops files; another platform needs its
 +// own implementation.
 +func (w *Window) DropFiles(selector string, paths []string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: dropping files is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.DropFiles(selector, paths, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: dropping files is not supported on this platform")
++		}
++		return p.DropFiles(selector, paths, done)
++	})
 +}
 +
 +// ClickElement clicks the centre of the element matched by selector with real
@@ -76,12 +81,13 @@
 +// shortcut: only the Windows web view clicks; another platform needs its own
 +// implementation.
 +func (w *Window) ClickElement(selector string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: clicking an element is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.ClickElement(selector, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: clicking an element is not supported on this platform")
++		}
++		return p.ClickElement(selector, done)
++	})
 +}
 --- a/internal/windows/window.go
 +++ b/internal/windows/window.go

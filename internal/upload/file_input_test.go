@@ -53,22 +53,35 @@ document.getElementById('f').addEventListener('change', () => { window.changes++
 		t.Fatalf("page did not load: %v", err)
 	}
 
-	done := make(chan error, 1)
-	if err := w.SetFileInputFiles("#f", []string{file}, func(err error) { done <- err }); err != nil {
+	if err := handoffFile(t.Context(), w, w.SetFileInputFiles, "#f", file); err != nil {
 		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("setFileInputFiles never answered")
 	}
 	if name, err := w.Page().Eval(`document.getElementById('f').files[0].name`); err != nil || name != "sample.mp4" {
 		t.Fatalf("file name = %v, %v", name, err)
 	}
 	if changes, err := w.Page().Eval(`window.changes`); err != nil || changes != float64(1) {
 		t.Fatalf("change events = %v, %v", changes, err)
+	}
+}
+
+// 回归：网页在交接文件期间关闭，即使浏览器不再回调也要释放队列，迟到的回调不能卡住主线程。
+func TestFileHandoffClosed(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the hidden WebView test")
+	}
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 480, Height: 320})
+	defer w.Destroy()
+	var late func(error)
+	send := func(_ string, _ []string, done func(error)) error {
+		late = done
+		w.Destroy()
+		return nil
+	}
+	if err := handoffFile(t.Context(), w, send, "#f", "sample.mp4"); err != ErrWindowClosed || late == nil {
+		t.Fatalf("close during handoff: %v", err)
+	}
+	late(nil)
+	if err := handoffFile(t.Context(), w, send, "#f", "sample.mp4"); err != ErrWindowClosed {
+		t.Fatalf("closed window: %v", err)
 	}
 }

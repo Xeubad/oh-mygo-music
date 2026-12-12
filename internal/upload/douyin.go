@@ -48,7 +48,7 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	if err := post.Progress.advance(ctx, Transferring); err != nil {
 		return err
 	}
-	if err := setFile(ctx, w, "input[type=file]", video); err != nil {
+	if err := handoffFile(ctx, w, w.SetFileInputFiles, "input[type=file]", video); err != nil {
 		return fmt.Errorf("upload: handing the video to douyin: %w", err)
 	}
 

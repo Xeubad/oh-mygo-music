@@ -62,6 +62,37 @@ func submitOnce(ctx context.Context, progress Progress, click, verify func() err
 	return verify()
 }
 
+// 文件框和拖放只等浏览器接收文件。网页传输另计，关窗或丢失回调时不能占住整条队列。
+func handoffFile(ctx context.Context, w *mygo.Window, send func(string, []string, func(error)) error, selector, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	closed := make(chan struct{})
+	off := w.OnClosed(func() { close(closed) })
+	defer off()
+	if w.IsDestroyed() {
+		return ErrWindowClosed
+	}
+	// 超时或取消后仍可能收到一次回调，不能阻塞浏览器的主线程。
+	done := make(chan error, 1)
+	err := send(selector, []string{path}, func(err error) { done <- err })
+	if err == nil {
+		select {
+		case err = <-done:
+		case <-closed:
+			return ErrWindowClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(30 * time.Second):
+			return context.DeadlineExceeded
+		}
+	}
+	if w.IsDestroyed() {
+		return ErrWindowClosed
+	}
+	return err
+}
+
 // 遇到可见的登录或验证弹层立即交还给用户，不把 body 上的风控样式算成弹层。
 func guardedPageJS(expr string) string {
 	return `(() => {

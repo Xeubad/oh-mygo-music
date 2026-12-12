@@ -71,7 +71,7 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if err := waitBilibiliUploadQueue(ctx, w); err != nil {
 		return err
 	}
-	if err := dropFiles(ctx, w, ".bcc-upload-wrapper", []string{post.Video}); err != nil {
+	if err := handoffFile(ctx, w, w.DropFiles, ".bcc-upload-wrapper", post.Video); err != nil {
 		return fmt.Errorf("upload: bilibili video: %w", err)
 	}
 	// 一次拖放已交给网页后不再重复，避免页面慢时发起重复上传。
@@ -164,25 +164,6 @@ func BilibiliSignedIn(ctx context.Context, w *mygo.Window) (bool, error) {
 	return err == nil, err
 }
 
-func dropFiles(ctx context.Context, w *mygo.Window, selector string, paths []string) error {
-	if err := waitJS(ctx, w, fmt.Sprintf(`!!document.querySelector(%s)`, jsString(selector)), time.Minute); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	if err := w.DropFiles(selector, paths, func(err error) { done <- err }); err != nil {
-		return err
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -233,7 +214,7 @@ func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string, progres
 	if _, err := w.Page().EvalContext(ctx, `window.__mygoPreviewBefore = document.querySelector('.cover-phone-view-home-video-img img')?.src || ''`); err != nil {
 		return err
 	}
-	if err := setFile(ctx, w, `input[type=file][accept*="image"]`, cover); err != nil {
+	if err := handoffFile(ctx, w, w.SetFileInputFiles, `input[type=file][accept*="image"]`, cover); err != nil {
 		return err
 	}
 	if err := waitJS(ctx, w, `(() => { const img = document.querySelector('.cover-phone-view-home-video-img img'); return !!img && img.src !== window.__mygoPreviewBefore && img.complete && img.naturalWidth > 0; })()`, 20*time.Second); err != nil {
@@ -270,22 +251,6 @@ func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string, progres
 		return progress.advance(ctx, DefaultCover)
 	}
 	return nil
-}
-
-func setFile(ctx context.Context, w *mygo.Window, selector, path string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	if err := w.SetFileInputFiles(selector, []string{path}, func(err error) { done <- err }); err != nil {
-		return err
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 func clickBilibiliElement(ctx context.Context, w *mygo.Window, selector string) error {
