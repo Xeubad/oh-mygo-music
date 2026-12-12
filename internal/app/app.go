@@ -768,7 +768,7 @@ func Run() error {
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
 		a.ps = newPlayerState()
-		a.nowPlaying.Set(ui.NewSignal(false))
+		a.nowPlaying = ui.NewSignal(false)
 		a.settingsRev = ui.NewSignal(0)
 		a.settingEditsRev = ui.NewSignal(0)
 		a.updaterRev = ui.NewSignal(0)
@@ -792,6 +792,8 @@ func Run() error {
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.pl.Changed = func() {
+			// 同步直接操作产生的状态变化，后台回调另由 post 包装同步。
+			a.syncPlayer()
 			a.sourcePlaybackSucceeded()
 			a.bindLyricOffsetToRecording(a.pl.Current())
 			a.mv.forceSync = true

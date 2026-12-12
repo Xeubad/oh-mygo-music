@@ -184,17 +184,6 @@ func drawSmoke(p *ui.Painter, x, y float32, now time.Time, loud float32, color s
 	}
 }
 
-// tickTimes redraws the view as the next second of the track begins, for
-// the times shown.
-func (a *app) tickTimes() {
-	c := ui.Current()
-	if a.pl.Playing() && a.pl.Ready() {
-		pos := a.pl.Position()
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(time.Second - pos%time.Second + 10*time.Millisecond)
-	}
-}
-
 // volumeButton is the speaker, which opens the volume in a popover above
 // it, as an AppKit popover: a native slider standing up, the volume in
 // percent over it. The wheel over the speaker turns it up and down
@@ -404,7 +393,7 @@ func (a *app) playerBar() {
 	p := a.pal
 	pl := a.pl
 	tr := pl.Current()
-	a.tickTimes()
+	a.watchPlaybackClock()
 	// 底部边缘不画材质——浅色主题下的实心白条会盖住封面氛围。
 	ui.Box().Key("bottom-edge").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight))
 	// 底部采用悬浮圆角玻璃播放胶囊，左右留出 16px、距底边 12px 呼吸边距。
@@ -516,11 +505,11 @@ func (a *app) playerBar() {
 			a.transport(p.text, p.muted, p.accent, 18)
 			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
 				// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(clock(pl.Position())).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
+				ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
 				// TODO(mygo 1.0): scrubber no longer takes a context: give the key to the element it makes with .Key
 				a.scrubber(&a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent).Style(style.Grow(1))
 				// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(clock(pl.Duration())).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
+				ui.Text(func() string { return clock(a.ps.dur.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
 			})
 		})
 
