@@ -160,7 +160,7 @@ func (a *app) stageVideoDialog() {
 			})
 		})
 		// 和律动设置用同一个带预览、可折叠分组的样式网格。
-		a.stageStyleGrid("video-styles", width, d.style, false, func(id string) {
+		a.stageStyleGrid("video-styles", width, d.style, ui.NewSignal(false), func(id string) {
 			d.style = id
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {

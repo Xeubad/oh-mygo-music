@@ -138,7 +138,7 @@ func (a *app) stageStyleButton() {
 	})
 	// TODO(mygo 1.0): this handler changes a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
-		a.stagePanelOpen = true
+		a.stagePanelOpen.Set(true)
 	})
 }
 

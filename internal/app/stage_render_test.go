@@ -22,6 +22,7 @@ func stagePreviewSong() (*app, []lyrics.Line) {
 	tr.Source = "fake"
 	tr.Duration = 42000
 	a.pl.Cue([]music.Track{tr})
+	a.syncPlayer()
 	source := &music.Lyrics{Lines: []music.LyricLine{
 		{Start: 2000, End: 6200, Text: "海面留下微光", Translation: "The sea holds a trace of light."},
 		{Start: 7100, End: 11200, Text: "你听见了吗", Translation: "Did you hear it?"},

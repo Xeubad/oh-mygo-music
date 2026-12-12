@@ -170,7 +170,7 @@ func (a *app) shortcuts() {
 	if a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil {
 		ui.Shortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
-	if a.stagePanelOpen || (a.sharing.Get() != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
+	if a.stagePanelOpen.Get() || (a.sharing.Get() != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them

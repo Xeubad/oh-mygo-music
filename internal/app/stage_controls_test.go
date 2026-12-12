@@ -117,10 +117,10 @@ func TestStageFullscreenEscapeOrder(t *testing.T) {
 	if _, ok := tt.Find("Progress"); ok {
 		t.Fatal("full screen kept idle controls visible")
 	}
-	a.stagePanelOpen = true
+	a.stagePanelOpen.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
-	if a.stagePanelOpen || !a.stageControls.fullScreen || !a.nowPlaying.Get() {
+	if a.stagePanelOpen.Get() || !a.stageControls.fullScreen || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
 	}
 	tt.Key(0, ui.KeyEscape)

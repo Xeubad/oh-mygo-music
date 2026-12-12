@@ -77,6 +77,7 @@ func TestListenReportIdleFrameBudget(t *testing.T) {
 func playingApp() (*app, *ui.Tester, *int) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
+	a.syncPlayer()
 	// A line every 10 seconds, sung over the first 5 of them.
 	var lrc string
 	for i := range 12 {

@@ -150,7 +150,7 @@ func TestStageStylePanel(t *testing.T) {
 		t.Fatalf("scroll did not reach the last style: %q, %v", a.stageStyleFor(a.pl.Current()), err)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.stagePanelOpen || !a.nowPlaying.Get() {
+	if a.stagePanelOpen.Get() || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
 	}
 }

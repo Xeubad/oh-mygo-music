@@ -268,7 +268,7 @@ func TestStageStylePanelFrame(t *testing.T) {
 	settled(tester)
 	tester.Move(600, 400)
 	tester.Advance(time.Second)
-	a.stagePanelOpen = true
+	a.stagePanelOpen.Set(true)
 	tester.Frame()
 	saveFrame(t, dir, "stage-style-panel.png", tester.Image())
 	// 收起第一组后，后面的分组应该顶上来。

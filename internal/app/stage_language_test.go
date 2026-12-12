@@ -102,7 +102,7 @@ func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
 	tester.Press(box.X+box.W/2, box.Y+box.H/2)
 	tester.Release(box.X+box.W/2, box.Y+box.H/2)
 	if label == "Stage Style" {
-		if !a.stagePanelOpen {
+		if !a.stagePanelOpen.Get() {
 			t.Fatal("style pill did not open the panel")
 		}
 		tester.Key(0, ui.KeyEscape)

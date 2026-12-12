@@ -185,7 +185,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 		// TODO(mygo 1.0): this handler changes a.settingsPage, a.settingsQuery, a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		menu.Item(T("Configure AI Connection")).OnClick(func() {
 			a.settingsPage, a.settingsQuery = "ai", ""
-			a.stagePanelOpen = false
+			a.stagePanelOpen.Set(false)
 			a.openSettings()
 		})
 		return

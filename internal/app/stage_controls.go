@@ -40,8 +40,8 @@ func (a *app) toggleStageFullScreen() {
 
 func (a *app) stageBack() {
 	switch {
-	case a.stagePanelOpen.Get():
-		a.stagePanelOpen = false
+	case a.stagePanelOpen.Peek():
+		a.stagePanelOpen.Set(false)
 	case a.stageWeb.settingsOpen:
 		a.stageWeb.settingsOpen = false
 	case a.stageControls.fullScreen:
@@ -90,7 +90,7 @@ func (a *app) updateStageControls(root ui.Element) {
 	hover := s.shown && over && (y < topBar()+npTabsHeight+16 || y > height-110)
 	s.keyboard = s.keyboard && c.Now().Before(s.keyUntil)
 	hold := hover || s.keyboard || s.popup || a.npScrub.held || a.npScrub.active ||
-		a.stagePanelOpen || a.stageWeb.settingsOpen || a.volumeOpen.Peek() || a.speedOpen.Peek() || a.voiceOpen.Peek() ||
+		a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Peek() || a.speedOpen.Peek() || a.voiceOpen.Peek() ||
 		a.sleep.open.Get() || a.playbackDetailsOpen
 	s.popup = false
 	if hold {

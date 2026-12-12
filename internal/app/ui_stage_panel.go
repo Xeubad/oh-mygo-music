@@ -1,21 +1,14 @@
 package app
 
 import (
-	"embed"
 	"encoding/json"
 	"image/jpeg"
 	"strings"
 	"sync"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-// 用 TestFoliaEmbeddedFrames 的自写歌词样例截取静帧，打开面板时不用并行启动各个渲染器。
-//
-//go:embed stagepreviews/*.jpg stagepreviews/motion/*.jpg
-var stagePreviewFiles embed.FS
 
 var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 	previews := make(map[string]*ui.Bitmap, len(stageStyles))
@@ -38,62 +31,6 @@ var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 	return previews
 })
 
-const (
-	stagePreviewDelay = 280 * time.Millisecond
-	stagePreviewFPS   = 12
-	stagePreviewTileW = 160
-	stagePreviewTileH = 90
-)
-
-type stagePreviewMotion struct {
-	candidate string
-	from      time.Time
-	strip     *ui.Bitmap
-	src       ui.Rect
-}
-
-// 播放原舞台样例的帧图，只解码当前候选；整个面板最多保留一张动态预览。
-func (m *stagePreviewMotion) frame(candidate string) {
-	c := ui.Current()
-	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if c.Preferences().ReduceMotion || c.WindowHidden() {
-		candidate = ""
-	}
-	if candidate != m.candidate {
-		*m = stagePreviewMotion{candidate: candidate, from: c.Now().Add(stagePreviewDelay)}
-	}
-	if candidate == "" {
-		return
-	}
-	if remain := m.from.Sub(c.Now()); remain > 0 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(remain)
-		return
-	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if m.strip == nil {
-		// 模组样式的 ID 带冒号，和静帧一样换成短横线再找文件。
-		file, err := stagePreviewFiles.Open("stagepreviews/motion/" + strings.ReplaceAll(candidate, ":", "-") + ".jpg")
-		if err != nil {
-			return
-		}
-		img, err := jpeg.Decode(file)
-		file.Close()
-		if err != nil || img.Bounds().Dx() != stagePreviewTileW || img.Bounds().Dy()%stagePreviewTileH != 0 {
-			return
-		}
-		m.strip = ui.NewBitmap(img)
-	}
-	_, h := m.strip.Size()
-	frameStep := time.Second / stagePreviewFPS
-	frame := min(int(c.Now().Sub(m.from)/frameStep), h/stagePreviewTileH-1)
-	if frame < h/stagePreviewTileH-1 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(m.from.Add(time.Duration(frame+1) * frameStep).Sub(c.Now()))
-	}
-	m.src = ui.Rect{Y: float32(frame * stagePreviewTileH), W: stagePreviewTileW, H: stagePreviewTileH}
-}
-
 func (a *app) saveStageDisplay() {
 	if err := a.settings.save(); err != nil {
 		a.toast = T("Could not save display preferences")
@@ -102,49 +39,36 @@ func (a *app) saveStageDisplay() {
 
 func (a *app) stagePanel() {
 	c := ui.Current()
-	if !a.stagePanelOpen.Get() {
-		a.stagePreview = stagePreviewMotion{}
-		return
-	}
-	if !a.nowPlaying.Get() || a.npPane != paneStage || a.pl.Current() == nil {
-		a.stagePanelOpen = false
-		return
-	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	sz := c.Size().Get()
-	w, h := sz.Width, sz.Height
-	width := min(816, w-32)
-	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep a.stagePanelOpen in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(a.stagePanelOpen), func(backdrop, panel ui.Element) {
+	// 始终注册弹层，由信号决定挂载；关闭时组件清理会取消预览定时器。
+	ui.Watch(func() bool {
+		return a.stagePanelOpen.Get() && (!a.nowPlaying.Get() || a.npPane != paneStage || a.ps.track.Get() == nil)
+	}, func(invalid, _ bool) {
+		if invalid {
+			a.stagePanelOpen.Set(false)
+		}
+	})
+	ui.DialogBase(a.stagePanelOpen, func(backdrop, panel ui.Element) {
+		sz := c.Size().Get()
+		width := min(816, sz.Width-32)
+		p := a.pal
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, .38)))
-		panel.Label(T("Stage Style")).Width(width).Height(min(582, h-32)).Padding(16, 20).Gap(12).
-			Radius(16).Background(p.bg).Border(1, p.hairline).TextColor(p.text)
-		// 鼠标停在一张卡上时按 Tab，预览应跟随键盘；再次移动鼠标即可接回。
-		type previewInput struct {
-			x, y     float32
-			keyboard bool
-		}
-		// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-		input := ui.NewSignal(previewInput{})
-		x, y, _ := backdrop.PointerPosition()
-		if x != input.x || y != input.y {
-			input.x, input.y, input.keyboard = x, y, false
-		}
+		panel.Label(T("Stage Style")).Style(s.Width(func() float32 { return min(816, c.Size().Get().Width-32) }), s.Height(func() float32 { return min(582, c.Size().Get().Height-32) }), s.Padding(16, 20), s.Gap(12),
+			s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
+		// 键盘导航接管预览，鼠标移动后再切回悬停预览。
+		keyboard := ui.NewSignal(false)
+		backdrop.OnPointerMove(func(_, _ float32) { keyboard.Set(false) })
 		panel.ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputKeyDown {
-				input.keyboard = true
+				keyboard.Set(true)
 			}
 		})
 		ui.Row().Key("header").Style(s.Align(s.Center)).Children(func() {
 			ui.Text(T("Stage Style")).Style(s.Grow(1), s.FontSize(20), s.FontWeight(700))
-			// TODO(mygo 1.0): this handler changes a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			iconButton(iconX, 18, p.muted, T("Close")).Key("close").AutoFocus().OnClick(func() {
-				a.stagePanelOpen = false
+				a.stagePanelOpen.Set(false)
 			})
 		})
-		a.stageStyleGrid("stage-styles", width, a.stageStyleFor(a.pl.Current()), input.keyboard, func(id string) {
+		a.stageStyleGrid("stage-styles", width, a.stageStyleFor(a.pl.Current()), keyboard, func(id string) {
 			a.saveStageChoice(id, "")
 		})
 		a.stagePanelOptions()
@@ -172,10 +96,12 @@ func (a *app) stagePanelOptions() {
 				Label(T("Retry full lyric stage")).OnClick(func() {
 				a.stageWeb.failed = false
 			})
-		} else if pillButton(nil, T("Style settings"), p.sidebar, p.text).Key("details").
-			Label(T("Style settings")).Disabled(!a.stageWeb.ready).Clicked() {
-			a.stagePanelOpen = false
-			a.stageWeb.settingsOpen = true
+		} else {
+			pillButton(nil, T("Style settings"), p.sidebar, p.text).Key("details").
+				Label(T("Style settings")).Disabled(!a.stageWeb.ready).OnClick(func() {
+				a.stagePanelOpen.Set(false)
+				a.stageWeb.settingsOpen = true
+			})
 		}
 	})
 	if a.stageWeb.ready {
@@ -192,11 +118,13 @@ func (a *app) stagePanelOptions() {
 				fill, fg = p.accent, p.onAccent
 			}
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			if pillButton(nil, T(option.label), fill, fg).Key(option.id).
-				Label(T(option.label)).Selected(picked).Clicked() && !picked {
-				a.settings.StageIntensity = option.id
-				a.saveStageDisplay()
-			}
+			pillButton(nil, T(option.label), fill, fg).Key(option.id).
+				Label(T(option.label)).Selected(picked).OnClick(func() {
+				if !picked {
+					a.settings.StageIntensity = option.id
+					a.saveStageDisplay()
+				}
+			})
 		}
 		// 火花由原生歌词绘制，完整网页舞台使用各主题自己的动效。
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -274,14 +202,15 @@ func (a *app) stageQuickTuning() {
 }
 
 // stageStyleGrid 画出带预览和分组的样式选择，舞台设置和导出面板共用。
-func (a *app) stageStyleGrid(key string, width float32, selected string, keyboard bool, onPick func(string)) {
+func (a *app) stageStyleGrid(key string, width float32, selected string, keyboard *ui.Signal[bool], onPick func(string)) {
 	p := a.pal
 	cols := 1
 	if width >= 584 {
 		cols = 2
 	}
 	previews := stagePreviews()
-	var hovered, focused string
+	hovered, focused := ui.NewSignal(""), ui.NewSignal("")
+	previewFrame := watchStagePreview(&a.stagePreview, keyboard, hovered, focused)
 	ui.ScrollView().Key(key).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 5, 1, 1)).Children(func() {
 		// 按表现方式分节：组标题可折叠，收起后只留这一行。
 		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -333,27 +262,42 @@ func (a *app) stageStyleGrid(key string, width float32, selected string, keyboar
 						}
 						card := ui.ButtonBase().Key(style.id).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(68), s.Gap(12), s.Padding(5, 12, 5, 5), s.Radius(9), s.Align(s.Center)).Label(T(style.label)).Selected(picked)
 						id := stageStyleID(style.id)
-						// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-						if card.Hovered() {
-							hovered = id
+						card.OnHover(func(in bool) {
+							if in {
+								hovered.Set(id)
+							} else if hovered.Peek() == id {
+								hovered.Set("")
+							}
+						}).OnFocus(func(in bool) {
+							if in {
+								focused.Set(id)
+							} else if focused.Peek() == id {
+								focused.Set("")
+							}
+						})
+						card.Style(s.Background(fill), s.BorderWidth(1), s.BorderColor(edge))
+						if !picked {
+							card.Style(s.Hover(s.Background(p.hover)), s.FocusVisible(s.Background(p.hover)))
 						}
-						if card.FocusVisible() {
-							focused = id
-						}
-						if !picked && (hovered == id || focused == id) {
-							fill = p.hover
-						}
-						// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-						card.Style(s.Background(fill)).Border(1, edge).Children(func() {
+						card.Children(func() {
 							// 模组样式没有预置静帧，不占预览位，名字直接靠左排。
 							if bmp := previews[style.id]; bmp != nil {
 								preview := ui.Box().Key("preview").Style(s.Width(104), s.Height(56), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(5)).PassThrough(true)
-								preview.Children(func() { ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill)) })
-								preview.DrawOver(func(p *ui.Painter, dst ui.Rect) {
-									if strip := a.stagePreview.strip; strip != nil && a.stagePreview.candidate == id {
-										p.Clip(dst, 5, func() { p.ImageRegion(strip, a.stagePreview.src, dst, ui.ImageOptions{}) })
-									}
+								preview.Children(func() {
+									ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+									ui.DynamicOn(func() stagePreviewMotion {
+										frame := previewFrame.Get()
+										if frame.candidate != id {
+											return stagePreviewMotion{}
+										}
+										return frame
+									}, func(frame stagePreviewMotion) {
+										if frame.strip != nil {
+											ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, dst ui.Rect) {
+												p.Clip(dst, 5, func() { p.ImageRegion(frame.strip, frame.src, dst, ui.ImageOptions{}) })
+											})
+										}
+									})
 								})
 								// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true))
@@ -377,9 +321,4 @@ func (a *app) stageStyleGrid(key string, width float32, selected string, keyboar
 			}
 		}
 	})
-	candidate := hovered
-	if keyboard {
-		candidate = focused
-	}
-	a.stagePreview.frame(candidate)
 }

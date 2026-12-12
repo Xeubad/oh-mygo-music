@@ -769,6 +769,7 @@ func Run() error {
 		a.art = newArtCache(a.post)
 		a.ps = newPlayerState()
 		a.nowPlaying = ui.NewSignal(false)
+		a.stagePanelOpen = ui.NewSignal(false)
 		a.settingsRev = ui.NewSignal(0)
 		a.settingEditsRev = ui.NewSignal(0)
 		a.updaterRev = ui.NewSignal(0)
