@@ -136,8 +136,8 @@ func TestLikeCommentGoesBack(t *testing.T) {
 		t.Fatal("not liked at once")
 	}
 	runPost(t, ch)
-	if cm := a.comments.list[0]; cm.Liked || cm.Likes != 41 || a.toast.Peek() == "" {
-		t.Errorf("liked %v by %d, toast %q", cm.Liked, cm.Likes, a.toast.Peek())
+	if cm := a.comments.list[0]; cm.Liked || cm.Likes != 41 || a.toast == "" {
+		t.Errorf("liked %v by %d, toast %q", cm.Liked, cm.Likes, a.toast)
 	}
 }
 
@@ -167,8 +167,8 @@ func TestPostComment(t *testing.T) {
 		t.Fatalf("posted %+v", c)
 	}
 	runPost(t, ch)
-	if len(a.comments.list) != 1 || a.comments.draft.Peek() == "" || a.toast.Peek() == "" {
-		t.Fatalf("refused: listed %+v, draft %q, toast %q", a.comments.list, a.comments.draft.Peek(), a.toast.Peek())
+	if len(a.comments.list) != 1 || a.comments.draft == "" || a.toast == "" {
+		t.Fatalf("refused: listed %+v, draft %q, toast %q", a.comments.list, a.comments.draft, a.toast)
 	}
 	tt.Frame()
 
@@ -177,8 +177,8 @@ func TestPostComment(t *testing.T) {
 	wait(t, calls, "the comment again")
 	runPost(t, ch)
 	tt.Frame()
-	if len(a.comments.list) != 2 || a.comments.list[0].ID != "10" || a.comments.total != 2 || a.comments.draft.Peek() != "" {
-		t.Fatalf("listed %+v of %d, draft %q", a.comments.list, a.comments.total, a.comments.draft.Peek())
+	if len(a.comments.list) != 2 || a.comments.list[0].ID != "10" || a.comments.total != 2 || a.comments.draft != "" {
+		t.Fatalf("listed %+v of %d, draft %q", a.comments.list, a.comments.total, a.comments.draft)
 	}
 }
 
@@ -196,8 +196,8 @@ func TestPostCommentSignedOut(t *testing.T) {
 	tt.Type("真好听")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.signIn.open.Peek() || a.comments.draft.Peek() != "真好听" {
-		t.Errorf("dialog open %v, draft %q", a.signIn.open.Peek(), a.comments.draft.Peek())
+	if !a.signIn.open.Peek() || a.comments.draft != "真好听" {
+		t.Errorf("dialog open %v, draft %q", a.signIn.open.Peek(), a.comments.draft)
 	}
 }
 

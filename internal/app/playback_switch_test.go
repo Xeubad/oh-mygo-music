@@ -21,6 +21,7 @@ func TestPlaybackSwitchReportsRemotePauseFailure(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	remote := remoteSwitchFailure{&remoteSleepSource{fakeSource: newFakeSource("remote"), pauseErr: music.ErrUnavailable}}
 	remote.info.Playback = music.PlaybackRemote
@@ -73,6 +74,7 @@ func TestPlaybackSwitchDiscardsSearchAfterJump(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	first, next := song("a", "Track A"), song("b", "Track B")
 	first.Source, next.Source = "fake", "fake"
@@ -90,7 +92,6 @@ func TestPlaybackSwitchDiscardsSearchAfterJump(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		// TODO(mygo 1.0): playerBar no longer takes a context: give the key to the element it makes with .Key
 		a.playerBar()
 		a.playbackSwitchView()
 	}, 920, 480)
@@ -120,6 +121,7 @@ func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	original := song("original", "Northern Lights", "Polar Lights")
 	original.Source = "fake"
@@ -147,7 +149,6 @@ func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		// TODO(mygo 1.0): playerBar no longer takes a context: give the key to the element it makes with .Key
 		a.playerBar()
 		a.playbackSwitchView()
 	}, 920, 480)

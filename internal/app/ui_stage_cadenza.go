@@ -4,17 +4,16 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/lyrics"
 )
 
-// TODO(mygo 1.0): ui.TextLayout is gone: lay text out with ui.ShapeText(s, style, width) (p.ShapeText in a Draw) and paint it with p.Text(l, x, y, color)
 // 心象保留词形而不是逐 rune 切字。用同一行种子排成疏密错落的词云，跳转不依赖之前画了几帧。
 type cloudWord struct {
-	text            *ui.TextLayout
+	glyphs          []ui.Glyph
+	baseline        float32
 	start, end      time.Duration
 	x, y, w, h, rot float32
 	hero            bool
@@ -61,8 +60,7 @@ func packCadenza(words []lyrics.Word, at time.Duration, size, avail float32, lan
 		if strings.TrimSpace(word.Text) == "" {
 			continue
 		}
-		// TODO(mygo 1.0): ui.ShapeText takes style attributes in place of a ui.Font in 1.0: s.Of(s.Font(family), s.FontSize(size), s.FontWeight(weight), s.Italic(…), s.FontFeatures(…), s.LineHeight(…))
-		lw, _ := ui.ShapeText(word.Text, font, 0).Size()
+		lw := ui.ShapeText(word.Text, s.Of(s.FontSize(size), s.FontWeight(600)), 0).Width
 		if lw*1.55 > avail {
 			continue // 跨行的片段不能各自变成中心词。
 		}
@@ -93,20 +91,17 @@ func packCadenza(words []lyrics.Word, at time.Duration, size, avail float32, lan
 		if i == hero {
 			f.Size, f.Weight = size*1.5, 800
 		}
-		layout := ui.ShapeText(text, f, avail)
-		lines := layout.Lines()
+		layout := ui.ShapeText(text, s.Of(s.FontSize(f.Size), s.FontWeight(s.Weight(f.Weight))), avail)
+		lines := layout.Lines
 		for _, part := range lines {
-			shape := layout
-			if len(lines) > 1 {
-				units := utf16.Encode([]rune(text))
-				shape = ui.ShapeText(string(utf16.Decode(units[part.Start:part.End])), f, 0)
-			}
-			lw, lh := shape.Size()
+			// 断行按 rune 取片段，实际字形保留歌词语言，避免中日同形字选错字体。
+			glyphs := ui.Shape(string(layout.Runes[part.Start:part.End]), f)
+			lw, lh := part.Width, part.Height
 			gap := size * (0.3 + 0.5*lineRandom(seed, float64(i+77)))
 			if used > 0 && used+lw+gap > avail {
 				finishRow()
 			}
-			out = append(out, cloudWord{text: shape, start: word.Start, end: word.End, x: used, w: lw, h: lh,
+			out = append(out, cloudWord{glyphs: glyphs, baseline: part.Baseline - part.Y, start: word.Start, end: word.End, x: used, w: lw, h: lh,
 				rot: (lineRandom(seed, float64(i+9)) - 0.5) * 12, hero: i == hero && len(lines) == 1})
 			used += lw + gap
 			rowH = max(rowH, lh)
@@ -155,7 +150,7 @@ func drawCadenza(p *ui.Painter, r ui.Rect, cloud []cloudWord, pos time.Duration,
 			}
 			angle := word.rot * motion * (0.6 + 0.4*float32(math.Cos(float64(clamp01(elapsed/3))*math.Pi)))
 			p.Transform(ui.Rotation(angle).Then(ui.Scaling(scale, scale)).Around(x+word.w/2, y+word.h/2), func() {
-				p.TextLayout(word.text, x, y, color.Alpha(alpha*fade))
+				p.Glyphs(word.glyphs, x, y+word.baseline, color.Alpha(alpha*fade))
 			})
 		}
 	}

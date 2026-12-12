@@ -40,7 +40,7 @@ func TestLikeShowsPersistentSuggestionBar(t *testing.T) {
 	ch := posts(a)
 	a.likeCurrent()
 	// 推荐条先在搜索阶段就出现，等判断完才给出可操作的歌单。
-	until(t, ch, func() bool { return a.aiBar.open })
+	until(t, ch, func() bool { return ensureSignal(&a.aiBar.open).Peek() })
 	until(t, ch, func() bool { return a.aiBar.stage == aiBarDone })
 
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -60,7 +60,7 @@ func TestLikeShowsPersistentSuggestionBar(t *testing.T) {
 func TestSuggestionBarCloseKeepsTheSongOutOfPlaylists(t *testing.T) {
 	var added []string
 	a := newTestApp()
-	a.aiBar = aiBarState{open: true, lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
+	a.aiBar = aiBarState{open: ui.NewSignal(true), lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
 	f := fake(a)
 	f.addTo = func(id string, tracks []string) error {
 		added = append(added, id)
@@ -72,7 +72,7 @@ func TestSuggestionBarCloseKeepsTheSongOutOfPlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.aiBar.open {
+	if ensureSignal(&a.aiBar.open).Peek() {
 		t.Error("the bar is still open")
 	}
 	if len(added) != 0 {
@@ -84,7 +84,7 @@ func TestSuggestionBarCloseKeepsTheSongOutOfPlaylists(t *testing.T) {
 func TestSuggestionBarAdds(t *testing.T) {
 	var added []string
 	a := newTestApp()
-	a.aiBar = aiBarState{open: true, lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
+	a.aiBar = aiBarState{open: ui.NewSignal(true), lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
 	f := fake(a)
 	f.addTo = func(id string, tracks []string) error {
 		added = append(added, id+":"+tracks[0])
@@ -97,7 +97,7 @@ func TestSuggestionBarAdds(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return len(added) == 1 })
-	if a.aiBar.open {
+	if ensureSignal(&a.aiBar.open).Peek() {
 		t.Error("the bar stayed open after adding")
 	}
 	if added[0] != "10:1" {
@@ -138,7 +138,7 @@ func TestAdjustAdoptsAndLearns(t *testing.T) {
 	a.libs[0].account = &music.Account{ID: "u1"}
 	tr := song("1", "夜曲", "周杰伦")
 	tr.Album.Name = "十一月的萧邦"
-	a.aiBar = aiBarState{open: true, lib: a.library, track: tr, pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
+	a.aiBar = aiBarState{open: ui.NewSignal(true), lib: a.library, track: tr, pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
 	mine := []music.Playlist{{ID: "10", Name: "通勤", Mine: true}, {ID: "11", Name: "睡前", Mine: true}}
 	a.mine = mine
 
@@ -163,7 +163,7 @@ func TestAdjustAdoptsAndLearns(t *testing.T) {
 		t.Fatalf("no adjustment field: %q", tt.Texts())
 	}
 	r := n.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Type("太吵了，换安静一点的")
 	if err := tt.Click(T("Send")); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestAdjustAdoptsAndLearns(t *testing.T) {
 	if !ok {
 		t.Fatal("the adjustment field disappeared")
 	}
-	tt.ClickAt(input.Bounds.X+10, input.Bounds.Y+10)
+	tt.ClickAt(ui.Point{X: input.Bounds.X + 10, Y: input.Bounds.Y + 10})
 	tt.Type("适合晚上听")
 	if err := tt.Click(T("Send")); err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestAdjustAdoptsAndLearns(t *testing.T) {
 func TestFailedRefinedAddDoesNotLearn(t *testing.T) {
 	a := newTestApp()
 	a.aiRefine = aiRefineState{
-		open: true, lib: a.library, track: song("1", "夜曲"),
+		open: ui.NewSignal(true), lib: a.library, track: song("1", "夜曲"),
 		pick: ai.Suggestion{PlaylistID: "10"}, learned: "更安静",
 	}
 	fake(a).addTo = func(string, []string) error { return music.ErrUnsupported }
@@ -265,7 +265,7 @@ func TestManualSuggestionCanBeAdjusted(t *testing.T) {
 	a.libs[0].account = &music.Account{ID: "u1"}
 	mine := []music.Playlist{{ID: "10", Name: "通勤", Mine: true}, {ID: "11", Name: "睡前", Mine: true}}
 	a.mine = mine
-	a.aiSuggestion = aiSuggestionState{open: true, lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
+	a.aiSuggestion = aiSuggestionState{open: ui.NewSignal(true), lib: a.library, track: song("1", "夜曲"), pick: ai.Suggestion{PlaylistID: "10"}, name: "通勤"}
 
 	var added []string
 	f := fake(a)
@@ -288,7 +288,7 @@ func TestManualSuggestionCanBeAdjusted(t *testing.T) {
 		t.Fatalf("no adjustment field: %q", tt.Texts())
 	}
 	r := n.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Type("太吵了，换安静一点的")
 	if err := tt.Click(T("Send")); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestManualSuggestionCanBeAdjusted(t *testing.T) {
 	if added[0] != "11" {
 		t.Errorf("added = %v, want the refined 11", added)
 	}
-	if a.aiSuggestion.open {
+	if ensureSignal(&a.aiSuggestion.open).Peek() {
 		t.Error("the manual suggestion stayed open after adopting")
 	}
 	prefs := a.aiPrefs.forListener("fake", "u1")

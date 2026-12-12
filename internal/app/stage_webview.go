@@ -377,7 +377,7 @@ func (a *app) openWebStage() {
 }
 
 func (a *app) webStageVisible() bool {
-	return a.stageWeb.open && a.stageWeb.ready && a.npPane == paneStage
+	return a.stageWeb.open && a.stageWeb.ready && a.npPane.Get() == paneStage
 }
 
 // 模组样式一律按深色舞台渲染，内置样式跟随应用明暗。
@@ -412,8 +412,7 @@ func stageCSSColor(c mygostyle.Color) string { return fmt.Sprintf("#%02x%02x%02x
 func (a *app) mountWebStage(tr *music.Track) bool {
 	c := ui.Current()
 	s := &a.stageWeb
-	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying.Get() {
+	if a.win == nil || s.failed || c.WindowHidden().Get() || !a.nowPlaying.Get() {
 		return false
 	}
 	if !s.open {
@@ -430,7 +429,6 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 	}
 	// 画面铺到窗口四边，标题栏仅保留透明的原生拖动命中区。
 	web := ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !a.stageControls.fullScreen {
 		ui.Box().Key("stage-top-drag").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar())).DragWindow()
 	}
@@ -438,11 +436,9 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 		return false
 	}
 	lines, loaded := a.pl.Lyrics()
-	// TODO(mygo 1.0): 网页舞台的逐帧外壳还未改成 Dynamic，先取色板用到的 dim；
 	// 等这一块接上定时信号后再按 quietWait 预约下一条热评。
 	dim, _, _ := a.quietShown(web, tr, lines, loaded)
 	quietUnder(web, dim)
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height
 	a.stageQuiet(dim, min(64, max(36, w*.045)), w)
@@ -568,8 +564,7 @@ func (a *app) stageBackgroundMenu(menu *ui.Menu) {
 		})
 	}
 	menu.Item(T("Use HTTPS address from clipboard")).OnClick(func() {
-		// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
-		a.setStageBackgroundURL(c.Services().ReadClipboard())
+		a.setStageBackgroundURL(c.Clipboard().Text())
 	})
 }
 

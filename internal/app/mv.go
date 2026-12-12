@@ -110,7 +110,7 @@ func (a *app) mvQualityOptions() mv.QualityOptions {
 // mvShown 只在独立 MV 页启用视频，关闭播放页或减少动效时立刻停止加载。
 func (a *app) mvShown() bool {
 	c := ui.Current()
-	return a.nowPlaying.Get() && a.npPane == paneMV && a.settings.MVBackground &&
+	return a.nowPlaying.Get() && a.npPane.Get() == paneMV && a.settings.MVBackground &&
 		a.pl.Current() != nil && a.pl.Current().ShowID == "" && !c.Preferences().ReduceMotion
 }
 
@@ -267,7 +267,7 @@ func (a *app) openMV() {
 		a.post(func() {
 			// 只比较歌曲键会让同一首歌的旧画质结果覆盖新结果。
 			current := a.pl.Current()
-			if a.quitting || a.mv.epoch != epoch || !a.nowPlaying.Get() || a.npPane != paneMV ||
+			if a.quitting || a.mv.epoch != epoch || !a.nowPlaying.Get() || a.npPane.Get() != paneMV ||
 				current == nil || bindingKeyOf(current) != key {
 				return
 			}

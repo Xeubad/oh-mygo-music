@@ -202,13 +202,13 @@ func shortcutDisplay(text string) string {
 
 // shortcutInputKey macOS 按物理位置登记，布局字符可能和 ANSI keycode 对不上。
 func shortcutInputKey(ev ui.InputEvent) ui.Key {
-	if runtime.GOOS == "darwin" && ev.PhysicalKey != ui.KeyUnknown {
-		return ev.PhysicalKey
+	if runtime.GOOS == "darwin" && ev.Physical != ui.KeyUnknown {
+		return ev.Physical
 	}
 	if ev.Key != ui.KeyUnknown {
 		return ev.Key
 	}
-	return ev.PhysicalKey
+	return ev.Physical
 }
 
 func validateShortcuts(cfg shortcutConfig) (shortcutConfig, error) {

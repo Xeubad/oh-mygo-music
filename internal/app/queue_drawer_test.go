@@ -51,7 +51,7 @@ func TestQueueDrawerFrames(t *testing.T) {
 			tracks[1].Name = "沿着山谷与海岸继续前行，直到遥远的灯光再一次亮起"
 			a.pl.Cue(tracks)
 			a.home = &music.Browse{Sections: []music.Section{{Title: "Recently Played", Tracks: tracks}}}
-			tester := ui.NewTester(a.view, size.width, size.height)
+			tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 			tester.SetDark(dark)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
@@ -113,7 +113,7 @@ func TestQueueDrawerEscapeClosesMenuFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if len(tester.Menu()) == 0 {
+	if _, ok := tester.Find("Play Next"); !ok {
 		t.Fatal("song menu did not open")
 	}
 	if _, ok := tester.Find("Close Queue"); !ok {
@@ -188,7 +188,7 @@ func TestQueueDrawerRespectsManualScrolling(t *testing.T) {
 	if !ok {
 		t.Fatal("current row was not located on open")
 	}
-	tester.Scroll(bounds.X+bounds.W/2, bounds.Y+20, 0, 900)
+	tester.Scroll(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + 20}, 0, 900)
 	settled(tester)
 	visible := ""
 	for index := 8; index < 40; index++ {

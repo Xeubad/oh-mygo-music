@@ -32,7 +32,7 @@ func TestStageVideoExportNow(t *testing.T) {
 	defer func() { startStageVideoFunc = previousStart }()
 
 	a.exportStageVideoNow()
-	if a.stageVideoDraft.open {
+	if ensureSignal(&a.stageVideoDraft.open).Peek() {
 		t.Fatal("the export panel opened for a direct export")
 	}
 	if len(a.backgroundTasks) != 1 {

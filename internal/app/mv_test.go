@@ -35,7 +35,7 @@ func TestMVOpensForBoundTrackAndClosesOnTrackChange(t *testing.T) {
 	}
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	if a.mv.key != bindingKeyOf(tr) {
 		t.Fatalf("mv key %q, want %q", a.mv.key, bindingKeyOf(tr))
@@ -58,7 +58,7 @@ func TestMVSkipsUnboundTrack(t *testing.T) {
 	a.settings.MVAutoMatch = false
 	a.mvStore = newTestMVStore(t, "other", "other")
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	if a.mv.loading || a.mv.key != "" {
 		t.Fatalf("mv started for an unbound track: %+v", a.mv)
@@ -91,7 +91,7 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	// 每帧都会调用 openMV，同一首歌只该搜一轮。
 	a.openMV()
 	a.openMV()
@@ -129,7 +129,7 @@ func TestMVAutoMatchOffDoesNotSearch(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 }
 
@@ -163,7 +163,7 @@ func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	runPost(t, ch)
 	binding, ok := store.CurrentBinding("fake", "fallback-1")
@@ -194,7 +194,7 @@ func TestMVAutoMatchSaysWhenNothingFound(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	runPost(t, ch)
 	if !a.mvAutoRefused(&tr) {
@@ -248,7 +248,7 @@ func TestMVBindingUsesSourceAndTrack(t *testing.T) {
 	a.mvStore = store
 	tr := song("same-id", "晴天", "周杰伦")
 	tr.Source = "net"
-	a.mvDialog = mvDialogState{open: true, track: &tr}
+	a.mvDialog = mvDialogState{open: ui.NewSignal(true), track: &tr}
 	a.bindMV(mv.Candidate{VideoID: "BV1", Title: "晴天 MV", Uploader: "周杰伦"})
 	got, ok := store.CurrentBinding("net", "same-id")
 	if !ok || got.VideoID != "BV1" {
@@ -314,7 +314,7 @@ func TestMVButtonShowsForSongs(t *testing.T) {
 	tr := song("t1", "晴天", "周杰伦")
 	a.pl.Cue([]music.Track{tr})
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
 	if _, ok := tt.Find("MV"); !ok {
@@ -330,7 +330,7 @@ func TestMVReducedMotionDoesNotLoadVideo(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "t1")
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -505,7 +505,7 @@ func TestMVDiscardsSupersededLoadResult(t *testing.T) {
 		}
 	}()
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	<-firstStarted
 	a.closeMV()
@@ -534,7 +534,7 @@ func TestMVCopyDiagnosticsMenuOmitsPrivateData(t *testing.T) {
 	a.mvCredential = "SESSDATA=private-cookie"
 	a.mv.err, a.mv.failureStage = "synthetic upstream details", "untrusted stage"
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	var copied string
 	oldCopy := copyText
 	copyText = func(value string) error {
@@ -543,7 +543,7 @@ func TestMVCopyDiagnosticsMenuOmitsPrivateData(t *testing.T) {
 	}
 	defer func() { copyText = oldCopy }()
 	tester := ui.NewTester(a.view, 880, 650)
-	tester.Move(160, 60)
+	tester.MoveTo(ui.Point{X: 160, Y: 60})
 	settled(tester)
 	if err := tester.Click(T("Manage MV")); err != nil {
 		t.Fatal(err)
@@ -590,7 +590,9 @@ func TestMVBackgroundDragPersistsPosition(t *testing.T) {
 	a.mv.key = bindingKeyOf(&tr)
 	frame := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
 	a.mv.frame = frame
-	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneMV)
+	a.npT.Set(1)
 
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.Frame()
@@ -599,12 +601,12 @@ func TestMVBackgroundDragPersistsPosition(t *testing.T) {
 		t.Fatal("MV picture not present")
 	}
 	x, y := picture.X+picture.W*.08, picture.Y+picture.H*.25
-	tester.Press(x, y)
+	tester.Press(ui.Point{X: x, Y: y}, 0)
 	for step := 1; step <= 6; step++ {
 		tester.Advance(16 * time.Millisecond)
-		tester.Move(x+40*float32(step)/6, y+20*float32(step)/6)
+		tester.MoveTo(ui.Point{X: x + 40*float32(step)/6, Y: y + 20*float32(step)/6})
 	}
-	tester.Release(x+40, y+20)
+	tester.Release(ui.Point{X: x + 40, Y: y + 20})
 	tester.Advance(time.Second)
 	if a.mv.pan.X == 0 && a.mv.pan.Y == 0 {
 		t.Fatalf("drag did not move the canvas: %+v, picture=%+v", a.mv.pan, picture)
@@ -634,7 +636,9 @@ func TestMVHiddenLyricsReturnWithoutVideo(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]"+line, ""))
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.frame = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
-	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneMV)
+	a.npT.Set(1)
 	a.settings.MVHideLyrics = true
 	tester := ui.NewTester(a.view, 880, 650)
 	settled(tester)
@@ -655,9 +659,12 @@ func TestMVManageMenuChangesOffset(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
-	a.mv.key, a.nowPlaying.Get(), a.npPane, a.npT = bindingKeyOf(&tr), true, paneMV, 1
+	a.mv.key = bindingKeyOf(&tr)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneMV)
+	a.npT.Set(1)
 	tester := ui.NewTester(a.view, 880, 650)
-	tester.Move(160, 60)
+	tester.MoveTo(ui.Point{X: 160, Y: 60})
 	settled(tester)
 	tester.Click(T("Manage MV"))
 	if err := tester.ChooseMenuItem(T("Advance video by 100 ms")); err != nil {
@@ -677,12 +684,12 @@ func TestMVFailureShowsFallbackStatus(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "t1")
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	a.settings.MVBackground = false
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	a.settings.MVBackground = true
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.err = "synthetic failure"
 	label := a.mvFailureLabel(a.pl.Current())
@@ -712,9 +719,11 @@ func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.frame = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
-	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneMV)
+	a.npT.Set(1)
 	tester := ui.NewTester(a.view, 880, 650)
-	tester.Move(160, 60)
+	tester.MoveTo(ui.Point{X: 160, Y: 60})
 	settled(tester)
 	tester.Click(T("Manage MV"))
 	if err := tester.ChooseMenuItem(T("Watch mode")); err != nil {
@@ -727,7 +736,7 @@ func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 	if _, ok := tester.Find(T("Close")); ok {
 		t.Fatal("controls visible before the picture is clicked")
 	}
-	tester.ClickAt(440, 325)
+	tester.ClickAt(ui.Point{X: 440, Y: 325})
 	settled(tester)
 	if _, ok := tester.Find(T("Close")); !ok {
 		t.Fatal("controls did not appear after clicking the picture")
@@ -772,13 +781,13 @@ func TestMVBindSwitchesSources(t *testing.T) {
 	a.mvStore = store
 	tr := song("switch", "晴天", "周杰伦")
 	tr.Source = "net"
-	a.mvDialog = mvDialogState{open: true, track: &tr}
+	a.mvDialog = mvDialogState{open: ui.NewSignal(true), track: &tr}
 	a.bindMV(mv.Candidate{Source: mv.SourceNetease, VideoID: "1001", Title: "晴天"})
 	if got, ok := store.CurrentBinding("net", "switch"); !ok || got.MVSource != mv.SourceNetease || got.VideoID != "1001" {
 		t.Fatalf("binding after netease pick: %+v ok=%v", got, ok)
 	}
 
-	a.mvDialog = mvDialogState{open: true, track: &tr}
+	a.mvDialog = mvDialogState{open: ui.NewSignal(true), track: &tr}
 	a.bindMV(mv.Candidate{Source: mv.SourceBilibili, VideoID: "BV1", Title: "晴天"})
 	if got, ok := store.CurrentBinding("net", "switch"); !ok || got.MVSource != mv.SourceBilibili || got.VideoID != "BV1" {
 		t.Fatalf("binding after bilibili pick: %+v ok=%v", got, ok)
@@ -823,7 +832,7 @@ func TestMVAutoMatchStopsAtFirstSource(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	runPost(t, ch)
 	if bilibiliSearches != 0 {
@@ -878,7 +887,7 @@ func TestMVFallsBackToNextSource(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.openMV()
 	runPost(t, ch) // 首选源失败，换到下一个源
 	runPost(t, ch) // 下一个源也失败，停在这里
@@ -932,7 +941,7 @@ func TestMVKeepsSourceOnUnsupportedOrAuthFailure(t *testing.T) {
 			a.pl.Cue([]music.Track{tr})
 			ch := posts(a)
 			a.nowPlaying.Set(true)
-			a.npPane = paneMV
+			a.npPane.Set(paneMV)
 			a.openMV()
 			runPost(t, ch)
 			if tried != 1 {

@@ -20,33 +20,27 @@ func (a *app) artistLinks(tr *music.Track, color, hover style.Color, album ...bo
 	show := route{page: pageShow, src: lib.id, id: tr.ShowID}
 	links := tr.ShowID != "" && lib.can("show")
 	return ui.RichText(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, ar := range tr.Artists {
 			if i > 0 {
 				ui.Text(", ")
 			}
 			switch {
 			case links:
-				// TODO(mygo 1.0): link no longer takes a context: give the key to the element it makes with .Key
 				a.link(ar.Name, color, hover, show)
 			case ar.ID != "" && lib.can("artist"):
-				// TODO(mygo 1.0): link no longer takes a context: give the key to the element it makes with .Key
 				a.link(ar.Name, color, hover, route{page: pageArtist, src: lib.id, id: ar.ID})
 			default:
 				ui.Text(ar.Name)
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(album) > 0 && album[0] && tr.Album.Name != "" {
 			if len(tr.Artists) > 0 {
 				ui.Text(" — ")
 			}
 			switch {
 			case links:
-				// TODO(mygo 1.0): link no longer takes a context: give the key to the element it makes with .Key
 				a.link(tr.Album.Name, color, hover, show)
 			case tr.Album.ID != "" && lib.can("album"):
-				// TODO(mygo 1.0): link no longer takes a context: give the key to the element it makes with .Key
 				a.link(tr.Album.Name, color, hover, route{page: pageAlbum, src: lib.id, id: tr.Album.ID})
 			default:
 				ui.Text(tr.Album.Name)
@@ -58,11 +52,7 @@ func (a *app) artistLinks(tr *music.Track, color, hover style.Color, album ...bo
 // link is text in a RichText that opens a page.
 func (a *app) link(text string, color, hover style.Color, r route) {
 	link := ui.Link(text, "").Style(style.TextColor(color))
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if link.Hovered() {
-		// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-		link.Style(style.TextColor(hover))
-	}
+	link.Style(style.Hover(style.TextColor(hover)))
 	// Once built: a song's row is in a list, which a new page resets.
 	link.OnClick(func() { a.openPage(r) })
 }
@@ -194,7 +184,6 @@ func (a *app) artistPage() {
 	case len(d.page.Albums) == 0:
 		tab = artistSongs
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if tab == artistAlbums {
 		a.scrollPage(func() {
 			header()
@@ -225,7 +214,6 @@ func (a *app) artistPage() {
 func (a *app) scrollPage(content func()) {
 	a.rowKeys = trackRowKeys{}
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
@@ -235,7 +223,6 @@ func (a *app) scrollPage(content func()) {
 
 // empty says a list has nothing in it.
 func (a *app) empty(msg string) {
-	// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Text(msg).Style(style.FontSize(13), style.TextColor(a.pal.muted), style.Padding(40, 0), style.AlignSelf(style.Center))
 }
 
@@ -248,12 +235,10 @@ func (a *app) artistHeader(d *artistData) {
 	songs := d.page.Tracks
 	lib := a.library
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
-		// TODO(mygo 1.0): .Shadow(p.cardShade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize), style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(ar.ImageURL, 600, artistPhotoSize/2)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Artist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
 			ui.Text(ar.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			var meta []string
@@ -265,7 +250,6 @@ func (a *app) artistHeader(d *artistData) {
 			} else if n > 1 {
 				meta = append(meta, Tf("%d albums", n))
 			}
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
 			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
 				if len(songs) > 0 {
@@ -276,7 +260,6 @@ func (a *app) artistHeader(d *artistData) {
 					if ar.Following {
 						icon, label = iconCheck, T("Following")
 					}
-					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 					pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("follow").OnClick(func() {
 						a.toggleFollow(lib, d)
 					})

@@ -12,18 +12,18 @@ func TestSettingsTableOfContentsJumps(t *testing.T) {
 	a.settingsPage = "playback"
 	tester := ui.NewTester(a.settingsView, 900, 700)
 	settled(tester)
-	if a.settingsTOCAt != "" {
-		t.Fatalf("页顶不该标出别的章节: %q", a.settingsTOCAt)
+	if a.settingsTOCAt.Peek() != "" {
+		t.Fatalf("页顶不该标出别的章节: %q", a.settingsTOCAt.Peek())
 	}
 	entry, ok := tester.AccessByRole(ui.RoleButton, "MV")
 	if !ok {
 		t.Fatal("页内目录没有 MV")
 	}
-	tester.ClickAt(entry.Bounds.X+entry.Bounds.W/2, entry.Bounds.Y+entry.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: entry.Bounds.X + entry.Bounds.W/2, Y: entry.Bounds.Y + entry.Bounds.H/2})
 	settled(tester)
 	settled(tester)
-	if a.settingsTOCAt != "MV" {
-		t.Fatalf("点击目录没有滚到 MV: %q", a.settingsTOCAt)
+	if a.settingsTOCAt.Peek() != "MV" {
+		t.Fatalf("点击目录没有滚到 MV: %q", a.settingsTOCAt.Peek())
 	}
 }
 

@@ -115,8 +115,8 @@ func TestNoLikeForEpisodeSourceCantLike(t *testing.T) {
 		t.Error("the episode has a heart")
 	}
 	a.likeCurrent()
-	if a.liked["13"] || a.toast.Peek() != "" {
-		t.Errorf("liked %v, toast %q", a.liked["13"], a.toast.Peek())
+	if a.liked["13"] || a.toast != "" {
+		t.Errorf("liked %v, toast %q", a.liked["13"], a.toast)
 	}
 }
 
@@ -209,8 +209,8 @@ func TestLikeGoesBack(t *testing.T) {
 		t.Fatal("the heart did not fill at once")
 	}
 	runPost(t, ch)
-	if a.liked["7"] || a.toast.Peek() == "" {
-		t.Errorf("liked %v, toast %q", a.liked["7"], a.toast.Peek())
+	if a.liked["7"] || a.toast == "" {
+		t.Errorf("liked %v, toast %q", a.liked["7"], a.toast)
 	}
 }
 
@@ -251,13 +251,13 @@ func TestLikeCurrent(t *testing.T) {
 	a.pl.Cue([]music.Track{song("7", "宝船")})
 	a.account = &music.Account{ID: "1"}
 	a.likeCurrent()
-	liking := a.toast.Peek()
+	liking := a.toast
 	if !a.liked["7"] || liking == "" {
 		t.Fatalf("liked %v, toast %q", a.liked["7"], liking)
 	}
 	a.likeCurrent()
-	if a.liked["7"] || a.toast.Peek() == "" || a.toast.Peek() == liking {
-		t.Fatalf("unliked: liked %v, toast %q", a.liked["7"], a.toast.Peek())
+	if a.liked["7"] || a.toast == "" || a.toast == liking {
+		t.Fatalf("unliked: liked %v, toast %q", a.liked["7"], a.toast)
 	}
 }
 
@@ -512,7 +512,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("7", "迷星叫", "MyGO!!!!!")})
-		a.volume.Set(0.63)
+		a.volume = 0.63
 		tt := ui.NewTester(a.view, 1000, 600)
 		tt.SetDark(dark)
 		tt.Frame()

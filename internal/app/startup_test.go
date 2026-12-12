@@ -276,7 +276,7 @@ func TestStartupSettingsFrames(t *testing.T) {
 		a.settingsQuery = "login"
 		a.startupFailed = true
 		a.startupBackgroundFailed = true
-		tester := ui.NewTester(a.settingsView, size.width, size.height)
+		tester := ui.NewTester(a.settingsView, float32(size.width), float32(size.height))
 		settled(tester)
 		saveFrame(t, dir, "startup-"+size.name+".png", tester.Image())
 	}

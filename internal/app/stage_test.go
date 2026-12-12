@@ -32,15 +32,15 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageSparks = true
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.Frame()
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	tester.Advance(time.Second)
 	if err := tester.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
 	// 场景组在首屏外，先滚过去。
-	tester.Scroll(600, 350, 0, 500)
+	tester.Scroll(ui.Point{X: 600, Y: 350}, 0, 500)
 	settled(tester)
 	for _, choice := range []string{"Fume", "Gentle", "Lively"} {
 		if err := tester.Click(choice); err != nil {
@@ -84,7 +84,7 @@ func TestStageStylesUseDisplayedLyrics(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]我們一起看風景\n[00:10]那是我們的旅程", "[00:01]讓我們一起看風景\n[00:10]那是我們的旅程"))
 	a.pl.Hold(2 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	for _, style := range []string{"", "partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
@@ -113,11 +113,11 @@ func TestStageBoundaryWaitTracksLyrics(t *testing.T) {
 func TestStageStylePanel(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.pl.Seek(2 * time.Second)
 	tt.Frame()
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
+	tt.Advance(time.Second)             // Now Playing slides into place
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestStageStylePanel(t *testing.T) {
 			t.Errorf("chose %s: style %q, want %q", c.item, a.stageStyleFor(a.pl.Current()), c.want)
 		}
 	}
-	tt.Scroll(600, 350, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 350}, 0, 4000)
 	settled(tt)
 	last := stageStyles[len(stageStyles)-1]
 	if err := tt.Click(last.label); err != nil || stageStyleID(a.stageStyleFor(a.pl.Current())) != last.id {
@@ -159,9 +159,9 @@ func TestStageStylePanel(t *testing.T) {
 func TestStageStyleGroupCollapse(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
@@ -205,9 +205,9 @@ func TestStageStyleGroupCollapse(t *testing.T) {
 func TestModStagePreviewPlays(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestModStagePreviewPlays(t *testing.T) {
 	if !ok || card.W == 0 {
 		t.Fatal("missing IronTime card")
 	}
-	tt.Move(card.X+card.W/2, card.Y+card.H/2)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tt.Advance(stagePreviewDelay + time.Second/2)
 	if a.stagePreview.candidate != "mod:iron-time:iron-time" || a.stagePreview.strip == nil {
 		t.Fatalf("mod preview did not play: %+v", a.stagePreview)
@@ -227,22 +227,22 @@ func TestModStagePreviewPlays(t *testing.T) {
 func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
 	// 滚到场景组：Fume 和 Monet 都有动态预览，且同屏可见。
-	tt.Scroll(600, 350, 0, 500)
+	tt.Scroll(ui.Point{X: 600, Y: 350}, 0, 500)
 	settled(tt)
 	card, ok := tt.Find("Fume")
 	if !ok || card.W == 0 {
 		t.Fatal("missing Fume preview")
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if a.stagePreview.strip != nil {
 		t.Fatal("hover started the preview before the dwell time")
@@ -258,13 +258,13 @@ func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	if !tt.Focused("Monet") || a.stagePreview.candidate != "monet" || a.stagePreview.strip == nil || a.stageStyleFor(a.pl.Current()) == "monet" {
 		t.Fatalf("keyboard focus did not preview the card independently of selection: %q", a.stagePreview.candidate)
 	}
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	if a.stagePreview.strip != nil {
 		t.Fatal("preview continued after leaving the card")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	if a.stagePreview.candidate != "" || a.stagePreview.strip != nil {
 		t.Fatal("reduced motion started a hover preview")
@@ -277,10 +277,10 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageTunings = map[string]json.RawMessage{"fume": json.RawMessage(`{"cameraSpeed":1.2}`)}
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.stageWeb.ready = true
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	for _, sample := range []struct {
 		card, initial, changed, id string
@@ -292,7 +292,7 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 		for _, label := range []string{"Stage Style", sample.card, sample.initial} {
 			if label == sample.card {
 				// 卡片在首屏外，先滚到它所在的分组。
-				tt.Scroll(600, 350, 0, sample.scroll)
+				tt.Scroll(ui.Point{X: 600, Y: 350}, 0, sample.scroll)
 				settled(tt)
 			}
 			if err := tt.Click(label); err != nil {
@@ -337,7 +337,8 @@ func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 	middle, _ := block.reading(2200 * time.Millisecond)
 	block.reading(4900 * time.Millisecond)
 	after, returned := block.reading(1500 * time.Millisecond)
-	if before != 2 || middle != 7 || after != before || returned != camera {
+	// 排版光标按 rune 计数，家庭表情的三个码点须同时点亮。
+	if before != 2 || middle != 5 || after != before || returned != camera {
 		t.Fatalf("printed offsets %d, %d, %d; camera %+v → %+v", before, middle, after, camera, returned)
 	}
 }
@@ -347,11 +348,11 @@ func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 func TestStageSparksControl(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = ""
 	tt.Frame()
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
+	tt.Advance(time.Second)             // Now Playing slides into place
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +403,7 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 
 	a.pl.Hold(2500 * time.Millisecond)
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)

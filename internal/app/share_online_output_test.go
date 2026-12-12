@@ -286,9 +286,7 @@ func TestOnlineCardLookupLeavesUnderlyingActionsAvailable(t *testing.T) {
 	tester := ui.NewTester(func() {
 		context := ui.Current()
 		a.pal = paletteFor(context.Theme())
-		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
-		context.OnShortcut(0, ui.KeySpace, func() { underlyingActions++ })
-		// TODO(mygo 1.0): this handler changes underlyingActions, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		ui.Shortcut(0, ui.KeySpace, func() { underlyingActions++ })
 		ui.Button("Underlying action").OnClick(func() {
 			underlyingActions++
 		})
@@ -303,9 +301,9 @@ func TestOnlineCardLookupLeavesUnderlyingActionsAvailable(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeySpace)
 	tester.Key(0, ui.KeyEscape)
-	tester.ClickAt(10, 10)
+	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
-	if underlyingActions != 2 || a.sharing.open || !a.sharing.onlinePublishing {
+	if underlyingActions != 2 || ensureSignal(&a.sharing.open).Peek() || !a.sharing.onlinePublishing {
 		t.Fatalf("background lookup blocked input: underlyingActions=%d", underlyingActions)
 	}
 	unblock()
@@ -435,7 +433,7 @@ func TestCopyImageWithReadyOnlineLinkCopiesWithoutNewTask(t *testing.T) {
 	awaitShareSucceeded(t, a, tester, posted)
 	tasks := len(a.backgroundTasks)
 	a.openShare(a.sharing.track)
-	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	until(t, posted, func() bool { tester.Frame(); return ensureSignal(&a.sharing.open).Peek() && len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
 	}
@@ -501,11 +499,11 @@ func TestRevokedTaskCopyFailsThenEditorRepublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitShareFailed(t, a, tester, posted)
-	if copied != "" || a.sharing.open {
+	if copied != "" || ensureSignal(&a.sharing.open).Peek() {
 		t.Fatal("revoked task copied a link or left its editor open")
 	}
 	a.openShare(a.sharing.track)
-	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	until(t, posted, func() bool { tester.Frame(); return ensureSignal(&a.sharing.open).Peek() && len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Listen Link"); err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +639,7 @@ func TestShareOnlineCardLinkFrame(t *testing.T) {
 	posted := posts(a)
 	a.settings.ShareServerURL = "https://music.zxbdwy.online"
 	a.sharing = &shareDraft{
-		open: true, onlineMode: "full", onlineQuality: "high", cardOnline: true,
+		open: ui.NewSignal(true), onlineMode: "full", onlineQuality: "high", cardOnline: true,
 		track:    music.Track{ID: "card-preview", Source: "fake", Name: "把这一刻，唱给你听", Artists: []music.Artist{{Name: "Oh MyGo Music"}}, Duration: 12000},
 		selected: map[int]bool{0: true, 2: true},
 		cover:    coverImage(s.RGB(39, 75, 95), s.RGB(160, 103, 121)),
@@ -660,7 +658,7 @@ func TestShareOnlineCardLinkFrame(t *testing.T) {
 		{1200, 850, "online-card-link-light.png", false},
 		{760, 640, "online-card-link-compact.png", true},
 	} {
-		tester := ui.NewTester(func() { context := ui.Current(); a.pal = paletteFor(context.Theme()); a.shareDialog() }, size.width, size.height)
+		tester := ui.NewTester(func() { context := ui.Current(); a.pal = paletteFor(context.Theme()); a.shareDialog() }, float32(size.width), float32(size.height))
 		tester.SetDark(size.dark)
 		tester.Frame()
 		a.requestShareRender()
@@ -706,7 +704,7 @@ func TestShareClipTimelineRealFrame(t *testing.T) {
 		Artists: []music.Artist{{Name: "林间电台"}}, Duration: 5000,
 	}
 	draft := &shareDraft{
-		open: true, track: track, onlineMode: "clip", onlineQuality: "high", cardOnline: true,
+		open: ui.NewSignal(true), track: track, onlineMode: "clip", onlineQuality: "high", cardOnline: true,
 		selected: map[int]bool{0: true, 2: true},
 		cover:    coverImage(s.RGB(30, 52, 96), s.RGB(206, 74, 106)),
 		lines: []lyrics.Line{

@@ -224,7 +224,7 @@ func TestTypedSettingSaveRetry(t *testing.T) {
 	wait(t, kept, "first save")
 	runPost(t, post)
 	tt.Frame()
-	if !strings.Contains(a.toast.Get(), "storage unavailable") {
+	if !strings.Contains(a.toast, "storage unavailable") {
 		t.Fatal("save error was not reported")
 	}
 	clickSettingRole(t, tt, ui.RoleButton, "Save changes")

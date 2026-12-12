@@ -102,15 +102,12 @@ func (a *app) similarPage() {
 func (a *app) similarHeader(d *similarData) {
 	p := a.pal
 	ui.Row().Style(style.Gap(24), style.Align(style.End), style.Padding(0, 0, 24, 0)).Children(func() {
-		// TODO(mygo 1.0): .Shadow(p.cardShade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(128), style.Height(128), style.Radius(12), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(d.seed.Album.ImageURL, 400, 12)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text(T("Similar Songs")).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Songs like %s", d.seed.Name)).Style(style.FontSize(13), style.TextColor(p.muted), style.MaxLines(2))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if len(d.tracks) > 0 {
 				ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
 					a.playButtons(d.tracks)

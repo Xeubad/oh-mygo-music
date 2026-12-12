@@ -32,8 +32,8 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.nowPlaying.Peek() || a.route.Peek() != (route{page: pageArtist, src: "fake", id: "12"}) {
-		t.Fatalf("after the click: Now Playing open %v, page %+v", a.nowPlaying.Peek(), a.route.Peek())
+	if a.nowPlaying.Peek() || a.route != (route{page: pageArtist, src: "fake", id: "12"}) {
+		t.Fatalf("after the click: Now Playing open %v, page %+v", a.nowPlaying.Peek(), a.route)
 	}
 
 	tt.Advance(time.Second)
@@ -45,8 +45,8 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route.Peek() != (route{page: pageArtist, src: "fake", id: "13"}) {
-		t.Fatalf("a row's artist opened %+v", a.route.Peek())
+	if a.route != (route{page: pageArtist, src: "fake", id: "13"}) {
+		t.Fatalf("a row's artist opened %+v", a.route)
 	}
 	if cur := a.pl.Current(); cur == nil || cur.ID != duet.ID {
 		t.Errorf("a click on a row's artist played %+v", cur)
@@ -55,8 +55,8 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 	// Back goes to the artist before.
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.Peek().id != "12" {
-		t.Errorf("back went to %+v", a.route.Peek())
+	if a.route.id != "12" {
+		t.Errorf("back went to %+v", a.route)
 	}
 }
 
@@ -82,8 +82,8 @@ func TestArtistAlbums(t *testing.T) {
 	if err := tt.Click("迷跡波"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pageAlbum, src: "fake", id: "8"}) {
-		t.Fatalf("the album opened %+v", a.route.Peek())
+	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) {
+		t.Fatalf("the album opened %+v", a.route)
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()

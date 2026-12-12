@@ -115,7 +115,7 @@ func TestResourceSectionsFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	tt.Scroll(750, 630, 0, 180)
+	tt.Scroll(ui.Point{X: 750, Y: 630}, 0, 180)
 	settled(tt)
 	saveFrame(t, dir, "artist-sections.png", tt.Image())
 

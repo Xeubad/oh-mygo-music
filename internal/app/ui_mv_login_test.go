@@ -103,7 +103,7 @@ func TestMVLoginInlineFromSettings(t *testing.T) {
 	}
 	runPost(t, ch)
 	tester.Frame()
-	if !a.mvLogin.open || !a.mvLogin.inline || a.mvLogin.qrCode == nil {
+	if !ensureSignal(&a.mvLogin.open).Peek() || !a.mvLogin.inline || a.mvLogin.qrCode == nil {
 		t.Fatalf("inline login state %+v", a.mvLogin)
 	}
 	if _, ok := tester.Find(T("Use Cookie")); !ok {
@@ -113,7 +113,7 @@ func TestMVLoginInlineFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if a.mvLogin.open || a.mvLogin.inline {
+	if ensureSignal(&a.mvLogin.open).Peek() || a.mvLogin.inline {
 		t.Fatalf("inline login stayed open: %+v", a.mvLogin)
 	}
 }

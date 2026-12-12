@@ -112,34 +112,33 @@ func (ws *wallState) paletteNow(now time.Time) wallPalette {
 // wallBackdrop 画墙的底色：同色相的深底、右下和左上两团光晕，再压一圈
 // 暗角。它和卡片分成两个元素，卡片重排或换歌时底色不用重建。
 func (a *app) wallBackdrop(y, w, h float32, pal wallPalette) {
-	// TODO(mygo 1.0): .Background(pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	bg := ui.Box().Key("wall-bg").Style(style.Position(style.Absolute), style.Top(y), style.Left(0), style.Right(0), style.Bottom(0), style.Background(pal.bg))
 	bg.Children(func() {
 		full := func() ui.Element {
 			return ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true)
 		}
 		// 右下的一团更亮，左上的只作补光，和 MyMusic 的两层容器色一致。
-		full().RadialGradient(ui.RadialGradient{
+		full().Style(ui.GradientFill(ui.RadialGradient{
 			Center: ui.Point{X: 0.86, Y: 0.90}, Radius: max(w, h) * 0.90,
 			Stops: []ui.GradientStop{
 				{Color: pal.glowB.Alpha(0.52), At: 0},
 				{Color: pal.glowB.Alpha(0), At: 1},
 			},
-		})
-		full().RadialGradient(ui.RadialGradient{
+		}))
+		full().Style(ui.GradientFill(ui.RadialGradient{
 			Center: ui.Point{X: 0.16, Y: 0.10}, Radius: max(w, h) * 0.62,
 			Stops: []ui.GradientStop{
 				{Color: pal.glowA.Alpha(0.26), At: 0},
 				{Color: pal.glowA.Alpha(0), At: 1},
 			},
-		})
+		}))
 		// 暗角从画面中部开始，边上压暗四成，卡片不会亮得发飘。
-		full().RadialGradient(ui.RadialGradient{
+		full().Style(ui.GradientFill(ui.RadialGradient{
 			Center: ui.Point{X: 0.5, Y: 0.42},
 			Stops: []ui.GradientStop{
 				{Color: style.Transparent, At: 0.52},
 				{Color: style.RGBA(0, 0, 0, 0.40), At: 1},
 			},
-		})
+		}))
 	})
 }

@@ -42,7 +42,7 @@ func TestSleepTimerPanelCustomInputAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.sleep.open {
+	if !ensureSignal(&a.sleep.open).Peek() {
 		t.Fatal("sleep timer popover did not open")
 	}
 
@@ -159,7 +159,7 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	a.pl.SetStopAfterTrack(true)
 
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -214,7 +214,7 @@ func TestSleepTimerDoesNotStopSharePreview(t *testing.T) {
 	tr := song("1", "Song One", "Artist")
 	a.pl.Cue([]music.Track{tr})
 	a.sharing = &shareDraft{
-		open:              true,
+		open:              ui.NewSignal(true),
 		track:             tr,
 		clipPreviewActive: true,
 	}
@@ -259,9 +259,9 @@ func TestSleepTimerFrame(t *testing.T) {
 	saveFrame(t, dir, "sleep-timer-bar-light.png", tt.Image())
 
 	tt.SetDark(true)
-	a.sleep.open = false
+	ensureSignal(&a.sleep.open).Set(false)
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()

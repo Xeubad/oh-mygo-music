@@ -19,36 +19,21 @@ type forcedGlass struct {
 }
 
 // forcedGlassKey 区分按压与悬停动画的键，避免与 MyGo 内部动画串扰。
-type forcedGlassKey struct{ role string }
-
-var (
-	forcedPressKey = forcedGlassKey{"press"}
-	forcedHoverKey = forcedGlassKey{"hover"}
-)
-
-// forcedGlassState 携带按压生长量与悬停亮度，按帧重绘。
 type forcedGlassState struct {
 	forcedGlass
-	grow, hover float32
+	grow, hover *ui.Animated
 }
 
-// BuildMaterial 让交互胶囊按下时轻微生长、悬停时亮边，与系统玻璃控件一致。
 func (g forcedGlass) BuildMaterial(e ui.Element) ui.Material {
 	if !g.interactive {
 		return g
 	}
-	press, hover := float32(0), float32(0)
-	if e.Pressed() {
-		press = 1
-	}
-	if e.Hovered() {
-		hover = 1
-	}
-	return forcedGlassState{
-		forcedGlass: g,
-		grow:        e.Animate(forcedPressKey, press, 150*time.Millisecond),
-		hover:       e.Animate(forcedHoverKey, hover, 120*time.Millisecond),
-	}
+	press, hover := ui.NewSignal(false), ui.NewSignal(false)
+	e.OnPress(press.Set).OnHover(hover.Set)
+	grow := ui.AnimateTo(func() float32 { return b2f(press.Get()) }, ui.Animation{Duration: 150 * time.Millisecond})
+	light := ui.AnimateTo(func() float32 { return b2f(hover.Get()) }, ui.Animation{Duration: 120 * time.Millisecond})
+	ui.Effect(func() { grow.Get(); light.Get(); e.Repaint() })
+	return forcedGlassState{forcedGlass: g, grow: grow, hover: light}
 }
 
 func (g forcedGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
@@ -56,14 +41,14 @@ func (g forcedGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32)
 }
 
 func (g forcedGlassState) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
-	dx, dy := 1.1*g.grow, 0.45*g.grow
+	dx, dy := 1.1*g.grow.Peek(), 0.45*g.grow.Peek()
 	box = ui.Rect{X: box.X - dx, Y: box.Y - dy, W: box.W + 2*dx, H: box.H + 2*dy}
 	for i := range radii {
 		if radii[i] > 0 {
 			radii[i] += dy
 		}
 	}
-	g.forcedGlass.paint(p, box, radii, g.hover)
+	g.forcedGlass.paint(p, box, radii, g.hover.Peek())
 }
 
 // paint 画半透明填充与高光边，透出背后的封面；hover 越高，底和边越亮。

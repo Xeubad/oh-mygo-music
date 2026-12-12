@@ -274,10 +274,21 @@ func (a *app) requestShareRender() {
 	a.requestShareRenderFor(draft)
 }
 
+// 迟到的导出结果只刷新自己的任务，不能覆盖后来打开的分享草稿。
+func (a *app) shareChanged(draft *shareDraft) {
+	if a.sharing == draft {
+		bump(a.shareRev)
+	}
+	if draft.backgroundTask != nil {
+		bump(a.tasksRev)
+	}
+}
+
 func (a *app) requestShareRenderFor(draft *shareDraft) {
 	if draft == nil || (!ensureSignal(&draft.open).Get() && draft.backgroundTask == nil) {
 		return
 	}
+	defer a.shareChanged(draft)
 	draft.renderSerial++
 	draft.png, draft.preview, draft.renderError, draft.pngURL = nil, nil, nil, ""
 	draft.qrRect, draft.qrRectOK = image.Rectangle{}, false
@@ -304,6 +315,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 			if a.sharing != draft && draft.backgroundTask == nil {
 				return
 			}
+			defer a.shareChanged(draft)
 			draft.rendering = false
 			// 连续操作最多保留一个渲染任务，过期结果只触发最新快照，不回写旧图片。
 			if serial != draft.renderSerial || revision != draft.onlineRevision {

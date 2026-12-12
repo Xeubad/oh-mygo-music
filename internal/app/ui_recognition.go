@@ -34,7 +34,6 @@ func (a *app) recognitionEntry() {
 			}
 			return p.muted
 		}))
-		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Listen for a song")).Style(style.FontSize(12.5), style.TextColor(p.text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 	})
 	b.OnClick(func() {
@@ -57,8 +56,6 @@ func (a *app) recognitionDialog() {
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 		panel.Style(style.Width(440), style.Padding(20), style.Radius(18), style.Gap(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}), style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(10)).Children(func() { a.recognitionBody(d) })
@@ -84,22 +81,18 @@ func (a *app) recognitionBody(d *recognitionState) {
 		title = T("Couldn't recognize the song")
 	}
 	ui.Text(title).Style(style.FontSize(17), style.FontWeight(700))
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch d.phase {
 	case recListening:
 		a.recognitionSourcePicker(d)
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(a.recognitionListeningText(d)).
 			Style(style.FontSize(12.5), style.TextColor(p.muted))
 		ui.ProgressBar(float64(d.progress))
 		ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("recognition-cancel").OnClick(func() {
 				a.stopRecognition()
 			})
 		})
 	case recMatching:
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("The fingerprint is computed on this computer. Only the fingerprint is sent, with no audio and no account.")).
 			Style(style.FontSize(12.5), style.TextColor(p.muted))
 		ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
@@ -109,11 +102,9 @@ func (a *app) recognitionBody(d *recognitionState) {
 		})
 	case recDone:
 		if d.noMatch {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Nothing was recognized. Try again with the music closer, or a quieter room.")).
 				Style(style.FontSize(12.5), style.TextColor(p.muted))
 		} else {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Found on NetEase Cloud Music. Choose a version to search for in your own sources.")).
 				Style(style.FontSize(12.5), style.TextColor(p.muted))
 			for _, cand := range d.candidates {
@@ -124,7 +115,6 @@ func (a *app) recognitionBody(d *recognitionState) {
 	case recFailed:
 		// 失败后仍可换一路来源重试；切换会停掉旧采集并重开。
 		a.recognitionSourcePicker(d)
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(a.recognitionFailureText(d)).Style(style.FontSize(12.5), style.TextColor(p.muted))
 		a.recognitionFooter(d)
 	}
@@ -157,20 +147,17 @@ func (a *app) recognitionSourcePicker(d *recognitionState) {
 		{"recognition-source-ambient", T("Ambient"), T("Record the room with the microphone, for another device's sound."), recSourceAmbient},
 	}
 	ui.Row().Style(style.Gap(6)).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, s := range sources {
 			selected := d.active == s.src
 			bg, fg := p.hover, p.text
 			if selected {
 				bg, fg = p.accent.Alpha(0.16), p.accent
 			}
-			// TODO(mygo 1.0): .Background(bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			b := ui.ButtonBase().Key(s.key).Style(style.Height(30), style.Radius(8), style.Padding(0, 12, 0, 12), style.Align(style.Center), style.Background(bg)).FocusRing(false).Label(s.label).Tooltip(s.tooltip)
 			if !selected {
 				b.Style(style.Hover(style.Background(p.hover.Over(p.bg))))
 			}
 			b.Children(func() {
-				// TODO(mygo 1.0): .TextColor(fg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(s.label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(fg), style.SingleLine(true))
 			})
 			b.OnClick(func() {
@@ -186,22 +173,18 @@ func (a *app) recognitionSourcePicker(d *recognitionState) {
 func (a *app) recognitionCandidateRow(cand recognition.Candidate) {
 	p := a.pal
 	key := "recognition-candidate:" + cand.ID
-	// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	row := ui.ButtonBase().Key(key).Style(style.Padding(10), style.Radius(10), style.Align(style.Center), style.Background(p.hover)).FocusRing(false).
 		Label(cand.Name)
 	row.Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(2)).Children(func() {
 			ui.Text(cand.Name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			if artists := strings.Join(cand.Artists, "、"); artists != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(artists).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			}
 			if cand.Album != "" {
-				// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(cand.Album).Style(style.FontSize(11), style.TextColor(p.faint), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			}
 		})
-		// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Search")).Style(style.FontSize(12), style.TextColor(p.accent))
 	})
 	row.OnClick(func() {
@@ -214,7 +197,6 @@ func (a *app) recognitionCandidateRow(cand recognition.Candidate) {
 func (a *app) recognitionFooter(d *recognitionState) {
 	p := a.pal
 	ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		pillButton(nil, T("Try Again"), p.hover.Over(p.bg), p.text).Key("recognition-retry").OnClick(func() {
 			a.restartRecognition()
 		})

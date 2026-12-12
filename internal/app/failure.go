@@ -73,9 +73,7 @@ func (a *app) failureView() {
 	p := paletteFor(&theme)
 	f := a.failure
 	ui.Column().Key("failure").Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(40), s.Gap(12)).Children(func() {
-		// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Width(64), s.Height(64), s.Radius(18), s.Align(s.Center), s.Justify(s.Center), s.Background(p.hover)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconTerminal).Style(s.Width(28), s.Height(28), s.TextColor(p.accent))
 		})
 		ui.Text(T("Something went wrong")).Style(s.FontSize(22), s.FontWeight(700), s.LetterSpacing(-0.3))
@@ -83,15 +81,12 @@ func (a *app) failureView() {
 		if f != nil {
 			message = f.message
 		}
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(message).Style(s.FontSize(13), s.TextColor(p.muted), s.TextAlign(s.Center), s.MaxWidth(560), s.LineHeight(1.45))
 		ui.Row().Style(s.Gap(10), s.Margin(8, 0, 0, 0)).Children(func() {
-			// TODO(mygo 1.0): this handler changes a.failure, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.PrimaryButton(T("Reload")).Key("failure-reload").OnClick(func() {
 				a.failure = nil
 				a.redraw()
 			})
-			// TODO(mygo 1.0): this handler changes a.toast, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(T("Copy Details")).Key("failure-copy").OnClick(func() {
 				details := ""
 				if f != nil {
@@ -103,20 +98,15 @@ func (a *app) failureView() {
 					a.toast = T("Copied details")
 				}
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			ui.Button(T("Open Logs")).Key("failure-logs").OnClick(func() {
 				if a.logPath != "" {
 					_ = mygo.Shell.OpenPath(filepath.Dir(a.logPath))
 				}
 			})
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.logPath != "" {
-			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(a.logPath).Style(s.FontSize(11.5), s.TextColor(p.faint), s.TextAlign(s.Center), s.MaxWidth(560))
 		}
-		// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("The log has the full details. Reloading starts from here; the music keeps playing.")).Style(s.FontSize(11.5), s.TextColor(p.faint), s.TextAlign(s.Center), s.MaxWidth(560))
 	})
 }

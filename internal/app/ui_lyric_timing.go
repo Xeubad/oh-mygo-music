@@ -59,16 +59,15 @@ func (a *app) lyricTimingButton(track *music.Track) {
 		previous.Set(key)
 		open.Set(false)
 	}
-	// TODO(mygo 1.0): this handler changes open.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
 		open.Set(!open.Get())
 	})
-	if a.npPane == paneStage && open.Get() {
+	if a.npPane.Get() == paneStage && open.Get() {
 		a.stageControls.popup = true
 	}
 	pop := popoverColors(true)
 	ui.PopoverBase(button, open, func(panel ui.Element) {
-		panel.Style(s.Margin(8, 0, 0, 0), s.Width(360), s.Padding(14), s.Gap(10), s.Radius(12),
+		panel.Key("lyric-timing-popover").Style(s.Margin(8, 0, 0, 0), s.Width(360), s.Padding(14), s.Gap(10), s.Radius(12),
 			s.Background(pop.fill), s.BorderWidth(.5), s.BorderColor(pop.edge), s.TextColor(white))
 		ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 		_, overridden := a.settings.SongLyricsOffsets[key]
@@ -79,18 +78,16 @@ func (a *app) lyricTimingButton(track *music.Track) {
 		ui.Textf("%s · %s", scope, lyricOffsetLabel(int(a.lyricOffset(track).Milliseconds()))).Style(s.FontSize(12), s.TextColor(white.Alpha(.7)))
 		lines, _ := a.pl.Lyrics()
 		lines = a.displayedLyrics(track, lines)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if current := lyrics.Index(lines, a.lyricPosition()); current >= 0 {
 			ui.Text(lines[current].Text).Style(s.FontSize(15), s.FontWeight(600), s.MaxLines(2))
 		}
 		a.lyricTimingControls(track, false)
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if key == "" {
 			ui.Text(T("A stable song ID is required to remember timing")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		}
 		ui.Text(T("Applies immediately and saves automatically. Audio and MV timing stay unchanged.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		ui.Text(T("BetterLyrics receives this timing; keep its extra offset at zero.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		ui.Text(T("Exports and shared audio keep the original timestamps.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
-	}, popoverPlace(ui.SideBottom, style.End)).Key("lyric-timing-popover")
+	}, popoverPlace(ui.SideBottom, s.End))
 
 }

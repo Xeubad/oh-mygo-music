@@ -106,7 +106,7 @@ func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
 		t.Fatal("the bar has no cover to hover")
 	}
 	// 封面在播放条左侧 48px，徽标只在悬停时出现。
-	tt.Move(info.X+24, info.Y+info.H/2)
+	tt.MoveTo(ui.Point{X: info.X + 24, Y: info.Y + info.H/2})
 	settled(tt)
 	if _, ok := tt.Find(T("Save Cover")); !ok {
 		t.Fatal("hovering the cover shows no badge")
@@ -139,7 +139,7 @@ func TestSongMenuOffersSavingTheCover(t *testing.T) {
 	tr.Album.ImageURL = "https://example.com/cover.jpg"
 	a.pl.Cue([]music.Track{tr})
 	a.nowPlaying.Set(true)
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	if err := tt.Click(T("More")); err != nil {

@@ -558,7 +558,7 @@ func (n *notch) expanded(tr *music.Track, openAnim *ui.Animated, wFn func() floa
 		})
 		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.5)), style.Width(30))
-			a.scrubber(&n.scrub, white.Alpha(0.18), white.Alpha(0.9), 14, nil).Key("notch-scrub").Style(style.Grow(1))
+			a.scrubber(&n.scrub, white.Alpha(0.18), white.Alpha(0.9), 14, style.Transparent).Key("notch-scrub").Style(style.Grow(1))
 			ui.Text(func() string { return "-" + clock(a.ps.dur.Get()-a.ps.pos.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.5)), style.Width(34), style.TextAlign(style.End))
 		})
 		ui.Box().Style(style.Margin(-6, 0, 0, 0)).Children(func() {
@@ -636,7 +636,7 @@ func (a *app) syncWindows() {
 	if tr := pl.Current(); tr != nil {
 		id = tr.Source + "\x00" + tr.ID
 	}
-	sig := playerSig{id, pl.Playing(), pl.Loading(), pl.Shuffle(), pl.Repeat(), a.volume.Peek(), a.nowPlaying.Peek(), pl.Err()}
+	sig := playerSig{id, pl.Playing(), pl.Loading(), pl.Shuffle(), pl.Repeat(), a.volume, a.nowPlaying.Peek(), pl.Err()}
 	if sig != a.sig {
 		a.sig = sig
 		if sig.playing && !sig.loading && a.notch != nil {

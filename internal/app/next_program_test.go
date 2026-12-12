@@ -44,7 +44,7 @@ func TestSongEntrypointsPreserveUpcomingQueue(t *testing.T) {
 				picked = a.pl.Queue()[0]
 				label = picked.Name
 			}
-			tt := ui.NewTester(a.view, width, 900)
+			tt := ui.NewTester(a.view, float32(width), 900)
 			tt.Frame()
 			if entry == "chart" {
 				if err := tt.Click("Chart"); err != nil {

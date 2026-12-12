@@ -45,7 +45,7 @@ func TestInitialShareLineFollowsPlaybackPosition(t *testing.T) {
 func TestShareClipTimelineDrag(t *testing.T) {
 	a := newTestApp()
 	draft := &shareDraft{
-		open: true, track: song("shared", "Shared"), onlineMode: "clip", timingReliable: true,
+		open: ui.NewSignal(true), track: song("shared", "Shared"), onlineMode: "clip", timingReliable: true,
 		selected: map[int]bool{0: true},
 		lines:    []lyrics.Line{{Text: "First", At: 40 * time.Second, End: 80 * time.Second, AtSource: true, EndSource: true}},
 	}
@@ -66,15 +66,15 @@ func TestShareClipTimelineDrag(t *testing.T) {
 		t.Fatal("missing clip timeline")
 	}
 	top := bounds.Y + bounds.H/2
-	tester.Press(bounds.X+bounds.W*.20, top)
-	tester.Move(bounds.X+bounds.W*.10, top)
-	tester.Release(bounds.X+bounds.W*.10, top)
+	tester.Press(ui.Point{X: bounds.X + bounds.W*.20, Y: top}, 0)
+	tester.MoveTo(ui.Point{X: bounds.X + bounds.W*.10, Y: top})
+	tester.Release(ui.Point{X: bounds.X + bounds.W*.10, Y: top})
 	if draft.clipStart < 15*time.Second || draft.clipStart > 25*time.Second || draft.clipEnd != 81*time.Second {
 		t.Fatalf("dragged start = %v, end = %v", draft.clipStart, draft.clipEnd)
 	}
-	tester.Press(bounds.X+bounds.W*.40, top)
-	tester.Move(bounds.X+bounds.W*.65, top)
-	tester.Release(bounds.X+bounds.W*.65, top)
+	tester.Press(ui.Point{X: bounds.X + bounds.W*.40, Y: top}, 0)
+	tester.MoveTo(ui.Point{X: bounds.X + bounds.W*.65, Y: top})
+	tester.Release(ui.Point{X: bounds.X + bounds.W*.65, Y: top})
 	if draft.clipEnd < 125*time.Second || draft.clipEnd > 135*time.Second {
 		t.Fatalf("dragged end = %v", draft.clipEnd)
 	}
@@ -123,9 +123,9 @@ func TestShareQRCodeDragAndReset(t *testing.T) {
 	before := draft.qrRect
 	box, _ := tester.Find("Move QR Code")
 	x, y := box.X+box.W/2, box.Y+box.H/2
-	tester.Press(x, y)
-	tester.Move(x-40, y-40)
-	tester.Release(x-40, y-40)
+	tester.Press(ui.Point{X: x, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: x - 40, Y: y - 40})
+	tester.Release(ui.Point{X: x - 40, Y: y - 40})
 	tester.Frame()
 	if draft.qr == nil || !draft.qr.Set {
 		t.Fatalf("dragging did not record a QR position: %+v", draft.qr)
@@ -237,9 +237,7 @@ func TestShareTranslationTogglesWithoutSelectingTranslatedLyrics(t *testing.T) {
 	if err := tester.Click("Lyrics Display"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Show Translation"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemCheckBox, "Show Translation")
 	tester.Frame()
 	if a.settings.HideCardTranslation || !tester.HasText("Translated second") {
 		t.Fatal("the display menu did not turn card translation back on")
@@ -348,16 +346,12 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 	if err := tester.Click("Card Size"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Square (1:1)"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemRadio, "Square (1:1)")
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
 	if err := tester.Click("Card Template"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Vinyl"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemRadio, "Vinyl")
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
 	if err := tester.Click("Show Translation"); err != nil {
 		t.Fatal(err)
@@ -414,7 +408,7 @@ func TestReopenShareKeepsListenLink(t *testing.T) {
 	draft.backgroundTask = a.newBackgroundTask("Again", T("Online Sharing"))
 
 	a.openShare(track)
-	if a.sharing != draft || a.sharing.onlineURL != "https://share.example/s/again" || !a.sharing.open {
+	if a.sharing != draft || a.sharing.onlineURL != "https://share.example/s/again" || !ensureSignal(&a.sharing.open).Peek() {
 		t.Fatalf("reopening lost the draft or its link: %+v", a.sharing)
 	}
 	if task := a.sharing.backgroundTask; task == nil || task.removed {

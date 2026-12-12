@@ -19,7 +19,7 @@ func TestVolumeControlsScroll(t *testing.T) {
 					if control == "button" {
 						a.volumeButton(white)
 					} else {
-						a.nativeVolumeSlider()
+						a.nativeVolumeSlider(popoverColors(false))
 					}
 				})
 			}, 300, 300)
@@ -39,7 +39,7 @@ func TestVolumeControlsScroll(t *testing.T) {
 				{"lower bound", 0.01, 0, 99, false, 0},
 				{"upper bound", 0.99, 0, -99, false, 1},
 			} {
-				a.volume.Set(tc.start)
+				a.volume = tc.start
 				tt.Frame()
 				r, ok := tt.Find("Volume")
 				if !ok {
@@ -51,8 +51,8 @@ func TestVolumeControlsScroll(t *testing.T) {
 				} else {
 					tt.Wheel(ui.Point{X: x, Y: y}, tc.dx, tc.dy, false, 0)
 				}
-				if math.Abs(a.volume.Get()-tc.want) > 1e-9 {
-					t.Errorf("%s: volume = %v, want %v", tc.name, a.volume.Get(), tc.want)
+				if math.Abs(a.volume-tc.want) > 1e-9 {
+					t.Errorf("%s: volume = %v, want %v", tc.name, a.volume, tc.want)
 				}
 			}
 		})

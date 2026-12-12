@@ -20,8 +20,8 @@ func localApp(t *testing.T) *app {
 	a.libs = nil
 	a.allLibs = nil
 	a.library = addFake(a, a.local)
-	a.libSig.Set(a.library)
-	a.route.Set(route{page: pageHome, src: local.ID})
+	bump(a.pageRev)
+	a.route = route{page: pageHome, src: local.ID}
 	return a
 }
 
@@ -47,16 +47,16 @@ func TestHomeShowsTheSourcesSections(t *testing.T) {
 	if err := tt.Click("迷跡波"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pageAlbum, src: "fake", id: "8"}) {
-		t.Fatalf("the album's card opened %+v", a.route.Peek())
+	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) {
+		t.Fatalf("the album's card opened %+v", a.route)
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
 	if err := tt.Click("飙升榜"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "42"}) {
-		t.Fatalf("the playlist's card opened %+v", a.route.Peek())
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "42"}) {
+		t.Fatalf("the playlist's card opened %+v", a.route)
 	}
 }
 
@@ -85,8 +85,8 @@ func TestSeeAllOpensBrowsePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	browse := route{page: pageBrowse, src: "fake", id: "albums"}
-	if a.route.Peek() != browse {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route != browse {
+		t.Fatalf("opened %+v", a.route)
 	}
 	if page := wait(t, asked, "the page"); page != "albums" {
 		t.Fatalf("asked for %q", page)
@@ -99,13 +99,13 @@ func TestSeeAllOpensBrowsePage(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.Peek() != (route{page: pageHome, src: "fake"}) {
-		t.Fatalf("back went to %+v", a.route.Peek())
+	if a.route != (route{page: pageHome, src: "fake"}) {
+		t.Fatalf("back went to %+v", a.route)
 	}
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route.Peek() != browse {
-		t.Fatalf("forward went to %+v", a.route.Peek())
+	if a.route != browse {
+		t.Fatalf("forward went to %+v", a.route)
 	}
 	if _, ok := tt.Find("Page albums"); !ok || len(asked) > 0 {
 		t.Errorf("shows %q, asked %d more", tt.Texts(), len(asked))
@@ -149,8 +149,8 @@ func TestLinkOpensBrowsePage(t *testing.T) {
 	if err := tt.Click("Calm"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "calm"}) {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route != (route{page: pageBrowse, src: "fake", id: "calm"}) {
+		t.Fatalf("opened %+v", a.route)
 	}
 	wait(t, asked, "the page")
 	runPost(t, ch)
@@ -173,14 +173,14 @@ func TestNavItemOpensBrowsePage(t *testing.T) {
 	if err := tt.Click("Top Songs"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "top"}) {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route != (route{page: pageBrowse, src: "fake", id: "top"}) {
+		t.Fatalf("opened %+v", a.route)
 	}
 	if page := wait(t, asked, "the page"); page != "top" {
 		t.Fatalf("asked for %q", page)
 	}
 	without(a, "browse")
-	bump(a.libsRev)
+	bump(a.pageRev)
 	tt.Frame()
 	if _, ok := tt.Find("Top Songs"); ok {
 		t.Error("the entry stayed without browsing")
@@ -217,8 +217,8 @@ func TestNavigationIsTheSidebar(t *testing.T) {
 	if err := tt.Click("My FM"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek().page != pageStations {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route.page != pageStations {
+		t.Fatalf("opened %+v", a.route)
 	}
 	if _, ok := tt.Find("Liked Songs"); ok {
 		t.Error("an entry the source didn't list")
@@ -240,7 +240,7 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	a.loadHome(a.library)
 	a.loadMine(a.library)
 	until(t, ch, func() bool { return len(a.recent) > 0 && len(a.mine) > 0 })
-	a.mineCollapsed.Set(true) // for the card to be the one thing showing it
+	a.mineCollapsed = true // for the card to be the one thing showing it
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("一"); err != nil {
@@ -252,8 +252,8 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	if err := tt.Click("通勤"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "10"}) {
-		t.Errorf("opened %+v", a.route.Peek())
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "10"}) {
+		t.Errorf("opened %+v", a.route)
 	}
 }
 
@@ -270,7 +270,7 @@ func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
 		return &music.Browse{Sections: []music.Section{{Title: "推荐歌单", Playlists: []music.Playlist{{ID: "20", Name: "夜跑"}}}}}, nil
 	}
 	fake(a).playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}, nil }
-	a.mineCollapsed.Set(true) // for the sidebar not to list it either
+	a.mineCollapsed = true // for the sidebar not to list it either
 	a.loadHome(a.library)
 	a.loadMine(a.library)
 	until(t, ch, func() bool { return len(a.mine) > 0 })
@@ -390,7 +390,7 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 	a.browses["top"] = &browseData{page: &music.Browse{Title: "Old"}}
 	a.browses["other"] = &browseData{page: &music.Browse{Title: "Other"}}
 	a.home = &music.Browse{Sections: []music.Section{{Title: "Old Home"}}}
-	a.route.Set(route{page: pageBrowse, src: "fake", id: "top"})
+	a.route = route{page: pageBrowse, src: "fake", id: "top"}
 
 	a.libraryChanged(a.library)
 	if a.home == nil || a.browses["top"].page == nil || a.browses["top"].page.Title != "Old" {

@@ -110,7 +110,7 @@ func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 		pane int
 	}{{"Lyrics", paneLyrics}, {"Stage", paneStage}} {
 		t.Run(tab.name, func(t *testing.T) {
-			a.npPane = tab.pane
+			a.npPane.Set(tab.pane)
 			settled(tester)
 			// 采样避开封面、歌词和控件，落在原先变白的背景区域。
 			background := tester.Image().RGBAAt(1100, 300)
@@ -214,13 +214,13 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	}
 	beforeBlur := sample()
 	bounds := blurSlider.Bounds
-	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
-	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Press(ui.Point{X: bounds.X + 30, Y: bounds.Y + bounds.H/2}, 0)
+	prefs.MoveTo(ui.Point{X: bounds.X + 8, Y: bounds.Y + bounds.H/2})
 	prefs.Frame()
 	if a.settings.CoverBackdropStyle.Blur >= 70 || sample() == beforeBlur {
 		t.Fatal("dragging blur did not update the playing page")
 	}
-	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Release(ui.Point{X: bounds.X + 8, Y: bounds.Y + bounds.H/2})
 	prefs.Frame()
 	saved, err := os.ReadFile(a.settings.path)
 	if err != nil {
@@ -267,7 +267,7 @@ func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
 	}
 
 	// 滚动到底部，确认最后一首能露出在悬浮播放条上方（Y+H <= 780-playerBarHeight）。
-	tt.Scroll(650, 420, 0, 20000)
+	tt.Scroll(ui.Point{X: 650, Y: 420}, 0, 20000)
 	settled(tt)
 	lastRow, ok := tt.Find("曲目-40")
 	if !ok {
@@ -319,12 +319,12 @@ func TestGlassShellAndImmersiveContrastFrames(t *testing.T) {
 	saveFrame(t, dir, "glass-browse-nav-dark.png", tt.Image())
 
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
-	tt.Move(600, 200)
+	a.npPane.Set(paneLyrics)
+	tt.MoveTo(ui.Point{X: 600, Y: 200})
 	settled(tt)
 	saveFrame(t, dir, "glass-immersive-bright-cover.png", tt.Image())
 
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	settled(tt)
 	saveFrame(t, dir, "glass-stage-pills.png", tt.Image())
 }

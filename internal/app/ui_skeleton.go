@@ -40,8 +40,7 @@ func npShimmer() shimmer {
 
 func (s shimmer) in() shimmer {
 	c := ui.Current()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-	s.span, _ = c.Size()
+	s.span = c.Size().Get().Width
 	s.still = c.Preferences().ReduceMotion
 	return s
 }
@@ -103,13 +102,11 @@ func boneWidth(i int) float32 { return boneWidths[i%len(boneWidths)] }
 func (a *app) homeSkeleton(s shimmer, feature bool) {
 	ui.Column().Key("home-skeleton").Style(style.Padding(0, 12, 0, 12)).Children(func() {
 		if !feature {
-			// TODO(mygo 1.0): playlistCardsSkeleton no longer takes a context: give the key to the element it makes with .Key
 			a.playlistCardsSkeleton(s, a.columns(168)*2, 168, false)
 			return
 		}
 		s.bone(dailyRadius).Style(style.Height(dailyHeight))
 		ui.Box().Style(style.Margin(34, 0, 14, 0)).Children(func() { s.text(19, 1.3).Style(style.Width(120)) })
-		// TODO(mygo 1.0): playlistCardsSkeleton no longer takes a context: give the key to the element it makes with .Key
 		a.playlistCardsSkeleton(s, a.columns(156), 156, false)
 	})
 }
@@ -117,14 +114,12 @@ func (a *app) homeSkeleton(s shimmer, feature bool) {
 // playlistCardsSkeleton is n of playlistCard's cards, in columns at least
 // min DIPs wide, with a line for how often they update if freq.
 func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
-	// TODO(mygo 1.0): .Columns(a.columns(min)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Style(style.Columns(style.Repeat(a.columns(min), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range n {
 			ui.Column().Key(i).Style(style.Gap(10), style.Align(style.Stretch)).Children(func() {
 				s.bone(10).Style(style.AspectRatio(1))
 				ui.Column().Style(style.Gap(0)).Children(func() {
 					s.text(13, 1.35).Style(style.Width(style.Percent(92)))
-					// TODO(mygo 1.0): .WidthPercent(boneWidth(i)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					s.text(13, 1.35).Style(style.Width(style.Percent(boneWidth(i))))
 				})
 				if freq {
@@ -139,17 +134,14 @@ func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
 // the header, which may hold blocks of its own.
 func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 	c := ui.Current()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, h := sz.Width, sz.Height
 	wide := w-sidebarWidth > 820
 	top, bottom := a.insets()
 	a.underTop, a.underBottom = false, true
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).Children(func() {
 		a.startMark()
 		header()
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i := range max(8, int(h/54)) {
 			ui.Row().Key(i).Style(style.Height(54), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(14), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
@@ -157,14 +149,11 @@ func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 					s.bone(6).Style(style.Width(38), style.Height(38))
 				}
 				ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
-					// TODO(mygo 1.0): .WidthPercent(boneWidth(i) * 0.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					s.text(14, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.8)))
-					// TODO(mygo 1.0): .WidthPercent(boneWidth(i+5) * 0.55) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i+5) * 0.55)))
 				})
 				if wide {
 					ui.Box().Style(style.Grow(2), style.Basis(0), style.MinWidth(0)).Children(func() {
-						// TODO(mygo 1.0): .WidthPercent(boneWidth(i+3) * 0.8) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i+3) * 0.8)))
 					})
 				}
@@ -203,12 +192,10 @@ func commentSkeleton(s shimmer, n int) {
 		ui.Row().Key(i).Style(style.Padding(12), style.Gap(12), style.Align(style.Start)).Children(func() {
 			s.bone(17).Style(style.Width(34), style.Height(34))
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
-				// TODO(mygo 1.0): .Width(60 + boneWidth(i)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				s.text(13, 1.3).Style(style.Width(60 + boneWidth(i)))
 				ui.Column().Children(func() {
 					s.text(15, 1.55).Style(style.Width(style.Percent(94)))
 					if i%3 != 2 {
-						// TODO(mygo 1.0): .WidthPercent(boneWidth(i + 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						s.text(15, 1.55).Style(style.Width(style.Percent(boneWidth(i + 2))))
 					}
 				})
@@ -223,7 +210,6 @@ func lyricsSkeleton(s shimmer) {
 	ui.Column().Style(style.Gap(6), style.Padding(0, 8, 0, 0)).Children(func() {
 		for i := range 7 {
 			ui.Box().Key(i).Style(style.Padding(10, 12)).Children(func() {
-				// TODO(mygo 1.0): .WidthPercent(boneWidth(i+1) * 0.9) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.WidthPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				s.text(30, 1.25).Style(style.Width(style.Percent(boneWidth(i+1) * 0.9)))
 			})
 		}
@@ -233,9 +219,7 @@ func lyricsSkeleton(s shimmer) {
 // stageSkeleton is the stage's words while the lyrics load.
 func stageSkeleton(s shimmer, f, w float32) {
 	ui.Row().Style(style.Wrap(true), style.Justify(style.Center), style.Align(style.Center), style.Padding(0, w*0.1), style.Gap(f*0.35)).Children(func() {
-		for i, n := range []float32{2.2, 1.3, 3.1, 1.8} {
-			// TODO(mygo 1.0): bone no longer takes a context: give the key to the element it makes with .Key
-			// TODO(mygo 1.0): .Size(f * n) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
+		for _, n := range []float32{2.2, 1.3, 3.1, 1.8} {
 			s.bone(f*0.22).Style(style.Width(f*n), style.Height(f*0.85))
 		}
 	})

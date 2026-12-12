@@ -156,7 +156,6 @@ func (a *app) stationsPage() {
 		return
 	}
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
@@ -182,10 +181,8 @@ func (a *app) stationsPage() {
 			return
 		}
 		a.section(T("Stations"))
-		// TODO(mygo 1.0): .Columns(a.columns(156)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Columns(s.Repeat(a.columns(156), s.Fr(1))), s.GapX(20), s.GapY(28)).Children(func() {
 			for i := range lib.stations {
-				// TODO(mygo 1.0): stationCard no longer takes a context: give the key to the element it makes with .Key
 				a.stationCard(&lib.stations[i])
 			}
 		})
@@ -227,9 +224,9 @@ func (a *app) stationCard(st *music.Station) {
 
 // stationCardFor is a station card of lib, for pages that mix sources.
 func (a *app) stationCardFor(lib *library, st *music.Station) {
-	if a.coverCardWith(st.Name, st.ImageURL, iconRadio, st.Description, func() { a.playStation(lib, st) }) {
+	a.coverCardWith(st.Name, st.ImageURL, iconRadio, st.Description, func() { a.playStation(lib, st) }).OnClick(func() {
 		a.playStation(lib, st)
-	}
+	})
 }
 
 // radioCard shows the song the station plays, or how to start the first.
@@ -247,7 +244,6 @@ func (a *app) radioCard(lib *library) {
 		}
 		return backdrop(a.art.watch(sized(tr.Album.ImageURL, 600), true))
 	})
-	// TODO(mygo 1.0): .Shadow(a.pal.cardShade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Box().Key("radio-card").Style(s.Height(320), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}))
 	in := artIn(bg.Get)
 	card.Children(func() {
@@ -273,7 +269,6 @@ func (a *app) radioCard(lib *library) {
 				})
 				if tr == nil {
 					ui.Text(T("Hear something new")).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6))
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if first.Description != "" {
 						ui.Text(first.Description).Style(s.FontSize(13.5), s.TextColor(white.Alpha(0.75)), s.MaxLines(2))
 					}
@@ -282,7 +277,6 @@ func (a *app) radioCard(lib *library) {
 						if a.radioStarting != "" {
 							label = T("Tuning in…")
 						}
-						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 						pillButton(iconPlay, label, white, s.Hex("#1d1d1f")).Key("start").OnClick(func() {
 							a.playStation(lib, first)
 						})
@@ -291,7 +285,6 @@ func (a *app) radioCard(lib *library) {
 				}
 				// 菜单绑定展示的单曲，沿用重复入队约定，不重新请求或替换整批漫游。
 				ui.Text(tr.Name).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6), s.MaxLines(2), s.LineHeight(1.2)).ContextMenu(a.songItems(tr, ""))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if sub, isErr := a.playbackStatusText(pl.Feedback()); sub != "" {
 					color := white.Alpha(0.7)
 					if isErr {
@@ -302,11 +295,10 @@ func (a *app) radioCard(lib *library) {
 					a.artistLinks(tr, white.Alpha(0.7), white, true).Style(s.FontSize(14), s.SingleLine(true))
 				}
 				ui.Row().Style(s.Gap(14), s.Align(s.Center), s.Margin(20, 0, 0, -8)).Children(func() {
-					// TODO(mygo 1.0): likeButton no longer takes a context: give the key to the element it makes with .Key
 					a.likeButton(tr, 20, white.Alpha(0.8))
 					play := ui.ButtonBase().Key("play").Style(s.Width(56), s.Height(56), s.Align(s.Center), s.Justify(s.Center), s.Radius(999), s.Background(white), s.TextColor(s.Hex("#1d1d1f"))).Label(T("Play/Pause"))
 					play.Style(s.Pressed(s.Scale(0.92)), s.Hover(s.Scale(1.05)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
-					play.Children(func() { playPause(play, pl.Playing(), 22) })
+					play.Children(func() { playPause(a.ps.playing.Get, 22) })
 					play.OnClick(func() {
 						pl.TogglePlay()
 					})
@@ -332,15 +324,12 @@ func (a *app) radioCovers(tr *music.Track) {
 		}
 		if next != nil {
 			back := ui.Box().Key(next.ID).Style(s.Position(s.Absolute), s.Top(16), s.Left(36), s.Width(size-32), s.Height(size-32), s.Radius(14), s.Opacity(0.55), s.Background(white.Alpha(0.12)), s.Shadow(s.BoxShadow{X: 0, Y: 10, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, 0.4)}))
-			// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-			back.AnimatePose(s.Transform{Rotate: 6, X: 14}, ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}})
+			back.Style(s.Pose(s.Transform{Rotate: 6, X: 14}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}}}))
 			back.Children(func() { a.coverFill(next.Album.ImageURL, 400, 14) })
 		}
 		front := ui.Box().Key("front").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(size), s.Height(size), s.Radius(16), s.Background(white.Alpha(0.12)), s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 44, Spread: -10, Color: s.RGBA(0, 0, 0, 0.55)}))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tr == nil {
-			// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
-			front.Center().Children(func() {
+			front.Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Icon(iconRadio).Style(s.Width(64), s.Height(64), s.TextColor(white.Alpha(0.85)))
 			})
 			return
@@ -349,11 +338,8 @@ func (a *app) radioCovers(tr *music.Track) {
 		if !a.pl.Playing() {
 			scale = 0.94
 		}
-		front.AnimatePose(s.Transform{Scale: scale}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}})
+		front.Style(s.Pose(s.Transform{Scale: scale}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}}}))
 		front.Children(func() {
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-			// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 			ui.Box().Key(tr.ID).Style(s.Width(s.Fill), s.Height(s.Fill)).Style(s.Enter(s.Scale(0.92)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).
 				Children(func() { a.coverFill(tr.Album.ImageURL, 600, 16) })
 		})

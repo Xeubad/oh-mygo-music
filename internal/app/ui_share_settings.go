@@ -13,12 +13,9 @@ import (
 func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBlock) {
 	row(T("Share Service Address"), T("Your self-hosted HTTPS address. Local HTTP is allowed for localhost."), func() {
 		ui.Column().Style(s.Width(320), s.MaxWidth(s.Percent(100)), s.Gap(6)).Children(func() {
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.settings.ShareServerURL in a *ui.Signal and pass it
-			ui.TextInput(&a.settings.ShareServerURL).
+			draftInput(&a.settings.ShareServerURL).
 				Placeholder("https://share.example.com").Key("share-server-url").
 				Label(T("Share Service Address")).Style(s.FontSize(13))
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			ui.Button(T("Save Address")).Key("save-share-server").OnClick(func() {
 				normalized, err := normalizeShareServerURL(a.settings.ShareServerURL)
 				if err != nil {
@@ -33,8 +30,7 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 	})
 	row(T("Share Service Token"), T("Stored in the operating system credential store, not settings.json."), func() {
 		ui.Column().Style(s.Width(320), s.MaxWidth(s.Percent(100)), s.Gap(6)).Children(func() {
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.shareTokenDraft in a *ui.Signal and pass it
-			ui.TextInput(&a.shareTokenDraft).
+			draftInput(&a.shareTokenDraft).
 				Password(true).Key("share-service-token").
 				Label(T("Share Service Token")).Style(s.FontSize(13)).Disabled(a.shareTokenSaving)
 			ui.Row().Style(s.Gap(8)).Children(func() {
@@ -50,9 +46,7 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 						a.removeShareServiceToken()
 					})
 			})
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.shareSettingsStatus != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(a.shareSettingsStatus).Style(s.FontSize(11.5), s.TextColor(p.muted), s.LineHeight(1.4))
 			}
 		})
@@ -60,29 +54,21 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 	block(T("My Shares"), func() {
 		ui.Column().Style(s.Gap(4)).Children(func() {
 			ui.Row().Style(s.MinHeight(36), s.Gap(8), s.Align(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Shares on the configured service")).Style(s.FontSize(12.5), s.TextColor(p.muted))
 				ui.Spacer()
 				ui.Button(T("Refresh")).Key("refresh-shares").Disabled(a.shareListLoading).OnClick(func() {
 					a.loadShareList()
 				})
 			})
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.shareListLoading {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Loading shares…")).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if a.shareListError != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(a.shareListError).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if !a.shareListLoading && a.shareListError == "" && len(a.shareList) == 0 {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("No online shares yet")).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, share := range a.shareList {
 				item := share
 				ui.Row().Key(item.ID).Style(s.MinHeight(42), s.Gap(10), s.Align(s.Center)).Children(func() {
@@ -93,21 +79,22 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 							detail += " · "
 						}
 						detail += shareStatusLabel(item.Status)
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
 					})
-					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					item.URL != "" && ui.Button(T("Copy Link")).Key("copy").OnClick(func() {
-						if err := copyText(item.URL); err != nil {
-							a.toast = T("Could not copy link")
-						} else {
-							a.toast = T("Link copied")
-						}
-					})
-					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					item.Status != "revoked" && item.Status != "expired" && ui.Button(T("Revoke")).Key("revoke").OnClick(func() {
-						a.revokeShare(item.ID)
-					})
+					if item.URL != "" {
+						ui.Button(T("Copy Link")).Key("copy").OnClick(func() {
+							if err := copyText(item.URL); err != nil {
+								a.toast = T("Could not copy link")
+							} else {
+								a.toast = T("Link copied")
+							}
+						})
+					}
+					if item.Status != "revoked" && item.Status != "expired" {
+						ui.Button(T("Revoke")).Key("revoke").OnClick(func() {
+							a.revokeShare(item.ID)
+						})
+					}
 				})
 			}
 		})

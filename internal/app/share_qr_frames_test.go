@@ -62,11 +62,11 @@ func TestShareQRCodeFrames(t *testing.T) {
 	}
 	// 拖到封面右侧的空白区，代表自定义位置；途中保留一张拖动中的定位框。
 	centerX, centerY := box.X+box.W/2, box.Y+box.H/2
-	tester.Press(centerX, centerY)
-	tester.Move(centerX+26, centerY-271)
+	tester.Press(ui.Point{X: centerX, Y: centerY}, 0)
+	tester.MoveTo(ui.Point{X: centerX + 26, Y: centerY - 271})
 	tester.Frame()
 	saveFrame(t, dir, "share-qr-dragging.png", tester.Image())
-	tester.Release(centerX+26, centerY-271)
+	tester.Release(ui.Point{X: centerX + 26, Y: centerY - 271})
 	frameSharePreview(t, posted, tester)
 	saveFrame(t, dir, "share-qr-moved.png", tester.Image())
 	saveCardPNG(t, dir, "share-qr-moved-minimal-portrait.png", a.sharing.png)
@@ -209,9 +209,9 @@ func TestShareQRCodeFrames(t *testing.T) {
 	if !ok {
 		t.Fatal("online card has no QR handle")
 	}
-	online.Press(box.X+box.W/2, box.Y+box.H/2)
-	online.Move(box.X+box.W/2+26, box.Y+box.H/2-271)
-	online.Release(box.X+box.W/2+26, box.Y+box.H/2-271)
+	online.Press(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0)
+	online.MoveTo(ui.Point{X: box.X + box.W/2 + 26, Y: box.Y + box.H/2 - 271})
+	online.Release(ui.Point{X: box.X + box.W/2 + 26, Y: box.Y + box.H/2 - 271})
 	frameSharePreview(t, posted, online)
 	saveFrame(t, dir, "share-qr-online-moved.png", online.Image())
 	saveCardPNG(t, dir, "share-qr-online-moved-export.png", a.sharing.png)

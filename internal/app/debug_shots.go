@@ -33,7 +33,7 @@ func init() {
 			time.Sleep(3 * time.Second)
 			shot("1-home", a.win)
 			step(0, func() {
-				a.volume.Set(0.15)
+				a.volume = 0.15
 				a.pl.SetVolume(0.15)
 				if tracks := a.library.recent; len(tracks) > 0 {
 					a.pl.PlayQueue(tracks, 0)

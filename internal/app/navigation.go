@@ -73,6 +73,10 @@ func (a *app) restorePagePosition() {
 		})
 	}
 	// 列表每次构建时重新绑定到页面自己的滚动状态，历史里只留状态。
+	if next.scroll == nil {
+		// 新页面拥有独立的滚动位置，回退时沿用之前绑定的状态。
+		next.scroll = ui.NewScrollState()
+	}
 	a.pageScroll, a.scrolled = next.scroll, page
 	a.rowKeys = trackRowKeys{}
 	a.pageFocus = next.focus
@@ -111,8 +115,8 @@ func (a *app) trackFocus(row ui.Element, tracks []music.Track, index int) {
 	}
 	focus := &a.pageFocus
 	key := a.rowKeys.keys[index]
-	// 1.0 的视图只构建一次，焦点要靠回调记下来。
-	row.OnFocus(func(focused bool) {
+	// 专辑或歌手链接也属于当前行，返回时让回车继续播放这首歌。
+	ui.Watch(row.FocusWithin, func(focused, _ bool) {
 		if !focused {
 			return
 		}
@@ -121,9 +125,7 @@ func (a *app) trackFocus(row ui.Element, tracks []music.Track, index int) {
 		focus.restore = false
 	})
 	if focus.restore && focus.valid && focus.key == key {
-		// 只在需要恢复焦点时绑定目标行，避免同一帧内焦点移向新行时重复绑定同一句柄。
-		row.Ref(&a.pageFocusHandle)
-		a.pageFocusHandle.Focus()
+		row.AutoFocus(ui.FocusOptions{PreventScroll: true})
 		focus.restore = false
 	}
 }

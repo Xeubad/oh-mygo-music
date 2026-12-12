@@ -22,8 +22,13 @@ import (
 
 // wallState 是墙的镜头、展开位置和手势。
 type wallState struct {
-	cam  wallCamera
-	last time.Time
+	tick    *ui.Signal[int]
+	pointer ui.Point
+	over    bool
+	next    time.Duration
+	panel   *ui.Signal[bool]
+	cam     wallCamera
+	last    time.Time
 
 	// expanded 是墙里展开的大卡：块坐标、块内位、队列项身份。
 	expanded bool
@@ -84,7 +89,6 @@ type wallState struct {
 
 	settingsOpen bool
 	// settingsAt 是抽屉这次打开或关闭的开始时刻；滑入和滑出各 220ms。
-	settingsAt time.Time
 
 	// pal 是这一帧的墙配色；palSet 之前用中性色。paletteFor 从当前封面
 	// 主色推目标色，换歌时 450ms 渐变。
@@ -575,7 +579,7 @@ func (ws *wallState) bigOnScreen(w, h float32) bool {
 }
 
 // wallPane 用墙填满正在播放页签以下的区域。
-func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h float32, pointerIn bool) {
+func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h float32, pointerIn *ui.Signal[bool]) {
 	// 墙铺满整窗，顶部不再露出 Now Playing 的封面染色带；关闭条和页签
 	// 在墙之后画，浮在墙上。
 	a.wall(0, w, h)
@@ -586,7 +590,6 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 	// 页签下面一行是队列位置：第几首、共几首、后面还有几首。它浮在墙上，
 	// 不占卡片的位置。位置按播放器的实际播放顺序，重排后也跟着变。
 	top := topBar() + npTabsHeight + 2
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if b := a.wallBrowse; b != nil {
 		// 浏览墙只报这份列表的名字和数量，不报播放队列的位置。
 		label := b.title + " · " + i18n.Songs(len(b.tracks))
@@ -599,14 +602,13 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 		b := ui.ButtonBase().Key("wall-now").Style(style.Position(style.Absolute), style.Top(top), style.Left(npSideX(w)), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).FocusRing(false).Label(label)
 		b.Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(a.wallState.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text("●").Style(style.FontSize(8), style.TextColor(a.wallState.pal.accent))
 				ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(white.Alpha(0.72)), style.SingleLine(true))
 			})
 		})
-		// TODO(mygo 1.0): this handler changes a.wallState.followNow, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		b.OnClick(func() {
 			a.wallState.followNow = true
+			bump(a.wallState.tick)
 		})
 	} else if order, at := a.pl.PlayOrder(); at >= 0 && at < len(order) {
 		n := len(order)
@@ -619,13 +621,12 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 	a.npRise(reveal(ui.Row().Key("wall-tools").Style(style.Position(style.Absolute), style.Bottom(24), style.Right(24), style.Gap(10), style.Align(style.Center)), pointerIn), 0).Children(func() {
 		// 浏览墙没有「当前播放」可回，也不聊切歌重排。
 		if a.wallBrowse == nil {
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
 			b := a.wallToolButton("wall-locate", iconTarget, T("Back to Now Playing"))
 			b.OnClick(func() {
 				a.wallState.followNow = true
+				bump(a.wallState.tick)
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
-			b := a.wallReshuffleButton()
+			b = a.wallReshuffleButton()
 			b.OnClick(func() {
 				on := !a.pl.ReshuffleOnSwitch()
 				a.pl.SetReshuffleOnSwitch(on)
@@ -633,15 +634,13 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 				a.settings.save()
 			})
 		}
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
 		b := a.wallToolButton("wall-settings", iconSettings, T("Wall Settings"))
 		b.OnClick(func() {
 			a.wallToggleSettings()
 		})
 	})
-	if a.wallState.settingsOpen || a.wallState.settingsClosing() {
-		a.wallSettings(w)
-	}
+	panel := ensureSignal(&a.wallState.panel)
+	ui.Show(panel, func() { a.wallSettings(w) })
 }
 
 // wallStep 把键盘焦点移到方向上最近的一张卡；镜头只在焦点卡要离开视口时跟过去。
@@ -709,6 +708,7 @@ func (a *app) wallStep(key ui.Key) {
 		return
 	}
 	ws.focus, ws.focusID, ws.focusSet = best, id, true
+	bump(ws.tick)
 	// 待归位会跟键盘抢镜头。
 	ws.followAt = time.Time{}
 	if cx, cy, ok := center(best); ok {
@@ -738,13 +738,14 @@ func (a *app) wallOpenFocused() {
 		return
 	}
 	a.wallExpand(ws.focus, ws.viewW, ws.viewH, ws.pitch, ws.gap, id, ws.animate)
+	bump(ws.tick)
 }
 
 // wallToggleSettings 开或关设置抽屉，都从这一刻开始滑。
 func (a *app) wallToggleSettings() {
 	ws := &a.wallState
 	ws.settingsOpen = !ws.settingsOpen
-	ws.settingsAt = ws.now
+	ensureSignal(&ws.panel).Set(ws.settingsOpen)
 }
 
 // wallCloseSettings 关掉设置抽屉；已经关着时不动。
@@ -754,23 +755,17 @@ func (a *app) wallCloseSettings() {
 		return
 	}
 	ws.settingsOpen = false
-	ws.settingsAt = ws.now
+	ensureSignal(&ws.panel).Set(ws.settingsOpen)
 }
 
 // settingsClosing 报告抽屉关掉后是否还在滑出：这 220ms 里仍要画，也要帧。
-func (ws *wallState) settingsClosing() bool {
-	return !ws.settingsOpen && !ws.settingsAt.IsZero() &&
-		ws.now.Sub(ws.settingsAt) < 220*time.Millisecond
-}
 
 // wallToolButton 是墙右下角的玻璃圆钮，悬停略提亮。
 func (a *app) wallToolButton(key string, icon *ui.SVG, label string) ui.Element {
 	base := style.RGBA(8, 12, 16, 0.55)
 	b := ui.ButtonBase().Key(key).Style(style.Width(42), style.Height(42), style.Radius(21), style.BorderWidth(1), style.BorderColor(white.Alpha(0.14)), style.Background(base), style.Align(style.Center), style.Justify(style.Center)).Label(label).FocusRing(false)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 	wallButtonFace(b, base)
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(a.wallState.pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(style.Width(19), style.Height(19), style.TextColor(a.wallState.pal.ink))
 	})
 	return b
@@ -787,10 +782,8 @@ func (a *app) wallReshuffleButton() ui.Element {
 	}
 	b := ui.ButtonBase().Key("wall-reshuffle").Style(style.Width(42), style.Height(42), style.Radius(21), style.BorderWidth(1), style.BorderColor(white.Alpha(0.14)), style.Background(base), style.Align(style.Center), style.Justify(style.Center)).
 		Label(T("Reshuffle on Song Change")).FocusRing(false)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 	wallButtonFace(b, base)
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconShuffle).Style(style.Width(19), style.Height(19), style.TextColor(ink))
 	})
 	return b
@@ -799,7 +792,7 @@ func (a *app) wallReshuffleButton() ui.Element {
 // wallScrollDelta 是滚轮推动镜头的量：上滚看上、下滚看下，Shift+滚轮
 // 改为上滚看左、下滚看右，和系统的滚动方向一致。触控板本来就带横向
 // 分量时保持原样，跟手。
-func wallScrollDelta(ev ui.InputEvent) (dx, dy float32) {
+func wallScrollDelta(ev ui.ScrollEvent) (dx, dy float32) {
 	if ev.DX != 0 {
 		return ev.DX, ev.DY
 	}
@@ -810,7 +803,173 @@ func wallScrollDelta(ev ui.InputEvent) (dx, dy float32) {
 }
 
 // wall 是墙的渲染与输入：镜头推进、可见卡片、大卡和手势。
+// 镜头动画、歌词换行和自动跟随共用最近的唤醒时间，静止时不请求帧。
+func (ws *wallState) schedule(wait time.Duration) {
+	if wait > 0 && (ws.next == 0 || wait < ws.next) {
+		ws.next = wait
+	}
+}
+
 func (a *app) wall(y, w, h float32) {
+	c, ws := ui.Current(), &a.wallState
+	tick := ui.NewSignal(0)
+	ws.tick = tick
+	ui.OnCleanup(func() {
+		if ws.tick == tick {
+			ws.tick = nil
+			ws.drag = nil
+			ws.over = false
+		}
+	})
+	area := ui.Box().Key("wall").Style(style.Position(style.Absolute), style.Top(y), style.Left(0), style.Right(0), style.Bottom(0), style.Overflow(style.Clip))
+	// 让手势归属于稳定的外框。重建可见海报时仍能收到同一次按下的移动与松开。
+	activity := func() {
+		if !ws.followAt.IsZero() {
+			ws.followAt = c.Now().Add(wallFollowIdle)
+		}
+		bump(tick)
+	}
+	area.OnHover(func(in bool) {
+		if !in && ws.over {
+			ws.over = false
+			bump(tick)
+		}
+	})
+	var hoverCancel func()
+	ui.OnCleanup(func() {
+		if hoverCancel != nil {
+			hoverCancel()
+		}
+	})
+	area.OnPointerMove(func(x, y float32) {
+		if ws.over && x == ws.pointer.X && y == ws.pointer.Y {
+			return
+		}
+		ws.over, ws.pointer = true, ui.Point{X: x, Y: y}
+		// 同一次点击先移动再按下，悬停高亮留到下一帧，避免命中尚未布局的新按钮。
+		if hoverCancel == nil {
+			hoverCancel = c.After(16*time.Millisecond, func() { hoverCancel = nil; activity() })
+		}
+	})
+	area.OnPointer(func(ev ui.PointerEvent) {
+		if ws.pitch <= 0 {
+			return
+		}
+		p, gap, now, animate := ws.pitch, ws.gap, c.Now(), ws.animate
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			// 指针接管墙，键盘焦点不再显示。
+			ws.focusSet = false
+			// 大卡里的按钮和进度条自己收下按下；墙的手势让开，免得抢走点击。
+			if ws.expanded {
+				cells := ws.cellsAt(ws.expBX, ws.expBY)
+				r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], p, gap)
+				sx, sy := float32(float64(r.X)-ws.cam.x), float32(float64(r.Y)-ws.cam.y)
+				if ev.X >= sx && ev.X <= sx+r.W && ev.Y >= sy && ev.Y <= sy+r.H {
+					return
+				}
+			}
+			defer activity()
+			ws.drag = &wallDrag{
+				at: ui.Point{X: ev.X, Y: ev.Y}, cam: ws.cam.position(), time: now,
+				last: ui.Point{X: ev.X, Y: ev.Y}, lastAt: now,
+				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, ws),
+			}
+		case ui.PointerMove:
+			d := ws.drag
+			if d == nil {
+				return
+			}
+			defer activity()
+			dx, dy := ev.X-d.at.X, ev.Y-d.at.Y
+			if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > d.maxDist {
+				d.maxDist = dist
+			}
+			if !d.dragging && d.maxDist > 6 {
+				// 越过拖动阈值才接管镜头：自动居中还在走时，按下不该先把它停住；
+				// 从这一刻 1:1 跟手，前面几像素算容错。
+				d.dragging = true
+				d.at = ui.Point{X: ev.X, Y: ev.Y}
+				d.cam = ws.cam.beginDrag()
+			}
+			if d.dragging {
+				ws.cam.dragTo(wallPoint{X: d.cam.X - float64(ev.X-d.at.X), Y: d.cam.Y - float64(ev.Y-d.at.Y)})
+			}
+			d.last, d.lastAt = ui.Point{X: ev.X, Y: ev.Y}, now
+		case ui.PointerRelease, ui.PointerCancel:
+			d := ws.drag
+			ws.drag = nil
+			if d == nil {
+				return
+			}
+			defer activity()
+			if ev.Kind == ui.PointerCancel {
+				return
+			}
+			if d.dragging {
+				// 松手前 80ms 的移动才带速度，停住再松手不甩。
+				if now.Sub(d.lastAt) < 80*time.Millisecond {
+					if span := now.Sub(d.lastAt).Seconds(); span > 1e-4 {
+						ws.cam.flingFrom(
+							float64(ev.X-d.last.X)/span,
+							float64(ev.Y-d.last.Y)/span,
+						)
+					}
+				}
+				return
+			}
+			if now.Sub(d.time) > 500*time.Millisecond {
+				return
+			}
+			// 用按下时的点与镜头找目标：镜头在按压期间继续走，也不会点错卡片。
+			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, ws)
+			if up.ok && up == d.down {
+				if !ws.expanded || up.bx != ws.expBX || up.by != ws.expBY || up.slot != ws.expSlot {
+					if id := a.wallRefID(up); id != 0 {
+						// 点击可能发生在闲置很久以后，弹簧从松手时刻起算。
+						ws.now = now
+						a.wallExpand(up, w, h, p, gap, id, animate)
+					}
+				}
+			}
+
+		}
+	})
+	area.OnScroll(func(ev ui.ScrollEvent) bool {
+		defer activity()
+		if ev.Mods&ui.Ctrl != 0 {
+			a.wallZoomWheel(ev.DY, ev.X, ev.Y+y)
+			return true
+		}
+		ws.cam.beginDrag()
+		dx, dy := wallScrollDelta(ev)
+		ws.cam.dragTo(wallPoint{X: ws.cam.x - float64(dx), Y: ws.cam.y - float64(dy)})
+		return true
+	})
+	area.Children(func() {
+		ui.Dynamic(func() {
+			tick.Get()
+			a.ps.queueRev.Get()
+			a.ps.playing.Get()
+			a.ps.lyricsRev.Get()
+			a.ps.seekRev.Get()
+			ws.next = 0
+			a.wallFrame(w, h)
+			// 队列跟随可能在本帧末尾才启动镜头运动。
+			if ws.cam.moving() || len(ws.anims) > 0 {
+				ws.schedule(16 * time.Millisecond)
+			}
+			if !c.WindowHidden().Get() {
+				scheduleIn(tick, ws.next)
+			}
+		})
+	})
+}
+
+func (a *app) wallFrame(w, h float32) {
 	c := ui.Current()
 	pl, ws := a.pl, &a.wallState
 	now := c.Now()
@@ -828,10 +987,6 @@ func (a *app) wall(y, w, h float32) {
 		if an.settled(now) {
 			delete(ws.anims, k)
 		}
-	}
-	if ws.cam.moving() || len(ws.anims) > 0 {
-		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-		c.Invalidate()
 	}
 
 	tiles := a.wallTiles()
@@ -853,11 +1008,10 @@ func (a *app) wall(y, w, h float32) {
 	pal, palMoving := ws.paletteFor(now, tint, a.settings.wallTintAlphaOf())
 	ws.pal = pal
 	if palMoving {
-		c.Invalidate()
+		ws.schedule(16 * time.Millisecond)
 	}
-	a.wallBackdrop(y, w, h, pal)
-	area := ui.Box().Key("wall").Style(style.Position(style.Absolute), style.Top(y), style.Left(0), style.Right(0), style.Bottom(0), style.Overflow(style.Clip))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	a.wallBackdrop(0, w, h, pal)
+	area := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0))
 	if n == 0 {
 		area.Children(func() {
 			ui.Text(T("Up Next")).Style(style.FontSize(14), style.TextColor(white.Alpha(0.4)), style.Position(style.Absolute), style.Left(w/2-40), style.Top(h/2-10))
@@ -873,7 +1027,7 @@ func (a *app) wall(y, w, h float32) {
 		k := float32(now.Sub(ws.zoomAt).Seconds() / 0.24)
 		if k < 1 {
 			scale = ws.zoomFrom + (scale-ws.zoomFrom)*float64(wallEaseOut(k))
-			c.Invalidate()
+			ws.schedule(16 * time.Millisecond)
 		}
 	}
 	p, gap := wallPitch(w, h, scale)
@@ -896,6 +1050,13 @@ func (a *app) wall(y, w, h float32) {
 			}
 		}
 	}
+	// 先给曲目分配格子再定位镜头，首帧也能直接展开长队列中靠后的歌。
+	if len(ws.cells) == 0 && a.wallBrowse == nil {
+		// 初次铺墙以原点的大卡为中心，保持邻近封面原有的摆放顺序。
+		first := wallReflowCells(wallTemplateOf(0, 0), wallMirrorOf(0, 0), 0)[0]
+		ws.cam.snapTo(wallCenterTarget(wallWorld(0, 0, first, p, gap), w, h))
+	}
+	ws.syncCells(n, ws.cam.x, ws.cam.y, w, h, p, gap)
 	// 墙上的顺序就是播放顺序：playing 是当前歌在墙上的下标。
 	playing, playingID := -1, uint64(0)
 	for i := range tiles {
@@ -944,8 +1105,7 @@ func (a *app) wall(y, w, h float32) {
 		case ws.drag != nil:
 			ws.followAt = now.Add(wallFollowIdle)
 		case now.Before(ws.followAt):
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(ws.followAt.Sub(now) + 10*time.Millisecond)
+			ws.schedule(ws.followAt.Sub(now) + 10*time.Millisecond)
 		default:
 			ws.followAt = time.Time{}
 			if follow && playing >= 0 && (!ws.expanded || ws.expID != playingID) {
@@ -962,9 +1122,6 @@ func (a *app) wall(y, w, h float32) {
 	}
 	// 镜头和展开卡都定下来以后再收边界：看到尽头那些空位就向电台再要
 	// 一批，新歌落进空位，墙接着往外长，而不是把队列从头再铺一遍。
-	// 先把落位跟到这一帧的卡：新歌按当前视野挑空槽，后面的空位判定和
-	// 渲染都读这张表，镜头边界也跟着已坐的格子走。浏览墙同样要落位。
-	ws.syncCells(n, ws.cam.x, ws.cam.y, w, h, p, gap)
 	// 浏览墙不向电台续取：它只铺这一份列表。
 	if a.wallBrowse == nil {
 		a.wallEnd(now, ws, n, p, gap, w, h)
@@ -1008,7 +1165,7 @@ func (a *app) wall(y, w, h float32) {
 			}
 			lyricAlpha = wallSettleSpring(now.Sub(ws.lyricAt).Seconds())
 			if lyricAlpha < 1 || now.Sub(ws.lyricSwap) < 160*time.Millisecond {
-				c.Invalidate()
+				ws.schedule(16 * time.Millisecond)
 			}
 		}
 	}
@@ -1019,7 +1176,7 @@ func (a *app) wall(y, w, h float32) {
 		}
 	}
 	if len(ws.exits) > 0 {
-		c.Invalidate()
+		ws.schedule(16 * time.Millisecond)
 	}
 	// 淡回 0 的悬停记录用完就清掉，别让地图一直涨。
 	for ref, h := range ws.hovers {
@@ -1028,120 +1185,10 @@ func (a *app) wall(y, w, h float32) {
 		}
 	}
 
-	// 悬停：指针下的卡片，拖动时不提亮。
 	ws.hover = wallRef{}
-	if !ws.cam.moving() && ws.drag == nil {
-		// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-		if px, py, over := area.PointerPosition(); over {
-			if ref := wallRefWorld(float64(px)+ws.cam.x, float64(py)+ws.cam.y, p, gap, ws); ref.ok {
-				ws.hover = ref
-				// TODO(mygo 1.0): .Cursor is an attribute now: put s.Cursor(…) in the element's Style, given a signal or a function of the state
-				area.Style(style.Cursor(style.CursorPointer))
-			}
-		}
+	if ws.over && !ws.cam.moving() && ws.drag == nil {
+		ws.hover = wallRefWorld(float64(ws.pointer.X)+ws.cam.x, float64(ws.pointer.Y)+ws.cam.y, p, gap, ws)
 	}
-
-	// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
-	area.HandleInput(func(ev ui.InputEvent) bool {
-		// 指针一动，「归位」就往后推：用户还在看或拖的时候不抢大卡。
-		// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
-		switch ev.Kind {
-		case ui.InputPointerDown, ui.InputPointerMove, ui.InputScroll:
-			if !ws.followAt.IsZero() {
-				ws.followAt = ev.Time.Add(wallFollowIdle)
-			}
-		}
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button != 0 {
-				return false
-			}
-			// 指针接管墙，键盘焦点不再显示。
-			ws.focusSet = false
-			// 大卡里的按钮和进度条自己收下按下；墙的手势让开，免得抢走点击。
-			if ws.expanded {
-				cells := ws.cellsAt(ws.expBX, ws.expBY)
-				r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], p, gap)
-				sx, sy := float32(float64(r.X)-ws.cam.x), float32(float64(r.Y)-ws.cam.y)
-				if ev.X >= sx && ev.X <= sx+r.W && ev.Y >= sy && ev.Y <= sy+r.H {
-					return false
-				}
-			}
-			ws.drag = &wallDrag{
-				at: ui.Point{X: ev.X, Y: ev.Y}, cam: ws.cam.position(), time: ev.Time,
-				last: ui.Point{X: ev.X, Y: ev.Y}, lastAt: ev.Time,
-				down: wallRefWorld(float64(ev.X)+ws.cam.x, float64(ev.Y)+ws.cam.y, p, gap, ws),
-			}
-			return true
-		case ui.InputPointerMove:
-			d := ws.drag
-			if d == nil {
-				return false
-			}
-			dx, dy := ev.X-d.at.X, ev.Y-d.at.Y
-			if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > d.maxDist {
-				d.maxDist = dist
-			}
-			if !d.dragging && d.maxDist > 6 {
-				// 越过拖动阈值才接管镜头：自动居中还在走时，按下不该先把它停住；
-				// 从这一刻 1:1 跟手，前面几像素算容错。
-				d.dragging = true
-				d.at = ui.Point{X: ev.X, Y: ev.Y}
-				d.cam = ws.cam.beginDrag()
-			}
-			if d.dragging {
-				ws.cam.dragTo(wallPoint{X: d.cam.X - float64(ev.X-d.at.X), Y: d.cam.Y - float64(ev.Y-d.at.Y)})
-			}
-			d.last, d.lastAt = ui.Point{X: ev.X, Y: ev.Y}, ev.Time
-			return true
-		case ui.InputPointerUp:
-			d := ws.drag
-			ws.drag = nil
-			if d == nil {
-				return false
-			}
-			if ev.Canceled {
-				return true
-			}
-			if d.dragging {
-				// 松手前 80ms 的移动才带速度，停住再松手不甩。
-				if ev.Time.Sub(d.lastAt) < 80*time.Millisecond {
-					if span := ev.Time.Sub(d.lastAt).Seconds(); span > 1e-4 {
-						ws.cam.flingFrom(
-							float64(ev.X-d.last.X)/span,
-							float64(ev.Y-d.last.Y)/span,
-						)
-					}
-				}
-				return true
-			}
-			if ev.Time.Sub(d.time) > 500*time.Millisecond {
-				return true
-			}
-			// 用按下时的点与镜头找目标：镜头在按压期间继续走，也不会点错卡片。
-			up := wallRefWorld(float64(d.at.X)+d.cam.X, float64(d.at.Y)+d.cam.Y, p, gap, ws)
-			if up.ok && up == d.down {
-				if !ws.expanded || up.bx != ws.expBX || up.by != ws.expBY || up.slot != ws.expSlot {
-					if id := a.wallRefID(up); id != 0 {
-						a.wallExpand(up, w, h, p, gap, id, animate)
-					}
-				}
-			}
-			return true
-		case ui.InputScroll:
-			// Ctrl+滚轮换视角档：上滚拉近、下滚拉远，不推动镜头。
-			if ev.Mods&ui.Ctrl != 0 {
-				a.wallZoomWheel(ev.DY, ev.X, ev.Y+y)
-				return true
-			}
-			// 先撤掉镜头旧目标，否则下一帧弹簧会把刚滚走的墙拉回去。
-			ws.cam.beginDrag()
-			dx, dy := wallScrollDelta(ev)
-			ws.cam.dragTo(wallPoint{X: ws.cam.x - float64(dx), Y: ws.cam.y - float64(dy)})
-			return true
-		}
-		return false
-	})
 
 	// 只构建与视口相交的块，四周多留两个格距，拖动时不露边。
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
@@ -1206,7 +1253,7 @@ func (a *app) wall(y, w, h float32) {
 					}
 					hv, hvMoving := ws.hoverProgress(ref, hvTarget)
 					if hvMoving {
-						c.Invalidate()
+						ws.schedule(16 * time.Millisecond)
 					}
 					a.wallPoster(tile.tr, tile.pos, ref, r, target[s], tile.playing,
 						ws.focusSet && ref == ws.focus, hv, wallRadius(cell, p), ws.posterDimMul(ref), tile.id)
@@ -1357,18 +1404,15 @@ func (a *app) browseWall(title string, tracks []music.Track) {
 	a.wallBrowse = &wallBrowse{title: title, tracks: tracks}
 	a.wallReset()
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 }
 
 // wallBrowseButton 是「以墙浏览」入口：把一份列表铺到墙上。
 func (a *app) wallBrowseButton(title string, tracks []music.Track) ui.Element {
 	p := a.pal
-	// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	b := ui.ButtonBase().Key("browse-wall").Style(style.Direction(style.Horizontal), style.Gap(7), style.Padding(7, 12), style.Radius(9), style.Background(p.hover), style.Align(style.Center)).FocusRing(false).Label(T("Browse as Wall"))
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconWall).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
-		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Browse as Wall")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(p.text), style.SingleLine(true))
 	})
 	return b
@@ -1398,9 +1442,6 @@ func wallScrim(radius float32, stops []ui.GradientStop) {
 // wallPlaceholder 是墙尽头的空位：一块压得很淡的玻璃，说明这里还会长歌，
 // 新歌就落在这几格里。它只是占位，不收指针，点了也不展开。
 func (a *app) wallPlaceholder(ref wallRef, r wallRect, radius float32) {
-	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Size(r.W) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Key(fmt.Sprintf("wall-empty-%d-%d-%d", ref.bx, ref.by, ref.slot)).
 		Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius), style.Background(white.Alpha(0.045)), style.BorderWidth(1), style.BorderColor(white.Alpha(0.06))).PassThrough(true)
 }
@@ -1421,14 +1462,11 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 	}
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	pal := a.wallState.pal
-	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Size(r.W) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius)).
 		Label(tr.Name).ContextMenu(a.wallSongItems(tr, entry))
 	card.Children(func() {
 		px := wallCoverPixels(max(r.W, r.H))
-		wallCover(bitmap(a.art.get(sized(tr.Album.ImageURL, px), false)), radius)
+		wallCover(bitmap(a.art.watch(sized(tr.Album.ImageURL, px), false)), radius)
 		// 压暗：关灯时整面墙只剩 18%，其他时候普通卡按染色强度叠同色相的
 		// 深色，悬停淡出一部分。不可用的歌和正在播的副本仍用黑遮罩。
 		dim := float32(0)
@@ -1446,7 +1484,6 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 		}
 		dim *= dimMul
 		if dim > 0 {
-			// TODO(mygo 1.0): .Background(overlay.Alpha(dim)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.Background(overlay.Alpha(dim))).PassThrough(true)
 		}
 		wallScrim(radius, wallPosterScrim)
@@ -1458,17 +1495,12 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 				nameColor, artistColor = white.Alpha(0.55), white.Alpha(0.40)
 			}
 			ui.Text(tr.Name).Style(style.FontSize(titleSize), style.LineHeight(titleLH), style.FontWeight(700), style.TextColor(nameColor), style.MaxLines(1), style.SingleLine(true))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if names := tr.ArtistNames(); names != "" {
-				// TODO(mygo 1.0): .TextColor(artistColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(names).Style(style.FontSize(artistSize), style.LineHeight(artistLH), style.FontWeight(500), style.TextColor(artistColor), style.MaxLines(1), style.SingleLine(true))
 			}
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !a.settings.WallIndexOff {
-			// TODO(mygo 1.0): .Background(pal.chip.Alpha(0.8)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Row().Key("badge").Style(style.Position(style.Absolute), style.Top(badgeTop), style.Left(badgeTop), style.Height(badgeH), style.MinWidth(badgeMin), style.Padding(0, 8), style.Radius(badgeR), style.Background(pal.chip.Alpha(0.8)), style.Align(style.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Textf("%02d", pos+1).Style(style.FontSize(badgeSize), style.FontWeight(700), style.TextColor(pal.chipInk))
 			})
 		}
@@ -1514,14 +1546,11 @@ func (a *app) wallSongItems(tr *music.Track, entry uint64) func(m *ui.Menu) {
 func (a *app) wallPlayingMark() {
 	pal := a.wallState.pal
 	ui.Row().Key("wall-playing").Style(style.Position(style.Absolute), style.Top(10), style.Right(10), style.Width(12), style.Height(12), style.Gap(2), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !a.pl.Playing() {
-			// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconPause).Style(style.Width(12), style.Height(12), style.TextColor(pal.chipInk))
 			return
 		}
 		for range 3 {
-			// TODO(mygo 1.0): .Background(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Width(2), style.Height(8), style.Radius(1), style.Background(pal.chipInk))
 		}
 	})
@@ -1555,18 +1584,14 @@ func (a *app) wallBigCard(tr *music.Track, pos int, entry uint64, ref wallRef, r
 	if !playing {
 		edge = edge.Alpha(0.85)
 	}
-	// TODO(mygo 1.0): .Left(r.X) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Top(r.Y) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Size(r.W) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius), style.Overflow(style.Clip), style.BorderWidth(2), style.BorderColor(edge), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -8, Color: style.RGBA(0, 0, 0, 0.48)})).Label(tr.Name)
+	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius), style.Overflow(style.Clip), style.BorderWidth(2), style.BorderColor(edge), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -8, Color: style.RGBA(0, 0, 0, 0.48)})).Label(tr.Name).ContextMenu(a.wallSongItems(tr, entry))
 
 	card.Children(func() {
-		bmp := bitmap(a.art.get(sized(tr.Album.ImageURL, 600), false))
+		bmp := bitmap(a.art.watch(sized(tr.Album.ImageURL, 600), false))
 		if bmp == nil {
 			// 大图还没取回来时先用小档垫底，扩张途中不闪空。
 			for _, px := range []int{400, 240} {
-				if bmp = bitmap(a.art.get(sized(tr.Album.ImageURL, px), false)); bmp != nil {
+				if bmp = bitmap(a.art.watch(sized(tr.Album.ImageURL, px), false)); bmp != nil {
 					break
 				}
 			}
@@ -1579,25 +1604,19 @@ func (a *app) wallBigCard(tr *music.Track, pos int, entry uint64, ref wallRef, r
 			if len(lines) > 0 {
 				cover = 0.62
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if bmp != nil {
 				img := ui.Image(bmp).
 					Fit(ui.Cover).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius))
 				if len(lines) > 0 {
-					// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-					img.Scale(1.06, 1.06).Blur(12)
+					img.Style(style.Scale(1.06)).Blur(12)
 				}
 			} else {
-				// TODO(mygo 1.0): .Background(pal.chip) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.Background(pal.chip)).PassThrough(true)
 			}
-			// TODO(mygo 1.0): .Background(pal.bg.Alpha(cover)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.Background(pal.bg.Alpha(cover))).PassThrough(true)
 		} else {
 			// 预览卡封面保持清晰，只用底部渐变托住文字。
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if bmp == nil {
-				// TODO(mygo 1.0): .Background(pal.chip) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.Background(pal.chip)).PassThrough(true)
 			}
 			wallCover(bmp, radius)
@@ -1608,13 +1627,11 @@ func (a *app) wallBigCard(tr *music.Track, pos int, entry uint64, ref wallRef, r
 		if final.W > 0 && final.H > 0 {
 			k = min(r.W/final.W, r.H/final.H, 1)
 		}
-		// TODO(mygo 1.0): .Size(final.W) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(…), s.Height(…), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): a transform's origin is an attribute in 1.0 (s.Origin(x, y), fractions of the box, its center when not set)
-		content := ui.Box().Key("wall-card-content").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(final.W), style.Height(final.H), style.Opacity(alpha)).TransformOrigin(0, 0).Scale(k, k)
+		content := ui.Box().Key("wall-card-content").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(final.W), style.Height(final.H), style.Opacity(alpha)).Style(style.Origin(0, 0)).Style(style.Scale(k))
 		content.Children(func() {
 			// 从下方 12 DIP 升到位，和淡入同一条弹簧。
 			inner := ui.Box().Key("wall-card-settle").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0)).
-				Translate(0, 12*(1-alpha))
+				Style(style.Translate(0, 12*(1-alpha)))
 			inner.Children(func() {
 				if playing {
 					a.wallBigPlaying(tr, pos, entry, final, pad, radius, lyricAlpha)
@@ -1639,51 +1656,37 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 		capH, capRadius, capSize = 32, 9, 14
 		playW, nextW, moreW = 152, 276, 60
 	}
-	// TODO(mygo 1.0): .Background(a.wallState.pal.chip.Alpha(0.86)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Row().Style(style.Position(style.Absolute), style.Left(pad), style.Top(pad), style.Height(capH), style.Padding(0, 12), style.Radius(capRadius), style.Background(a.wallState.pal.chip.Alpha(0.86)), style.Align(style.Center)).Children(func() {
 		label := fmt.Sprintf("%02d", pos+1)
 		if src := a.wallSourceName(tr); src != "" {
 			label = Tf("Track %d · %s", pos+1, src)
 		}
-		// TODO(mygo 1.0): .TextColor(a.wallState.pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(style.FontSize(capSize), style.FontWeight(600), style.TextColor(a.wallState.pal.chipInk), style.SingleLine(true))
 	})
 	ui.Column().Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Bottom(pad)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(a.wallState.pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(tr.Name).Style(style.FontSize(titleSize), style.LineHeight(titleLH), style.FontWeight(750), style.TextColor(a.wallState.pal.ink), style.MaxLines(1), style.SingleLine(true))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if names := tr.ArtistNames(); names != "" {
-			// TODO(mygo 1.0): .TextColor(a.wallState.pal.sub) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(names).Style(style.FontSize(artistSize), style.LineHeight(arLH), style.FontWeight(500), style.TextColor(a.wallState.pal.sub), style.MaxLines(1), style.SingleLine(true), style.Margin(6, 0, 0, 0))
 		}
 		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Margin(20, 0, 0, 0)).Children(func() {
 			pal := a.wallState.pal
-			// TODO(mygo 1.0): .Background(pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			play := ui.ButtonBase().Key("wall-card-play").Style(style.Width(playW), style.Height(h), style.Radius(h/2), style.Background(pal.accent), style.Align(style.Center), style.Justify(style.Center)).Label(T("Play")).FocusRing(false)
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			wallButtonFace(play, pal.accent)
 			play.Children(func() {
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.accentInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconPlay).Style(style.Width(20), style.Height(20), style.TextColor(pal.accentInk))
-					// TODO(mygo 1.0): .TextColor(pal.accentInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(T("Play")).Style(style.FontSize(btnText), style.FontWeight(600), style.TextColor(pal.accentInk))
 				})
 			})
-			// TODO(mygo 1.0): this handler changes a.toast, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			play.OnClick(func() {
 				a.wallPlayID(entry)
 				a.toast = Tf("Playing %s", tr.Name)
 			})
-			// TODO(mygo 1.0): .Background(pal.deep) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			next := ui.ButtonBase().Key("wall-card-next").Style(style.Width(nextW), style.Height(h), style.Radius(h/2), style.Background(pal.deep), style.Align(style.Center), style.Justify(style.Center)).Label(T("Play Next")).FocusRing(false)
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			wallButtonFace(next, pal.deep)
 			next.Children(func() {
-				// TODO(mygo 1.0): .TextColor(pal.deepInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Play Next")).Style(style.FontSize(btnText), style.FontWeight(600), style.TextColor(pal.deepInk))
 			})
-			// TODO(mygo 1.0): this handler changes a.wallState.followAt, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			next.OnClick(func() {
 				pl.PlayNext(*tr)
 				// 选完下一首不立刻换卡：指针静置一会儿再回到当前播放，
@@ -1691,12 +1694,9 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 				a.wallState.followAt = a.wallState.now.Add(wallFollowIdle)
 				a.toast = Tf("Queued %s to play next", tr.Name)
 			})
-			// TODO(mygo 1.0): .Background(pal.chip.Alpha(0.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			more := ui.ButtonBase().Key("wall-card-more").Style(style.Width(moreW), style.Height(h), style.Radius(h/2), style.Background(pal.chip.Alpha(0.9)), style.Align(style.Center), style.Justify(style.Center)).Label(T("More")).FocusRing(false)
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			wallButtonFace(more, pal.chip.Alpha(0.9))
 			more.Children(func() {
-				// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(iconMore).Style(style.Width(22), style.Height(22), style.TextColor(pal.chipInk))
 			})
 			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
@@ -1708,7 +1708,7 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 // wallBigPlaying 是正在播放的卡：身份、歌词、进度和播控都在封面上。
 // 歌词等卡框落定后单独淡入并上移 12 DIP，不跟卡片一起缩放变形。
 func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect, pad, radius float32, lyricAlpha float32) {
-	c := ui.Current()
+
 	pl := a.pl
 	large := r.W >= 520
 	state := T("Now Playing")
@@ -1736,16 +1736,11 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	// 身份在顶部，和歌词、播控分开，暂停时位置不跳。
 	pal := a.wallState.pal
 	ui.Column().Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Top(pad), style.Align(style.Start)).Children(func() {
-		// TODO(mygo 1.0): .Background(pal.chip.Alpha(0.86)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(style.Height(capH), style.Padding(0, 12), style.Radius(capRadius), style.Background(pal.chip.Alpha(0.86)), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Textf("%s · %02d", state, pos+1).Style(style.FontSize(capSize), style.FontWeight(600), style.TextColor(pal.chipInk), style.SingleLine(true))
 		})
-		// TODO(mygo 1.0): .TextColor(pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(tr.Name).Style(style.FontSize(idSize), style.LineHeight(idLH), style.FontWeight(700), style.TextColor(pal.ink), style.MaxLines(1), style.SingleLine(true), style.Margin(titleGap, 0, 0, 0))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if names := tr.ArtistNames(); names != "" {
-			// TODO(mygo 1.0): .TextColor(pal.sub) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(names).Style(style.FontSize(arSize), style.LineHeight(arLH), style.TextColor(pal.sub), style.MaxLines(1), style.SingleLine(true), style.Margin(4, 0, 0, 0))
 		}
 	})
@@ -1758,8 +1753,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	// 预约下一句到点的刷新；首句还没到时 cur == -1，cur+1 正好指向它，
 	// 墙静止也能到点开始显示，不用一直刷帧。
 	if pl.Playing() && cur+1 < len(lines) {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(lines[cur+1].At - lyricPos + 20*time.Millisecond)
+		a.wallState.schedule(lines[cur+1].At - lyricPos + 20*time.Millisecond)
 	}
 	ws := &a.wallState
 	swap := wallEaseOut(float32(ws.now.Sub(ws.lyricSwap).Seconds() / 0.16))
@@ -1768,9 +1762,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 		if index < 0 || index >= len(lines) || alpha <= 0 {
 			return
 		}
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(lyricH), style.Justify(style.Center), style.Opacity(alpha)).Translate(0, rise).Children(func() {
-			// TODO(mygo 1.0): .TextColor(pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(lyricH), style.Justify(style.Center), style.Opacity(alpha)).Style(style.Translate(0, rise)).Children(func() {
 			ui.Text(linesText(lines, index)).Lang(lyrics.Lang(lines)).Style(style.FontSize(curSize), style.LineHeight(curLH), style.FontWeight(700), style.TextColor(pal.ink), style.MaxLines(2))
 			if text := lines[index].Translation; text != "" && !a.settings.WallTranslationOff && !a.settings.HidePlaybackTranslation {
 				ui.Text(text).Lang(lyrics.Lang(lines)).Style(style.FontSize(trSize), style.LineHeight(trLH), style.TextColor(white.Alpha(0.62)), style.MaxLines(1), style.SingleLine(true), style.Margin(6, 0, 0, 0))
@@ -1782,11 +1774,9 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	}
 	ui.Box().Key("wall-card-lyrics").Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Top(lyricTop), style.Height(lyricH)).
 		Children(func() {
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if cur < 0 {
 				// 没有歌词时封面中央改用大歌名，卡里不空着。
 				ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(lyricH), style.Justify(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(tr.Name).Style(style.FontSize(nameSize), style.LineHeight(nameLH), style.FontWeight(700), style.TextColor(pal.ink), style.MaxLines(2))
 				})
 				return
@@ -1799,8 +1789,8 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 
 	// 进度、时间和播控在底部；时间用等宽数字，走动时不左右晃。
 	shown := pl.Position()
-	if a.npScrub.active || a.npScrub.held {
-		shown = secs(a.npScrub.v)
+	if a.npScrub.active || ensureSignal(&a.npScrub.held).Get() {
+		shown = secs(a.npScrub.v.Get())
 	}
 	left := max(pl.Duration()-shown, 0)
 	side, main := float32(44), float32(56)
@@ -1808,7 +1798,6 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 		side, main = 48, 60
 	}
 	ui.Column().Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Bottom(pad), style.Gap(8)).Children(func() {
-		// TODO(mygo 1.0): scrubber no longer takes a context: give the key to the element it makes with .Key
 		a.scrubber(&a.npScrub, white.Alpha(0.22), pal.accent, 12, pal.accent)
 		ui.Row().Style(style.Justify(style.SpaceBetween)).Children(func() {
 			ui.Text(clock(shown)).Style(style.FontSize(timeSize), style.LineHeight(timeLH), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.55)))
@@ -1818,12 +1807,9 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 			a.wallRoundButton("wall-card-prev", iconPrev, side, false, pl.Prev)
 			a.wallPlayPause(main, pl)
 			a.wallRoundButton("wall-card-next", iconNext, side, false, pl.Next)
-			// TODO(mygo 1.0): .Background(pal.chip.Alpha(0.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			more := ui.ButtonBase().Key("wall-card-more").Style(style.Width(side), style.Height(side), style.Radius(side/2), style.Background(pal.chip.Alpha(0.9)), style.Align(style.Center), style.Justify(style.Center)).Label(T("More")).FocusRing(false)
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			wallButtonFace(more, pal.chip.Alpha(0.9))
 			more.Children(func() {
-				// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(iconMore).Style(style.Width(side*0.45), style.Height(side*0.45), style.TextColor(pal.chipInk))
 			})
 			// 菜单必须挂在按钮本身；在点击回调里再建一个按钮只会画出看不见的元素。
@@ -1835,9 +1821,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 // wallPlayPause 是当前卡的主按钮：播放 / 暂停。
 func (a *app) wallPlayPause(size float32, pl *player.Player) {
 	pal := a.wallState.pal
-	// TODO(mygo 1.0): .Background(pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	b := ui.ButtonBase().Key("wall-card-toggle").Style(style.Width(size), style.Height(size), style.Radius(size/2), style.Background(pal.accent), style.Align(style.Center), style.Justify(style.Center)).Label(T("Play")).FocusRing(false)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 	wallButtonFace(b, pal.accent)
 	b.Children(func() {
 		icon := iconPlay
@@ -1848,7 +1832,6 @@ func (a *app) wallPlayPause(size float32, pl *player.Player) {
 		if size >= 60 {
 			ico = 26
 		}
-		// TODO(mygo 1.0): .TextColor(pal.accentInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(style.Width(ico), style.Height(ico), style.TextColor(pal.accentInk))
 	})
 	b.OnClick(func() {
@@ -1859,16 +1842,13 @@ func (a *app) wallPlayPause(size float32, pl *player.Player) {
 // wallRoundButton 是当前卡两侧的深色圆形按钮。
 func (a *app) wallRoundButton(key string, icon *ui.SVG, size float32, _ bool, act func()) {
 	pal := a.wallState.pal
-	// TODO(mygo 1.0): .Background(pal.chip.Alpha(0.9)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	b := ui.ButtonBase().Key(key).Style(style.Width(size), style.Height(size), style.Radius(size/2), style.Background(pal.chip.Alpha(0.9)), style.Align(style.Center), style.Justify(style.Center)).Label(key).FocusRing(false)
-	// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 	wallButtonFace(b, pal.chip.Alpha(0.9))
 	b.Children(func() {
 		ico := float32(20)
 		if size >= 48 {
 			ico = 22
 		}
-		// TODO(mygo 1.0): .TextColor(pal.chipInk) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(style.Width(ico), style.Height(ico), style.TextColor(pal.chipInk))
 	})
 	b.OnClick(func() {
@@ -1921,6 +1901,7 @@ func (a *app) wallChangeScale(scale float64, x, y float32, anchored bool) {
 		ws.zoomAX, ws.zoomAY, ws.zoomACam = x, y, ws.cam.position()
 	}
 	s.WallScale = scale
+	bump(ws.tick)
 	s.save()
 }
 
@@ -1953,40 +1934,15 @@ func (a *app) wallZoomWheel(dy, x, y float32) {
 // wallSettings 是墙的底部设置抽屉：封面染色四档、视角滑杆、关灯、序号、
 // 歌词翻译和切歌跟随。改动立即生效，只存在本机。
 func (a *app) wallSettings(w float32) {
-	c := ui.Current()
 	s, ws := &a.settings, &a.wallState
 	pal := ws.pal
-	// 抽屉从下方 36 DIP 升上来、关掉时沿原路滑下去，遮罩一起淡入淡出。
-	k := float32(0)
-	if !ws.settingsAt.IsZero() {
-		k = wallEaseOut(float32(ws.now.Sub(ws.settingsAt).Seconds() / 0.22))
-	}
-	progress, closing := k, !ws.settingsOpen
-	if closing {
-		progress = 1 - k
-	}
-	if (closing && progress > 0) || (!closing && progress < 1) {
-		// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
-		c.Invalidate()
-	}
+	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
 	ui.Overlay(func() {
-		// TODO(mygo 1.0): .Background(style.RGBA(0, 0, 0, 0.40*progress)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		scrim := ui.Box().Key("wall-settings-scrim").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Background(style.RGBA(0, 0, 0, 0.40*progress))).
-			OnClick(func() { a.wallCloseSettings() })
-		// 滑出途中不再拦住指针，底下的封面墙马上能点。
-		if closing {
-			scrim.PassThrough()
-		}
+		ui.Box().Key("wall-settings-scrim").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Background(style.RGBA(0, 0, 0, 0.4)), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Opacity: true, Animation: anim})).OnClick(a.wallCloseSettings)
 		width := min(float32(520), w-48)
-		// TODO(mygo 1.0): .Left((w - width) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		panel := ui.Column().Key("wall-settings").Style(style.Position(style.Absolute), style.Left((w-width)/2), style.Bottom(24), style.Width(width), style.Padding(20), style.Gap(14), style.Radius(20), style.Background(style.Hex("#14181d")), style.BorderWidth(1), style.BorderColor(white.Alpha(0.10)), style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -16, Color: style.RGBA(0, 0, 0, 0.60)}), style.Opacity(progress)).Translate(0, 36*(1-progress))
-		if closing {
-			panel.PassThrough()
-		}
+		panel := ui.Column().Key("wall-settings").Style(style.Position(style.Absolute), style.Left((w-width)/2), style.Bottom(24), style.Width(width), style.Padding(20), style.Gap(14), style.Radius(20), style.Background(style.Hex("#14181d")), style.BorderWidth(1), style.BorderColor(white.Alpha(0.10)), style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -16, Color: style.RGBA(0, 0, 0, 0.60)}), style.Enter(style.Opacity(0), style.Translate(0, 36)), style.Exit(style.Opacity(0), style.Translate(0, 36)), ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: anim}))
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(3)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(pal.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Wall Settings")).Style(style.FontSize(16), style.FontWeight(700), style.TextColor(pal.ink))
 				ui.Text(T("Shared with the queue and playlist; only this device")).
 					Style(style.FontSize(11.5), style.TextColor(white.Alpha(0.50)))
@@ -1994,37 +1950,32 @@ func (a *app) wallSettings(w float32) {
 			// 染色四档，和 MyMusic 一样默认中档。
 			ui.Text(T("Cover Tint")).Style(style.FontSize(12), style.TextColor(white.Alpha(0.60)))
 			ui.Row().Style(style.Gap(6)).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, m := range []struct{ level, label string }{
 					{"off", T("Off")}, {"weak", T("Weak")}, {"medium", T("Medium")}, {"strong", T("Strong")},
 				} {
 					level, label := m.level, m.label
 					btn := ui.ButtonBase().Key("wall-tint-"+level).Style(style.Grow(1), style.Height(30), style.Radius(8)).FocusRing(false)
 					if level == s.tintLevelOrMedium() {
-						// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-						btn.Style(style.Background(pal.accent.Alpha(0.18))).Border(1, pal.accent.Alpha(0.55))
+						btn.Style(style.Background(pal.accent.Alpha(0.18))).Style(style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.55)))
 					} else {
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 						btn.Style(style.Background(white.Alpha(0.06)))
 					}
 					btn.Children(func() {
 						ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(white.Alpha(0.90)), style.SingleLine(true))
 					})
-					// TODO(mygo 1.0): this handler changes s.WallTintLevel, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 					btn.OnClick(func() {
 						s.WallTintLevel = level
 						s.save()
+						bump(ws.tick)
 					})
 				}
 			})
 			// 视角：四档吸附滑杆，右边保留远 / 默认 / 近三个快捷。
-			scale := s.wallScaleOf()
+			v := ui.NewSignal(float64(wallScaleIndex(s.wallScaleOf())))
 			ui.Row().Style(style.Align(style.Center)).Children(func() {
 				ui.Text(T("View")).Style(style.FontSize(12), style.TextColor(white.Alpha(0.60)))
 				ui.Spacer()
-				ui.Textf("%d%%", int(math.Round(scale*100))).Style(style.FontSize(11.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.70)))
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+				ui.Text(func() string { return fmt.Sprintf("%d%%", int(math.Round(wallScaleSteps[int(v.Get())]*100))) }).Style(style.FontSize(11.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.70)))
 				for _, m := range []struct {
 					label string
 					scale float64
@@ -2032,25 +1983,23 @@ func (a *app) wallSettings(w float32) {
 					m := m
 					btn := ui.ButtonBase().Key(fmt.Sprintf("wall-preset-%v", m.scale)).Style(style.Padding(6, 9), style.Radius(7)).FocusRing(false)
 					if s.wallScaleOf() == m.scale {
-						// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 						btn.Style(style.Background(white.Alpha(0.18)))
 					}
 					btn.Children(func() {
 						ui.Text(m.label).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(white.Alpha(0.85)))
 					})
 					btn.OnClick(func() {
-						a.wallSetScale(m.scale)
+						v.Set(float64(wallScaleIndex(m.scale)))
 					})
 				}
 			})
-			v := float64(wallScaleIndex(scale))
-			// TODO(mygo 1.0): ui.SliderBase takes a signal in 1.0, not a pointer: keep v in a *ui.Signal and pass it
-			slider := ui.SliderBase(&v, 0, float64(len(wallScaleSteps)-1), ui.SliderOptions{Step: 1}).Key("wall-zoom").
+
+			slider := ui.SliderBase(v, 0, float64(len(wallScaleSteps)-1), ui.SliderOptions{Step: 1}).Key("wall-zoom").
 				Style(style.Height(26)).FocusRing(false).Label(T("View"))
 			slider.Draw(func(p *ui.Painter, r ui.Rect) {
 				y := r.Y + r.H/2
 				x0, x1 := r.X+10, r.X+r.W-10
-				idx := min(max(int(math.Round(v)), 0), len(wallScaleSteps)-1)
+				idx := min(max(int(math.Round(v.Peek())), 0), len(wallScaleSteps)-1)
 				kx := x0 + (x1-x0)*float32(idx)/float32(len(wallScaleSteps)-1)
 				p.Fill(ui.Rect{X: x0, Y: y - 2, W: x1 - x0, H: 4}, white.Alpha(0.14), 2)
 				p.Fill(ui.Rect{X: x0, Y: y - 2, W: kx - x0, H: 4}, pal.accent, 2)
@@ -2060,9 +2009,10 @@ func (a *app) wallSettings(w float32) {
 				}
 				p.Fill(ui.Rect{X: kx - 7, Y: y - 7, W: 14, H: 14}, pal.accent, 7)
 			})
-			if idx := min(max(int(math.Round(v)), 0), len(wallScaleSteps)-1); idx != wallScaleIndex(scale) {
-				a.wallSetScale(wallScaleSteps[idx])
-			}
+			ui.Watch(v.Get, func(value, _ float64) {
+				slider.Repaint()
+				a.wallSetScale(wallScaleSteps[min(max(int(math.Round(value)), 0), len(wallScaleSteps)-1)])
+			})
 			ui.Text(T("Pull back to see more covers at once, pull in to make them bigger")).
 				Style(style.FontSize(11), style.TextColor(white.Alpha(0.42)))
 			// Switch 的 Label 只是读屏标签，文字要另放一行左边。
@@ -2074,45 +2024,33 @@ func (a *app) wallSettings(w float32) {
 				})
 			}
 			row(T("Lights Out"), func() {
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.WallLightsOut in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switchSetting(&s.WallLightsOut, T("Lights Out"), func() {
 					s.save()
+					bump(ws.tick)
 				}).Key("wall-lights-out")
 			})
 			index := ui.NewSignal(!s.WallIndexOff)
 			row(T("Show Numbers"), func() {
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep index in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				ui.Switch(index, T("Show Numbers")).Key("wall-index").OnChange(func() {
 					s.WallIndexOff = !index.Peek()
 					s.save()
+					bump(ws.tick)
 				})
 			})
 			translation := ui.NewSignal(!s.WallTranslationOff)
 			row(T("Show Lyrics Translation"), func() {
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep translation in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				ui.Switch(translation, T("Show Lyrics Translation")).Key("wall-translation").OnChange(func() {
 					s.WallTranslationOff = !translation.Peek()
 					s.save()
+					bump(ws.tick)
 				})
 			})
 			follow := ui.NewSignal(!s.WallFollowOff)
 			row(T("Follow the Song"), func() {
-				// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep follow in a *ui.Signal and pass it
-				// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-				// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				ui.Switch(follow, T("Follow the Song")).Key("wall-follow").OnChange(func() {
 					s.WallFollowOff = !follow.Peek()
 					s.save()
+					bump(ws.tick)
 				})
 			})
 		})

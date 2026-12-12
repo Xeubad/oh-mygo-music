@@ -32,7 +32,6 @@ var fetchCommunity = plugin.Community
 // requests a minute without the listener's token.
 const communityFresh = time.Hour
 
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 // communityState is what the Plugins page has of the plugins on GitHub: those a
 // search found, or all of them, a page at a time.
 type communityState struct {
@@ -42,7 +41,7 @@ type communityState struct {
 	list     []plugin.Listing
 	pages    int // how many pages of it came
 	paged    paged
-	gen      int       // counts the lists asked for, for an answer about one before to be dropped
+	gen      int        // counts the lists asked for, for an answer about one before to be dropped
 	box      ui.Element // the search field's input
 }
 
@@ -122,7 +121,6 @@ func (a *app) pluginsPage() {
 	p := a.pal
 	top, bottom := a.insets()
 	// Keyed by the page, not its tab, for the tabs' capsule to slide over.
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key("plugins").TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
@@ -164,26 +162,21 @@ func (a *app) choosePluginsTab(community bool) {
 func (a *app) communityPlugins(p palette) {
 	d := &a.community
 	ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Margin(0, 0, 18, 0)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Plugins made by others bring music from more places. Install only those you trust.")).
 			Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		a.communitySearch(p)
 	})
 	cols := a.columns(260)
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case !d.paged.loaded && d.paged.loading:
 		s := a.pageShimmer()
-		// TODO(mygo 1.0): .Columns(cols) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(16), style.GapY(16)).Children(func() {
-			for i := range 6 {
-				// TODO(mygo 1.0): bone no longer takes a context: give the key to the element it makes with .Key
+			for range 6 {
 				s.bone(14).Style(style.Height(150))
 			}
 		})
 	case !d.paged.loaded && d.paged.err != "":
 		ui.Column().Style(style.Padding(40, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(d.paged.err).Style(style.FontSize(13), style.TextColor(p.muted))
 			ui.Button(T("Retry")).Key("retry").OnClick(func() {
 				a.moreCommunity()
@@ -196,15 +189,13 @@ func (a *app) communityPlugins(p palette) {
 		a.empty(T("No plugins yet"))
 	default:
 		installed := a.installedRepos()
-		// TODO(mygo 1.0): .Columns(cols) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Key(d.gen).Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(16), style.GapY(16)).Children(func() {
 			for i := range d.list {
 				l := &d.list[i]
-				// TODO(mygo 1.0): listingCard no longer takes a context: give the key to the element it makes with .Key
 				a.listingCard(l, installed[strings.ToLower(l.Repo)])
 			}
 		})
-		a.pageFoot(&d.paged, a.moreCommunity)
+		a.pageFoot(func() paged { return d.paged }, a.moreCommunity)
 	}
 }
 
@@ -212,71 +203,50 @@ func (a *app) communityPlugins(p palette) {
 // is pressed, its few searches a minute not going on each letter. Emptied, by
 // its button or by hand, the list is of them all again.
 func (a *app) communitySearch(p palette) {
-	c := ui.Current()
 	d := &a.community
 	// The input fills the field, under its icon, so a click anywhere on the field
 	// focuses it.
 	field := ui.Row().Style(style.Width(240), style.Height(30), style.Radius(8), style.Align(style.Stretch), style.NoShrink(true))
-	// TODO(mygo 1.0): c.Focused(h) is gone: el.Focused() in a binding, or .OnFocus(fn), on the ui.Element itself
-	if c.Focused(d.box) {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		field.Style(style.Background(p.bg)).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
-	} else {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		field.Style(style.Background(p.hover)).Border(1, p.hairline)
-	}
+	field.Style(style.Background(p.hover), style.BorderWidth(1), style.BorderColor(p.hairline),
+		style.Hover(style.BorderColor(p.muted.Alpha(0.45))),
+		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.2)})))
 	clearable := d.query != ""
 	end := float32(10)
 	if clearable {
 		end = 28
 	}
-	submitted := false
+
 	field.Children(func() {
-		// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep d.query in a *ui.Signal and pass it
-		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-		in := ui.TextInputBase(&d.query).Key("search-plugins").Ref(&d.box)
-		// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-		submitted = in.Submitted()
-		// TODO(mygo 1.0): .FontSize is an attribute now: put s.FontSize(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .PaddingEnd is an attribute now: put s.PaddingEnd(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .PaddingStart is an attribute now: put s.PaddingStart(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .MinWidth is an attribute now: put s.MinWidth(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Grow is an attribute now: put s.Grow(…) in the element's Style, given a signal or a function of the state
-		in.Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(end).Placeholder(T("Search Plugins")).FontSize(13).Label(T("Search Plugins"))
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		in := draftInputBase(&d.query)
+		in.Key("search-plugins").Ref(&d.box)
+		in.OnSubmit(func() {
+			if q := strings.TrimSpace(d.query); q != d.searched {
+				a.searchCommunity(q)
+			}
+		})
+		in.OnChange(func() {
+			if strings.TrimSpace(d.query) == "" && d.searched != "" {
+				a.searchCommunity("")
+			}
+		})
+		in.Placeholder(T("Search Plugins")).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(end), style.FontSize(13)).Label(T("Search Plugins"))
 		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(8.5)).IgnoreInput(true)
 		if !clearable {
 			return
 		}
 		x := ui.ButtonBase().Key("clear").Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Position(style.Absolute), style.Right(4), style.Top(4)).
 			KeepFocus().FocusRing(false).Label(T("Clear Search"))
-		fill := p.faint
-		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-		if x.Hovered() {
-			fill = p.muted
-		}
+
 		x.Children(func() {
-			// TODO(mygo 1.0): .Background(fill) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(fill)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
 				ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
 			})
 		})
-		// TODO(mygo 1.0): this handler changes d.query, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		x.OnClick(func() {
 			d.query = ""
+			a.searchCommunity("")
 		})
 	})
-	q := strings.TrimSpace(d.query)
-	switch {
-	case submitted && q != d.searched:
-		a.searchCommunity(q)
-	case q == "" && d.searched != "":
-		a.searchCommunity("")
-	}
 }
 
 // installedPlugins are the plugins installed, a card each, in the order the
@@ -286,12 +256,10 @@ func (a *app) installedPlugins(p palette) {
 		for _, lib := range a.allLibs {
 			if lib.id == local.ID {
 				if a.local != nil {
-					// TODO(mygo 1.0): localCard no longer takes a context: give the key to the element it makes with .Key
 					a.localCard(lib, p)
 				}
 				continue
 			}
-			// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 			a.pluginCard(lib, p)
 		}
 	})
@@ -311,22 +279,17 @@ func (a *app) pluginCard(lib *library, p palette) {
 	// 能力来自插件清单，停用时也可展示，不需要启动插件探测；权限同样先看清楚再决定是否开启。
 	capabilities := a.capabilitiesOpen[lib.id]
 	var body func()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if capabilities || asks || enabled && len(info.Settings) > 0 {
 		body = func() {
 			if capabilities {
-				// TODO(mygo 1.0): sourceCapabilities no longer takes a context: give the key to the element it makes with .Key
 				a.sourceCapabilities(lib, info, p)
 			}
 			if asks {
-				// TODO(mygo 1.0): pluginPermissions no longer takes a context: give the key to the element it makes with .Key
 				a.pluginPermissions(lib, g, p)
 			}
 			if enabled && len(info.Settings) > 0 {
-				// TODO(mygo 1.0): .Columns(a.settingColumns()) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Key("settings").Style(style.Columns(style.Repeat(a.settingColumns(), style.Fr(1))), style.GapX(24), style.GapY(14)).Children(func() {
 					for _, st := range info.Settings {
-						// TODO(mygo 1.0): sourceSetting no longer takes a context: give the key to the element it makes with .Key
 						a.sourceSetting(lib, st, p)
 					}
 				})
@@ -338,9 +301,7 @@ func (a *app) pluginCard(lib *library, p palette) {
 	}, func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Baseline), style.MinWidth(0)).Children(func() {
 			ui.Text(lib.name()).Style(style.FontSize(14.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if info.Version != "" {
-				// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(info.Version).Style(style.FontSize(12), style.TextColor(p.faint), style.SingleLine(true), style.NoShrink(true))
 			}
 		})
@@ -350,21 +311,17 @@ func (a *app) pluginCard(lib *library, p palette) {
 		if enabled && !lib.needsSetup && lib.account != nil {
 			signedIn = Tf("Signed in as %s", lib.account.Name)
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if from != "" || signedIn != "" {
 			ui.Row().Style(style.MinWidth(0)).Children(func() {
 				if url != "" {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Link(from, url).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.NoShrink(true)).Tooltip(T("Open on GitHub"))
 				} else if from != "" {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(from).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.NoShrink(true))
 				}
 				if signedIn != "" {
 					if from != "" {
 						signedIn = " · " + signedIn
 					}
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(signedIn).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				}
 			})
@@ -378,7 +335,6 @@ func (a *app) pluginCard(lib *library, p palette) {
 	}, func() {
 		a.pluginUpdateButton(lib)
 		a.sourceDiagnosisButton(lib, p)
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case !enabled:
 		case lib.account == nil && lib.accountUnknown():
@@ -399,7 +355,6 @@ func (a *app) pluginCard(lib *library, p palette) {
 		if a.capabilitiesOpen == nil {
 			a.capabilitiesOpen = map[string]bool{}
 		}
-		// TODO(mygo 1.0): this handler changes a.capabilitiesOpen[lib.id], which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		ui.Button(T("Source capabilities")).Key("capabilities").OnClick(func() {
 			a.capabilitiesOpen[lib.id] = !a.capabilitiesOpen[lib.id]
 		})
@@ -418,7 +373,6 @@ func (a *app) localCard(lib *library, p palette) {
 		status = Tf("%d songs found", a.local.TrackCount())
 	}
 	var body func()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if enabled && len(folders) > 0 {
 		body = func() {
 			ui.Column().Style(style.Gap(2), style.Margin(-6, -8)).Children(func() {
@@ -426,10 +380,8 @@ func (a *app) localCard(lib *library, p palette) {
 					row := ui.Row().Key(dir).Style(style.Height(36), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center))
 					row.Style(style.Hover(style.Background(p.hover)))
 					row.Children(func() {
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Icon(iconFolder).Style(style.Width(15), style.Height(15), style.TextColor(p.muted), style.NoShrink(true))
 						ui.Text(dir).Style(style.FontSize(12.5), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
-						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 						iconButton(iconX, 13, p.muted, Tf("Remove %s", dir)).Key("remove").Tooltip(T("Remove")).OnClick(func() {
 							a.local.RemoveFolder(dir)
 						})
@@ -439,26 +391,23 @@ func (a *app) localCard(lib *library, p palette) {
 		}
 	}
 	a.pluginFrame(p, lib, enabled, func() {
-		// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.Background(p.accent), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.onAccent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconNote).Style(style.Width(20), style.Height(20), style.TextColor(p.onAccent))
 		})
 	}, func() {
 		ui.Text(T("Local Files")).Style(style.FontSize(14.5), style.FontWeight(600), style.SingleLine(true))
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Built-in")+" · "+status).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 	}, func() {
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		enabled && len(folders) > 0 && ui.Button(T("Rescan")).Key("rescan").Disabled(a.local.Scanning()).OnClick(func() {
-			a.local.Rescan()
-		})
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		enabled && ui.Button(T("Add Folder…")).Key("add-folder").OnClick(func() {
-			a.addMusicFolder()
-		})
+		if enabled && len(folders) > 0 {
+			ui.Button(T("Rescan")).Key("rescan").Disabled(a.local.Scanning()).OnClick(func() {
+				a.local.Rescan()
+			})
+		}
+		if enabled {
+			ui.Button(T("Add Folder…")).Key("add-folder").OnClick(func() {
+				a.addMusicFolder()
+			})
+		}
 		a.pluginSwitch(lib)
 	}, body)
 }
@@ -473,15 +422,11 @@ func (a *app) pluginFrame(p palette, lib *library, enabled bool, tile, about, co
 		fade = 0.5
 	}
 	in := &a.installer
-	// TODO(mygo 1.0): .Background(p.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	card := ui.Column().Style(style.Radius(14), style.Background(p.bg))
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	marked := card.AnimateTo("marked", boolTo(in.marked == lib.id), ui.Animation{Duration: 240 * time.Millisecond})
-	// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-	// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-	card.Style(style.BorderWidth(1), style.BorderColor(p.hairline.Mix(p.accent, marked))).
-		Shadow(0, 1, 2, 0, style.RGBA(0, 0, 0, 0.03)).
-		Shadow(0, 0, 0, 3*marked, p.accent.Alpha(0.18*marked))
+	marked := boolTo(in.marked == lib.id)
+	card.Style(style.BorderWidth(1), style.BorderColor(p.hairline.Mix(p.accent, marked)),
+		style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: style.RGBA(0, 0, 0, 0.03)}, style.BoxShadow{Spread: 3 * marked, Color: p.accent.Alpha(0.18 * marked)}),
+		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: 240 * time.Millisecond}}))
 	if in.marked == lib.id && in.reveal {
 		in.reveal = false
 		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
@@ -495,7 +440,6 @@ func (a *app) pluginFrame(p palette, lib *library, enabled bool, tile, about, co
 		if body == nil {
 			return
 		}
-		// TODO(mygo 1.0): .Background(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Height(1), style.Background(p.hairline))
 		ui.Column().Style(style.Padding(14, 16, 16, 16+pluginTileSize+12), style.Gap(14)).Children(body)
 	})
@@ -515,9 +459,7 @@ func (a *app) pluginPermissions(lib *library, g guarded, p palette) {
 			}
 		}
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconGlobe).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.NoShrink(true))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(reach).Style(style.FontSize(12.5), style.TextColor(p.muted), style.LineHeight(1.4), style.Shrink(1), style.MinWidth(0))
 		})
 		if len(perms.Process) == 0 {
@@ -529,22 +471,15 @@ func (a *app) pluginPermissions(lib *library, g guarded, p palette) {
 		box := ui.Row().Style(style.Gap(10), style.Align(style.Center))
 		color := p.muted
 		if !granted {
-			// TODO(mygo 1.0): .Margin is an attribute now: put s.Margin(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-			// TODO(mygo 1.0): .Padding is an attribute now: put s.Padding(…) in the element's Style, given a signal or a function of the state
-			box.Style(style.Padding(10, 12)).Radius(10).Background(p.accent.Alpha(0.08)).Border(1, p.accent.Alpha(0.18)).Margin(2, 0, 0, 0)
+			box.Style(style.Padding(10, 12), style.Radius(10), style.Background(p.accent.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(p.accent.Alpha(0.18)), style.Margin(2, 0, 0, 0))
 			color = p.text
 		}
 		box.Children(func() {
-			// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconTerminal).Style(style.Width(14), style.Height(14), style.TextColor(color), style.NoShrink(true))
 			text := programsWarning(perms.Process)
 			if granted {
 				text = T("Allowed to start programs")
 			}
-			// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(text).Style(style.FontSize(12.5), style.TextColor(color), style.LineHeight(1.4), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 			label := T("Allow Programs")
 			if granted {
@@ -562,40 +497,29 @@ func (a *app) pluginPermissions(lib *library, g guarded, p palette) {
 func (a *app) sourceStatusSummary(lib *library, enabled bool, p palette) {
 	ui.Row().Style(style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
 		if !enabled {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Disabled")).Style(style.FontSize(11.5), style.TextColor(p.muted))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if lib.accountUnknown() {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Account status not checked")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 			}
 			return
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if g, ok := lib.src.(guarded); ok && len(g.Permissions().Process) > 0 {
 			if g.Granted() {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Programs allowed")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 			} else {
-				// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Program permission needed")).Style(style.FontSize(11.5), style.TextColor(p.accent))
 			}
 		}
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case lib.needsSetup:
 			// 具体配置原因已在上方提示。
 		case lib.needsSignIn || lib.signedOut():
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Sign in required")).Style(style.FontSize(11.5), style.TextColor(p.accent))
 		case lib.accountUnknown():
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Account status not checked")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		case lib.homeErr != "":
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Last load failed")).Style(style.FontSize(11.5), style.TextColor(p.accent))
 		default:
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Ready")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		}
 	})
@@ -604,15 +528,10 @@ func (a *app) sourceStatusSummary(lib *library, enabled bool, p palette) {
 // sourceCapabilities says how a source plays and what it can do, from what its
 // plugin says of itself: nothing is asked of it, so it shows while it's off too.
 func (a *app) sourceCapabilities(lib *library, info music.Info, p palette) {
-	// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Gap(6), style.Padding(8, 10), style.Radius(8), style.Background(p.hover)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(sourcePlaybackModeText(lib, info)).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(p.text))
 		ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, label := range sourceCapabilityLabels(lib) {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Background(p.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(label).Style(style.FontSize(11.5), style.TextColor(p.muted), style.Padding(2, 7), style.Radius(4), style.Background(p.bg))
 			}
 		})
@@ -692,7 +611,6 @@ func boolTo(on bool) float32 {
 // settingColumns is how many of a plugin's settings fit side by side in its card.
 func (a *app) settingColumns() int {
 	c := ui.Current()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height
 	inner := w - sidebarWidth - 2*pagePad - (16 + pluginTileSize + 12) - 16
@@ -754,7 +672,6 @@ func monogram(name, id string) {
 	h.Write([]byte(id))
 	hue := float32(h.Sum32() % 360)
 	top, bottom := style.Oklch(0.7, 0.14, hue), style.Oklch(0.56, 0.16, hue+20)
-	// TODO(mygo 1.0): .Gradient(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, ui.GradientFill(ui.LinearGradient{…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: top, To: bottom, Angle: 180})).
 		Children(func() {
 			ui.Text(letter).Style(style.FontSize(18), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)))
@@ -765,9 +682,7 @@ func monogram(name, id string) {
 // dot of it.
 func notice(p palette, text string) {
 	ui.Row().Style(style.Gap(6), style.Align(style.Start), style.Margin(2, 0, 0, 0)).Children(func() {
-		// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(p.accent), style.Margin(5, 0, 0, 0), style.NoShrink(true))
-		// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(text).Style(style.FontSize(12), style.TextColor(p.accent), style.LineHeight(1.4), style.Shrink(1), style.MinWidth(0))
 	})
 }
@@ -776,15 +691,11 @@ func notice(p palette, text string) {
 // repository, and Install, or that it is.
 func (a *app) listingCard(l *plugin.Listing, installed bool) {
 	p := a.pal
-	// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Padding(16), style.Gap(10), style.Radius(14), style.Background(p.hover), style.BorderWidth(0.5), style.BorderColor(p.hairline)).Children(func() {
 		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			a.avatar(l.Avatar, 36, p.press)
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Link(l.Name, l.URL).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(p.text), style.SingleLine(true)).Tooltip(T("Open on GitHub"))
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(l.Owner).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 			})
 		})
@@ -792,18 +703,13 @@ func (a *app) listingCard(l *plugin.Listing, installed bool) {
 		if desc == "" {
 			desc = l.Repo
 		}
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(desc).Style(style.FontSize(12.5), style.TextColor(p.muted), style.LineHeight(1.4), style.Grow(1)).Lines(2, 2)
+		ui.Text(desc).Style(style.FontSize(12.5), style.TextColor(p.muted), style.LineHeight(1.4), style.Grow(1), style.MaxLines(2))
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconStar).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(count(l.Stars)).Style(style.FontSize(12), style.TextColor(p.muted), style.Grow(1))
 			if installed {
 				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Height(28)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconCheck).Style(style.Width(13), style.Height(13), style.TextColor(p.muted))
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(T("Installed")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(p.muted))
 				})
 				return
@@ -814,7 +720,6 @@ func (a *app) listingCard(l *plugin.Listing, installed bool) {
 				label = T("Downloading…")
 			}
 			b := ui.Button(label).Key("install").Label(Tf("Install %s", l.Name)).Disabled(busy)
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			b.OnClick(func() {
 				if !busy {
 					a.installRepo(l.Repo)

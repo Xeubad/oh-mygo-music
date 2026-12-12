@@ -121,7 +121,6 @@ func pagerSnap(width float32, pages int) func(ui.Point) ui.Point {
 // 否则分页器的可拖动范围会得到负宽度而 panic。
 func (a *app) pageWidth() float32 {
 	c := ui.Current()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height
 	return max(1, w-sidebarWidth-2*pagePad)
@@ -211,7 +210,6 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 
 // cardPager shows a section's cards a page at a time.
 func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.Section) {
-	c := ui.Current()
 	lib := a.library
 	ps := a.pagerOf(lib, pageID, section, sec)
 	if ps == nil {
@@ -228,31 +226,27 @@ func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.S
 	}
 	// No room under it: the list keeps its own, and the page's rows fit a
 	// window with the one the row above takes already.
-	// TODO(mygo 1.0): .Width(width) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	box := ui.Box().Key(pagerKey{pageID, section}).Style(s.Width(width), s.NoShrink(true), s.Overflow(s.Clip), s.Margin(0, 12, 0, 12))
 	// The keys turn the pages of the pager a page shows, whatever the focus is
 	// on, as the app's own keys do. A field taking them still comes first.
-	// TODO(mygo 1.0): c.OnWindowShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown
-	c.OnWindowShortcut(0, ui.KeyLeft, func() { ps.turn(-1, width, pages) })
-	c.OnWindowShortcut(0, ui.KeyRight, func() { ps.turn(1, width, pages) })
+	ui.Shortcut(0, ui.KeyLeft, func() { ps.turn(-1, width, pages) })
+	ui.Shortcut(0, ui.KeyRight, func() { ps.turn(1, width, pages) })
 	box.Children(func() {
-		// TODO(mygo 1.0): .Width(float32(pages) * width) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		row := ui.Row().Key(pagerRowKey{pageID, section}).Style(s.Width(float32(pages)*width), s.NoShrink(true))
 		if ps.capacity > 0 {
-			// TODO(mygo 1.0): .AlignItems is an attribute now: put s.Align(…) in the element's Style, given a signal or a function of the state
-			row.AlignItems(s.Start) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
+			row.Style(s.Align(s.Start)) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
 		}
-		row.Draggable(&ps.off, ui.DraggableOptions{
-			Axis:      ui.Horizontal,
+		offset := ui.NewSignal(ps.off)
+		ui.Watch(offset.Get, func(at, _ ui.Point) { ps.off = at })
+		row.Draggable(offset, ui.DraggableOptions{
+			Axis:      s.Horizontal,
 			Bounds:    &ui.Rect{X: -float32(pages-1) * width, W: float32(pages-1) * width},
 			Snap:      pagerSnap(width, pages),
 			Animation: pagerGlide,
 		})
 		// A swipe across the cards, two fingers on the trackpad, turns them too.
-		// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
-		row.HandleInput(func(ev ui.InputEvent) bool {
-			// TODO(mygo 1.0): this ui.InputKind is gone: use OnPointer (ui.PointerEvent), OnPointerMove, OnKey (ui.KeyEvent), OnScroll, OnPinch and OnTouch
-			if ev.Kind != ui.InputScroll || ev.Momentum || ev.DX*ev.DX <= ev.DY*ev.DY {
+		row.OnScroll(func(ev ui.ScrollEvent) bool {
+			if ev.Momentum || ev.DX*ev.DX <= ev.DY*ev.DY {
 				return false
 			}
 			ps.swipe(ev.DX, width, pages)
@@ -265,15 +259,12 @@ func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.S
 					tracks = append(tracks, s.Fixed(modeRowHeight(width, cols)))
 				}
 			}
-			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for p := range pages {
 				from, to := p*capacity, min((p+1)*capacity, n)
-				// TODO(mygo 1.0): .Width(width) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Width(width), s.NoShrink(true)).Children(func() {
 					grid := ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(20), s.GapY(modeRowGap))
 					if len(tracks) != 0 {
-						// TODO(mygo 1.0): .RowTracks is an attribute now: put s.Rows(s.Tracks(…)) in the element's Style, given a signal or a function of the state
-						grid.RowTracks(tracks[:(to-from+cols-1)/cols]...)
+						grid.Style(s.Rows(s.Tracks(tracks[:(to-from+cols-1)/cols]...)))
 					}
 					grid.Children(func() {
 						a.pagerCards(ps, from, to)
@@ -290,16 +281,13 @@ func (a *app) pagerCards(ps *pagerState, from, to int) {
 	for i := from; i < to && i < ps.count(); i++ {
 		switch card := ps.cards[i].(type) {
 		case music.Station:
-			// TODO(mygo 1.0): stationCard no longer takes a context: give the key to the element it makes with .Key
 			a.stationCard(&card)
 		case music.Playlist:
-			// TODO(mygo 1.0): playlistCard no longer takes a context: give the key to the element it makes with .Key
 			a.playlistCard(&card)
 		case music.Link:
-			// TODO(mygo 1.0): coverCard no longer takes a context: give the key to the element it makes with .Key
-			if a.coverCard(card.Title, card.ImageURL, card.Subtitle, nil) {
+			a.coverCard(card.Title, card.ImageURL, card.Subtitle, nil).OnClick(func() {
 				a.open(route{page: pageBrowse, id: card.Page})
-			}
+			})
 		}
 	}
 }
@@ -355,21 +343,19 @@ func (a *app) pageArrows(prefix string, at, pages int, problem string, next bool
 			if !on {
 				color = p.faint
 			}
-			// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(glyph).Style(s.FontSize(15), s.TextColor(color))
 		})
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		on && b.OnClick(func() {
-			turn(dir)
-		})
+		if on {
+			b.OnClick(func() {
+				turn(dir)
+			})
+		}
 	}
 	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		arrow("pager-back", "Previous page", "‹", at > 0, -1)
 		if problem != "" {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(problem).Style(s.FontSize(12), s.TextColor(p.muted), s.MaxLines(1), s.Margin(0, 8, 0, 0))
 		}
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d / %d", at+1, pages).Style(s.FontSize(12), s.TextColor(p.muted), s.Margin(0, 6, 0, 6))
 		arrow("pager-on", "Next page", "›", next, 1)
 	})

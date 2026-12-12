@@ -33,7 +33,7 @@ func wallApp(t *testing.T, n, at int) (*app, *ui.Tester) {
 	}
 	a.pl.SetLyrics(nil)
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -167,7 +167,7 @@ func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	cells := wallBlockCells(ref.bx, ref.by, ws)
 	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
 	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
-	tt.ClickAt(float32(float64(w.X)-ws.cam.x)+w.W/2, float32(float64(w.Y)-ws.cam.y)+w.H/2)
+	tt.ClickAt(ui.Point{X: float32(float64(w.X)-ws.cam.x) + w.W/2, Y: float32(float64(w.Y)-ws.cam.y) + w.H/2})
 	tt.Frame()
 	if ws.expID != want {
 		t.Errorf("a click on an empty slot opened entry %d, want %d", ws.expID, want)
@@ -179,7 +179,7 @@ func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 func TestWallClickExpandsThenPlays(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got := a.pl.Current().Name; got != "歌000" {
 		t.Fatalf("a click played %s, want the song already playing", got)
@@ -187,7 +187,8 @@ func TestWallClickExpandsThenPlays(t *testing.T) {
 	if !a.wallState.expanded {
 		t.Fatal("the click did not open a card")
 	}
-	// 展开预览的大卡里有播放按钮。
+	// 预览卡从原位置放大，等按钮落位后再按它的屏幕坐标点击。
+	settled(tt)
 	if err := tt.Click(T("Play")); err != nil {
 		t.Fatalf("no play button on the preview card: %v", err)
 	}
@@ -223,7 +224,7 @@ func TestWallPaletteFadesBetweenCovers(t *testing.T) {
 func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	for range 40 {
 		tt.Advance(50 * time.Millisecond)
@@ -245,7 +246,7 @@ func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 func TestWallLocateButtonReturnsToTheSong(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, wallSongOnScreen(t, a, 1, false))
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	for range 40 {
 		tt.Advance(50 * time.Millisecond)
@@ -268,7 +269,7 @@ func TestWallClicksACoverInAnotherBlock(t *testing.T) {
 	a, tt := wallApp(t, 300, 40)
 	song := wallSongOnScreen(t, a, 1, true)
 	r := wallRectInView(t, a, song)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got, want := a.wallState.expID, a.pl.QueueEntryID(song); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
@@ -280,8 +281,7 @@ func TestWallClicksACoverInAnotherBlock(t *testing.T) {
 func TestWallExpandSpringsIntoPlace(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 1)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	width := func() float32 {
 		t.Helper()
 		got, ok := tt.Find("歌001")
@@ -290,18 +290,16 @@ func TestWallExpandSpringsIntoPlace(t *testing.T) {
 		}
 		return got.W
 	}
+	// ClickAt 和 Advance 已各自画一帧，额外 Frame 会令取样点偏后。
 	w0 := width()
 	tt.Advance(80 * time.Millisecond)
-	tt.Frame()
 	w80 := width()
 	if !a.wallState.cam.moving() {
 		t.Error("the camera had settled 80ms into the expansion")
 	}
 	tt.Advance(80 * time.Millisecond)
-	tt.Frame()
 	w160 := width()
 	tt.Advance(110 * time.Millisecond)
-	tt.Frame()
 	w270 := width()
 	for range 40 {
 		tt.Advance(50 * time.Millisecond)
@@ -334,7 +332,7 @@ func TestWallExpandSpringsIntoPlace(t *testing.T) {
 func TestWallEscapeReturnsToCurrentCard(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got, want := a.wallState.expID, a.pl.QueueEntryID(5); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
@@ -363,10 +361,10 @@ func TestWallEscapeReturnsToCurrentCard(t *testing.T) {
 func TestWallWheelStopsTheCamera(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(30 * time.Millisecond)
 	tt.Frame()
-	tt.Wheel(600, 400, 400, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 400, 0)
 	tt.Frame()
 	at := a.wallState.cam.position()
 	for range 8 {
@@ -383,14 +381,14 @@ func TestWallWheelStopsTheCamera(t *testing.T) {
 func TestWallWheelScrollsTheRightWay(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		ev     ui.InputEvent
+		ev     ui.ScrollEvent
 		dx, dy float32
 	}{
-		{"wheel down", ui.InputEvent{DY: 40}, 0, -40},
-		{"wheel up", ui.InputEvent{DY: -40}, 0, 40},
-		{"shift wheel down", ui.InputEvent{Mods: ui.Shift, DY: 40}, -40, 0},
-		{"shift wheel up", ui.InputEvent{Mods: ui.Shift, DY: -40}, 40, 0},
-		{"trackpad", ui.InputEvent{Mods: ui.Shift, DX: 12, DY: 3}, 12, 3},
+		{"wheel down", ui.ScrollEvent{DY: 40}, 0, -40},
+		{"wheel up", ui.ScrollEvent{DY: -40}, 0, 40},
+		{"shift wheel down", ui.ScrollEvent{Mods: ui.Shift, DY: 40}, -40, 0},
+		{"shift wheel up", ui.ScrollEvent{Mods: ui.Shift, DY: -40}, 40, 0},
+		{"trackpad", ui.ScrollEvent{Mods: ui.Shift, DX: 12, DY: 3}, 12, 3},
 	} {
 		dx, dy := wallScrollDelta(c.ev)
 		if dx != c.dx || dy != c.dy {
@@ -463,13 +461,13 @@ func TestWallWheelMovesTheView(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
 	cam := func() wallPoint { return a.wallState.cam.position() }
 	start := cam()
-	tt.Wheel(600, 400, 0, -40)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -40)
 	tt.Frame()
 	up := cam()
 	if up.Y >= start.Y {
 		t.Errorf("wheel up moved the view to y %v, want above %v", up.Y, start.Y)
 	}
-	tt.Wheel(600, 400, 0, 40)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 40)
 	tt.Frame()
 	if down := cam(); down.Y <= up.Y {
 		t.Errorf("wheel down moved the view to y %v, want below %v", down.Y, up.Y)
@@ -576,7 +574,7 @@ func TestWallReduceMotionSnaps(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got, want := a.wallState.expID, a.pl.QueueEntryID(5); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
@@ -595,7 +593,7 @@ func TestWallLyricsWaitForTheCard(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:00]让风慢慢经过", ""))
 	tt.Frame()
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	for range 3 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -649,7 +647,8 @@ func TestWallLyricsCrossfadeLineChange(t *testing.T) {
 	if ws.lyricCur != 1 || ws.lyricPrev != 0 {
 		t.Errorf("crossfade from %d to %d, want 0 to 1", ws.lyricPrev, ws.lyricCur)
 	}
-	if ws.now.Sub(ws.lyricSwap) > 10*time.Millisecond {
+	// Seek 现在立即通知视图，Frame 再推进一帧，淡入应从这次跳转开始。
+	if ws.lyricSwap.IsZero() || ws.now.Sub(ws.lyricSwap) > time.Second/60+time.Millisecond {
 		t.Error("the line change did not start its crossfade")
 	}
 }
@@ -659,7 +658,7 @@ func TestWallLyricsCrossfadeLineChange(t *testing.T) {
 func TestWallOldCoverDimsIn(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	ws := &a.wallState
 	if len(ws.exits) != 1 {
@@ -679,7 +678,7 @@ func TestWallOldCoverDimsIn(t *testing.T) {
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
 	r = wallRectInView(t, a, 7)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if len(ws.exits) != 2 {
 		t.Fatalf("%d covers are dimming after two switches, want 2", len(ws.exits))
@@ -729,14 +728,14 @@ func TestWallGlidesAfterAThrow(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
 	r := wallRectInView(t, a, 5)
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 5; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(x-float32(i)*40, y)
+		tt.MoveTo(ui.Point{X: x - float32(i)*40, Y: y})
 	}
 	atRelease := a.wallState.cam.position()
 	tt.Advance(16 * time.Millisecond)
-	tt.Release(x-280, y)
+	tt.Release(ui.Point{X: x - 280, Y: y})
 	tt.Frame()
 	for range 30 {
 		tt.Advance(50 * time.Millisecond)
@@ -787,7 +786,7 @@ func TestWallFollowsTheSong(t *testing.T) {
 func TestWallMoreOpensSongMenu(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click(T("More")); err != nil {
 		t.Fatal(err)
@@ -805,7 +804,7 @@ func TestWallMoreOpensSongMenu(t *testing.T) {
 func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	ws := &a.wallState
 	id := ws.expID
@@ -838,7 +837,7 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 func TestWallReturnWaitsForIdle(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	preview := a.wallState.expID
 	if err := tt.Click(T("Play Next")); err != nil {
@@ -851,7 +850,7 @@ func TestWallReturnWaitsForIdle(t *testing.T) {
 		t.Fatal("the wall returned before the pointer had been still")
 	}
 	// 指针一动就重新计时，不在用户还在看的时候抢走大卡。
-	tt.Move(30, 770)
+	tt.MoveTo(ui.Point{X: 30, Y: 770})
 	tt.Frame()
 	tt.Advance(wallFollowIdle - 200*time.Millisecond)
 	tt.Frame()
@@ -950,7 +949,7 @@ func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
 		{"playing", func(t *testing.T, a *app, tt *ui.Tester) {}},
 		{"preview", func(t *testing.T, a *app, tt *ui.Tester) {
 			r := wallRectInView(t, a, 5)
-			tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Frame()
 		}},
 	} {
@@ -974,7 +973,7 @@ func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
 // added on the wall.
 func TestWallRightClickMenu(t *testing.T) {
 	a, tt := wallApp(t, 20, 0)
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tt.Frame()
 	if err := tt.RightClick("歌003"); err != nil {
 		t.Fatal(err)
@@ -987,7 +986,8 @@ func TestWallRightClickMenu(t *testing.T) {
 	if hasMenuItem(inList, T("Remove from Queue")) {
 		t.Error("the list's menu offers removing from the queue")
 	}
-	a.npPane = paneWall
+	tt.CloseMenu()
+	a.npPane.Set(paneWall)
 	tt.Frame()
 	if err := tt.RightClick("歌003"); err != nil {
 		t.Fatal(err)
@@ -1020,7 +1020,7 @@ func TestWallMenuRemovesTheClickedEntry(t *testing.T) {
 	a.pl.Cue([]music.Track{song("1", "第一首"), song("2", "第二首"), song("3", "第三首")})
 	a.pl.Hold(18 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetMenuPresentation(ui.PopoverMenus)
@@ -1175,7 +1175,7 @@ func TestWallFrames(t *testing.T) {
 		saveFrame(t, dir, fmt.Sprintf("wall-%d.png", n), tt.Image())
 		if n == 7 {
 			// 滚到墙外：尽头的空位提前占好格子，新歌就落在这里。
-			tt.Wheel(600, 400, -900, -700)
+			tt.Scroll(ui.Point{X: 600, Y: 400}, -900, -700)
 			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
 			saveFrame(t, dir, "wall-empty.png", tt.Image())
@@ -1184,7 +1184,7 @@ func TestWallFrames(t *testing.T) {
 		if n == 300 {
 			// 展开另一张封面：记录弹簧长大的几帧和落定后的预览形态。
 			r := wallRectInView(t, a, 41)
-			tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Frame()
 			saveFrame(t, dir, "wall-grow-0.png", tt.Image())
 			steps := []struct {
@@ -1287,7 +1287,7 @@ search:
 	if r.W == 0 {
 		t.Fatal("no wide card in view")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	saveFrame(t, dir, "wall-wide-0.png", tt.Image())
 	for _, ms := range []int{40, 80} {
@@ -1314,7 +1314,7 @@ func TestWallLyricsFrames(t *testing.T) {
 	giveWallCovers(a)
 	tt.Frame()
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	for range 3 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -1385,7 +1385,7 @@ func TestWallNextFrames(t *testing.T) {
 	giveWallCovers(a)
 	tt.Frame()
 	r := wallRectInView(t, a, 5)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	for range 10 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -1446,7 +1446,7 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 		got(more)
 	})
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1455,8 +1455,8 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 		t.Fatalf("the wall asked for more with no gap in view: %d songs", got)
 	}
 	// 滚到墙的尽头，第 2 圈的空位进入视野，续取的歌随后接在队列末尾。
-	tt.Wheel(600, 400, -4000, 0)
-	tt.Wheel(600, 400, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 4000)
 	tt.Frame()
 	tt.Frame()
 	if got := len(a.pl.Queue()); got != 116 {
@@ -1498,7 +1498,7 @@ func TestWallFeedsAroundTheGapInView(t *testing.T) {
 		got(more)
 	})
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1524,7 +1524,7 @@ func TestWallFeedsAroundTheGapInView(t *testing.T) {
 		t.Errorf("the cover moved from %v to %v when the wall grew", moved, now)
 	}
 	// 换个方向看，空位照样算墙的尽头。
-	tt.Wheel(600, 400, 4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 4000, 0)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
@@ -1551,14 +1551,14 @@ func TestWallGapFillFrames(t *testing.T) {
 	}
 	a.pl.Cue(tracks)
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	// 镜头挪到中心块右边：视野里除了左边那一条卡，其余都是右邻那一块的空槽。
 	// 续取的新歌该填进这片空白，而不是回到墙中心去。
-	tt.Wheel(600, 400, -600, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -600, 0)
 	tt.Frame()
 	saveFrame(t, dir, "wall-gap-before.png", tt.Image())
 
@@ -1618,14 +1618,14 @@ func TestWallFillsVisibleGapsFirst(t *testing.T) {
 			}
 			a.pl.Cue(tracks)
 			a.nowPlaying.Set(true)
-			a.npPane = paneWall
+			a.npPane.Set(paneWall)
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
 			// 中心块填满后固定环序下一次填的是左上那一块；镜头挪开之后再续取，
 			// 新歌得跟着眼睛走。
-			tt.Wheel(600, 400, dir.dx, dir.dy)
+			tt.Scroll(ui.Point{X: 600, Y: 400}, dir.dx, dir.dy)
 			tt.Frame()
 			before := slices.Clone(a.wallState.cells)
 			asked := 0
@@ -1676,8 +1676,8 @@ func TestWallFillsVisibleGapsFirst(t *testing.T) {
 // 普通队列没有电台续取：滚到墙边也不会有新歌进来。
 func TestWallDoesNotFeedAPlainQueue(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
-	tt.Wheel(600, 400, -4000, 0)
-	tt.Wheel(600, 400, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 4000)
 	tt.Frame()
 	tt.Frame()
 	if got := len(a.pl.Queue()); got != 40 {
@@ -1702,7 +1702,7 @@ func TestWallShowsOneCopyOfARecording(t *testing.T) {
 	})
 	a.pl.Hold(18 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetMenuPresentation(ui.PopoverMenus)
@@ -1717,7 +1717,7 @@ func TestWallShowsOneCopyOfARecording(t *testing.T) {
 	}
 	// 点「另一首」展开的是它自己的队列项，不是被去重藏起来的那条。
 	r := wallRectInView(t, a, 2)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got, want := a.wallState.expID, a.pl.QueueEntryID(2); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
@@ -1770,15 +1770,15 @@ func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 		got(more)
 	})
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 
 	// 滚到墙的尽头：第一批 8 条重复进队列但不上墙，8 条新歌上墙。
-	tt.Wheel(600, 400, -4000, 0)
-	tt.Wheel(600, 400, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 4000)
 	tt.Frame()
 	tt.Frame()
 	if got := len(a.pl.Queue()); got != 124 {
@@ -1837,13 +1837,13 @@ func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 	}
 	a.pl.AttachRadio(roamRadioName(), a.radioFeed(roamRadioName()))
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.Wheel(600, 400, -4000, 0)
-	tt.Wheel(600, 400, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 4000)
 	tt.Frame()
 	tt.Frame()
 	// 缓冲里的 8 条重复被混排挡在队列外，只有 8 条新歌进来，全部上墙。
@@ -1867,7 +1867,7 @@ func TestWallShowsOneCopyOfARepeatedLive(t *testing.T) {
 	a.pl.Jump(1)
 	a.pl.Hold(18 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1879,7 +1879,7 @@ func TestWallShowsOneCopyOfARepeatedLive(t *testing.T) {
 		t.Fatalf("the wall opened entry %d, want the playing %d", got, want)
 	}
 	r := wallRectInView(t, a, 2)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got, want := a.wallState.expID, a.pl.QueueEntryID(2); got != want {
 		t.Fatalf("the click opened entry %d, want %d", got, want)
@@ -1901,13 +1901,13 @@ func TestWallDoesNotKeepAskingAnEmptyRadio(t *testing.T) {
 		got(nil)
 	})
 	a.nowPlaying.Set(true)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.Wheel(600, 400, -4000, 0)
-	tt.Wheel(600, 400, 0, 4000)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 4000)
 	tt.Frame()
 	tt.Frame()
 	if asked != 1 {

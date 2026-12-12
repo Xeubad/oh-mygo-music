@@ -27,6 +27,7 @@ const (
 )
 
 type backgroundTask struct {
+	rev           *ui.Signal[int]
 	id            uint64
 	key           string
 	title         string
@@ -57,12 +58,11 @@ type backgroundTaskAction struct {
 
 // 任务数据只在主线程更新，工作协程通过 app.post 发布，组件不持有业务草稿或 UI Context。
 func (a *app) newBackgroundTask(title, summary string) *backgroundTask {
-	task := a.addBackgroundTask(title, summary)
 	// 下载、分享这类用户主动发起的传输才自动展开；手动收起后不再抢回视线。
 	if !a.backgroundTasksPinned {
 		a.backgroundTasksOpen = true
 	}
-	return task
+	return a.addBackgroundTask(title, summary)
 }
 
 // newQuietBackgroundTask 加入任务但不展开面板，AI 建议在后台安静进行。
@@ -72,7 +72,9 @@ func (a *app) newQuietBackgroundTask(title, summary string) *backgroundTask {
 
 func (a *app) addBackgroundTask(title, summary string) *backgroundTask {
 	a.nextBackgroundTask++
+	defer bump(a.tasksRev)
 	task := &backgroundTask{
+		rev:        a.tasksRev,
 		id:         a.nextBackgroundTask,
 		title:      title,
 		summary:    summary,
@@ -87,6 +89,7 @@ func (task *backgroundTask) update(generation uint64, state backgroundTaskState,
 	if task.removed || task.generation != generation || task.state != backgroundTaskRunning {
 		return false
 	}
+	defer bump(task.rev)
 	task.state, task.status = state, status
 	if state != backgroundTaskRunning {
 		task.cancel = nil
@@ -102,6 +105,7 @@ func (a *app) hideBackgroundTask(task *backgroundTask) {
 	if task == nil {
 		return
 	}
+	defer bump(a.tasksRev)
 	task.hidden = true
 	a.backgroundTasksOpen = false
 }
@@ -114,6 +118,7 @@ func (a *app) removeBackgroundTask(task *backgroundTask) {
 		if task.state == backgroundTaskRunning {
 			return
 		}
+		defer bump(a.tasksRev)
 		task.removed = true
 		copy(a.backgroundTasks[index:], a.backgroundTasks[index+1:])
 		a.backgroundTasks[len(a.backgroundTasks)-1] = nil
@@ -230,6 +235,13 @@ func (a *app) backgroundTaskRep() *backgroundTask {
 }
 
 func (a *app) backgroundTasksLayer() {
+	if a.taskScroll == nil {
+		a.taskScroll = ui.NewScrollState()
+	}
+	ui.Dynamic(func() { a.tasksRev.Get(); a.pageRev.Get(); a.backgroundTasksView() })
+}
+
+func (a *app) backgroundTasksView() {
 	c := ui.Current()
 	if len(a.backgroundTasks) == 0 {
 		return
@@ -247,7 +259,6 @@ func (a *app) backgroundTasksLayer() {
 			return
 		}
 	}
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	width, height := sz.Width, sz.Height
 	panelWidth := min(float32(360), max(1, width-32))
@@ -261,17 +272,13 @@ func (a *app) backgroundTasksLayer() {
 	}
 	available := max(float32(44), height-bottom-topBar()-14)
 	label := fmt.Sprintf("%s (%d)", T("Background Tasks"), len(a.backgroundTasks))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !a.backgroundTasksOpen {
 		panelHeight := min(float32(60), available)
-		// TODO(mygo 1.0): .Width(panelWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Height(panelHeight) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Background(a.pal.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Border(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 		ui.ButtonBase().Key("background-task-toggle").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Padding(9, 14), s.Direction(s.Vertical), s.Justify(s.Center), s.Gap(4), s.Align(s.Stretch), s.Radius(20), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline)).Label(label).
 			OnClick(func() {
 				a.backgroundTasksOpen = true
 				a.backgroundTasksPinned = false
+				bump(a.tasksRev)
 			}).Children(func() {
 			a.backgroundTaskCollapsedPill()
 		})
@@ -292,49 +299,34 @@ func (a *app) backgroundTasksLayer() {
 	}
 	panelHeight := min(float32(480), max(float32(120), contentHeight+86))
 	panelHeight = min(panelHeight, available)
-	// TODO(mygo 1.0): .Width(panelWidth) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Height(panelHeight) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(a.pal.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key("background-tasks").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Align(s.Stretch), s.Radius(16), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline), s.Overflow(s.Clip)).Children(func() {
 		ui.ButtonBase().Key("background-task-toggle").Style(s.Height(46), s.Padding(0, 16, 0, 16), s.Align(s.Center), s.Gap(10)).Label(label).OnClick(func() {
 			a.backgroundTasksOpen = false
 			a.backgroundTasksPinned = true
+			bump(a.tasksRev)
 		}).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconQueue).Style(s.Width(15), s.Height(15), s.TextColor(a.pal.muted))
-			// TODO(mygo 1.0): .TextColor(a.pal.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Background Tasks")).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(a.pal.text))
-			// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(fmt.Sprint(len(a.backgroundTasks))).Style(s.FontSize(11), s.TextColor(a.pal.muted))
 			})
 			ui.Box().Style(s.Grow(1))
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconDown).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.muted))
 		})
-		// TODO(mygo 1.0): .Background(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
-		// TODO(mygo 1.0): .Height(max(0, panelHeight-86)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.ScrollView().Key("background-task-list").Style(s.Height(max(0, panelHeight-86))).Children(func() {
+		ui.ScrollView().Key("background-task-list").TrackScroll(a.taskScroll).Style(s.Height(max(0, panelHeight-86))).Children(func() {
 			// 拉伸到面板宽度：进度条是没有内容宽度的盒子，父级不拉伸就会宽 0。
 			ui.Column().Style(s.Align(s.Stretch)).Children(func() {
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for groupIndex, group := range groups {
 					if groupIndex > 0 {
-						// TODO(mygo 1.0): .Background(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Box().Style(s.Height(1), s.Background(a.pal.hairline), s.Margin(0, 14))
 					}
 					ui.Row().Style(s.Height(20), s.Padding(0, 14, 0, 14), s.Align(s.Center), s.Gap(6)).Children(func() {
-						// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(backgroundTaskStateLabel(group.state)).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(a.pal.muted))
-						// TODO(mygo 1.0): .TextColor(a.pal.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(fmt.Sprint(len(group.tasks))).Style(s.FontSize(10.5), s.TextColor(a.pal.faint))
 					})
 					for index, task := range group.tasks {
 						if index > 0 {
-							// TODO(mygo 1.0): .Background(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Box().Style(s.Height(1), s.Background(a.pal.hairline), s.Margin(0, 14))
 						}
 						a.backgroundTaskCard(task)
@@ -342,7 +334,6 @@ func (a *app) backgroundTasksLayer() {
 				}
 			})
 		})
-		// TODO(mygo 1.0): .Background(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
 		a.backgroundTaskFooter()
 	})
@@ -353,30 +344,22 @@ func (a *app) backgroundTaskCollapsedPill() {
 	counts := a.backgroundTaskCounts()
 	rep := a.backgroundTaskRep()
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if rep != nil {
 			a.backgroundTaskIcon(rep, 14)
 			line := backgroundTaskStateLabel(rep.state)
 			if rep.title != "" {
 				line += " · " + rep.title
 			}
-			// TODO(mygo 1.0): .TextColor(a.pal.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(line).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(a.pal.text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		} else {
 			ui.Box().Style(s.Grow(1))
 		}
-		// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(fmt.Sprint(len(a.backgroundTasks))).Style(s.FontSize(11), s.TextColor(a.pal.muted))
 		})
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-		ui.Icon(iconDown).Style(s.Width(13), s.Height(13), s.TextColor(a.pal.muted)).Rotate(180)
+		ui.Icon(iconDown).Style(s.Width(13), s.Height(13), s.TextColor(a.pal.muted)).Style(s.Rotate(180))
 	})
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if summary := backgroundTaskCountSummary(counts); summary != "" {
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(summary).Style(s.FontSize(11.5), s.TextColor(a.pal.muted), s.SingleLine(true), s.PaddingStart(22), s.MinWidth(0))
 	}
 }
@@ -385,19 +368,16 @@ func (a *app) backgroundTaskFooter() {
 	counts := a.backgroundTaskCounts()
 	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
 	ui.Row().Style(s.Height(40), s.Padding(0, 16, 0, 16), s.Align(s.Center)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if terminal > 0 {
 			ui.ButtonBase().Key("clear-completed").
 				Label(Tf("Clear completed (%d)", terminal)).Style(s.Padding(0)).OnClick(func() {
 				a.clearCompletedTasks()
 			}).Children(func() {
-				// TODO(mygo 1.0): .TextColor(a.pal.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(Tf("Clear completed (%d)", terminal)).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(a.pal.text))
 			})
 		}
 		ui.Box().Style(s.Grow(1))
 		if len(a.downloads.tasks) > 0 {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			iconButton(iconDownload, 15, a.pal.muted, T("Open Downloads")).Key("open-downloads").
 				Tooltip(T("Open Downloads")).OnClick(func() {
 				a.open(route{page: pageDownloads})
@@ -417,22 +397,16 @@ func (a *app) clearCompletedTasks() {
 }
 
 func (a *app) backgroundTaskIcon(task *backgroundTask, size float32) {
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case task.waiting:
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconQueue).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.muted))
 	case task.state == backgroundTaskRunning:
-		// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Spinner().Style(s.FontSize(size), s.TextColor(a.pal.accent)).Label(task.status)
 	case task.state == backgroundTaskSucceeded:
-		// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconCheck).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.accent))
 	case task.state == backgroundTaskFailed:
-		// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconX).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.accent))
 	default:
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconX).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.muted))
 	}
 }
@@ -441,24 +415,19 @@ func (a *app) backgroundTaskCard(task *backgroundTask) {
 	ui.Column().Key(fmt.Sprintf("background-task-%d", task.id)).
 		Style(s.Padding(8, 14), s.Gap(3), s.Align(s.Stretch)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				a.backgroundTaskIcon(task, 15)
 			})
 			ui.ButtonBase().Key("open").Style(s.Direction(s.Vertical), s.Gap(1), s.Padding(0), s.Align(s.Start), s.Grow(1), s.MinWidth(0)).Label(Tf("Open task: %s", task.title)).
 				Disabled(task.open == nil).OnClick(task.open).Children(func() {
-				// TODO(mygo 1.0): .TextColor(a.pal.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(task.title).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(a.pal.text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-				// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(task.summary).Style(s.FontSize(11.5), s.TextColor(a.pal.muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			})
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if task.state != backgroundTaskRunning {
 				ui.ButtonBase().Key("remove").Style(s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center), s.Radius(6)).
 					Label(T("Remove")).OnClick(func() {
 					a.removeBackgroundTask(task)
 				}).Children(func() {
-					// TODO(mygo 1.0): .TextColor(a.pal.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconX).Style(s.Width(11), s.Height(11), s.TextColor(a.pal.faint))
 				})
 			}
@@ -468,11 +437,9 @@ func (a *app) backgroundTaskCard(task *backgroundTask) {
 			if task.state == backgroundTaskFailed {
 				color = a.pal.accent
 			}
-			// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(task.status).Style(s.FontSize(11.5), s.TextColor(color), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			a.backgroundTaskCardActions(task)
 		})
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if task.progress != nil && task.state == backgroundTaskRunning {
 			value := *task.progress
 			// 负值交给 Progress 显示长度未知的活动动画；确定值夹在 0..1。
@@ -488,7 +455,6 @@ func (a *app) backgroundTaskCardActions(task *backgroundTask) {
 	primary := (*backgroundTaskAction)(nil)
 	primaryLabel := ""
 	var more []backgroundTaskAction
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch task.state {
 	case backgroundTaskRunning:
 		if task.cancel != nil {
@@ -521,7 +487,6 @@ func (a *app) backgroundTaskCardActions(task *backgroundTask) {
 			primaryLabel = task.retryLabel
 		}
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if primary != nil {
 		button := ui.Button(primary.label).Key("primary").Style(s.FontSize(12), s.Padding(4, 10))
 		if primaryLabel == "" && primary.label == T("Retry") {
@@ -539,10 +504,8 @@ func (a *app) backgroundTaskCardActions(task *backgroundTask) {
 }
 
 func (a *app) backgroundTaskMore(task *backgroundTask, actions []backgroundTaskAction) {
-	// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	more := ui.ButtonBase().Key("more").Style(s.Width(23), s.Height(23), s.Align(s.Center), s.Justify(s.Center), s.Radius(7), s.TextColor(a.pal.muted)).Label(Tf("More actions: %s", task.title))
 	more.Children(func() {
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text("⋯").Style(s.FontSize(15), s.TextColor(a.pal.muted))
 	})
 	more.Menu(func(menu *ui.Menu) {
@@ -551,9 +514,9 @@ func (a *app) backgroundTaskMore(task *backgroundTask, actions []backgroundTaskA
 			if action.disabled != nil && action.disabled() {
 				item.Disabled(true)
 			}
-			if item.Chosen() {
+			item.OnClick(func() {
 				action.run()
-			}
+			})
 		}
 	})
 }

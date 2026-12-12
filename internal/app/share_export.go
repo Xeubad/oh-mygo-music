@@ -22,6 +22,7 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 		return
 	}
 	draft.exporting = true
+	defer a.shareChanged(draft)
 	task.status = T("Checking existing shares…")
 	client, metadata, cover, generation := draft.shareClient, *draft.metadata, draft.shareCover, task.generation
 	go func() {
@@ -30,6 +31,7 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 		result, err := client.reuse(ctx, metadata, cover)
 		a.post(func() {
 			draft.exporting = false
+			defer a.shareChanged(draft)
 			if a.quitting || task.removed || task.generation != generation {
 				return
 			}
@@ -120,6 +122,7 @@ func (a *app) savePreparedShareImage(draft *shareDraft) {
 	data, name, directory := slices.Clone(draft.png), songFileName(&draft.track, "png"), a.settings.CardDirectory
 	pick := saveCardAs
 	draft.exporting, draft.status = true, ""
+	defer a.shareChanged(draft)
 	go func() {
 		path, err := pick(a, name, directory)
 		if err == nil && path != "" {
@@ -136,6 +139,7 @@ func (a *app) savePreparedShareImage(draft *shareDraft) {
 				return
 			}
 			draft.exporting = false
+			defer a.shareChanged(draft)
 			switch {
 			case err != nil:
 				draft.status = T("Could not save image")
@@ -184,6 +188,7 @@ func (a *app) copyPreparedShareImage(draft *shareDraft) {
 	}
 	data := slices.Clone(draft.png)
 	draft.exporting, draft.status = true, ""
+	defer a.shareChanged(draft)
 	copy := copyImage
 	go func() {
 		err := copy(data)
@@ -192,6 +197,7 @@ func (a *app) copyPreparedShareImage(draft *shareDraft) {
 				return
 			}
 			draft.exporting = false
+			defer a.shareChanged(draft)
 			draft.status = T("Image copied")
 			if err != nil {
 				draft.status = T("Could not copy image")

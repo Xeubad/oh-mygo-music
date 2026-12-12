@@ -129,7 +129,7 @@ func TestShortcutLikeUnavailable(t *testing.T) {
 			}
 			a.pl.Cue([]music.Track{*track})
 			a.likeCurrentQuietly()
-			if a.liked[track.ID] || a.toast != "" || a.signIn.open || a.settingsWin != nil {
+			if a.liked[track.ID] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.settingsWin != nil {
 				t.Fatal("unavailable background action changed state or opened UI")
 			}
 		})
@@ -146,7 +146,7 @@ func TestShortcutLikeFailureQuietly(t *testing.T) {
 		t.Fatal("did not optimistically like")
 	}
 	runPost(t, post)
-	if a.liked["7"] || a.toast != "" || a.signIn.open || a.needsSignIn {
+	if a.liked["7"] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.needsSignIn {
 		t.Fatal("failure did not quietly roll back")
 	}
 }
@@ -287,7 +287,7 @@ func TestShortcutLikeRapidFailure(t *testing.T) {
 			}
 			results <- errors.New("offline")
 			runPost(t, post)
-			if a.liked["7"] != !firstFails || a.toast != "" || a.signIn.open {
+			if a.liked["7"] != !firstFails || a.toast != "" || ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("failed toggles did not return to the confirmed state quietly")
 			}
 		})
@@ -324,7 +324,7 @@ func TestShortcutLikeAfterSourceReenable(t *testing.T) {
 			}
 			results <- nil
 			until(t, post, func() bool { return len(lib.likeWrites) == 0 })
-			if lib.liked["7"] != firstFails || a.signIn.open {
+			if lib.liked["7"] != firstFails || ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("re-enabled source did not finish the new like quietly")
 			}
 		})

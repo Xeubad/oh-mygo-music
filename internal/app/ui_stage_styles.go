@@ -131,12 +131,9 @@ func (a *app) stageStyleButton() {
 		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style"))).OnHover(hot.Set)
 	fg := ui.AnimateColorTo(func() style.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(fg.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T(selected.label)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(fg.Get))
-		// TODO(mygo 1.0): .TextColor(fg.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(fg.Get))
 	})
-	// TODO(mygo 1.0): this handler changes a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
 		a.stagePanelOpen.Set(true)
 	})
@@ -281,9 +278,7 @@ func (a *app) partitaLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float
 	layout := a.lineLayout(l, f, w, h)
 	rows, f := layout.rows, layout.size
 	grow := 1 + 0.05*(1-fade)*motion
-	// TODO(mygo 1.0): transforms are attributes in 1.0 (s.X, s.Y, s.Scale, s.Rotate…, or s.Pose(s.Transform{…})), animated with ui.Animate(…); ui.Transforms([]s.Transform{…}) composes them in the order given, as the calls did
-	ui.Column().Key(l).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(60), style.Align(style.Center), style.Justify(style.Center), style.Opacity(fade)).Scale(grow, grow).PassThrough(true).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	ui.Column().Key(l).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(60), style.Align(style.Center), style.Justify(style.Center), style.Opacity(fade)).Style(style.Scale(grow)).PassThrough(true).Children(func() {
 		for ri, row := range rows {
 			words := l.Words[row.from:row.to]
 			since := float32((pos - (words[0].Start - lookahead)).Seconds())
@@ -314,8 +309,7 @@ func (a *app) partitaLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float
 			shapes := layout.shapes[row.from:row.to]
 
 			pad := f * (row.scale*1.4 - 1) / 2
-			// TODO(mygo 1.0): .Margin(max(0, pad)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Row().Key(ri).Style(style.Align(style.Center), style.Padding(3, 8), style.Margin(max(0, pad), 0, max(0, pad)+10, 0), style.Opacity(opacity)).Translate(x*motion, row.y*motion).Scale(1+(scale-1)*motion, 1+(scale-1)*motion).
+			ui.Row().Key(ri).Style(style.Align(style.Center), style.Padding(3, 8), style.Margin(max(0, pad), 0, max(0, pad)+10, 0), style.Opacity(opacity)).Style(style.Translate(x*motion, row.y*motion), style.Scale(1+(scale-1)*motion)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					if guide <= 0 {
 						return
@@ -332,7 +326,6 @@ func (a *app) partitaLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float
 				}).
 				Children(func() {
 					for i, w := range words {
-						// TODO(mygo 1.0): stageWord no longer takes a context: give the key to the element it makes with .Key
 						a.stageWord(w, shapes[i], pos, f, accent, !l.WordsSource)
 					}
 				})

@@ -197,6 +197,7 @@ func (a *app) finishAISuggestion(id string, pick ai.Suggestion, name string, ok 
 		d.pick, d.failed = ai.Suggestion{}, true
 	}
 	if task := d.task; task != nil {
+		defer bump(a.tasksRev)
 		task.cancel = nil
 		if ok {
 			task.state, task.status = backgroundTaskSucceeded, Tf("Suggests %s", name)
@@ -284,7 +285,8 @@ func (a *app) dropAISuggestion() {
 		a.removeBackgroundTask(task)
 	}
 	a.aiSuggestion = aiSuggestionState{}
-	a.aiBar = aiBarState{}
+	ensureSignal(&a.aiBar.open).Set(false)
+	a.aiBar = aiBarState{open: a.aiBar.open}
 	a.aiRefine = aiRefineState{}
 	ensureSignal(&a.aiSuggestion.open).Set(false)
 	a.redraw()
@@ -365,31 +367,22 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 	settingsHeading(block, T("AI Connection"), iconSparkles)
 	block(T("AI Connection"), func() {
 		row(T("Base URL"), T("Any endpoint that answers the OpenAI chat completions protocol."), func() {
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep s.AIBaseURL in a *ui.Signal and pass it
-			in := ui.TextInput(&s.AIBaseURL).Key("ai-base-url").Label(T("Base URL")).Style(style.FontSize(13))
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			if in.Changed() {
-				a.changed()
-			}
+			in := draftInput(&s.AIBaseURL)
+			in.Key("ai-base-url").Label(T("Base URL")).Style(style.FontSize(13))
+			in.OnChange(a.changed)
 		})
 		row(T("Model"), "", func() {
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep s.AIModel in a *ui.Signal and pass it
-			in := ui.TextInput(&s.AIModel).Key("ai-model").Label(T("Model")).Style(style.FontSize(13))
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			if in.Changed() {
-				a.changed()
-			}
+			in := draftInput(&s.AIModel)
+			in.Key("ai-model").Label(T("Model")).Style(style.FontSize(13))
+			in.OnChange(a.changed)
 		})
 		row(T("API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
 			ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
-				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.aiKeyDraft in a *ui.Signal and pass it
-				ui.TextInput(&a.aiKeyDraft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
+				draftInput(&a.aiKeyDraft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
 				ui.Button(T("Save Key")).Key("ai-save-key").Disabled(strings.TrimSpace(a.aiKeyDraft) == "").OnClick(func() {
 					a.saveAIKey()
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if a.aiStatus != "" {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(a.aiStatus).Style(style.FontSize(11.5), style.TextColor(p.muted))
 				}
 			})
@@ -404,10 +397,6 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 	settingsHeading(block, T("AI Playlist Suggestions"), iconSparkles)
 	block(T("AI Playlist Suggestions"), func() {
 		row(T("Enable AI Suggestions"), T("Let a chat completion service choose one of your own playlists for a song."), func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.AIEnabled in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			enabled := ui.NewSignal(s.AIEnabled)
 			ui.Switch(enabled, T("Enable AI Suggestions")).Key("ai-enabled").OnChange(func() {
 				s.AIEnabled = enabled.Peek()
@@ -422,12 +411,9 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			chosen := ui.NewSignal(names[0])
 			for index, value := range values {
 				if value == s.AIWebProvider || (s.AIWebProvider == "" && value == "off") {
-					chosen = names[index]
+					chosen.Set(names[index])
 				}
 			}
-			// TODO(mygo 1.0): ui.Select takes a signal in 1.0, not a pointer: keep chosen in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			ui.Select(chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).OnChange(func() {
 				for index, name := range names {
 					if name == chosen.Peek() {
@@ -439,18 +425,15 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			})
 		})
 		// 应用侧搜索需要独立的搜索服务密钥；native 模式不需要。
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if s.AIWebProvider == "tavily" || s.AIWebProvider == "anysearch" {
 			row(T("Search API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
 				ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
-					// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.aiWebKeyDraft in a *ui.Signal and pass it
-					ui.TextInput(&a.aiWebKeyDraft).Password(true).Key("ai-web-key").Label(T("Search API Key")).Style(style.FontSize(13))
+					draftInput(&a.aiWebKeyDraft).Password(true).Key("ai-web-key").Label(T("Search API Key")).Style(style.FontSize(13))
 					ui.Button(T("Save Key")).Key("ai-web-save-key").
 						Disabled(strings.TrimSpace(a.aiWebKeyDraft) == "").OnClick(func() {
 						a.saveAIWebKey()
 					})
 					if a.aiWebStatus != "" {
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(a.aiWebStatus).Style(style.FontSize(11.5), style.TextColor(p.muted))
 					}
 				})
@@ -458,10 +441,6 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		}
 		row(T("Suggest After Like"), T("After a like, ask for a playlist in the background and show it only when the model is confident."), func() {
 			on := !s.AIAutoSuggestDisabled
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep on in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			autoSuggest := ui.NewSignal(on)
 			ui.Switch(autoSuggest, T("Suggest After Like")).Key("ai-auto-suggest").OnChange(func() {
 				s.AIAutoSuggestDisabled = !autoSuggest.Peek()
@@ -469,10 +448,6 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			})
 		})
 		row(T("Add When Confident"), T("Add the song to the suggested playlist at once when the model is at least 85 percent sure. You can undo for 10 seconds."), func() {
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep s.AIAutoAdd in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			autoAdd := ui.NewSignal(s.AIAutoAdd)
 			ui.Switch(autoAdd, T("Add When Confident")).Key("ai-auto-add").OnChange(func() {
 				s.AIAutoAdd = autoAdd.Peek()
@@ -500,17 +475,13 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 	settingsHeading(block, T("AI Learned Preferences"), iconSparkles)
 	block(T("AI Learned Preferences"), func() {
 		prefs := a.aiPrefs.forListener(a.library.id, a.library.listener())
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(Tf("Keep up to %d preferences per source and account. When full, new entries replace the oldest.", preferenceLimit)).Key("ai-prefs-limit").
 			Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4), style.Margin(8, 16, 8, 16))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(prefs) == 0 {
 			// 空态说明偏好从哪来，避免用户以为要在这里凭空配置。
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Preferences the AI learns when you adopt an adjusted suggestion show here. Add one to start.")).Key("ai-prefs-empty").
 				Style(style.FontSize(12), style.TextColor(p.muted), style.LineHeight(1.4), style.Margin(8, 16, 8, 16))
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, pref := range prefs {
 			ui.Row().Key(fmt.Sprintf("ai-pref-%d", i)).Style(style.Padding(10, 16), style.Gap(10), style.Align(style.Center)).Children(func() {
 				if pref.CoverURL != "" {
@@ -533,7 +504,6 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 						details += pref.Album
 					}
 					if details != "" {
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(details).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 					}
 					if pref.TrackName != "" && pref.Text != "" {
@@ -544,11 +514,9 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 						if pref.PlaylistName != "" {
 							by = Tf("→ %s · %s", pref.PlaylistName, by)
 						}
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(by).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
 					}
 				})
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				iconButton(iconTrash, 15, p.muted, T("Remove")).Key("ai-pref-remove").
 					Style(style.Width(28), style.Height(28), style.Radius(7)).OnClick(func() {
 					a.aiPrefs.remove(a.library.id, a.library.listener(), i)
@@ -557,10 +525,8 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 			})
 		}
 		// 手动添加默认收起，点开才占一行的位置。
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !a.aiPrefOpen {
 			ui.Row().Key("ai-pref-add-row").Style(style.Padding(8, 16, 12, 16)).Children(func() {
-				// TODO(mygo 1.0): this handler changes a.aiPrefOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				ui.Button(T("Add a Preference")).Key("ai-pref-add").OnClick(func() {
 					a.aiPrefOpen = true
 					a.redraw()
@@ -569,8 +535,8 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 			return
 		}
 		ui.Row().Key("ai-pref-new").Style(style.Padding(8, 16, 12, 16), style.Gap(8), style.Align(style.Center)).Children(func() {
-			// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep a.aiPrefDraft in a *ui.Signal and pass it
-			in := ui.TextInput(&a.aiPrefDraft).
+			in := draftInput(&a.aiPrefDraft)
+			in.
 				Placeholder(T("How should the AI pick playlists?")).Key("ai-pref-draft").
 				Label(T("Add a Preference")).
 				Style(style.FontSize(13), style.Grow(1), style.MinWidth(0))
@@ -581,7 +547,6 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 				Disabled(strings.TrimSpace(a.aiPrefDraft) == "").OnClick(func() {
 				a.addAIPreference()
 			})
-			// TODO(mygo 1.0): this handler changes a.aiPrefDraft, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button(T("Cancel")).Key("ai-pref-cancel").OnClick(func() {
 				a.aiPrefDraft = ""
 				a.aiPrefOpen = false
@@ -664,13 +629,14 @@ func (b *aiBarState) settled() bool {
 // aiBarMatches reports whether the bar still belongs to this song: a listener
 // who closed it, or a newer like, must not be overwritten by a late result.
 func (a *app) aiBarMatches(id string) bool {
-	return a.aiBar.open.Get() && a.aiBar.track.ID == id
+	return ensureSignal(&a.aiBar.open).Get() && a.aiBar.track.ID == id
 }
 
 // closeAIBar hides the bar for this song, leaving a newer song's bar alone.
 func (a *app) closeAIBar(id string) {
 	if a.aiBarMatches(id) {
-		a.aiBar = aiBarState{}
+		ensureSignal(&a.aiBar.open).Set(false)
+		a.aiBar = aiBarState{open: a.aiBar.open}
 		a.redraw()
 	}
 }
@@ -786,9 +752,10 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 			a.dropAIBackgroundTask(task)
 			a.aiToast = nil
 			a.aiBar = aiBarState{
-				open: ui.NewSignal(true), track: tr, lib: lib, pick: pick, name: name,
+				open: ensureSignal(&a.aiBar.open), track: tr, lib: lib, pick: pick, name: name,
 				stage: aiBarDone, sources: results, query: query,
 			}
+			a.aiBar.open.Set(true)
 			if a.settings.AIAutoAdd && lib.can("removeFromPlaylist") {
 				a.aiBar.busy = true
 				a.addToThen(lib, pick.PlaylistID, &tr, func(err error) {
@@ -848,7 +815,7 @@ func (a *app) closeSuggestion() {
 // including Now Playing, which hides the whole browse page. 封面页没有侧边栏
 // 也没有播放条，两者都贴窗口边。
 func (a *app) aiSuggestOverlay(onNowPlaying bool) {
-	if !a.aiBar.open.Get() {
+	if !ensureSignal(&a.aiBar.open).Get() {
 		return
 	}
 	left := float32(sidebarWidth + 16)
@@ -868,19 +835,13 @@ func (a *app) evidencePanel(p palette, left, bottom float32) {
 		return
 	}
 	g := shellGlass(p.dark, 0.48, 0.52)
-	// TODO(mygo 1.0): .Border(g.border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Shadow(g.shade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	panel := ui.Column().Key("ai-evidence").Style(style.Position(style.Absolute), style.Left(left), style.Right(16), style.Bottom(bottom+64), style.Padding(14), style.Gap(6), style.Radius(16), style.BorderWidth(1), style.BorderColor(g.border), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -6, Color: g.shade})).Material(glass.Glass{Style: glass.Regular, Clarity: 0.88, Tint: g.tint})
 
 	panel.Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Evidence")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(b.sources) == 0 {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("No web results")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, src := range b.sources {
 			if src.Title == "" || src.URL == "" {
 				continue
@@ -888,16 +849,13 @@ func (a *app) evidencePanel(p palette, left, bottom float32) {
 			link := ui.ButtonBase().Key(fmt.Sprint("ai-evidence-", i)).
 				Style(style.Height(24), style.Justify(style.Start)).Role(ui.RoleLink).Label(src.Title)
 			link.Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(src.Title).Style(style.FontSize(11.5), style.TextColor(p.text), style.Shrink(1), style.MinWidth(0))
 			})
 			link.OnClick(func() {
 				mygo.Shell.OpenExternal(src.URL)
 			})
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if b.pick.Reason != "" {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(b.pick.Reason).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		}
 	})
@@ -912,13 +870,10 @@ func (a *app) suggestionBar(p palette, left, bottom float32) {
 	}
 	// 与底部播放胶囊同款玻璃：推荐条悬浮在内容之上，实心底色会在封面氛围下突兀。
 	g := shellGlass(p.dark, 0.48, 0.52)
-	// TODO(mygo 1.0): .Border(g.border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Shadow(g.shade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	bar := ui.Row().Key("ai-suggestion-bar").Style(style.Position(style.Absolute), style.Left(left), style.Right(16), style.Bottom(bottom), style.Height(56), style.Padding(0, 16, 0, 16), style.Gap(12), style.Align(style.Center), style.Radius(20), style.BorderWidth(1), style.BorderColor(g.border), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -6, Color: g.shade})).Material(glass.Glass{Style: glass.Regular, Clarity: 0.88, Tint: g.tint})
 
 	bar.Children(func() {
 		// AI 标记：歌名前的小星形提示这是模型的判断，不是系统通知。
-		// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconSparkles).Style(style.Width(16), style.Height(16), style.NoShrink(true), style.TextColor(p.accent))
 		ui.Column().Style(style.Grow(1), style.Basis(0), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			// 阶段文案让"正在搜 / 正在判断"可见，出结果后才显示歌单名。
@@ -941,9 +896,7 @@ func (a *app) suggestionBar(p palette, left, bottom float32) {
 			if b.query != "" {
 				line = Tf("Search: %s", b.query)
 			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if b.settled() && line != "" && !b.failed {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(line).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			}
 		})
@@ -951,8 +904,6 @@ func (a *app) suggestionBar(p palette, left, bottom float32) {
 			// 依据按钮：展开后能看到模型读过的网页。
 			if len(b.sources) > 0 {
 				label := Tf("Searched %d pages", len(b.sources))
-				// TODO(mygo 1.0): this handler changes b.evidenceOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				pillButton(nil, label, p.hover.Over(p.bg), p.text).Key("ai-bar-evidence").OnClick(func() {
 					b.evidenceOpen = !b.evidenceOpen
 				})
@@ -1020,45 +971,32 @@ func (a *app) aiSuggestionDialog() {
 	if d.busy && !ensureSignal(&d.open).Get() && d.task == nil && d.stage != aiBarIdle {
 		a.foldAISuggestion()
 	}
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(style.Width(420)).MinHeight(240).MaxHeight(560).Padding(24).Radius(18).Gap(14).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, style.RGBA(0, 0, 0, 0.4)).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(style.Width(420), style.MinHeight(240), style.MaxHeight(560), style.Padding(24), style.Radius(18), style.Gap(14),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(12)).Children(func() {
 				ui.Text(T("AI Playlist Suggestion")).Style(style.FontSize(17), style.FontWeight(700))
-				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch {
 				case d.busy:
 					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Spinner().Style(style.FontSize(14), style.TextColor(p.accent)).Label(aiStageStatus(d.stage))
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(aiStageStatus(d.stage)).Style(style.FontSize(13), style.TextColor(p.muted))
 					})
 					if d.query != "" {
-						// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
 					}
 				case d.failed:
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(T("Couldn't guess a playlist. Choose one yourself.")).Style(style.FontSize(13), style.TextColor(p.muted))
 					if d.query != "" {
-						// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
 					}
 				default:
 					ui.Text(d.name).Style(style.FontSize(15), style.FontWeight(600))
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(d.pick.Reason).Style(style.FontSize(13), style.TextColor(p.muted))
-					// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(Tf("%d percent confident", int(d.pick.Confidence*100))).Style(style.FontSize(11), style.TextColor(p.faint))
 					if d.query != "" || len(d.sources) > 0 {
-						// TODO(mygo 1.0): this handler changes d.evidenceOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-						// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 						pillButton(nil,
 							Tf("Evidence · %d pages", len(d.sources)), p.hover.Over(p.bg), p.text).Key("ai-dialog-evidence").OnClick(func() {
 							d.evidenceOpen = !d.evidenceOpen
@@ -1100,21 +1038,14 @@ func (a *app) aiSuggestionDialog() {
 // inside the dialog, so the listener can check the suggestion without leaving.
 func (a *app) aiSuggestionEvidence(p palette) {
 	d := &a.aiSuggestion
-	// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(style.Padding(12, 14), style.Gap(6), style.Radius(12), style.Background(p.hover), style.BorderWidth(1), style.BorderColor(p.hairline)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.query != "" {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if len(d.sources) == 0 {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("No web results")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 			return
 		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for index, src := range d.sources {
 			if src.Title == "" || src.URL == "" {
 				continue
@@ -1125,7 +1056,6 @@ func (a *app) aiSuggestionEvidence(p palette) {
 				mygo.Shell.OpenExternal(src.URL)
 			})
 			link.Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(src.Title).Style(style.FontSize(11.5), style.TextColor(p.text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
 		}
@@ -1295,42 +1225,32 @@ func suggestionJSON(s ai.Suggestion) string {
 func (a *app) aiRefineDialog() {
 	p := a.pal
 	d := &a.aiRefine
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(style.Width(460)).Padding(24).Radius(18).Gap(14).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, style.RGBA(0, 0, 0, 0.4)).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(style.Width(460), style.Padding(24), style.Radius(18), style.Gap(14),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(14)).Children(func() {
 				ui.Text(T("Adjust the Suggestion")).Style(style.FontSize(17), style.FontWeight(700))
 				// 当前建议收进一张浅底卡片：歌曲、歌单与理由聚在一起，先看清再改。
-				// TODO(mygo 1.0): .Background(p.hover.Over(p.bg)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Column().Key("ai-refine-now").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12, 14), style.Gap(4), style.Radius(12), style.Background(p.hover.Over(p.bg))).Children(func() {
 					ui.Text(d.track.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-					// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(Tf("Now: %s", d.name)).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.TextColor(p.text))
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if d.pick.Reason != "" {
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(d.pick.Reason).Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4))
 					}
 				})
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if d.failed {
 					// 失败不清对话，用户可以直接换种说法重试。
 					ui.Text(T("Couldn't adjust it. Try saying it another way.")).Key("ai-refine-failed").
 						Role(ui.RoleAlert).Style(style.FontSize(12), style.TextColor(style.RGB(184, 54, 54)), style.LineHeight(1.4))
 				}
-				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.draft in a *ui.Signal and pass it
-				in := ui.TextInput(&d.draft).Placeholder(T("Quieter, for the evening")).Key("ai-refine-text").Label(T("How should it change?")).Style(style.FontSize(13)).AutoFocus()
+				in := draftInput(&d.draft)
+				in.Placeholder(T("Quieter, for the evening")).Key("ai-refine-text").Label(T("How should it change?")).Style(style.FontSize(13)).AutoFocus()
 				in.OnSubmit(func() {
 					a.refineSuggestion()
 				})
 				ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
-					// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 					pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("ai-refine-cancel").OnClick(func() {
 						ensureSignal(&d.open).Set(false)
 					})

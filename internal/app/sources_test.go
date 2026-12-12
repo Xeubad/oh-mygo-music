@@ -175,8 +175,8 @@ func TestSwitchSource(t *testing.T) {
 	tt.Frame()
 
 	chooseSource(t, tt, "Other")
-	if a.library != lib || a.route.Get() != (route{page: pageHome, src: "other"}) || a.settings.Source != "other" {
-		t.Fatalf("active %q on %+v, remembered %q", a.library.id, a.route.Get(), a.settings.Source)
+	if a.library != lib || a.route != (route{page: pageHome, src: "other"}) || a.settings.Source != "other" {
+		t.Fatalf("active %q on %+v, remembered %q", a.library.id, a.route, a.settings.Source)
 	}
 	until(t, ch, func() bool { return len(lib.mine) > 0 && lib.home != nil })
 	tt.Frame()
@@ -192,8 +192,8 @@ func TestSwitchSource(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.library != a.libs[0] || a.route.Get() != list || a.settings.Source != "fake" {
-		t.Fatalf("back: active %q on %+v, remembered %q", a.library.id, a.route.Get(), a.settings.Source)
+	if a.library != a.libs[0] || a.route != list || a.settings.Source != "fake" {
+		t.Fatalf("back: active %q on %+v, remembered %q", a.library.id, a.route, a.settings.Source)
 	}
 	if _, ok := tt.Find("My list"); !ok {
 		t.Error("its playlist didn't come back to the sidebar")
@@ -206,12 +206,12 @@ func TestSwitchToNoOtherSource(t *testing.T) {
 	a := newTestApp()
 	a.switchSource("fake")
 	a.switchSource("gone")
-	if len(a.history) != 0 || a.route.Get().page != pageHome {
-		t.Fatalf("on %+v, history %v", a.route.Get(), a.history)
+	if len(a.history) != 0 || a.route.page != pageHome {
+		t.Fatalf("on %+v, history %v", a.route, a.history)
 	}
 	a.show(route{page: pageArtist, src: "gone", id: "1"})
-	if a.route.Get() != (route{page: pageHome, src: "fake"}) || a.library != a.libs[0] {
-		t.Errorf("on %+v, active %q", a.route.Get(), a.library.id)
+	if a.route != (route{page: pageHome, src: "fake"}) || a.library != a.libs[0] {
+		t.Errorf("on %+v, active %q", a.route, a.library.id)
 	}
 }
 
@@ -284,7 +284,7 @@ func TestHiddenWithoutCapability(t *testing.T) {
 		a.pl.Cue([]music.Track{song("7", "宝船")})
 		a.pl.SetLyrics(nil)
 	}
-	page := func(r route) func(a *app) { return func(a *app) { a.route.Set(r) } }
+	page := func(r route) func(a *app) { return func(a *app) { a.route = r } }
 	loaded := func(a *app) {
 		a.account = &music.Account{ID: "1", Name: "小明"}
 		a.artists["12"] = &artistData{page: &music.ArtistPage{Artist: music.Artist{ID: "12", Name: "乙"}, Tracks: []music.Track{song("1", "一")}}}
@@ -369,7 +369,7 @@ func TestPlaylistMenuGoesWithoutCapability(t *testing.T) {
 		return items
 	}
 	a := editTestApp()
-	a.route.Set(route{page: pageHome, src: "fake"})
+	a.route = route{page: pageHome, src: "fake"}
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	if items := menu(t, a, tt); len(items) < 2 {
@@ -391,7 +391,7 @@ func TestPlaylistMenuGoesWithoutCapability(t *testing.T) {
 		t.Errorf("a menu of %q with nothing to do", items)
 	}
 
-	a.route.Set(route{page: pagePlaylist, src: "fake", id: "10"})
+	a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 	tt.Frame()
 	if _, ok := tt.Find("More"); ok {
 		t.Error("the playlist's page has a menu with nothing in it")
@@ -634,8 +634,8 @@ func TestErrSetupOffersPlugins(t *testing.T) {
 	if err := tt.Click("Open Plugins"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if a.route.Get().page != pagePlugins {
-		t.Fatalf("on %+v", a.route.Get())
+	if a.route.page != pagePlugins {
+		t.Fatalf("on %+v", a.route)
 	}
 	settings := tt
 	settings.Frame()
@@ -688,8 +688,8 @@ func TestErrSetupSaysWhy(t *testing.T) {
 	// Saying nothing, it names the fields still empty, not those filled in.
 	a.library.setupReason = ""
 	fake(a).info.Settings = append(fake(a).info.Settings, music.Setting{Key: "region", Label: "Region"})
-	bump(a.library.accountRev)
-	bump(a.libsRev)
+	bump(a.settingsRev)
+	bump(a.pageRev)
 	settings.Frame()
 	if _, ok := settings.Find("Fill in Region for it to work"); !ok {
 		t.Errorf("the settings don't name the empty field: %q", settings.Texts())
@@ -889,9 +889,9 @@ func TestSourceShowsAsItselfAtOnce(t *testing.T) {
 	}
 	lib := newLibrary(f)
 	a.libs, a.allLibs, a.library = []*library{lib}, []*library{lib}, lib
-	a.libSig.Set(lib)
-	bump(a.libsRev)
-	a.route.Set(route{page: pageHome, src: lib.id})
+	bump(a.pageRev)
+	bump(a.pageRev)
+	a.route = route{page: pageHome, src: lib.id}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	check := func() {
@@ -1196,14 +1196,16 @@ func TestSettingsSearch(t *testing.T) {
 		t.Error("shows a row of the same page it didn't look for")
 	}
 
-	a.settingsQuery.Set("zzzz")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("zzzz")
 	settled(tt)
 	if _, ok := tt.Find("No settings found"); !ok {
 		t.Errorf("says nothing of finding nothing: %q", tt.Texts())
 	}
 
 	// By a page's name, all of it.
-	a.settingsQuery.Set("playback")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("playback")
 	settled(tt)
 	if _, ok := tt.Find("Even Out Loudness"); !ok {
 		t.Errorf("the page's rows aren't there: %q", tt.Texts())
@@ -1213,15 +1215,15 @@ func TestSettingsSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.settingsQuery.Get() != "" || a.settingsPage.Get() != "cache" {
-		t.Errorf("query %q on page %q", a.settingsQuery.Get(), a.settingsPage.Get())
+	if a.settingsQuery != "" || a.settingsPage != "cache" {
+		t.Errorf("query %q on page %q", a.settingsQuery, a.settingsPage)
 	}
 }
 
 // A control a search found works as on its page.
 func TestSettingsFoundControlWorks(t *testing.T) {
 	a := newTestApp()
-	a.settingsQuery.Set("loudness")
+	a.settingsQuery = "loudness"
 	tt := ui.NewTester(a.settingsView, 780, 800)
 	settled(tt)
 	was := a.settings.Normalize
@@ -1258,8 +1260,8 @@ func TestTurnPluginOff(t *testing.T) {
 	if a.library != first {
 		t.Fatalf("still on %s", a.library.id)
 	}
-	if a.route.Get() != (route{page: pagePlugins, src: first.id}) {
-		t.Errorf("went to %+v", a.route.Get())
+	if a.route != (route{page: pagePlugins, src: first.id}) {
+		t.Errorf("went to %+v", a.route)
 	}
 	if a.sourceByID(other.id) != nil {
 		t.Error("its songs can still play")
@@ -1302,7 +1304,7 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 	}
 	tt.Frame()
 
-	a.installer.repo.Set("not a repo")
+	a.installer.repo = "not a repo"
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1311,7 +1313,7 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 		t.Fatalf("asked %d, says %q", len(asked), a.installer.err)
 	}
 
-	a.installer.repo.Set("https://github.com/owner/repo")
+	a.installer.repo = "https://github.com/owner/repo"
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1343,16 +1345,16 @@ func TestInstallPluginFromLink(t *testing.T) {
 	for _, link := range []string{linkScheme + "://settings", linkScheme + "://install-plugin", "https://example.com/install-plugin?repo=owner/repo"} {
 		a.openLink(link)
 	}
-	if len(asked) != 0 || a.route.Get().page == pagePlugins {
-		t.Fatalf("acted on a link that isn't to install one: asked %d, on %+v", len(asked), a.route.Get())
+	if len(asked) != 0 || a.route.page == pagePlugins {
+		t.Fatalf("acted on a link that isn't to install one: asked %d, on %+v", len(asked), a.route)
 	}
 
 	a.openLink(linkScheme + "://install-plugin?repo=" + url.QueryEscape("https://github.com/owner/repo/tree/main"))
 	if got := wait(t, asked, "the download"); got != "owner/repo" {
 		t.Fatalf("asked for %q", got)
 	}
-	if a.route.Get().page != pagePlugins {
-		t.Errorf("shows %+v", a.route.Get())
+	if a.route.page != pagePlugins {
+		t.Errorf("shows %+v", a.route)
 	}
 	runPost(t, ch)
 	if !a.installer.open.Get() || a.installer.pending == nil || a.installer.pending.Manifest.ID != "linked" {

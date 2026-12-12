@@ -337,13 +337,13 @@ func TestPlayStatsBarInspection(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing sample: %s", reading)
 		}
-		tt.Move(cell.X+cell.W/2, cell.Y+2)
+		tt.MoveTo(ui.Point{X: cell.X + cell.W/2, Y: cell.Y + 2})
 		// 柱子的辅助标签也包含读数；只有标题位置出现它才算预览成功。
 		if note, ok := tt.Find(reading); !ok || note.Y >= cell.Y || tt.HasText(peak) {
 			t.Fatalf("missing header preview for %q: %v", reading, tt.Texts())
 		}
 	}
-	tt.Move(1, 1)
+	tt.MoveTo(ui.Point{X: 1, Y: 1})
 	if !tt.HasText(peak) {
 		t.Fatal("leaving the plot did not restore the peak")
 	}
@@ -421,6 +421,6 @@ func TestPlayStatsPageFrame(t *testing.T) {
 	if !ok {
 		t.Fatal("yearly sample missing")
 	}
-	tt.Move(bar.X+bar.W/2, bar.Y+4)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + 4})
 	saveFrame(t, dir, "listening-stats-trend-hover-dark.png", tt.Image())
 }

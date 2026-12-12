@@ -229,7 +229,6 @@ func (a *app) playStatsPage() {
 	}
 
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
@@ -240,7 +239,6 @@ func (a *app) playStatsPage() {
 			ui.Row().Style(style.Wrap(true), style.Gap(12), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 				a.statsTabs(libraries, selected)
 				if localSelected {
-					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 					segmented((*int)(&a.statsPage.period), func(i int) { a.statsPage.period = playStatsPeriod(i) },
 						T("Today"), T("This week"), T("This month"), T("This year"), T("All")).Key("stats-period")
 				} else if active != nil && periodOptions != nil {
@@ -255,9 +253,6 @@ func (a *app) playStatsPage() {
 			}
 			body := ui.Column().Key(statsContentKey{selected, period}).Style(style.Gap(18))
 			if !c.Preferences().ReduceMotion {
-				// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-				// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-				// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 				body.Style(style.Enter(style.Opacity(0.35)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 170 * time.Millisecond}, Colors: true, Pose: true}))
 			}
 			body.Children(func() {
@@ -286,7 +281,6 @@ func (a *app) statsPageHeader(localSelected bool) {
 		}
 		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 			label := T("Open Review")
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(iconAlbum, label, p.text, p.bg).Key("stats-recap").Label(label).OnClick(func() {
 				a.openStatsRecap(a.statsPage.period)
 			})
@@ -318,11 +312,8 @@ func (a *app) statsTabs(libraries []*library, selected string) {
 			b.Children(func() {
 				ui.Text(label).Style(style.FontSize(14), style.FontWeight(650))
 				if active {
-					// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					line := ui.Box().Style(style.Position(style.Absolute), style.Bottom(0), style.Left(2), style.Right(2), style.Height(3), style.Radius(2), style.Background(p.accent)).PassThrough(true)
 					if !c.Preferences().ReduceMotion {
-						// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-						// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 						line.Style(ui.Animate(&ui.Transition{Match: statsTabUnderline{}, Animation: ui.Animation{Duration: 190 * time.Millisecond}}))
 					}
 				}
@@ -525,8 +516,6 @@ type statsSourceItem struct {
 
 // 保持图表和榜单的底色中性，强调色留给读数和当前选项。
 func (a *app) statsCard(key string, body func()) {
-	// TODO(mygo 1.0): .Border(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(a.pal.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key(key).Style(style.Radius(16), style.Padding(20), style.Gap(12), style.BorderWidth(1), style.BorderColor(a.pal.hairline), style.Background(a.pal.bg)).Children(body)
 }
 
@@ -537,12 +526,10 @@ func (a *app) statsCardTitle(title, note string) {
 func (a *app) statsCardTitleExtra(title, note string, extra func()) {
 	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 		ui.Text(title).Style(style.FontSize(18), style.FontWeight(700), style.LetterSpacing(-0.4))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if extra != nil {
 			ui.Row().Style(style.Gap(3)).Children(extra)
 		}
 		if note != "" {
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(note).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(a.pal.muted))
 		}
 	})
@@ -550,12 +537,10 @@ func (a *app) statsCardTitleExtra(title, note string, extra func()) {
 
 // 榜单可按时长或次数排；缺失次数的平台数据排到最后。
 func (a *app) statsSortChips() {
-	// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	for i, label := range []string{T("By time"), T("By plays")} {
 		active := (i == 1) == a.statsPage.sortByPlays
 		b := ui.ButtonBase().Key("stats-sort-"+strconv.Itoa(i)).Style(style.Height(24), style.Padding(0, 8, 0, 8), style.Radius(6)).Label(label)
 		if active {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			b.Style(style.Background(a.pal.press))
 		}
 		color := a.pal.muted
@@ -563,10 +548,8 @@ func (a *app) statsSortChips() {
 			color = a.pal.text
 		}
 		b.Children(func() {
-			// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(label).Style(style.FontSize(11), style.TextColor(color))
 		})
-		// TODO(mygo 1.0): this handler changes a.statsPage.sortByPlays, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		b.OnClick(func() {
 			a.statsPage.sortByPlays = i == 1
 			a.redraw()
@@ -617,7 +600,6 @@ func (a *app) statsHeroCard(key, title string, total, average *int64, meta strin
 	case len(metrics) > 0:
 		title, headline, metrics = metrics[0].label, metrics[0].value, metrics[1:]
 	}
-	// TODO(mygo 1.0): .Background(paper) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key(key).Style(style.Padding(22, 24), style.Radius(18), style.Overflow(style.Clip), style.Gap(6), style.Background(paper)).
 		Draw(func(painter *ui.Painter, r ui.Rect) {
 			// 唱片只占右侧，窄窗让出文字空间；刻纹不是数据，不随播放动画刷新。
@@ -638,21 +620,16 @@ func (a *app) statsHeroCard(key, title string, total, average *int64, meta strin
 				painter.Fill(circle(5), paper, 5)
 			})
 		}).Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(title).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(p.text))
 		a.statsBigNumber(headline, p.text)
 		if meta != "" {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(meta).Style(style.FontSize(13), style.TextColor(p.muted))
 		}
 		if len(metrics) > 0 {
 			ui.Row().Style(style.Wrap(true), style.Gap(8), style.Margin(10, 0, 0, 0)).Children(func() {
 				for i, m := range metrics {
-					// TODO(mygo 1.0): .Background(p.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Row().Key(i).Style(style.Padding(5, 11), style.Gap(7), style.Align(style.Baseline), style.Radius(99), style.Background(p.bg)).Children(func() {
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(m.label).Style(style.FontSize(12), style.TextColor(p.muted))
-						// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(m.value).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(p.text), style.FontFeatures("tnum"))
 					})
 				}
@@ -663,7 +640,6 @@ func (a *app) statsHeroCard(key, title string, total, average *int64, meta strin
 
 // 时长按 token 拆开：数字大、单位小，读起来是一个数而不是一句话。
 func (a *app) statsBigNumber(value string, ink style.Color) {
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if value == T("Less than a minute") {
 		ui.Text(value).Style(style.FontSize(30), style.FontWeight(700), style.TextColor(ink))
 		return
@@ -673,10 +649,7 @@ func (a *app) statsBigNumber(value string, ink style.Color) {
 		for _, token := range strings.Fields(value) {
 			text := ui.Text(token + " ")
 			if _, err := strconv.Atoi(token); err != nil {
-				// TODO(mygo 1.0): .TextColor is an attribute now: put s.TextColor(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .FontWeight is an attribute now: put s.FontWeight(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .FontSize is an attribute now: put s.FontSize(…) in the element's Style, given a signal or a function of the state
-				text.FontSize(18).FontWeight(550).TextColor(ink.Alpha(0.82))
+				text.Style(style.FontSize(18), style.FontWeight(550), style.TextColor(ink.Alpha(0.82)))
 			}
 		}
 	})
@@ -708,24 +681,26 @@ func (a *app) statsCalendarCard(days []playStatsDay, year int) {
 	a.statsCard("stats-calendar", func() {
 		header := ui.Column()
 		note := strconv.Itoa(year)
+		day := ui.NewSignal(-1)
 		// 月份刻度和热力格共享同一列宽；宽窗不能只把格子居中。
-		// TODO(mygo 1.0): .MaxWidth(float32(columns*14 - 2)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.MaxWidth(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(float32(columns*14-2)), style.AlignSelf(style.Center), style.Gap(6)).Children(func() {
 			a.statsCalendarMonths(jan, offset, columns)
-			if i := a.statsCalendar(values, offset, columns); i >= 0 {
-				note = Tf("%s · %s", jan.AddDate(0, 0, i-offset).Format(time.DateOnly), statsBarDuration(values[i]))
-			}
+			a.statsCalendar(values, offset, columns, day)
 		})
-		// 标题先占位，命中后再填内容；格子和读数在同一帧切换。
-		header.Children(func() { a.statsCardTitle(T("Listening Calendar"), note) })
+		header.Children(func() {
+			ui.Dynamic(func() {
+				label := note
+				if i := day.Get(); i >= 0 {
+					label = Tf("%s · %s", jan.AddDate(0, 0, i-offset).Format(time.DateOnly), statsBarDuration(values[i]))
+				}
+				a.statsCardTitle(T("Listening Calendar"), label)
+			})
+		})
 		ui.Row().Style(style.Align(style.Center), style.Gap(4), style.Justify(style.End)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Less")).Style(style.FontSize(10), style.TextColor(a.pal.muted))
 			for level := 0; level < 5; level++ {
-				// TODO(mygo 1.0): .Background(a.calendarFill(level)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Width(9), style.Height(9), style.Radius(2), style.Background(a.calendarFill(level)))
 			}
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("More plays")).Style(style.FontSize(10), style.TextColor(a.pal.muted))
 		})
 	})
@@ -738,8 +713,6 @@ func (a *app) statsCalendarMonths(jan time.Time, offset, columns int) {
 			day := jan.AddDate(0, int(month)-1, 0)
 			col := (offset + day.YearDay() - 1) / 7
 			left := float32(col) / float32(columns) * 100
-			// TODO(mygo 1.0): .LeftPercent(left) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.LeftPercent(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T([]string{"Jan", "Apr", "Jul", "Oct"}[i])).Style(style.Position(style.Absolute), style.Left(style.Percent(left)), style.FontSize(10), style.TextColor(a.pal.muted))
 		}
 	})
@@ -768,15 +741,16 @@ func calendarDayAt(r ui.Rect, x, y float32, columns, first, end int) int {
 	return i
 }
 
-func (a *app) statsCalendar(values []int64, first, columns int) int {
+func (a *app) statsCalendar(values []int64, first, columns int, hot *ui.Signal[int]) {
 	maxDay := maxInt64(values)
 	grid := ui.Box().Style(style.Height(96)).Label(T("Daily duration"))
-	hot := -1
-	// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if x, y, over := grid.PointerPosition(); over && grid.Hovered() {
-		hot = calendarDayAt(grid.Bounds(), x, y, columns, first, len(values))
-	}
+	grid.OnPointerMove(func(x, y float32) { hot.Set(calendarDayAt(grid.Bounds(), x, y, columns, first, len(values))) })
+	grid.OnHover(func(in bool) {
+		if !in {
+			hot.Set(-1)
+		}
+	})
+	ui.Effect(func() { hot.Get(); grid.Repaint() })
 	grid.Draw(func(p *ui.Painter, r ui.Rect) {
 		size, left := calendarGeometry(r, columns)
 		if size <= 0 {
@@ -800,12 +774,11 @@ func (a *app) statsCalendar(values []int64, first, columns int) int {
 			y := r.Y + float32(i%7)*(size+statsDayGap)
 			cell := ui.Rect{X: x, Y: y, W: size, H: size}
 			p.Fill(cell, a.calendarFill(level), 2)
-			if i == hot {
+			if i == hot.Peek() {
 				p.Border(cell, a.pal.text, 1.75, 2)
 			}
 		}
 	})
-	return hot
 }
 
 func (a *app) calendarFill(level int) style.Color {
@@ -852,7 +825,6 @@ func (a *app) statsSongsCard(key string, items []statsRowItem) {
 		ui.Column().Children(func() {
 			for i, item := range items[:min(10, len(items))] {
 				if i > 0 {
-					// TODO(mygo 1.0): .Background(a.pal.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Height(1), style.Background(a.pal.hairline))
 				}
 				a.statsSongRow(key+strconv.Itoa(i), i, item)
@@ -873,18 +845,15 @@ func (a *app) statsSongRow(key string, index int, item statsRowItem) {
 		if index == 0 {
 			rank = p.accent
 		}
-		// TODO(mygo 1.0): .TextColor(rank) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(Tf("%02d", index+1)).Style(style.Width(24), style.FontSize(15), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(rank))
 		a.cover(item.Cover, 80, 36, 6)
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 			ui.Text(item.Name).Style(style.FontSize(15), style.FontWeight(650), style.SingleLine(true))
 			if item.Artist != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(item.Artist).Style(style.FontSize(11.5), style.TextColor(p.muted), style.SingleLine(true))
 			}
 		})
 		if item.Plays > 0 {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(pluralPlays(item.Plays)).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 		}
 		if item.Ms > 0 {
@@ -899,10 +868,8 @@ func (a *app) statsArtistsCard(key string, items []statsRowItem) {
 	}
 	a.statsCard(key, func() {
 		a.statsCardTitle(T("Top Artists"), "")
-		// TODO(mygo 1.0): .Columns(a.statsShelfColumns(len(items))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Columns(style.Repeat(a.statsShelfColumns(len(items)), style.Fr(1))), style.Gap(10)).Children(func() {
-			for i, item := range items[:min(6, len(items))] {
-				// TODO(mygo 1.0): statsShelfTile no longer takes a context: give the key to the element it makes with .Key
+			for _, item := range items[:min(6, len(items))] {
 				card := a.statsShelfTile().Style(style.Direction(style.Vertical), style.Padding(14), style.Gap(5))
 				if item.ID != "" && item.Source != "" {
 					card.OnClick(func() { a.openStatsArtist(item) })
@@ -912,20 +879,16 @@ func (a *app) statsArtistsCard(key string, items []statsRowItem) {
 						if item.Cover != "" {
 							a.cover(item.Cover, 96, 34, 17)
 						} else {
-							// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Box().Style(style.Width(34), style.Height(34), style.Radius(17), style.Align(style.Center), style.Justify(style.Center), style.Background(a.pal.hover)).Children(func() {
-								// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(initialLetter(item.Name)).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(a.pal.accent))
 							})
 						}
 						ui.Text(item.Name).Style(style.Shrink(1), style.MinWidth(0), style.FontSize(15), style.FontWeight(650), style.SingleLine(true))
 					})
 					if item.Ms > 0 {
-						// TODO(mygo 1.0): .TextColor(a.pal.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(formatListenDuration(item.Ms)).Style(style.FontSize(13), style.TextColor(a.pal.text))
 					}
 					if item.Plays > 0 {
-						// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(pluralPlays(item.Plays)).Style(style.FontSize(12), style.TextColor(a.pal.muted))
 					}
 				})
@@ -938,19 +901,12 @@ func (a *app) statsArtistsCard(key string, items []statsRowItem) {
 func (a *app) statsShelfTile() ui.Element {
 	c := ui.Current()
 	slot := ui.Column()
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hot := slot.Hovered()
 	var tile ui.Element
 	slot.Children(func() {
-		// TODO(mygo 1.0): .Background(a.pal.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		tile = ui.Box().Style(style.Grow(1), style.Radius(10), style.Background(a.pal.sidebar))
+		tile = ui.Box().Style(style.Grow(1), style.Radius(10), style.Background(a.pal.sidebar), style.Hover(style.Background(a.pal.sidebar.Mix(a.pal.accent, 0.08))))
 	})
-	if hot {
-		tile.Style(style.Background(a.pal.sidebar.Mix(a.pal.accent, 0.08)))
-	}
 	if !c.Preferences().ReduceMotion {
-		// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-		tile.Translate(0, -2*slot.AnimateTo("lift", b2f(hot), ui.Animation{Duration: 140 * time.Millisecond}))
+		tile.Style(style.Hover(style.Translate(0, -2)), ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: 140 * time.Millisecond}}))
 	}
 	return tile
 }
@@ -1041,10 +997,8 @@ func (a *app) statsAlbumsCard(key string, items []statsRowItem) {
 	}
 	a.statsCard(key, func() {
 		a.statsCardTitle(T("Top Albums"), "")
-		// TODO(mygo 1.0): .Columns(a.statsShelfColumns(len(items))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Columns(style.Repeat(a.statsShelfColumns(len(items)), style.Fr(1))), style.Gap(10)).Children(func() {
-			for i, item := range items[:min(6, len(items))] {
-				// TODO(mygo 1.0): statsShelfTile no longer takes a context: give the key to the element it makes with .Key
+			for _, item := range items[:min(6, len(items))] {
 				card := a.statsShelfTile().Style(style.Direction(style.Horizontal), style.Padding(9), style.Gap(10), style.Align(style.Center))
 				if item.ID != "" && item.Source != "" {
 					card.OnClick(func() { a.openStatsAlbum(item) })
@@ -1054,10 +1008,8 @@ func (a *app) statsAlbumsCard(key string, items []statsRowItem) {
 					ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 						ui.Text(item.Name).Style(style.FontSize(14), style.FontWeight(650), style.SingleLine(true))
 						if item.Artist != "" {
-							// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(item.Artist).Style(style.FontSize(12), style.TextColor(a.pal.muted), style.SingleLine(true))
 						}
-						// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 						ui.Text(formatListenDuration(item.Ms)).Style(style.FontSize(12), style.TextColor(a.pal.muted))
 					})
 				})
@@ -1080,12 +1032,9 @@ func (a *app) statsSourcesCard(items []statsSourceItem, total int64) {
 			ui.Column().Key(item.Name).Style(style.Gap(5)).Children(func() {
 				ui.Row().Style(style.Align(style.Center)).Children(func() {
 					ui.Text(item.Name).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true), style.FontSize(13))
-					// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(Tf("%d%% · %s", int(frac*100+0.5), formatListenDuration(item.Ms))).Style(style.FontSize(12), style.TextColor(a.pal.muted))
 				})
-				// TODO(mygo 1.0): .Background(a.pal.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Height(5), style.Radius(3), style.Background(a.pal.hover)).Children(func() {
-					// TODO(mygo 1.0): .Background(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Box().Style(style.Width(style.Percent(frac*100)), style.Height(5), style.Radius(3), style.Background(a.pal.accent))
 				})
 			})
@@ -1096,10 +1045,8 @@ func (a *app) statsSourcesCard(items []statsSourceItem, total int64) {
 func (a *app) statsEmptyPanel() {
 	a.statsCard("stats-empty", func() {
 		ui.Column().Style(style.Gap(6), style.Padding(24, 0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconCharts).Style(style.Width(28), style.Height(28), style.TextColor(a.pal.faint))
 			ui.Text(T("No listening history yet")).Style(style.FontSize(15), style.FontWeight(650), style.Margin(4, 0, 0, 0))
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Play a few songs and they will show up here")).Style(style.FontSize(12), style.TextColor(a.pal.muted))
 		})
 	})
@@ -1108,9 +1055,7 @@ func (a *app) statsEmptyPanel() {
 func (a *app) statsLoadingPanel() {
 	a.statsCard("stats-loading", func() {
 		ui.Column().Style(style.Gap(12), style.Padding(28, 0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Spinner().Style(style.FontSize(18), style.TextColor(a.pal.accent)).Label(T("Loading listening stats"))
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Loading listening stats")).Style(style.FontSize(12), style.TextColor(a.pal.muted))
 		})
 	})
@@ -1119,7 +1064,6 @@ func (a *app) statsLoadingPanel() {
 func (a *app) statsErrorPanel(message string, retry func()) {
 	a.statsCard("stats-error", func() {
 		ui.Column().Style(style.Gap(12), style.Padding(12, 0)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(message).Style(style.FontSize(13), style.TextColor(a.pal.muted))
 			ui.Button(T("Retry")).Key("stats-retry").OnClick(retry)
 		})
@@ -1148,34 +1092,34 @@ func (a *app) statsBars(title, note string, values []int64, labels []string, hei
 	p := a.pal
 	header := ui.Column()
 	hot := statsPlot(values, labels, height, at, p.accent, p.accent.Mix(p.bg, 0.42), p.hairline, p.muted)
-	if hot != "" {
-		note = hot
-	}
-	header.Children(func() { a.statsCardTitle(title, note) })
+	header.Children(func() {
+		ui.Dynamic(func() {
+			label := hot()
+			if label == "" {
+				label = note
+			}
+			a.statsCardTitle(title, label)
+		})
+	})
 }
 
-// 柱子共用一个进度，命中范围按整列算，零时长也能读数。
-func statsPlot(values []int64, labels []string, height float32, at int, strong, normal, grid, dim style.Color) string {
+func statsPlot(values []int64, labels []string, height float32, at int, strong, normal, grid, dim style.Color) func() string {
 	c := ui.Current()
 	if len(values) == 0 {
-		return ""
+		return func() string { return "" }
 	}
 	maxValue := maxInt64(values)
 	plot := ui.Row().Style(style.Height(height))
-	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	seen := ui.NewSignal(false)
-	if !seen.Get() {
-		// TODO(mygo 1.0): .InView takes ui.InViewOptions{Amount, Margin} and returns a ui.Reader[bool] in 1.0: read it with Get in a binding
-		seen.Set(c.Preferences().ReduceMotion || plot.InView())
-	}
-	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	progress := plot.AnimateTo("grow", b2f(seen.Get()), ui.Animation{Duration: 380 * time.Millisecond})
-	hot := -1
-	// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if x, _, over := plot.PointerPosition(); over && plot.Hovered() && plot.Bounds().W > 0 {
-		hot = min(len(values)-1, int(x/plot.Bounds().W*float32(len(values))))
-	}
+	visible := plot.InView(ui.InViewOptions{Amount: 0.1})
+	progress := ui.NewAnimated(0, ui.Animation{Duration: 380 * time.Millisecond})
+	ui.Watch(visible.Get, func(in, _ bool) {
+		if c.Preferences().ReduceMotion {
+			progress.Jump(1)
+		} else if in {
+			progress.Set(1)
+		}
+	})
+	hot := ui.NewSignal(-1)
 	plot.Draw(func(painter *ui.Painter, r ui.Rect) {
 		for _, level := range []float32{0, 0.5, 1} {
 			painter.Fill(ui.Rect{X: r.X, Y: r.Y + level*height, W: r.W, H: 1}, grid, 0)
@@ -1187,21 +1131,25 @@ func statsPlot(values []int64, labels []string, height float32, at int, strong, 
 			if value > 0 {
 				h = max(3, height*float32(value)/float32(maxValue))
 				fill = normal
-				if hot < 0 && value == maxValue {
-					fill = strong
-				}
 			}
 			cell := ui.Column().Key(i).Style(style.Height(height), style.Basis(0), style.Grow(1), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center))
-			if i == hot {
-				fill = strong
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				// TODO(mygo 1.0): .Radius is an attribute now: put s.Radius(…) in the element's Style, given a signal or a function of the state
-				cell.Style(style.Radius(4)).Background(strong.Alpha(0.12))
+			cell.OnHover(func(on bool) {
+				if on {
+					hot.Set(i)
+				} else if hot.Peek() == i {
+					hot.Set(-1)
+				}
+			}).Style(style.Radius(4), style.Hover(style.Background(strong.Alpha(0.12))))
+			color := func() style.Color {
+				if i == hot.Get() || hot.Get() < 0 && value > 0 && value == maxValue {
+					return strong
+				}
+				return fill
 			}
-			phase := clamp01(progress*1.3 - 0.3*float32(i)/float32(max(1, len(values)-1)))
 			cell.Label(Tf("%s · %s", labels[i], statsBarDuration(value))).Children(func() {
-				// TODO(mygo 1.0): .Height(2 + (h-2)*phase) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Box().Style(style.Width(style.Percent(62)), style.MaxWidth(30), style.Height(2+(h-2)*phase), style.Background(fill), style.Radius(4, 4, 0, 0))
+				ui.Box().Style(style.Width(style.Percent(62)), style.MaxWidth(30), style.Height(func() float32 {
+					return 2 + (h-2)*clamp01(progress.Get()*1.3-0.3*float32(i)/float32(max(1, len(values)-1)))
+				}), style.Background(color), style.Radius(4, 4, 0, 0))
 			})
 		}
 	})
@@ -1218,22 +1166,20 @@ func statsPlot(values []int64, labels []string, height float32, at int, strong, 
 			tick := ui.Text(label).Style(style.Position(style.Absolute), style.FontSize(11), style.TextColor(dim), style.SingleLine(true))
 			switch {
 			case i == 0 && len(labels) > 7:
-				// TODO(mygo 1.0): .Left is an attribute now: put s.Left(…) in the element's Style, given a signal or a function of the state
-				tick.Left(0)
+				tick.Style(style.Left(0))
 			case i == len(labels)-1 && len(labels) > 7:
-				// TODO(mygo 1.0): .Right is an attribute now: put s.Right(…) in the element's Style, given a signal or a function of the state
-				tick.Right(0)
+				tick.Style(style.Right(0))
 			default:
-				// TODO(mygo 1.0): transforms are attributes in 1.0 (s.TranslatePercent(x, y)), animated with ui.Animate(…)
-				// TODO(mygo 1.0): .LeftPercent is an attribute now: put s.LeftPercent(…) in the element's Style, given a signal or a function of the state
-				tick.LeftPercent(pos).TranslatePercent(-50, 0)
+				tick.Style(style.Left(style.Percent(pos))).Style(style.TranslatePercent(-50, 0))
 			}
 		}
 	})
-	if hot >= 0 {
-		return Tf("%s · %s", labels[hot], statsBarDuration(values[hot]))
+	return func() string {
+		if i := hot.Get(); i >= 0 {
+			return Tf("%s · %s", labels[i], statsBarDuration(values[i]))
+		}
+		return ""
 	}
-	return ""
 }
 
 func statsChartData(sum playStatsSum, period playStatsPeriod, now time.Time) ([]int64, []string, int) {

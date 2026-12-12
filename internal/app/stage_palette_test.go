@@ -33,7 +33,7 @@ func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Move(600, 200)
+	tt.MoveTo(ui.Point{X: 600, Y: 200})
 	settled(tt)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)

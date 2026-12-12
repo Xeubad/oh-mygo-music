@@ -158,7 +158,7 @@ func TestAutoUpdateAsksBeforeNewPermissions(t *testing.T) {
 	a.autoUpdatePlugins()
 	wait(t, fetched, "the download")
 	until(t, ch, func() bool { return !a.installer.updating["gh"] })
-	if a.installer.open || a.installer.pending != nil {
+	if ensureSignal(&a.installer.open).Peek() || a.installer.pending != nil {
 		t.Error("asked about the new permissions without the listener starting it")
 	}
 	if a.settings.PluginUpdates["gh"] == "" {

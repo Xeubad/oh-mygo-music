@@ -52,7 +52,6 @@ func playlistMatch(query, name string) bool {
 	return pinyinContains(name, q)
 }
 
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 // playlistPickState is the dialog that puts songs in one of the listener's
 // playlists: searchable for a long list, which a submenu overflowed, and
 // saying which playlists the songs are already in.
@@ -119,10 +118,8 @@ func (a *app) playlistPickView() {
 		return
 	}
 	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
 		w, h := sz.Width, sz.Height
 		// 深色下内容底与遮罩几乎同色，用侧栏底色把面板托起来。
@@ -130,29 +127,25 @@ func (a *app) playlistPickView() {
 		if p.dark {
 			surface = p.sidebar
 		}
-		panel.Style(s.Width(min(520, max(1, w-40)))).Padding(18).Gap(12).Radius(18).
-			Background(surface).Border(1, p.hairline).Shadow(0, 24, 60, -12, s.RGBA(0, 0, 0, 0.4))
+		panel.Style(s.Width(min(520, max(1, w-40))), s.Padding(18), s.Gap(12), s.Radius(18),
+			s.Background(surface), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)}))
 		ui.Row().Key("title").Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text(T("Add to Playlist")).Style(s.FontSize(16), s.FontWeight(700), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			iconButton(iconX, 16, p.muted, T("Close")).Key("close").OnClick(func() { ensureSignal(&d.open).Set(false) })
 		})
-		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.query in a *ui.Signal and pass it
-		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-		ui.TextInput(&d.query).Placeholder(T("Search Playlists")).Key("search").Ref(&d.box).
+		draftInput(&d.query).Placeholder(T("Search Playlists")).Key("search").Ref(&d.box).
 			Label(T("Search Playlists")).Style(s.FontSize(13))
 		query := strings.ToLower(strings.TrimSpace(d.query))
 		shown := 0
-		// TODO(mygo 1.0): .Height(float32(min(520, max(220, h-240)))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.ScrollView().Key("playlists").Style(s.Height(float32(min(520, max(220, h-240))))).Children(func() {
 			if lib.can("createPlaylist") && lib == a.library && len(d.tracks) == 1 &&
 				(query == "" || playlistMatch(query, T("New Playlist…"))) {
 				shown++
-				if a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false) {
+				a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false).OnClick(func() {
 					tr := d.tracks[0]
 					ensureSignal(&d.open).Set(false)
 					a.newPlaylist(&tr)
-				}
+				})
 			}
 			for _, pl := range playlistPickChoices(lib, query) {
 				shown++
@@ -161,7 +154,7 @@ func (a *app) playlistPickView() {
 				if pl.TrackCount > 0 {
 					note = Tf("%d songs", pl.TrackCount)
 				}
-				if a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added) {
+				a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added).OnClick(func() {
 					pid := pl.ID
 					tracks := slices.Clone(d.tracks)
 					ensureSignal(&d.open).Set(false)
@@ -170,10 +163,9 @@ func (a *app) playlistPickView() {
 					} else {
 						a.batchPlaylistTracks(lib, pid, tracks, false)
 					}
-				}
+				})
 			}
 			if shown == 0 {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("No playlists match")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
 			}
 		})
@@ -183,7 +175,7 @@ func (a *app) playlistPickView() {
 
 // playlistPickRow draws one choice of the dialog; it reports a click on one
 // the songs aren't in yet. A playlist shows its cover, the row taller for it.
-func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, label, note string, added bool) bool {
+func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, label, note string, added bool) ui.Element {
 	b := ui.ButtonBase().Key("pick-"+key).Style(s.Height(56), s.Radius(10), s.Padding(0, 12, 0, 12), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label).Disabled(added)
 	if !added {
 		b.Style(s.Hover(s.Background(p.hover)))
@@ -193,26 +185,20 @@ func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, la
 		if imageURL != "" {
 			a.cover(imageURL, 96, 40, 8).Style(s.NoShrink(true))
 		} else {
-			// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(40), s.Height(40), s.Radius(8), s.Background(p.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(glyph).Style(s.Width(16), s.Height(16), s.TextColor(color))
 			})
 		}
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
 			if note != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(note).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
 			}
 		})
 		if added {
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.accent))
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Added")).Style(s.FontSize(11.5), s.TextColor(p.accent))
 		}
 	})
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	return !added && b.Clicked()
+	return b
 }

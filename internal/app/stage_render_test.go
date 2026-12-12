@@ -35,7 +35,7 @@ func stagePreviewSong() (*app, []lyrics.Line) {
 	lines := lyrics.FromSource(source)
 	a.pl.SetLyrics(lines)
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	return a, lines
 }
 
@@ -55,8 +55,8 @@ func TestStagePanelFrames(t *testing.T) {
 		a.pl.Seek(15900 * time.Millisecond)
 		a.webStageTheme(stageWebKey{light: !sample.dark}, songStagePalette{})
 		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
-		tt := ui.NewTesterWith(a.view, sample.width, sample.height, ui.TesterOptions{Dark: sample.dark})
-		tt.Move(float32(sample.width)/2, 180)
+		tt := ui.NewTesterWith(a.view, float32(sample.width), float32(sample.height), ui.TesterOptions{Dark: sample.dark})
+		tt.MoveTo(ui.Point{X: float32(sample.width) / 2, Y: 180})
 		settled(tt)
 		if err := tt.Click(T("Stage Style")); err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestStagePanelFrames(t *testing.T) {
 		saveFrame(t, dir, "stage-panel-"+sample.label+".png", tt.Image())
 		if sample.label == "light" {
 			if card, ok := tt.Find(T("Fume")); ok {
-				tt.Move(card.X+card.W/2, card.Y+card.H/2)
+				tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 				tt.Advance(950 * time.Millisecond)
 				saveFrame(t, dir, "stage-panel-preview.png", tt.Image())
 			}
@@ -93,7 +93,7 @@ func TestFoliaStageFrames(t *testing.T) {
 	a.storeStagePalette(a.stageSong(a.pl.Current()), songStagePalette{Version: 1, Colors: testStagePalette})
 	a.pl.Seek(15900 * time.Millisecond)
 	tt := ui.NewTesterWith(a.view, 1200, 800, ui.TesterOptions{Dark: true})
-	tt.Move(580, 200)
+	tt.MoveTo(ui.Point{X: 580, Y: 200})
 	settled(tt)
 	for _, style := range []string{"cadenza", "fume", "", "partita"} {
 		a.settings.StageStyle = style
@@ -136,7 +136,7 @@ func TestFoliaStageFrames(t *testing.T) {
 	entry.Cover = false
 	a.storeStagePalette(song, entry)
 	for _, size := range [][2]int{{900, 640}, {1200, 800}, {1750, 1160}} {
-		tt.SetSize(size[0], size[1])
+		tt.Resize(float32(size[0]), float32(size[1]))
 		for _, scale := range []float32{1, 1.25, 1.5} {
 			tt.SetScale(scale)
 			for _, style := range []string{"cadenza", "fume"} {
@@ -168,7 +168,7 @@ func TestFoliaStagePausesWithoutDrawing(t *testing.T) {
 			tt.Advance(2 * time.Second)
 			beforeB, beforeD := builds, draws
 			tt.Advance(10 * time.Second)
-			if builds != beforeB || draws != beforeD || tt.FramePending() {
+			if builds != beforeB || draws != beforeD || tt.FrameRequested() {
 				t.Fatalf("idle work: builds %d, draws %d", builds-beforeB, draws-beforeD)
 			}
 			a.pl.Hold(26 * time.Second)
@@ -197,14 +197,14 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	a, lines := stagePreviewSong()
 	a.pl.Seek(15900 * time.Millisecond)
 	tt := ui.NewTester(a.view, 900, 640)
-	tt.Move(450, 200)
+	tt.MoveTo(ui.Point{X: 450, Y: 200})
 	settled(tt)
 	for _, style := range []string{"Mindscape", "Fume"} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
 		// 样式面板按表现方式分组，场景组在首屏下方，先滚到窗口里再点。
-		tt.Scroll(450, 320, 0, 300)
+		tt.Scroll(ui.Point{X: 450, Y: 320}, 0, 300)
 		settled(tt)
 		if err := tt.Click(style); err != nil {
 			t.Fatal(err)
@@ -231,7 +231,7 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	if err := tt.Click("Stage Language"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Translated Lyrics"); err != nil {
+	if err := tt.Click("Translated Lyrics"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -284,7 +284,7 @@ func TestFoliaStageTransport(t *testing.T) {
 	a.pl.Attach(out)
 	defer out.Close()
 	tt := ui.NewTesterWith(a.view, 900, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Move(450, 200)
+	tt.MoveTo(ui.Point{X: 450, Y: 200})
 	settled(tt)
 	tt.Key(0, ui.KeySpace)
 	if a.pl.Playing() {
@@ -297,14 +297,14 @@ func TestFoliaStageTransport(t *testing.T) {
 	}
 	before := a.pl.Position()
 	x, y := bar.X+bar.W*.4, bar.Y+bar.H/2
-	tt.Press(bar.X+bar.W*.2, y)
-	tt.Move(x, y-18)
+	tt.Press(ui.Point{X: bar.X + bar.W*.2, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y - 18})
 	tt.Frame()
 	// 播放器暂停后位置仍可能随帧推进几毫秒；真正的拖动 seek 会跳到进度条 40% 处，差以秒计。
 	if d := a.pl.Position() - before; d > time.Second || d < -time.Second || a.pl.Current().ID != tr.ID {
 		t.Fatalf("seek occurred before release: %s → %s", before, a.pl.Position())
 	}
-	tt.Release(x, y-18)
+	tt.Release(ui.Point{X: x, Y: y - 18})
 	tt.Frame()
 	if a.pl.Position() <= before || a.pl.Current().ID != tr.ID {
 		t.Fatal("release did not seek the same track")

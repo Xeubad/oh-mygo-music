@@ -41,7 +41,7 @@ func TestWallKeyboardNavigation(t *testing.T) {
 		t.Fatalf("Enter expanded %d (open %v), want the focused %d", ws.expID, ws.expanded, ws.focusID)
 	}
 	// 按下指针后，墙交还给鼠标。
-	tt.Press(600, 400)
+	tt.Press(ui.Point{X: 600, Y: 400}, 0)
 	if ws.focusSet {
 		t.Fatal("the pointer did not take the wall back from the keyboard")
 	}

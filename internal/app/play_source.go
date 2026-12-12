@@ -81,7 +81,6 @@ func (a *app) playSourceBar() {
 		ui.Icon(iconQueue).Style(s.Width(14), s.Height(14), s.TextColor(white.Alpha(0.55)))
 		ui.Text(label).Style(s.FontSize(12), s.FontWeight(550), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
 	})
-	// TODO(mygo 1.0): this handler changes a.locate, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
 		a.open(src.r)
 		a.locate = &locateRequest{r: src.r, row: src.row}

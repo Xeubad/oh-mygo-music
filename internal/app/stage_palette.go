@@ -72,6 +72,8 @@ func (a *app) songStagePalette(song stageSong) songStagePalette {
 }
 
 func (a *app) storeStagePalette(song stageSong, entry songStagePalette) error {
+	// 暂停时没有下一帧可等，配色和舞台样式也要立刻生效。
+	defer bump(a.settingsRev)
 	if song.key == "" {
 		if song == a.stageSong(a.pl.Current()) {
 			a.stagePalette.temporaryFor, a.stagePalette.temporary = song, entry
@@ -122,7 +124,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	coverLabel := T("Use Cover Colors")
 	savedLabel := T("Use Saved Colors")
 	cover := menu.Item(coverLabel).Radio(!exists || entry.Cover)
-	if cover.Chosen() {
+	cover.OnClick(func() {
 		if job != nil {
 			job.useWhenReady = false
 		}
@@ -132,12 +134,12 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 				a.toast = T("Colors applied for this session; could not save")
 			}
 		}
-	}
+	})
 	selected, selectedLabel := cover, coverLabel
 	active := songStagePalette{}
 	if exists {
 		saved := menu.Item(savedLabel).Radio(!entry.Cover)
-		if saved.Chosen() {
+		saved.OnClick(func() {
 			if job != nil {
 				job.useWhenReady = true
 			}
@@ -145,7 +147,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 			if a.storeStagePalette(song, entry) != nil {
 				a.toast = T("Colors applied for this session; could not save")
 			}
-		}
+		})
 		if !entry.Cover {
 			selected, selectedLabel, active = saved, savedLabel, entry
 		}
@@ -155,34 +157,25 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	line, word := stagePaletteSample(a.stageLyrics(tr, lines), active.Theme)
 	// 在当前选项里显示实际颜色；禁用菜单项会把整张色样一起调灰。
 	selected.Content(func(item ui.MenuItemContent) {
-		c := item.Context
-		ui.Column(c).Style(mygostyle.Gap(6), mygostyle.Padding(4, 0)).Children(func() {
-			ui.Row(c).Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(item.Text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(c, selectedLabel).Style(mygostyle.FontSize(13), mygostyle.TextColor(item.Text), mygostyle.Grow(1))
+		ui.Column().Style(mygostyle.Gap(6), mygostyle.Padding(4, 0)).Children(func() {
+			ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Text(selectedLabel).Style(mygostyle.FontSize(13), mygostyle.Grow(1))
 				for i, color := range []mygostyle.Color{ink.bg, ink.primary, ink.secondary, ink.accent} {
-					// TODO(mygo 1.0): .Background(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .Border(item.Muted.Alpha(0.45)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-					ui.Box().Key(i).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Radius(4), mygostyle.Background(color), mygostyle.BorderWidth(1), mygostyle.BorderColor(item.Muted.Alpha(0.45)))
+					ui.Box().Key(i).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Radius(4), mygostyle.Background(color), mygostyle.BorderWidth(1), mygostyle.BorderColor(a.pal.muted.Alpha(0.45)))
 				}
 			})
 			if word.Word != "" {
 				before, after, _ := strings.Cut(line, word.Word)
-				// TODO(mygo 1.0): .Background(ink.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(ink.primary) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Spans([]ui.Span{c}).Style(mygostyle.Padding(7, 9), mygostyle.Radius(6), mygostyle.Background(ink.bg), mygostyle.FontSize(13), mygostyle.TextColor(ink.primary)).
-					Children(func() {
-						ui.Text(c, before)
-						// TODO(mygo 1.0): .TextColor(readableOn(ink.bg, mygostyle.Hex(word.Color))) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(c, word.Word).Style(mygostyle.TextColor(readableOn(ink.bg, mygostyle.Hex(word.Color))), mygostyle.FontWeight(650))
-						ui.Text(c, after)
-					})
+				ui.Spans([]ui.Span{
+					{Text: before},
+					{Text: word.Word, Style: mygostyle.Of(mygostyle.TextColor(readableOn(ink.bg, mygostyle.Hex(word.Color))), mygostyle.FontWeight(650))},
+					{Text: after},
+				}).Style(mygostyle.Padding(7, 9), mygostyle.Radius(6), mygostyle.Background(ink.bg), mygostyle.FontSize(13), mygostyle.TextColor(ink.primary))
 			}
 		})
 	})
 	menu.Separator()
 	if strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
-		// TODO(mygo 1.0): this handler changes a.settingsPage, a.settingsQuery, a.stagePanelOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		menu.Item(T("Configure AI Connection")).OnClick(func() {
 			a.settingsPage, a.settingsQuery = "ai", ""
 			a.stagePanelOpen.Set(false)
@@ -191,7 +184,6 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 		return
 	}
 	include := a.stagePalette.excerptFor == song
-	// TODO(mygo 1.0): this handler changes a.stagePalette.excerptFor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	menu.Item(T("Include Lyric Excerpt")).Subtitle(T("Up to 8 lines and 300 characters")).Checked(include).Disabled(job != nil || len(lines) == 0).OnClick(func() {
 		a.stagePalette.excerptFor = song
 		if include {

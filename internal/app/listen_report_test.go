@@ -115,7 +115,7 @@ func listenReportTester(a *app, width, height int) (*ui.Tester, ui.Rect) {
 	tt := ui.NewTester(func() {
 		viewport = listenViewport(a)
 		a.view()
-	}, width, height)
+	}, float32(width), float32(height))
 	settled(tt)
 	return tt, viewport
 }
@@ -124,7 +124,6 @@ func listenViewport(a *app) ui.Rect {
 	// 内容从悬浮顶栏和播放栏底下滚过；只在两者之间点击和找目标。
 	c := ui.Current()
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, h := sz.Width, sz.Height
 	return ui.Rect{X: sidebarWidth, Y: top, W: w - sidebarWidth, H: h - top - bottom}
@@ -143,7 +142,7 @@ func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.AccessR
 		if ok && !node.Offscreen && listenVisible(viewport, node.Bounds) {
 			return node
 		}
-		tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, viewport.H/2)
+		tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, viewport.H/2)
 		settled(tt)
 	}
 	t.Fatalf("沿报告向下滚动后，仍未看见 %q（角色 %v）", label, role)
@@ -151,7 +150,7 @@ func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.AccessR
 }
 
 func clickListen(tt *ui.Tester, r ui.Rect) {
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	settled(tt)
 }
 
@@ -180,7 +179,7 @@ func TestListenReportPeriodAndBarDetail(t *testing.T) {
 		bar := scrollListen(t, tt, viewport, ui.RoleButton, item.label+"，"+item.text)
 		clickListen(tt, bar.Bounds)
 		// 移出图表，确认明细是点击后的选择，而不是指针停留的提示。
-		tt.Move(viewport.X/2, viewport.Y/2)
+		tt.MoveTo(ui.Point{X: viewport.X / 2, Y: viewport.Y / 2})
 		settled(tt)
 		if detail, ok := tt.AccessByRole(ui.RoleText, item.text); !ok || !listenVisible(viewport, detail.Bounds) {
 			t.Fatalf("点击 %s 后未显示对应时长 %s", item.label, item.text)
@@ -255,8 +254,8 @@ func TestListenReportFrames(t *testing.T) {
 				heading := scrollListen(t, tt, viewport, ui.RoleText, "最近一周报告")
 				saveFrame(t, dir, "listen-report-years.png", tt.Image())
 				// 把周报标题对齐到可读区域顶部，截图同时覆盖偏好卡和时段图。
-				tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, heading.Bounds.Y-viewport.Y-16)
-				tt.Move(viewport.X/2, viewport.Y/2)
+				tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, heading.Bounds.Y-viewport.Y-16)
+				tt.MoveTo(ui.Point{X: viewport.X / 2, Y: viewport.Y / 2})
 				settled(tt)
 				saveFrame(t, dir, "listen-report-weekly.png", tt.Image())
 				scrollListen(t, tt, viewport, ui.RoleGroup, "山谷来信")

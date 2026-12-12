@@ -22,28 +22,27 @@ func (a *app) playbackSwitchButton(tr *music.Track, fb player.PlaybackFeedback, 
 	}
 	btn := ui.ButtonBase().Key("switch-source").Style(s.Height(24), s.Padding(0, 8, 0, 8), s.Radius(6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(bg), s.TextColor(fg)).Label(T("Switch source"))
 	btn.Children(func() { ui.Text(T("Switch source")).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true)) })
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	if !btn.Clicked() {
-		return
-	}
-	a.playbackDetailsOpen = false
-	d := &playbackSwitchDialog{failure: fb}
-	d.search.query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
-	d.search.kind = music.SearchTracks
-	a.playbackSwitch = d
-	for _, lib := range a.libs {
-		// 外部播放器可能另行接管队列，此处只提供应用内可验证的音频。
-		if lib.id != tr.Source && lib.id != fb.Source && lib.can("search") && lib.can("stream") && lib.src.Info().Playback != music.PlaybackRemote {
-			g := &crossGroup{lib: lib, epoch: lib.pageEpoch, page: paged{loading: true}}
-			d.search.groups = append(d.search.groups, g)
-			go a.loadCrossGroup(&d.search, g, 0, func() bool {
-				return a.playbackSwitch == d && a.libraryCurrent(lib, g.epoch) && a.playbackSwitchCurrent(d)
-			}, func(err error) string {
-				a.sourceResult(lib, "Search", err)
-				return T("The search failed")
-			})
+	btn.OnClick(func() {
+		a.playbackDetailsOpen = false
+		d := &playbackSwitchDialog{failure: fb}
+		d.search.query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
+		d.search.kind = music.SearchTracks
+		a.playbackSwitch = d
+		bump(a.candidatesRev)
+		for _, lib := range a.libs {
+			// 外部播放器可能另行接管队列，此处只提供应用内可验证的音频。
+			if lib.id != tr.Source && lib.id != fb.Source && lib.can("search") && lib.can("stream") && lib.src.Info().Playback != music.PlaybackRemote {
+				g := &crossGroup{lib: lib, epoch: lib.pageEpoch, page: paged{loading: true}}
+				d.search.groups = append(d.search.groups, g)
+				go a.loadCrossGroup(&d.search, g, 0, func() bool {
+					return a.playbackSwitch == d && a.libraryCurrent(lib, g.epoch) && a.playbackSwitchCurrent(d)
+				}, func(err error) string {
+					a.sourceResult(lib, "Search", err)
+					return T("The search failed")
+				})
+			}
 		}
-	}
+	})
 }
 
 func (a *app) playbackSwitchCurrent(d *playbackSwitchDialog) bool {
@@ -51,89 +50,93 @@ func (a *app) playbackSwitchCurrent(d *playbackSwitchDialog) bool {
 }
 
 func (a *app) playbackSwitchView() {
-	c := ui.Current()
-	d := a.playbackSwitch
-	open := ui.NewSignal(d != nil && a.playbackSwitchCurrent(d))
-	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		sz := c.Size().Get()
-		w, h := sz.Width, sz.Height
-		panel.Style(s.Width(min(480, w-24))).Height(min(380, h-24)).Padding(16).Gap(10).Radius(12).
-			Background(p.bg).Border(1, p.hairline).Label(T("Switch source"))
-		panel.Children(func() {
-			ui.Text(T("Switch source")).Style(s.FontSize(15), s.FontWeight(700))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(T("The selected version will play from the beginning.")).Style(s.FontSize(13), s.TextColor(p.muted))
-			ui.ScrollView().Key("switch-candidates").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
-				found, searching := false, false
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				for _, g := range d.search.groups {
-					if !a.libraryCurrent(g.lib, g.epoch) {
-						continue
-					}
-					ui.Text(g.lib.name()).Key(g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
-					switch {
-					case g.page.loading:
-						searching = true
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(T("Searching…")).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
-					case g.page.err != "":
-						// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-						ui.Text(g.page.err).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
-					}
-					for i, track := range g.res.Tracks {
-						if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
+	ui.DynamicOn(a.candidatesRev.Get, func(int) {
+		c := ui.Current()
+		d := a.playbackSwitch
+		if d == nil {
+			return
+		}
+		open := ui.NewSignal(a.playbackSwitchCurrent(d))
+		// 切歌或重试后使旧候选失效，迟到的结果仍按原播放代次校验。
+		ui.Watch(a.ps.rev.Get, func(_, _ int) {
+			if !a.playbackSwitchCurrent(d) {
+				open.Set(false)
+			}
+		})
+		ui.Watch(open.Get, func(show, _ bool) {
+			if !show && a.playbackSwitch == d {
+				a.playbackSwitch = nil
+				bump(a.candidatesRev)
+			}
+		})
+		p := a.pal
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+			sz := c.Size().Get()
+			w, h := sz.Width, sz.Height
+			panel.Style(s.Width(min(480, w-24)), s.Height(min(380, h-24)), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Switch source"))
+			panel.Children(func() {
+				ui.Text(T("Switch source")).Style(s.FontSize(15), s.FontWeight(700))
+				ui.Text(T("The selected version will play from the beginning.")).Style(s.FontSize(13), s.TextColor(p.muted))
+				ui.ScrollView().Key("switch-candidates").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
+					found, searching := false, false
+					for _, g := range d.search.groups {
+						if !a.libraryCurrent(g.lib, g.epoch) {
 							continue
 						}
-						found = true
-						meta := []string{g.lib.name()}
-						for _, value := range []string{track.ArtistNames(), track.Album.Name} {
-							if value != "" {
-								meta = append(meta, value)
-							}
+						ui.Text(g.lib.name()).Key(g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
+						switch {
+						case g.page.loading:
+							searching = true
+							ui.Text(T("Searching…")).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
+						case g.page.err != "":
+							ui.Text(g.page.err).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
 						}
-						if track.Duration > 0 {
-							meta = append(meta, clock(track.Length()))
-						}
-						label := strings.Join(meta, " · ")
-						row := ui.ButtonBase(group.Key(i)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
-						row.Style(s.Hover(s.Background(p.hover)))
-						row.Children(func() {
-							ui.Text(track.Name).Key(g.lib.id).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(label).Key(g.lib.id).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
-						})
-						// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-						if open && row.Clicked() && a.pl.SwitchSource(d.failure, track, func(err error) {
-							if errors.Is(err, player.ErrSourceSwitchRemoteNotStopped) {
-								a.toast = T("Couldn't confirm the original source stopped. Pause it and try switching again.")
-							} else {
-								a.toast = T("Couldn't play the selected source.")
+						for i, track := range g.res.Tracks {
+							if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
+								continue
 							}
-						}) {
-							a.toast = T("Switching source…")
-							open.Set(false)
+							found = true
+							meta := []string{g.lib.name()}
+							for _, value := range []string{track.ArtistNames(), track.Album.Name} {
+								if value != "" {
+									meta = append(meta, value)
+								}
+							}
+							if track.Duration > 0 {
+								meta = append(meta, clock(track.Length()))
+							}
+							label := strings.Join(meta, " · ")
+							row := ui.ButtonBase().Key(i).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
+							row.Style(s.Hover(s.Background(p.hover)))
+							row.Children(func() {
+								ui.Text(track.Name).Key(g.lib.id).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+								ui.Text(label).Key(g.lib.id).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+							})
+							row.OnClick(func() {
+								if open.Peek() && a.pl.SwitchSource(d.failure, track, func(err error) {
+									if errors.Is(err, player.ErrSourceSwitchRemoteNotStopped) {
+										a.toast = T("Couldn't confirm the original source stopped. Pause it and try switching again.")
+									} else {
+										a.toast = T("Couldn't play the selected source.")
+									}
+								}) {
+									a.toast = T("Switching source…")
+									open.Set(false)
+								}
+							})
 						}
 					}
-				}
-				if !found && !searching {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("No playable alternatives found.")).Style(s.FontSize(13), s.TextColor(p.muted))
-				}
-			})
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				ui.Button(T("Close")).Key("close").OnClick(func() {
-					open.Set(false)
+					if !found && !searching {
+						ui.Text(T("No playable alternatives found.")).Style(s.FontSize(13), s.TextColor(p.muted))
+					}
+				})
+				ui.Row().Style(s.Justify(s.End)).Children(func() {
+					ui.Button(T("Close")).Key("close").OnClick(func() {
+						open.Set(false)
+					})
 				})
 			})
 		})
 	})
-
-	if !open.Get() {
-		a.playbackSwitch = nil
-	}
 }

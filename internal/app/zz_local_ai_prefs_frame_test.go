@@ -23,7 +23,7 @@ func TestAIPrefsFrameLocal(t *testing.T) {
 	a.mine = []music.Playlist{{ID: "10", Name: "睡前", Mine: true}, {ID: "11", Name: "通勤", Mine: true}}
 	tester := ui.NewTester(a.settingsView, 780, 640)
 	settled(tester)
-	tester.Scroll(480, 400, 0, 1200)
+	tester.Scroll(ui.Point{X: 480, Y: 400}, 0, 1200)
 	settled(tester)
 	saveFrame(t, directory, "ai-prefs.png", tester.Image())
 }

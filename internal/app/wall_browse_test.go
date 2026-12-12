@@ -14,7 +14,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	a := newTestApp()
 	tracks := []music.Track{song("1", "甲"), song("2", "乙"), song("3", "丙")}
 	a.browseWall("Results", tracks)
-	if !a.nowPlaying.Get() || a.npPane != paneWall || a.wallBrowse == nil {
+	if !a.nowPlaying.Get() || a.npPane.Peek() != paneWall || a.wallBrowse == nil {
 		t.Fatal("browsing did not open the wall")
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -24,7 +24,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	if !ok || r.W == 0 {
 		t.Fatalf("no card for the first song: %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if !a.wallState.expanded {
 		t.Fatal("the card did not open")
@@ -54,7 +54,7 @@ func TestSearchBrowseWallEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.wallBrowse == nil || a.npPane != paneWall || !a.nowPlaying.Get() {
+	if a.wallBrowse == nil || a.npPane.Peek() != paneWall || !a.nowPlaying.Get() {
 		t.Fatal("the search results did not open on the wall")
 	}
 	if a.pl.Current() != nil {

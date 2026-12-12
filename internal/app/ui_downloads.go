@@ -47,7 +47,6 @@ func (a *app) downloadPage() {
 		sub = Tf("%d active · %d completed · %d failed", running, succeeded, failed)
 	}
 
-	// TODO(mygo 1.0): .Padding(top + pageGap) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
 		a.startMark()
 		defer a.endMark()
@@ -55,7 +54,6 @@ func (a *app) downloadPage() {
 		a.heading(T("Downloads"), sub)
 
 		ui.Row().Style(s.Wrap(true), s.Gap(10), s.Align(s.Center), s.Margin(0, 0, 20, 0)).Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			segmented(&a.downloads.tab, func(i int) { a.downloads.tab = i }, T("All"), T("In progress"), T("Completed"), T("Failed")).Key("download-filter")
 			ui.Spacer()
 			if running > 0 {
@@ -113,51 +111,37 @@ func (a *app) downloadPage() {
 
 func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 	task := d.card
-	// TODO(mygo 1.0): .Background(p.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Key(fmt.Sprintf("download-detail-%d", task.id)).
 		Style(s.Padding(14, 16), s.Gap(8), s.Radius(10), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(s.Width(36), s.Height(36), s.Radius(10), s.Background(p.hover), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch {
 				case task.waiting:
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconQueue).Style(s.Width(17), s.Height(17), s.TextColor(p.muted))
 				case task.state == backgroundTaskRunning:
-					// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Spinner().Style(s.FontSize(16), s.TextColor(p.accent)).Label(task.status)
 				case task.state == backgroundTaskSucceeded:
-					// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconCheck).Style(s.Width(17), s.Height(17), s.TextColor(p.accent))
 				case task.state == backgroundTaskFailed:
-					// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconX).Style(s.Width(16), s.Height(16), s.TextColor(p.accent))
 				default:
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconX).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
 				}
 			})
 
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(d.track.Name).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true))
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if d.artists != "" {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(d.artists).Style(s.FontSize(12.5), s.TextColor(p.muted), s.SingleLine(true))
 				}
 			})
 
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if task.state == backgroundTaskRunning && task.cancel != nil {
 					ui.Button(T("Cancel")).Key("cancel").
 						Label(Tf("Cancel download: %s", d.track.Name)).
 						Style(s.FontSize(12), s.Padding(5, 10)).OnClick(task.cancel)
 				}
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if task.state == backgroundTaskSucceeded {
 					ui.Button(T("Show in Folder")).Key("show").
 						Label(Tf("Show in Folder: %s", d.track.Name)).
@@ -172,11 +156,9 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 						}
 						showDownloadedFile(d.path)
 					})
-					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 					iconButton(iconTrash, 15, p.muted, Tf("Remove download: %s", d.track.Name)).Key("remove").
 						Tooltip(T("Remove")).OnClick(func() { a.removeBackgroundTask(task) })
 				}
-				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if task.state == backgroundTaskFailed || task.state == backgroundTaskCanceled {
 					if task.state == backgroundTaskFailed && task.failureAction != nil {
 						disabled := task.failureAction.disabled != nil && task.failureAction.disabled()
@@ -212,7 +194,6 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 				meta = append(meta, Tf("Folder: %s", d.dir))
 			}
 			if len(meta) > 0 {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(12), s.TextColor(p.muted), s.MaxLines(2))
 			}
 
@@ -220,10 +201,8 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 			if task.state == backgroundTaskFailed {
 				statusColor = p.accent
 			}
-			// TODO(mygo 1.0): .TextColor(statusColor) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(task.status).Style(s.FontSize(12.5), s.TextColor(statusColor))
 
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if task.progress != nil && task.state == backgroundTaskRunning {
 				ui.ProgressBar(max(0, min(1, *task.progress))).Label(task.status)
 			}
@@ -235,20 +214,16 @@ func (a *app) downloadPromptDialog() {
 	c := ui.Current()
 	p := a.pal
 	d := &a.downloadPrompt
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	width, _ := sz.Width, sz.Height
 	panelWidth := float32(440)
 	if width > 0 && width-32 < panelWidth {
 		panelWidth = max(280, width-32)
 	}
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(d.open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(s.Width(panelWidth)).Padding(24).Radius(18).Gap(14).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, s.RGBA(0, 0, 0, 0.4)).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(s.Width(panelWidth), s.Padding(24), s.Radius(18), s.Gap(14),
+			s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 
 		title := T("Download Song")
 		sub := ""
@@ -267,16 +242,13 @@ func (a *app) downloadPromptDialog() {
 		}
 
 		ui.Column().Style(s.Gap(4)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(title).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(p.text))
 			if sub != "" {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(sub).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 			}
 		})
 
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Download Quality")).Style(s.FontSize(13), s.TextColor(p.text), s.Grow(1))
 			labels := make([]string, len(downloadQualityLevels))
 			at := 0
@@ -286,19 +258,15 @@ func (a *app) downloadPromptDialog() {
 					at = i
 				}
 			}
-			if i, ok := choice("prompt-download-quality", T("Download Quality"), labels, at); ok {
+			choice("prompt-download-quality", T("Download Quality"), labels, at, func(i int) {
 				d.quality = downloadQualityLevels[i].level
-			}
+			})
 		})
 
 		ui.Column().Style(s.Gap(6)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Save to Folder")).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(p.text))
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-				// TODO(mygo 1.0): .Background(p.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .Border(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Padding(8, 10), s.Radius(8), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(d.folder).Style(s.FontSize(12.5), s.TextColor(p.text), s.SingleLine(true))
 				})
 				ui.Button(T("Browse…")).Key("browse-download-folder").OnClick(func() {
@@ -307,13 +275,11 @@ func (a *app) downloadPromptDialog() {
 			})
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !d.batch {
 			ui.Column().Style(s.Gap(6)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("File Name")).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(p.text))
-				// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.fileName in a *ui.Signal and pass it
-				in := ui.TextInput(&d.fileName).
+				in := draftInput(&d.fileName)
+				in.
 					Placeholder(d.defaultName).Key("download-filename").
 					Label(T("File Name")).Style(s.FontSize(13.5)).AutoFocus()
 				in.OnSubmit(func() {
@@ -327,17 +293,13 @@ func (a *app) downloadPromptDialog() {
 			a.downloadPromptCheckbox("dont-ask-again", T("Don't ask again before downloading"), &d.dontAskAgain, p)
 		})
 
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.errorText != "" {
-			// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(d.errorText).Key("download-prompt-error").Role(ui.RoleAlert).Style(s.FontSize(12.5), s.TextColor(p.accent))
 		}
 
 		ui.Row().Style(s.Gap(10), s.Justify(s.End), s.Margin(4, 0, 0, 0)).Children(func() {
-			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				d.open = false
+				ensureSignal(&d.open).Set(false)
 			})
 			pillButton(nil, T("Download"), p.accent, p.onAccent).Key("confirm").OnClick(func() {
 				a.confirmDownloadPrompt()
@@ -352,21 +314,15 @@ func (a *app) downloadPromptCheckbox(key, label string, checked *bool, p palette
 		FocusRing(false).Label(label)
 	btn.Children(func() {
 		box := ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if *checked {
-			// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 			box.Style(s.Background(p.accent)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.onAccent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(p.onAccent))
 			})
 		} else {
-			// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
 			box.Style(s.BorderWidth(1.5), s.BorderColor(p.muted.Alpha(0.55)))
 		}
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(s.FontSize(12.5), s.TextColor(p.muted))
 	})
-	// TODO(mygo 1.0): this handler changes *checked, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	btn.OnClick(func() {
 		*checked = !*checked
 	})

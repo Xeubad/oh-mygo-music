@@ -176,12 +176,12 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			a.pl.SetLyrics(lyrics.Build("[00:01]first line\n[00:02]second line", "[00:01]第一句\n[00:02]第二句"))
 			a.pl.Seek(1950 * time.Millisecond)
 			a.nowPlaying.Set(true)
-			a.npPane = pane
+			a.npPane.Set(pane)
 			a.settings.StageStyle = "classic"
 			tester := ui.NewTester(a.view, 1200, 800)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
-			tester.Move(600, 400) // 律动的校准入口随播控在鼠标移动后出现。
+			tester.MoveTo(ui.Point{X: 600, Y: 400}) // 律动的校准入口随播控在鼠标移动后出现。
 			tester.Advance(250 * time.Millisecond)
 			if err := tester.Click("Lyric Timing"); err != nil {
 				t.Fatal(err)
@@ -447,9 +447,9 @@ func TestLyricTimingFrames(t *testing.T) {
 			a.pl.SetLyrics(stagePreviewLyricsZH)
 			a.pl.Seek(4200 * time.Millisecond)
 			a.nowPlaying.Set(true)
-			a.npPane = pane
+			a.npPane.Set(pane)
 			a.settings.StageStyle = "classic"
-			tester := ui.NewTester(a.view, size.w, size.h)
+			tester := ui.NewTester(a.view, float32(size.w), float32(size.h))
 			tester.SetLocale("zh-CN")
 			tester.SetDark(true)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})

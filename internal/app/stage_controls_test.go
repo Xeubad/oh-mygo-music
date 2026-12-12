@@ -19,7 +19,7 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	if _, ok := tt.Find("Progress"); ok {
 		t.Fatal("stage controls showed before moving the pointer")
 	}
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	tt.Advance(250 * time.Millisecond)
 	if _, ok := tt.Find("Progress"); !ok {
 		t.Fatal("moving over the stage did not reveal playback controls")
@@ -31,13 +31,13 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	if _, ok := tt.Find("Progress"); ok {
 		t.Fatal("idle stage controls did not hide")
 	}
-	tt.Move(520, 310)
+	tt.MoveTo(ui.Point{X: 520, Y: 310})
 	tt.Advance(250 * time.Millisecond)
 	progress, ok := tt.Find("Progress")
 	if !ok {
 		t.Fatal("the second pointer move did not reveal playback controls")
 	}
-	tt.Move(progress.X+progress.W/2, progress.Y+progress.H/2)
+	tt.MoveTo(ui.Point{X: progress.X + progress.W/2, Y: progress.Y + progress.H/2})
 	tt.Advance(4 * time.Second)
 	if _, ok := tt.Find("Progress"); !ok {
 		t.Fatal("playback controls hid while the pointer was over them")
@@ -45,21 +45,21 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	if err := tt.Click("Stage Language"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	tt.Advance(4 * time.Second)
-	if len(tt.Menu()) == 0 {
+	if _, ok := tt.Find("Original Lyrics"); !ok {
 		t.Fatal("the language menu closed while its controls were idle")
 	}
 	if _, ok := tt.Find("Progress"); !ok {
 		t.Fatal("an open language menu lost its controls")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Move(510, 305)
+	tt.MoveTo(ui.Point{X: 510, Y: 305})
 	tt.Advance(250 * time.Millisecond)
 	if err := tt.Click("Playback speed"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	tt.Advance(4 * time.Second)
 	if _, ok := tt.Find("Progress"); !ok {
 		t.Fatal("an open playback popover lost its controls")
@@ -70,10 +70,10 @@ func TestStageControlsFollowPointer(t *testing.T) {
 		t.Fatal("controls stayed visible after the popover closed")
 	}
 	settled(tt)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("hidden, paused stage kept asking for frames")
 	}
-	tt.Move(530, 315)
+	tt.MoveTo(ui.Point{X: 530, Y: 315})
 	tt.Advance(250 * time.Millisecond)
 	if err := tt.Click("Enter Full Screen"); err != nil || !a.stageControls.fullScreen {
 		t.Fatalf("full-screen button did not enter full screen: %v", err)
@@ -84,19 +84,19 @@ func TestStageControlsFollowPointer(t *testing.T) {
 func TestStageFullscreenToolbarFollowsWindowFrame(t *testing.T) {
 	a, _ := stagePreviewSong()
 	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	windowed, ok := tt.Find("Stage Style")
 	if !ok || windowed.Y < topBarHeight {
 		t.Fatalf("windowed stage controls overlap the title-bar drag area: %+v", windowed)
 	}
-	a.stageControls.fullScreen = true
+	a.setStageFullScreen(true)
 	tt.Frame()
 	fullScreen, ok := tt.Find("Stage Style")
 	if !ok || fullScreen.Y >= windowed.Y {
 		t.Fatalf("full-screen controls kept the windowed top offset: windowed %+v fullscreen %+v", windowed, fullScreen)
 	}
-	a.stageControls.fullScreen = false
+	a.setStageFullScreen(false)
 	tt.Frame()
 	restored, ok := tt.Find("Stage Style")
 	if !ok || restored.Y != windowed.Y {
@@ -148,7 +148,7 @@ func TestStageControlsStayDuringSeek(t *testing.T) {
 	defer out.Close()
 	a.pl.Seek(2 * time.Second)
 	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	bar, ok := tt.Find("Progress")
 	if !ok {
@@ -156,8 +156,8 @@ func TestStageControlsStayDuringSeek(t *testing.T) {
 	}
 	y := bar.Y + bar.H/2
 	x := bar.X + bar.W*0.6
-	tt.Press(bar.X+bar.W*0.25, y)
-	tt.Move(x, y-160)
+	tt.Press(ui.Point{X: bar.X + bar.W*0.25, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y - 160})
 	tt.Advance(4 * time.Second)
 	if _, ok := tt.Find("Progress"); !ok {
 		t.Fatal("progress bar hid while dragging outside its bounds")
@@ -165,7 +165,7 @@ func TestStageControlsStayDuringSeek(t *testing.T) {
 	if a.pl.Position() > 3*time.Second {
 		t.Fatal("dragging sought before releasing the pointer")
 	}
-	tt.Release(x, y-160)
+	tt.Release(ui.Point{X: x, Y: y - 160})
 	tt.Frame()
 	if position := a.pl.Position(); position < 24*time.Second || position > 27*time.Second {
 		t.Fatalf("releasing the stage progress bar did not seek to 60%%: %s", position)
@@ -188,16 +188,16 @@ func TestStageControlsFrames(t *testing.T) {
 	a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
 	tt := ui.NewTesterWith(a.view, 1166, 756, ui.TesterOptions{Dark: false})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Move(580, 300)
+	tt.MoveTo(ui.Point{X: 580, Y: 300})
 	settled(tt)
 	tt.Advance(3 * time.Second)
 	tt.Frame()
 	saveFrame(t, dir, "stage-controls-hidden.png", tt.Image())
-	tt.Move(590, 310)
+	tt.MoveTo(ui.Point{X: 590, Y: 310})
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	saveFrame(t, dir, "stage-controls-shown.png", tt.Image())
-	a.stageControls.fullScreen = true
+	a.setStageFullScreen(true)
 	tt.Frame()
 	saveFrame(t, dir, "stage-controls-fullscreen.png", tt.Image())
 }

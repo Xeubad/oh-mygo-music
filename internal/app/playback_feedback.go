@@ -382,47 +382,40 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 			a.playbackDetailsFailure = fb.Failure
 		}
 	})
-	open := a.playbackDetailsOpen && a.playbackDetailsAnchor == kind
-	wasOpen := open
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.PopoverBase(btn, &open, func(panel ui.Element) {
+	open := ui.NewSignal(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
+	ui.PopoverBase(btn, open, func(panel ui.Element) {
+		panel.Key("playback-details-popover")
 		a.playbackDetailsPopover(panel, tr, fb, dark)
-	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("playback-details-popover")
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
 
-	if wasOpen && !open {
-		a.playbackDetailsOpen = false
-	}
+	ui.Watch(open.Get, func(shown, wasOpen bool) {
+		if wasOpen && !shown {
+			a.playbackDetailsOpen = false
+		}
+	})
 }
 
 func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark bool) {
 	c := ui.Current()
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover := th.pop, th.ink, th.muted, th.hover
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height
 	panelWidth := min(336, max(220, w-32))
-	panel.Style(s.Margin(0, 0, 10, 0)).Width(panelWidth).Padding(14).Gap(10).Radius(14).
-		Background(pop.fill).Border(0.5, pop.edge).
-		Shadow(0, 8, 28, -4, s.RGBA(0, 0, 0, 0.24)).
-		TextColor(ink).Label(T("Playback details"))
+	panel.Style(s.Margin(0, 0, 10, 0), s.Width(panelWidth), s.Padding(14), s.Gap(10), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(T("Playback details"))
 
 	title := T("Playback details")
 	if fb.Failure != "" {
 		title = a.playbackFailureTitle(fb.Failure)
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(700), s.TextColor(ink), s.Grow(1), s.Shrink(1), s.MinWidth(0))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if tr != nil {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(tr.Name).Style(s.FontSize(11.5), s.TextColor(muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 
 	if fb.Failure != "" {
-		// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(a.playbackFailureDetail(fb)).Style(s.FontSize(12), s.TextColor(muted), s.LineHeight(1.4))
 	}
 
@@ -437,57 +430,38 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 			remote = true
 		}
 	}
-	// TODO(mygo 1.0): .Background(hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Padding(8, 10), s.Gap(4), s.Radius(8), s.Background(hover)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if name := a.playbackPluginName(tr, fb); name != "" {
-			// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Source: %s", name)).Style(s.FontSize(11.5), s.TextColor(ink))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if kind := a.playbackSourceKind(st); kind != "" {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Source type: %s", kind)).Style(s.FontSize(11.5), s.TextColor(muted))
 		} else if remote {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Played by the external player")).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st != nil {
 			if st.Platform != "" {
-				// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(Tf("Platform: %s", st.Platform)).Style(s.FontSize(11.5), s.TextColor(muted))
 			} else {
-				// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Platform: not reported")).Style(s.FontSize(11.5), s.TextColor(muted))
 			}
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if stageText, _ := a.playbackStatusText(fb); stageText != "" {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Status: %s", stageText)).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(Tf("Requested quality: %s", a.qualityDisplayName(a.settings.Quality))).Style(s.FontSize(11.5), s.TextColor(muted))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if st != nil {
-			// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Actual quality: %s", a.streamQualityText(st))).Style(s.FontSize(11.5), s.TextColor(ink))
 		} else if remote {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Actual quality: %s", a.qualityDisplayName(""))).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
 		if fb.Tried > 0 {
-			// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Source attempts: %d", fb.Tried)).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.pl != nil {
 			if steps := a.pl.PlaybackTrace(); len(steps) > 0 {
-				// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("This play")).Style(s.FontSize(11), s.FontWeight(700), s.TextColor(muted), s.Margin(4, 0, 0, 0))
 				for i, step := range steps {
-					// TODO(mygo 1.0): .TextColor(muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(Tf("%d. %s · %s", i+1, traceStepName(step), traceResultText(step))).
 						Style(s.FontSize(11), s.TextColor(muted), s.SingleLine(true))
 				}
@@ -499,7 +473,6 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 	attempt := fb.Attempt
 	lib := a.libOf(fb.Source)
 	ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if fb.Failure != "" && !loading && attempt > 0 {
 			switch fb.Failure {
 			case "sign-in":

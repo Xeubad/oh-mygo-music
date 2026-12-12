@@ -17,17 +17,17 @@ var skeletonScenes = []struct {
 }{
 	{"home", func(a *app) {}},
 	{"playlist", func(a *app) {
-		a.route.Set(route{page: pagePlaylist, src: "fake", id: "7"})
+		a.route = route{page: pagePlaylist, src: "fake", id: "7"}
 		a.loadingPl["7"] = true
 	}},
 	{"search", func(a *app) {
 		r := route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchTracks}
-		a.route.Set(r)
+		a.route = r
 		a.searches[r] = &searchData{page: paged{loading: true}}
 	}},
 	{"artists", func(a *app) {
 		r := route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchArtists}
-		a.route.Set(r)
+		a.route = r
 		a.searches[r] = &searchData{page: paged{loading: true}}
 	}},
 	{"comments", func(a *app) {

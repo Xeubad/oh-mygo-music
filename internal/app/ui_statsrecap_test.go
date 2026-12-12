@@ -69,19 +69,19 @@ func TestStatsRecapChapterScroll(t *testing.T) {
 		t.Fatal("offscreen ending entered before scrolling")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Scroll(800, 350, 0, 20000)
+	tt.Scroll(ui.Point{X: 800, Y: 350}, 0, 20000)
 	settled(tt)
 	delay, read := a.statsRecap.chapterDelay["share"]
 	if !read {
 		t.Fatal("scrolling with reduced motion did not mark the ending as read")
 	}
-	tt.Scroll(800, 350, 0, -20000)
+	tt.Scroll(ui.Point{X: 800, Y: 350}, 0, -20000)
 	settled(tt)
 	tt.SetPreferences(ui.Preferences{})
 	if _, read := a.statsRecap.chapterDelay["share"]; !read {
 		t.Fatal("scrolling out of view reset the ending")
 	}
-	tt.Scroll(800, 350, 0, 20000)
+	tt.Scroll(ui.Point{X: 800, Y: 350}, 0, 20000)
 	settled(tt)
 	if got := a.statsRecap.chapterDelay["share"]; got != delay {
 		t.Fatalf("replayed ending: first delay %v, return delay %v", delay, got)

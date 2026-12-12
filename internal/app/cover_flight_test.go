@@ -17,7 +17,7 @@ func TestCoverFlightFromRow(t *testing.T) {
 	if !ok || r.W == 0 {
 		t.Fatalf("no row for the second song: %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	f := a.coverFlight
 	if f == nil {

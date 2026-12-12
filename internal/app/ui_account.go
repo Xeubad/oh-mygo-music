@@ -28,6 +28,7 @@ func mygoOpenFolders(a *app) ([]string, error) {
 // the listener's browser or wherever, which can take minutes.
 type signInDialog struct {
 	open    *ui.Signal[bool]
+	rev     *ui.Signal[int]
 	lib     *library
 	waiting bool
 	gen     int // counts the ones started, to tell the last
@@ -71,6 +72,7 @@ func (a *app) loadAccount(lib *library) {
 			a.sourceResult(lib, "Account", err)
 			was := lib.account
 			lib.account = acc
+			bump(a.pageRev)
 			switch {
 			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
 				// What it listed as it started was already this listener's, and
@@ -91,6 +93,7 @@ func (a *app) loadAccount(lib *library) {
 
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount(lib *library) {
+	defer bump(a.pageRev)
 	if a.pl != nil {
 		a.pl.InvalidateSource(lib.id)
 	}
@@ -116,7 +119,7 @@ func (a *app) promptSignIn(lib *library) {
 	}
 	a.showMain()
 	open := ensureSignal(&a.signIn.open)
-	a.signIn = signInDialog{open: open, lib: lib, gen: a.signIn.gen + 1}
+	a.signIn = signInDialog{open: open, rev: ui.NewSignal(0), lib: lib, gen: a.signIn.gen + 1}
 	open.Set(true)
 }
 
@@ -132,6 +135,7 @@ func (a *app) startSignIn() {
 	d.waiting, d.err, d.last = true, "", d.err
 	d.prompt, d.qr = music.SignInPrompt{}, nil
 	d.asked = time.Time{}
+	bump(d.rev)
 	gen := d.gen
 	if a.signInOver != nil {
 		a.signInOver.Store(a.win)
@@ -154,6 +158,7 @@ func (a *app) startSignIn() {
 			current := a.signIn.gen == gen
 			if current {
 				a.signIn.waiting = false
+				defer bump(a.signIn.rev)
 			}
 			if err != nil {
 				log := err.Error()
@@ -181,6 +186,7 @@ func (a *app) startSignIn() {
 func (a *app) signInPrompted(prompt music.SignInPrompt) {
 	d := &a.signIn
 	d.prompt, d.qr = prompt, nil
+	defer bump(d.rev)
 	if prompt.QR != "" {
 		code, err := qr.Encode(prompt.QR, qr.M)
 		if err != nil {
@@ -212,73 +218,75 @@ func (a *app) signOut(lib *library) {
 func (a *app) signInDialog(p palette) {
 	c := ui.Current()
 	d := &a.signIn
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// What it holds changes its height, and it follows at once: a spring
 		// moved it, and its text with it, by fractions of a pixel for as long
 		// as half a second after a sign-in failed.
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(style.Width(360)).Padding(24).Radius(18).Gap(10).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, style.RGBA(0, 0, 0, 0.4)).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
+		panel.Style(style.Width(360), style.Padding(24), style.Radius(18), style.Gap(10),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 		name := ""
 		if d.lib != nil {
 			name = d.lib.name()
 		}
 		ui.Text(Tf("Sign in to %s", name)).Style(style.FontSize(17), style.FontWeight(700))
-		waiting := d.waiting
-		if waiting && d.prompt.Text == "" && d.qr == nil {
-			if d.asked.IsZero() {
+		rev := ensureSignal(&d.rev)
+		// 短时间内连续失败时保留原文字节点，避免提示重新布局时跳动。
+		ui.Watch(rev.Get, func(_, _ int) {
+			if d.waiting && d.prompt.Text == "" && d.qr == nil && d.asked.IsZero() {
 				d.asked = c.Now()
 			}
-			if left := signInSettle - c.Now().Sub(d.asked); left > 0 {
-				waiting = false
-				// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-				c.After(left)
+			if d.waiting && !d.asked.IsZero() {
+				scheduleIn(rev, signInSettle-c.Now().Sub(d.asked))
 			}
+		})
+		showWait := func() bool {
+			rev.Get()
+			return d.waiting && (d.prompt.Text != "" || d.qr != nil || !d.asked.IsZero() && c.Now().Sub(d.asked) >= signInSettle)
 		}
-		text := T("You'll finish signing in with the plugin, on a page it opens.")
-		switch {
-		case d.err != "":
-			text = d.err
-		case waiting && d.prompt.Text != "":
-			text = d.prompt.Text
-		case waiting && d.lib != nil && a.signInPages[d.lib.id] != nil:
-			text = T("Continue in the window that opened.")
-		case waiting:
-			text = T("Waiting for you to finish signing in…")
-		case d.last != "":
-			text = d.last
-		}
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text(text).Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if code := d.qr; code != nil && waiting && d.err == "" {
-			// On white whatever the appearance, for cameras to read it.
-			ui.Row().Style(style.Justify(style.Center), style.Margin(6, 0, 2, 0)).Children(func() {
-				ui.Box().Style(style.Width(208), style.Height(208), style.Radius(12), style.Background(style.Hex("#ffffff"))).
-					Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-			})
-		}
-		ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
-			// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				ensureSignal(&d.open).Set(false)
-				// Its page goes too. Put away otherwise, the dialog leaves it to
-				// finish signing in on.
-				if d.lib != nil {
-					a.closeSignInPage(d.lib.id)
+		ui.Text(func() string {
+			waiting := showWait()
+			text := T("You'll finish signing in with the plugin, on a page it opens.")
+			switch {
+			case d.err != "":
+				text = d.err
+			case waiting && d.prompt.Text != "":
+				text = d.prompt.Text
+			case waiting && d.lib != nil && a.signInPages[d.lib.id] != nil:
+				text = T("Continue in the window that opened.")
+			case waiting:
+				text = T("Waiting for you to finish signing in…")
+			case d.last != "":
+				text = d.last
+			}
+			return text
+		}).Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45))
+		ui.DynamicOn(rev.Get, func(int) {
+			waiting := showWait()
+			if code := d.qr; code != nil && waiting && d.err == "" {
+				// On white whatever the appearance, for cameras to read it.
+				ui.Row().Style(style.Justify(style.Center), style.Margin(6, 0, 2, 0)).Children(func() {
+					ui.Box().Style(style.Width(208), style.Height(208), style.Radius(12), style.Background(style.Hex("#ffffff"))).
+						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+				})
+			}
+			ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
+				pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
+					ensureSignal(&d.open).Set(false)
+					// Its page goes too. Put away otherwise, the dialog leaves it to
+					// finish signing in on.
+					if d.lib != nil {
+						a.closeSignInPage(d.lib.id)
+					}
+				})
+				if !waiting {
+					pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("ok").OnClick(func() {
+						a.startSignIn()
+					})
 				}
-			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			!waiting && pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("ok").OnClick(func() {
-				a.startSignIn()
 			})
 		})
 	})
-
 }
 
 // drawQR draws a QR code in r, as crisp squares inside a quiet zone of pad.
@@ -305,7 +313,6 @@ func (a *app) accountRow() {
 	p := a.pal
 	lib := a.library
 	// As tall as what takes its place, and no way to sign in to whoever may be.
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if lib.account == nil && lib.accountUnknown() {
 		s := a.pageShimmer()
 		ui.Row().Key("account-unknown").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Align(style.Center)).Children(func() {
@@ -321,18 +328,14 @@ func (a *app) accountRow() {
 		}
 		return style.Transparent
 	}), style.Hover(style.Background(p.hover)))
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if lib.account == nil {
 		a.accountOpen.Set(false)
 		if lib.can("signIn") {
 			label := Tf("Sign in to %s", lib.name())
 			b.Label(label).Children(func() {
-				// TODO(mygo 1.0): .Background(p.press) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Box().Style(style.Width(26), style.Height(26), style.Radius(13), style.Background(p.press), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Icon(iconUser).Style(style.Width(14), style.Height(14), style.TextColor(p.muted))
 				})
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
 			b.OnClick(func() {
@@ -342,10 +345,8 @@ func (a *app) accountRow() {
 		}
 		b.Label(T("Settings")).Children(func() {
 			ui.Box().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(iconSettings).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
 			})
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Settings")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.muted))
 		})
 		b.OnClick(func() {
@@ -357,10 +358,8 @@ func (a *app) accountRow() {
 	b.Label(acc.Name).Expanded(a.accountOpen.Peek()).Children(func() {
 		a.avatar(acc.ImageURL, 26, p.press)
 		ui.Text(acc.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
-		// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
 	})
-	// TODO(mygo 1.0): this handler changes a.accountOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
 		a.accountOpen.Set(!a.accountOpen.Peek())
 	})
@@ -372,7 +371,6 @@ func (a *app) accountRow() {
 // the settings, then signing out.
 func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.accountOpen.Peek() in a *ui.Signal and pass it
 	ui.PopoverBase(row, a.accountOpen, func(panel ui.Element) {
 		panel.Style(style.Margin(0, 0, 6, 0), style.Padding(5), style.Gap(1),
 			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
@@ -397,12 +395,10 @@ func (a *app) accountMenu(row ui.Element) {
 		if first {
 			settings.AutoFocus()
 		}
-		// TODO(mygo 1.0): this handler changes a.accountOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		settings.OnClick(func() {
 			a.accountOpen.Set(false)
 			a.openSettings()
 		})
-		// TODO(mygo 1.0): .Background(pop.edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
 		a.menuItem(iconSignOut, T("Sign Out"), "").OnClick(func() {
 			a.accountOpen.Set(false)
@@ -428,11 +424,9 @@ func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 	b := ui.ButtonBase().Key(label).Role(ui.RoleMenuItem).Label(label).Style(style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(9), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
 	b.Style(style.Hover(style.Background(p.press)), style.FocusVisible(style.Background(p.press)))
 	b.Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
 		ui.Text(label).Style(style.FontSize(13), style.Grow(1))
 		if shortcut != "" {
-			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(shortcut).Style(style.FontSize(12), style.TextColor(p.faint))
 		}
 	})
@@ -464,27 +458,24 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	p := a.pal
 	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(18, 4, 6, 6)).Children(func() {
 		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
-		// TODO(mygo 1.0): this handler changes *collapsed, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		b.OnClick(func() {
 			*collapsed = !*collapsed
 		})
 		b.Expanded(!*collapsed)
 		b.Style(style.Hover(style.Background(p.hover)))
 		b.Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
 			arrow := iconDown
 			if *collapsed {
 				arrow = iconForward
 			}
-			// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(arrow).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
 		})
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-		canCreate && iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
-			a.newPlaylist(nil)
-		})
+		if canCreate {
+			iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
+				a.newPlaylist(nil)
+			})
+		}
 	})
 	if *collapsed {
 		return
@@ -522,9 +513,10 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 // playlistMenu has what can be done with a playlist of the listener's, as far
 // as the source can.
 func (a *app) playlistMenu(m *ui.Menu, pl *music.Playlist) {
-	// TODO(mygo 1.0): Chosen() is gone: run the code in .OnClick(func() { … })
-	if a.can("renamePlaylist") && m.Item(T("Rename…")).Chosen() {
-		a.startRename(pl)
+	if a.can("renamePlaylist") {
+		m.Item(T("Rename…")).OnClick(func() {
+			a.startRename(pl)
+		})
 	}
 	if a.can("deletePlaylist") {
 		if a.can("renamePlaylist") {

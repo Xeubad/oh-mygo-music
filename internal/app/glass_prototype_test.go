@@ -23,7 +23,7 @@ func TestStageLightThemeBackdropCoversControls(t *testing.T) {
 	track.Album.ImageURL = "stage-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.SetDark(false)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
@@ -79,7 +79,7 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 			a.pl.SetLyrics(lyrics.Build(
 				"[00:04]风经过山谷\n[00:09]把远方轻轻唤醒\n[00:14]我们沿着光的方向\n[00:19]走进更辽阔的天地\n[00:24]让每一次心跳\n[00:29]都成为旅途的回声", ""))
 			a.pl.Hold(16 * time.Second)
-			tester := ui.NewTester(a.view, size.width, size.height)
+			tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 			tester.SetDark(dark)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			appearance := "light"
@@ -87,7 +87,7 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 				appearance = "dark"
 			}
 			settled(tester)
-			tester.Move(float32(size.width-80), 45)
+			tester.MoveTo(ui.Point{X: float32(size.width - 80), Y: 45})
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-library.png", size.name, appearance), tester.Image())
 			a.route.page = pageHome
@@ -96,14 +96,14 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 			a.route.page = pagePlaylist
 			settled(tester)
 			a.nowPlaying.Set(true)
-			a.npPane = paneLyrics
+			a.npPane.Set(paneLyrics)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-player.png", size.name, appearance), tester.Image())
-			a.npPane = paneStage
+			a.npPane.Set(paneStage)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-stage.png", size.name, appearance), tester.Image())
 			if dark {
-				a.npPane = paneLyrics
+				a.npPane.Set(paneLyrics)
 				a.pl.SetLyrics(nil)
 				settled(tester)
 				saveFrame(t, dir, fmt.Sprintf("%s-%s-no-lyrics.png", size.name, appearance), tester.Image())

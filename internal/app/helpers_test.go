@@ -441,11 +441,7 @@ func addFake(a *app, src music.Source) *library {
 // newTestApp is an app with one source, a fakeSource called "fake": see fake.
 func newTestApp() *app {
 	a := &app{signInOver: new(atomic.Pointer[mygo.Window]), settings: defaultSettings(), settingText: map[string]*string{}, lyricAt: -1, queueAt: -1}
-	a.ps = newPlayerState()
-	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
-	a.settingsScroll, a.lyricScroll = ui.NewScrollState(), ui.NewScrollState()
-	a.nowPlaying = ui.NewSignal(false)
-	a.stagePanelOpen = ui.NewSignal(false)
+	a.initViewState()
 	a.aiPrefs = newPreferenceStore("")
 	a.library = addFake(a, newFakeSource("fake"))
 	a.route = route{page: pageHome, src: "fake"}
@@ -453,13 +449,14 @@ func newTestApp() *app {
 	a.pl = player.New(func(func()) {})
 	a.pl.Source = a.sourceByID
 	a.pl.SetVolume(0.5)
+	a.pl.Changed = a.syncPlayer
 	return a
 }
 
 // pluginsView builds the main window on the Plugins page, as tall as h.
 func pluginsView(a *app, h int) *ui.Tester {
 	a.route = route{page: pagePlugins, src: a.library.id}
-	return ui.NewTester(a.view, 1200, h)
+	return ui.NewTester(a.view, 1200, float32(h))
 }
 
 // fake is the source of an app newTestApp made.

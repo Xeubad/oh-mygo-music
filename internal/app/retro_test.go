@@ -18,7 +18,7 @@ func TestChoosePlayerStyle(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Now Playing Style")
 	}
-	tt.Scroll(width-80, height/2, 0, row.Y+row.H/2-height/2)
+	tt.Scroll(ui.Point{X: width - 80, Y: height / 2}, 0, row.Y+row.H/2-height/2)
 	settled(tt)
 	row, ok = tt.Find(T("Now Playing Style"))
 	if !ok || row.Y < 0 || row.Y+row.H > height {

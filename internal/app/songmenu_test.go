@@ -117,7 +117,7 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.playlistPick.open {
+	if !ensureSignal(&a.playlistPick.open).Peek() {
 		t.Fatal("the add dialog did not open")
 	}
 	if entry, ok := tt.AccessByRole(ui.RoleButton, "通勤"); !ok || !entry.Disabled {
@@ -125,7 +125,7 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.playlistPick.open {
+	if ensureSignal(&a.playlistPick.open).Peek() {
 		t.Fatal("Escape did not close the add dialog")
 	}
 	open()

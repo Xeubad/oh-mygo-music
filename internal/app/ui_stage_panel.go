@@ -41,7 +41,7 @@ func (a *app) stagePanel() {
 	c := ui.Current()
 	// 始终注册弹层，由信号决定挂载；关闭时组件清理会取消预览定时器。
 	ui.Watch(func() bool {
-		return a.stagePanelOpen.Get() && (!a.nowPlaying.Get() || a.npPane != paneStage || a.ps.track.Get() == nil)
+		return a.stagePanelOpen.Get() && (!a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.ps.track.Get() == nil)
 	}, func(invalid, _ bool) {
 		if invalid {
 			a.stagePanelOpen.Set(false)
@@ -79,7 +79,6 @@ func (a *app) stagePanel() {
 func (a *app) stagePanelOptions() {
 	p := a.pal
 	ui.Row().Key("stage-settings").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 		a.stageControlMenu(
 			pillButton(iconDown, T("Stage background"), p.sidebar, p.text).Key("background").Label(T("Stage background")),
 			func(menu *ui.Menu) { a.stageBackgroundMenu(menu) })
@@ -89,9 +88,7 @@ func (a *app) stagePanelOptions() {
 		a.stageControlMenu(
 			pillButton(iconDown, T("Beat effects"), p.sidebar, p.text).Key("beats").Label(T("Beat effects")),
 			a.stageBeatMenu)
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 		if a.stageWeb.failed {
-			// TODO(mygo 1.0): this handler changes a.stageWeb.failed, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			pillButton(nil, T("Retry full lyric stage"), p.sidebar, p.text).Key("retry").
 				Label(T("Retry full lyric stage")).OnClick(func() {
 				a.stageWeb.failed = false
@@ -108,7 +105,6 @@ func (a *app) stagePanelOptions() {
 		a.stageQuickTuning()
 	}
 	ui.Row().Key("motion-options").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Motion Intensity")).Style(s.FontSize(12), s.TextColor(p.muted), s.Margin(0, 6, 0, 0))
 		for _, option := range stageIntensities {
 			id := a.settings.StageIntensity
@@ -117,7 +113,6 @@ func (a *app) stagePanelOptions() {
 			if picked {
 				fill, fg = p.accent, p.onAccent
 			}
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			pillButton(nil, T(option.label), fill, fg).Key(option.id).
 				Label(T(option.label)).Selected(picked).OnClick(func() {
 				if !picked {
@@ -127,30 +122,20 @@ func (a *app) stagePanelOptions() {
 			})
 		}
 		// 火花由原生歌词绘制，完整网页舞台使用各主题自己的动效。
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if !a.stageWeb.ready {
 			ui.Box().Style(s.Grow(1))
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep a.settings.StageSparks in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 			switchSetting(&a.settings.StageSparks, T("Sparks"), func() {
 				a.saveStageDisplay()
 			}).Key("sparks")
-			// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Sparks")).Style(s.FontSize(12), s.TextColor(p.text))
 		}
 	})
 	// 随机开关不需要 AI 连接；手动生成配色仍取决于 AI 配置。
 	ui.Row().Key("auto-options").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Box().Style(s.Grow(1))
-		// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep a.settings.StageRandom in a *ui.Signal and pass it
-		// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switchSetting(&a.settings.StageRandom, T("Random stage"), func() {
 			a.saveStageDisplay()
 		}).Key("stage-random")
-		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Random stage")).Style(s.FontSize(12), s.TextColor(p.text))
 		if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
 			pillButton(nil, T("Reset this song's stage"), p.sidebar, p.text).Key("reset-song-stage").OnClick(func() {
@@ -159,9 +144,7 @@ func (a *app) stagePanelOptions() {
 		}
 	})
 
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.settings.StageRandom {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Unset styles and backgrounds vary by song.")).Style(s.FontSize(11), s.TextColor(p.muted))
 	}
 }
@@ -191,8 +174,6 @@ func (a *app) stageQuickTuning() {
 		return
 	}
 	p := a.pal
-	// TODO(mygo 1.0): this handler changes tuning[key], which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	pillButton(nil, T(caption), p.sidebar, p.text).Key("stage-quick-tuning").OnClick(func() {
 		tuning[key] = value
 		if encoded, err := json.Marshal(tuning); err == nil {
@@ -213,7 +194,6 @@ func (a *app) stageStyleGrid(key string, width float32, selected string, keyboar
 	previewFrame := watchStagePreview(&a.stagePreview, keyboard, hovered, focused)
 	ui.ScrollView().Key(key).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 5, 1, 1)).Children(func() {
 		// 按表现方式分节：组标题可折叠，收起后只留这一行。
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for gi, group := range stageStyleGroups {
 			var styles []struct{ id, label, group string }
 			for _, style := range stageStyles {
@@ -237,12 +217,9 @@ func (a *app) stageStyleGrid(key string, width float32, selected string, keyboar
 				if a.stageCollapsed[group.id] {
 					icon = iconForward
 				}
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(icon).Style(s.Width(12), s.Height(12), s.TextColor(p.muted))
-				// TODO(mygo 1.0): .TextColor(title) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T(group.label)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(title))
 			})
-			// TODO(mygo 1.0): this handler changes a.stageCollapsed, a.stageCollapsed[group.id], which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			header.OnClick(func() {
 				if a.stageCollapsed == nil {
 					a.stageCollapsed = make(map[string]bool)
@@ -299,14 +276,11 @@ func (a *app) stageStyleGrid(key string, width float32, selected string, keyboar
 										}
 									})
 								})
-								// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true))
 							} else {
-								// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.Margin(10, 0, 0, 0), s.FontSize(14), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true))
 							}
 							if picked {
-								// TODO(mygo 1.0): .TextColor(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 								ui.Icon(iconCheck).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(p.accent))
 							}
 						})

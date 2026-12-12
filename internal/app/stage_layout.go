@@ -85,8 +85,7 @@ func (layout *stageLineLayout) prepareSteps(l *lyrics.Line, w, h float32) {
 			ws := shapes[row.from:row.to]
 			widths := make([]float32, len(ws))
 			for i := range ws {
-				// TODO(mygo 1.0): c.MeasureText is gone: lay the text out with ui.ShapeText, or its spans with ui.ShapeRichText, and read its Width and Height
-				widths[i], _ = c.MeasureText(0, ui.Span{Text: l.Words[row.from+i].Text, Style: style.Of(style.FontSize(size), style.FontWeight(800))})
+				widths[i] = c.ShapeText(l.Words[row.from+i].Text, style.Of(style.FontSize(size), style.FontWeight(800)), 0).Width
 				s := seed + float64(i)*7.13
 				ws[i] = wordShape{width: widths[i], x: (lineRandom(s, 1) - 0.5) * 12, y: (lineRandom(s, 2) - 0.5) * 12,
 					rotate: (lineRandom(s, 3) - 0.5) * 6, scale: row.scale, drift: (lineRandom(s, 8) - 0.5) * 20}

@@ -74,8 +74,8 @@ func TestAccountMyPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if want := (route{page: pageBrowse, id: "user:1", src: "fake"}); a.route.Peek() != want || a.accountOpen.Peek() {
-		t.Fatalf("route %+v, menu open %v", a.route.Peek(), a.accountOpen.Peek())
+	if want := (route{page: pageBrowse, id: "user:1", src: "fake"}); a.route != want || a.accountOpen.Peek() {
+		t.Fatalf("route %+v, menu open %v", a.route, a.accountOpen.Peek())
 	}
 	if got := wait(t, asked, "the page"); got != "user:1" {
 		t.Fatalf("asked for %q", got)

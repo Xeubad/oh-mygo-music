@@ -59,19 +59,19 @@ func TestMVBackgroundFrame(t *testing.T) {
 	track := tr
 	a.mv.key = bindingKeyOf(&track)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
 	tester.Frame()
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	tester.Advance(12 * time.Second)
 	tester.Frame()
 	settled(tester)
 	saveFrame(t, dir, "mv-background.png", tester.Image())
 	compact := ui.NewTester(a.view, 880, 650)
 	compact.SetDark(true)
-	compact.Move(440, 300)
+	compact.MoveTo(ui.Point{X: 440, Y: 300})
 	settled(compact)
 	saveFrame(t, dir, "mv-background-compact.png", compact.Image())
 }
@@ -91,11 +91,11 @@ func TestMVWatchModeFrame(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]故事的小黄花　从出生那年就飘着\n[00:04]童年的荡秋千　随记忆一直晃到现在", ""))
 	a.mv.key = bindingKeyOf(&tr)
 	a.nowPlaying.Set(true)
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.mv.watching = true
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	settled(tester)
 	saveFrame(t, dir, "mv-watch.png", tester.Image())
 }
@@ -125,7 +125,7 @@ func TestMVAccountSettingsFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.mvLogin = mvLoginState{open: true, inline: true, status: T("Scan with Bilibili."), qrCode: code}
+	a.mvLogin = mvLoginState{open: ui.NewSignal(true), inline: true, status: T("Scan with Bilibili."), qrCode: code}
 	tester := ui.NewTester(a.settingsView, 900, 850)
 	tester.SetDark(true)
 	settled(tester)
@@ -155,9 +155,9 @@ func TestMVSearchFrame(t *testing.T) {
 	tr := song("mv-search", "晴天", "周杰伦")
 	a.pl.Cue([]music.Track{tr})
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	a.mvDialog = mvDialogState{
-		open:  true,
+		open:  ui.NewSignal(true),
 		track: &tr,
 		query: "晴天 周杰伦",
 		candidates: []mv.Candidate{
@@ -183,7 +183,7 @@ func TestMVLoginFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newTestApp()
-	a.mvLogin = mvLoginState{open: true, status: T("Scan with Bilibili."), qrCode: code}
+	a.mvLogin = mvLoginState{open: ui.NewSignal(true), status: T("Scan with Bilibili."), qrCode: code}
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
 	settled(tester)
@@ -199,13 +199,13 @@ func TestMVFailureFrame(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "mv-failure")
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	a.settings.MVBackground = false
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
 	settled(tester)
 	a.settings.MVBackground = true
-	a.npPane = paneMV
+	a.npPane.Set(paneMV)
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.err = "synthetic failure"
 	tester.Frame()

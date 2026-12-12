@@ -50,7 +50,6 @@ func (a *app) resourceCommentsButton(kind, id, title string) {
 	if id == "" || resourceCommenter(a.library) == nil {
 		return
 	}
-	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	pillButton(iconComment, T("Comments"), a.pal.hover.Over(a.pal.bg), a.pal.text).Key("resource-comments").OnClick(func() {
 		a.openResourceComments(kind, id, title)
 	})
@@ -62,10 +61,11 @@ func (a *app) openResourceComments(kind, id, title string) {
 		return
 	}
 	d := &resourceCommentsDialog{
-		comments: commentState{lib: lib, kind: kind, id: id, liking: map[string]bool{}},
+		comments: commentState{rev: ui.NewSignal(0), scroll: ui.NewScrollState(), lib: lib, kind: kind, id: id, liking: map[string]bool{}},
 		title:    title, route: a.route, epoch: lib.pageEpoch,
 	}
 	a.resourceComments = d
+	a.resourceCommentsOpen.Set(true)
 	a.loadResourceComments(&d.comments)
 }
 
@@ -82,12 +82,14 @@ func (a *app) loadResourceComments(cs *commentState) {
 	}
 	kind, id, offset := cs.kind, cs.id, cs.offset
 	cs.loading, cs.err = true, ""
+	bump(cs.rev)
 	go func() {
 		page, err := answered(source.CommentsOf(kind, id, offset))
 		a.post(func() {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			cs.loading = false
 			if err != nil {
 				cs.err = a.problem(cs.lib, err, T("Couldn't load the comments"), "Comments Of")
@@ -131,6 +133,7 @@ func (a *app) toggleResourceCommentLike(cs *commentState, commentID string) {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			delete(cs.liking, commentID)
 			if err != nil {
 				cs.setLiked(commentID, !like)
@@ -154,12 +157,14 @@ func (a *app) postResourceComment(cs *commentState) {
 	}
 	kind, id, draft := cs.kind, cs.id, cs.draft
 	cs.posting = true
+	bump(cs.rev)
 	go func() {
 		cm, err := source.PostCommentOf(kind, id, text)
 		a.post(func() {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			cs.posting = false
 			if err != nil {
 				a.actionFailed(cs.lib, err, T("Couldn't post your comment. Try again later."), "Post Comment Of")
@@ -184,47 +189,45 @@ func (a *app) postResourceComment(cs *commentState) {
 
 func (a *app) resourceCommentsView() {
 	c := ui.Current()
-	d := a.resourceComments
-	open := ui.NewSignal(d != nil && a.resourceCommentsCurrent(&d.comments))
+	open := a.resourceCommentsOpen
+	ui.Watch(open.Get, func(shown, _ bool) {
+		if !shown {
+			a.resourceComments = nil
+		}
+	})
 	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
+		d := a.resourceComments
+		if d == nil || !a.resourceCommentsCurrent(&d.comments) {
+			return
+		}
 		sz := c.Size().Get()
 		w, h := sz.Width, sz.Height
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		panel.Style(s.Width(min(640, w-32))).Height(min(600, h-32)).Padding(20).Gap(12).Radius(14).
-			Background(p.bg).TextColor(p.text).Border(1, p.hairline).Label(T("Comments"))
+		panel.Style(s.Width(min(640, w-32)), s.Height(min(600, h-32)), s.Padding(20), s.Gap(12), s.Radius(14), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Comments"))
 		panel.Children(func() {
 			cs := &d.comments
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 					ui.Text(T("Comments")).Style(s.FontSize(19), s.FontWeight(700))
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(d.title).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 				})
-				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				iconButton(iconX, 18, p.muted, T("Close")).Key("close-resource-comments").OnClick(func() {
 					open.Set(false)
 				})
 			})
 			a.commentBox(cs)
-			ui.ScrollView().Key("resource-comment-list").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(&cs.scroll).Children(func() {
-				ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.ScrollView().Key("resource-comment-list").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(cs.scroll).Children(func() {
+				ui.DynamicOn(cs.rev.Get, func(int) {
 					now := c.Now()
 					for i := range cs.list {
-						// TODO(mygo 1.0): commentRow no longer takes a context: give the key to the element it makes with .Key
 						a.commentRow(cs, &cs.list[i], now)
 					}
 					ui.Row().Key("resource-comment-foot").Style(s.Padding(16), s.Gap(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 						switch {
 						case cs.loading:
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(T("Loading…")).Style(s.FontSize(13), s.TextColor(p.muted))
 						case cs.err != "":
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(cs.err).Style(s.FontSize(13), s.TextColor(p.muted), s.Shrink(1), s.MinWidth(0))
 							ui.Button(T("Retry")).Key("retry-resource-comments").OnClick(func() {
 								a.loadResourceComments(cs)
@@ -234,10 +237,8 @@ func (a *app) resourceCommentsView() {
 								a.loadResourceComments(cs)
 							})
 						case len(cs.list) == 0:
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(T("No comments yet")).Style(s.FontSize(14), s.TextColor(p.muted))
 						default:
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 							ui.Text(T("That's all the comments")).Style(s.FontSize(12), s.TextColor(p.muted))
 						}
 					})
@@ -245,8 +246,4 @@ func (a *app) resourceCommentsView() {
 			})
 		})
 	})
-
-	if !open.Get() {
-		a.resourceComments = nil
-	}
 }

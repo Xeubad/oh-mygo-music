@@ -134,9 +134,7 @@ func (a *app) stageLanguageButton() {
 		FocusRing(false).Label(T("Stage Language")).Tooltip(T("Stage Language"))).OnHover(hot.Set)
 	foreground := ui.AnimateColorTo(func() s.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	button.Children(func() {
-		// TODO(mygo 1.0): .TextColor(foreground.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T(label)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(foreground.Get))
-		// TODO(mygo 1.0): .TextColor(foreground.Get) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconDown).Style(s.Width(12), s.Height(12), s.TextColor(foreground.Get))
 	})
 	a.stageControlMenu(button, func(menu *ui.Menu) {
@@ -145,12 +143,15 @@ func (a *app) stageLanguageButton() {
 			if option.id == "translation" {
 				item.Subtitle(T("Use original lyrics when a translation is missing"))
 			}
-			if item.Chosen() && a.settings.StageLanguage != option.id {
-				a.settings.StageLanguage = option.id
-				if err := a.settings.save(); err != nil {
-					a.toast = T("Could not save display preferences")
+			item.OnClick(func() {
+				if a.settings.StageLanguage != option.id {
+					a.settings.StageLanguage = option.id
+					bump(a.settingsRev)
+					if err := a.settings.save(); err != nil {
+						a.toast = T("Could not save display preferences")
+					}
 				}
-			}
+			})
 		}
 	})
 }

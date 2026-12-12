@@ -71,7 +71,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 				driver := ui.NewTester(a.view, 1200, 800)
 				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func() {
 					// 隐藏窗口不产生原生输入，在与真实播放页相同的桥上驱动快照。
-					// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 					if a.stageWeb.view != nil {
 						ui.WebView(a.stageWeb.view).Style(s.Width(s.Fill), s.Height(s.Fill))
 						if a.stageWeb.ready {
@@ -87,7 +86,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					return
 				}
 				view := a.stageWeb.view
-				// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 				a.win.Invalidate()
 				go func() {
 					defer mygo.App.Quit()
@@ -124,7 +122,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					mygo.RunOnMain(func() {
 						// 隐藏控件时上下边缘都应透出真实网页，标题栏仅保留输入命中区。
 						settled(driver)
-						if _, ok := driver.Find("Progress"); ok || driver.WebViewAt(580, 790) == nil {
+						if _, ok := driver.Find("Progress"); ok || driver.WebViewAt(ui.Point{X: 580, Y: 790}) == nil {
 							result = fmt.Errorf("stage playback controls were not initially hidden")
 							return
 						}
@@ -176,19 +174,19 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(20 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
-						driver.Move(580, 200)
+						driver.MoveTo(ui.Point{X: 580, Y: 200})
 						settled(driver)
-						if driver.WebViewAt(580, 10) != nil {
+						if driver.WebViewAt(ui.Point{X: 580, Y: 10}) != nil {
 							result = fmt.Errorf("stage webview covered the window drag strip")
 							return
 						}
 						progress, ok := driver.Find("Progress")
-						if !ok || driver.WebViewAt(progress.X+progress.W/2, progress.Y+progress.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: progress.X + progress.W/2, Y: progress.Y + progress.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered the native progress bar after hovering")
 							return
 						}
 						play, ok := driver.Find("Play/Pause")
-						if !ok || driver.WebViewAt(play.X+play.W/2, play.Y+play.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: play.X + play.W/2, Y: play.Y + play.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered the native play button after hovering")
 							return
 						}
@@ -198,11 +196,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						rect, ok := driver.Find("Stage Style")
-						if !ok || driver.WebViewAt(rect.X+rect.W/2, rect.Y+rect.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered native style menu")
 							return
 						}
-						if driver.WebViewAt(580, 200) == nil || a.npWindowTheme != mygo.ThemeLight {
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) == nil || a.npWindowTheme != mygo.ThemeLight {
 							result = fmt.Errorf("light stage did not keep the webpage interactive and use dark window buttons")
 							return
 						}
@@ -210,11 +208,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = err
 							return
 						}
-						if driver.WebViewAt(580, 200) != nil {
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) != nil {
 							result = fmt.Errorf("stage webpage still takes input behind the style panel")
 							return
 						}
-						driver.Scroll(595, 345, 0, 250)
+						driver.Scroll(ui.Point{X: 595, Y: 345}, 0, 250)
 						settled(driver)
 						if err := driver.Click("Monet"); err != nil {
 							result = err
@@ -354,7 +352,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						driver.SetPreferences(ui.Preferences{ReduceMotion: true})
 						settled(driver)
-						if driver.WebViewAt(580, 200) != nil {
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) != nil {
 							result = fmt.Errorf("quiet comment did not hide the stage webpage")
 							return
 						}
@@ -372,7 +370,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						driver.Frame()
-						if a.npPane != paneComments || a.npWindowTheme != mygo.ThemeDark {
+						if a.npPane.Peek() != paneComments || a.npWindowTheme != mygo.ThemeDark {
 							result = fmt.Errorf("quiet comment did not switch to comments and restore dark title bar")
 						}
 					})

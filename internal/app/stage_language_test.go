@@ -21,7 +21,7 @@ func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷\n[00:09]把远方轻轻唤醒", ""))
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	settled(tester)
 	for _, label := range []string{"Stage Style", "Stage Language"} {
 		hoverChangesGlass(t, tester, label)
@@ -37,7 +37,7 @@ func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 	hoverChangesGlass(t, tester, "Stage Style")
@@ -52,9 +52,9 @@ func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
-	tester.Move(4, 4)
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
 	pressThenSettle(t, a, tester, "Stage Style")
 	if count := framesAt(a, tester, 0); count > 1 {
@@ -69,14 +69,14 @@ func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 // cannot come from the label turning white.
 func hoverChangesGlass(t *testing.T, tester *ui.Tester, label string) {
 	t.Helper()
-	tester.Move(4, 4)
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
 	rest := cloneRGBA(tester.Image())
 	box, ok := tester.Find(T(label))
 	if !ok {
 		t.Fatalf("%s glass control was not rendered", label)
 	}
-	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	tester.MoveTo(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	settled(tester)
 	// A hover highlight changes much of the strip; a tooltip or a caret moves a
 	// few pixels, so a bare "something changed" would pass without the glass.
@@ -97,10 +97,10 @@ func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("%s glass control was not rendered", label)
 	}
-	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	tester.MoveTo(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	settled(tester)
-	tester.Press(box.X+box.W/2, box.Y+box.H/2)
-	tester.Release(box.X+box.W/2, box.Y+box.H/2)
+	tester.Press(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0)
+	tester.Release(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
 	if label == "Stage Style" {
 		if !a.stagePanelOpen.Get() {
 			t.Fatal("style pill did not open the panel")
@@ -113,7 +113,7 @@ func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
 		tester.CloseMenu()
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatalf("%s kept asking for frames after the press ended", label)
 	}
 }
@@ -152,10 +152,10 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 		a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]讓風慢慢經過\n[00:09]我們一起出發"))
 		a.pl.Hold(2 * time.Second)
 		a.nowPlaying.Set(true)
-		a.npPane = paneStage
+		a.npPane.Set(paneStage)
 		tester := ui.NewTester(a.view, 1200, 800)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tester.Move(600, 400)
+		tester.MoveTo(ui.Point{X: 600, Y: 400})
 		settled(tester)
 		return tester
 	}
@@ -169,7 +169,7 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 	if err := tester.Click("Stage Language"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Translated Lyrics"); err != nil {
+	if err := tester.Click("Translated Lyrics"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
@@ -203,7 +203,7 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 		if err := shown.Click("Stage Language"); err != nil {
 			t.Fatal(err)
 		}
-		if err := shown.ChooseMenuItem(choice); err != nil {
+		if err := shown.Click(choice); err != nil {
 			t.Fatal(err)
 		}
 		shown.Frame()
@@ -282,10 +282,10 @@ func TestStageLanguageFrames(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]让风慢慢经过\n[00:09]我们一起出发"))
 	a.pl.Hold(4 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	settled(tester)
 	for _, language := range []string{"original", "translation", ""} {
 		a.settings.StageLanguage = language
@@ -306,7 +306,7 @@ func TestStageLanguageFrames(t *testing.T) {
 	compact := ui.NewTester(a.view, 900, 640)
 	compact.SetDark(true)
 	compact.SetPreferences(ui.Preferences{ReduceMotion: true})
-	compact.Move(450, 320)
+	compact.MoveTo(ui.Point{X: 450, Y: 320})
 	settled(compact)
 	saveFrame(t, directory, "stage-language-compact.png", compact.Image())
 }

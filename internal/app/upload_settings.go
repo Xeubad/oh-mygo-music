@@ -143,7 +143,6 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 	settingsHeading(block, T("Upload Accounts"), iconSettings)
 	block(T("Upload Accounts"), func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for _, platform := range uploadPlatforms {
 			platform := platform
 			acc := a.uploadAccount(platform.id)
@@ -166,21 +165,21 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 		block(Tf("%s Post", T(platform.name)), func() {
 			row(T("Title"), T("Empty means \"artist - song\". {song} and {artist} are filled in."), func() {
 				value := ui.NewSignal(preset.Title)
-				ui.TextInput(value).Key("upload-title-"+platform.id).Label(T("Title")).Style(s.FontSize(13)).OnChange(func() {
+				ui.TextInput(value).Key("upload-title-" + platform.id).Label(T("Title")).Style(s.FontSize(13)).OnChange(func() {
 					preset.Title = value.Peek()
 					a.changed()
 				})
 			})
 			row(T("Description"), T("What the post says. {song} and {artist} are filled in."), func() {
 				value := ui.NewSignal(preset.Description)
-				ui.TextInput(value).Key("upload-desc-"+platform.id).Label(T("Description")).Style(s.FontSize(13)).OnChange(func() {
+				ui.TextInput(value).Key("upload-desc-" + platform.id).Label(T("Description")).Style(s.FontSize(13)).OnChange(func() {
 					preset.Description = value.Peek()
 					a.changed()
 				})
 			})
 			row(T("Tags"), T("Separate tags with commas. Douyin writes them as #topics."), func() {
 				value := ui.NewSignal(preset.Tags)
-				ui.TextInput(value).Key("upload-tags-"+platform.id).Label(T("Tags")).Style(s.FontSize(13)).OnChange(func() {
+				ui.TextInput(value).Key("upload-tags-" + platform.id).Label(T("Tags")).Style(s.FontSize(13)).OnChange(func() {
 					preset.Tags = value.Peek()
 					a.changed()
 				})
@@ -191,10 +190,6 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 		T("Uploads are public by default. With this on, ask once before the first public upload."),
 		func() {
 			ask := ui.NewSignal(!a.settings.UploadSkipPublicConfirm)
-			// TODO(mygo 1.0): ui.Switch takes a signal in 1.0, not a pointer: keep ask in a *ui.Signal and pass it
-			// TODO(mygo 1.0): ui.Switch takes a label in 1.0, as Checkbox does: ui.Switch(on, "Label")
-			// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			ui.Switch(ask, T("Ask Before Publishing Publicly")).Key("upload-ask-public").OnChange(func() {
 				a.settings.UploadSkipPublicConfirm = !ask.Peek()
 				a.changed()

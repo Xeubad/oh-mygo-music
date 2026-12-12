@@ -26,7 +26,7 @@ func TestNavigationFrameBudget(t *testing.T) {
 	tester := ui.NewTester(a.view, 1200, 800)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
-	tester.Scroll(650, 420, 0, 20000)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, 20000)
 	settled(tester)
 	a.open(route{page: pageAlbum, id: "detail"})
 	settled(tester)
@@ -55,7 +55,7 @@ func TestListenReportIdleFrameBudget(t *testing.T) {
 		pending := 0
 		for range 60 {
 			tt.Advance(time.Second / 60)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				pending++
 				tt.Frame()
 			}
@@ -106,7 +106,7 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -127,14 +127,14 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	lyricsFrames := framesAt(a, tt, 12*time.Second)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
 		t.Errorf("the wall, still: %d frames a second, the lyrics %d", n, lyricsFrames)
 	}
 	tt.SetPreferences(ui.Preferences{})
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.settings.StageSparks = true
 	for _, s := range stageStyles {
 		a.settings.StageStyle = s.id
@@ -152,13 +152,13 @@ func TestStageControlsIdleFrameBudget(t *testing.T) {
 		builds++
 		a.view()
 	}, 1200, 800)
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	tt.Advance(3 * time.Second)
 	before := builds
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			tt.Frame()
 		}
 	}
@@ -181,7 +181,7 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	defer out.Close()
 	out.Seek(12 * time.Second)
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
 	if a.pl.Loading() {
@@ -209,7 +209,7 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	frames := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			frames++
 			tt.Frame()
 		}
@@ -231,7 +231,7 @@ func TestHomeFrameBudget(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("Home asks for frames while idle")
 	}
 }
@@ -266,13 +266,13 @@ func TestRetroPlayerPausedFrameBudget(t *testing.T) {
 		a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
 		a.pl.Seek(12 * time.Second) // cued, not playing
 		a.nowPlaying.Set(true)
-		a.npPane = paneQueue
+		a.npPane.Set(paneQueue)
 		tt := ui.NewTester(a.view, 1200, 800)
 		settled(tt)
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s paused: asks for frames", style.id)
 		}
 	}
@@ -288,7 +288,7 @@ func TestBackgroundTaskIdleFrameBudget(t *testing.T) {
 		tester := ui.NewTester(a.view, 1200, 800)
 		settled(tester)
 		tester.Advance(time.Second)
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			t.Fatalf("idle task state %d keeps requesting frames", state)
 		}
 	}
@@ -303,7 +303,7 @@ func TestHomeFeatureCardPlayingFrameBudget(t *testing.T) {
 	a.home = &music.Browse{Sections: []music.Section{{Title: "For You", Tracks: a.pl.Queue()}}}
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.Advance(time.Second)
-	if !tester.FramePending() || a.dailySpin.speed <= 0 {
+	if !tester.FrameRequested() || a.dailySpin.speed <= 0 {
 		t.Fatal("the feature card stopped requesting frames while its record plays")
 	}
 }
@@ -318,12 +318,12 @@ func TestQueueDrawerIdleFrameBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("paused queue drawer continuously requests frames")
 	}
 	a.pl.RemoveQueued(a.pl.QueueEntryID(0))
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("empty queue drawer continuously requests frames")
 	}
 }

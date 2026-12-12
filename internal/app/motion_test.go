@@ -11,16 +11,16 @@ import (
 func TestPaneEntranceSettles(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	settled(tester)
 
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tester.Frame()
-	if !tester.FramePending() {
+	if !tester.FrameRequested() {
 		t.Fatal("switching panes asked for no frame, so the pane swapped at once")
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("the pane entrance kept asking for frames after it ended")
 	}
 }
@@ -29,11 +29,11 @@ func TestPaneEntranceSettles(t *testing.T) {
 func TestPaneSwitchUnderReduceMotionShowsItsResultAtOnce(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneLyrics
+	a.npPane.Set(paneLyrics)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tester.Frame()
 	first := cloneRGBA(tester.Image())
 	settled(tester)
@@ -54,7 +54,7 @@ func TestSelectionFeedbackSettles(t *testing.T) {
 	if !ok {
 		t.Fatal("the first track is not on screen")
 	}
-	tester.Move(row.X+row.W/2, row.Y+row.H/2)
+	tester.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	tester.Frame()
 	mid := cloneRGBA(tester.Image())
 	tester.Advance(60 * time.Millisecond)
@@ -62,9 +62,9 @@ func TestSelectionFeedbackSettles(t *testing.T) {
 	if !imagesDifferWithin(mid, tester.Image(), row) {
 		t.Fatal("hovering a track row changed nothing")
 	}
-	tester.Move(4, 4)
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("the row kept asking for frames after the pointer left")
 	}
 }

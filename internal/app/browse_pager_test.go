@@ -110,7 +110,7 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
 	for range 6 {
-		tt.Scroll(x, y, 60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, 60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("2 / 2"); !ok {
@@ -121,7 +121,7 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	// The one before it comes back the same way, the other way.
 	for range 6 {
-		tt.Scroll(x, y, -60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, -60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("1 / 2"); !ok {

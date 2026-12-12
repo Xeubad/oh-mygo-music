@@ -161,6 +161,32 @@ func newPlayerState() playerState {
 	}
 }
 
+func (a *app) initViewState() {
+	a.ps = newPlayerState()
+	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
+	a.settingsScroll, a.lyricScroll = ui.NewScrollState(), ui.NewScrollState()
+	a.pageRev = ui.NewSignal(0)
+	a.likesRev = ui.NewSignal(0)
+	a.shareRev, a.candidatesRev, a.tasksRev = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
+	a.comments.rev = ui.NewSignal(0)
+	a.resourceCommentsOpen = ui.NewSignal(false)
+	a.signIn.open = ui.NewSignal(false)
+	a.nowPlaying = ui.NewSignal(false)
+	a.stagePanelOpen = ui.NewSignal(false)
+	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
+	a.settingsTOCAt = ui.NewSignal("")
+	a.settingEditsRev = ui.NewSignal(0)
+	a.updaterRev = ui.NewSignal(0)
+	a.queueOpen = ui.NewSignal(false)
+	a.volumeOpen = ui.NewSignal(false)
+	a.accountOpen = ui.NewSignal(false)
+	a.speedOpen = ui.NewSignal(false)
+	a.voiceOpen = ui.NewSignal(false)
+	a.npPane = ui.NewSignal(a.lyricsPaneChosen())
+	a.npT, a.npShift = ui.NewSignal(float32(0)), ui.NewSignal(float32(0))
+	a.npHeld, a.npStill = ui.NewSignal(false), ui.NewSignal(false)
+}
+
 // syncPlayer 把播放器的当前状态写进信号，只在真的变了时推进修订号。
 func (a *app) syncPlayer() {
 	pl := a.pl
@@ -263,22 +289,19 @@ type route struct {
 	kind  music.SearchKind
 }
 
-// TODO(mygo 1.0): ui.ListState is gone: List takes items, a key and a row function; selection is a *ui.Signal[K] or a *ui.Set[K]
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
-// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
-	win             *mygo.Window
-	notch           *notch
-	tray            *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art             *artCache
-	pl              *player.Player
-	ps              playerState
-	settingsRev     *ui.Signal[int]
-	settingEditsRev *ui.Signal[int]
-	updaterRev      *ui.Signal[int]
-	pal             palette
+	win                     *mygo.Window
+	notch                   *notch
+	tray                    *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art                     *artCache
+	pl                      *player.Player
+	ps                      playerState
+	settingsRev, previewRev *ui.Signal[int]
+	settingEditsRev         *ui.Signal[int]
+	updaterRev              *ui.Signal[int]
+	pal                     palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
 	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
@@ -300,7 +323,10 @@ type app struct {
 	community communityState  // the plugins others made, for the Plugins page
 	// links are the app's links opened before its window was made, macOS
 	// handing over the one it was started with first.
-	links []string
+	links                             []string
+	pageRev, likesRev                 *ui.Signal[int]
+	shareRev, candidatesRev, tasksRev *ui.Signal[int]
+	taskScroll                        *ui.ScrollState
 
 	route   route
 	history []route
@@ -334,7 +360,6 @@ type app struct {
 	trackList        trackList
 	rowKeys          trackRowKeys
 	pageFocus        trackRowFocus
-	pageFocusHandle  ui.Element
 	artistTab        int
 	restoreArtistTab bool
 	// Where the page and the sidebar are scrolled, kept while Now Playing
@@ -354,10 +379,7 @@ type app struct {
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
 	settingsSearchBox     ui.Element
-	settingsUnderTop      bool    // the settings' page has scrolled under its top edge
-	settingsTop           float32 // where the settings' content starts under its header
-	settingsTOCAt         string  // the section the page's table of contents marks
-	settingsJump          string  // the section a table of contents click asked to show
+	settingsTOCAt         *ui.Signal[string]
 	settingsScroll        *ui.ScrollState
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
@@ -371,7 +393,8 @@ type app struct {
 	startupBackgroundFailed bool
 	startupTray             bool
 
-	suggestions suggestState   // what the search field's query may be after
+	suggestions suggestState // what the search field's query may be after
+	suggestRev  *ui.Signal[int]
 	hot         hotSearchState // what people search for now, for the empty field
 	// cross 是“全部来源”这次搜索的分组结果；epoch 用来丢弃上一轮的迟到响应。
 	cross      *crossSearch
@@ -389,17 +412,18 @@ type app struct {
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
-	nowPlaying      *ui.Signal[bool]
-	npT             float32 // how far open Now Playing last showed, 0 to 1
-	npShift         float32 // how far down it last showed, pulled
-	npPull          float32 // how far the pointer has pulled it down
-	npHeld          bool    // whether the pointer presses on it, to pull it
-	npStill         bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom          ui.Rect // the player bar's cover, which it grows out of
-	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
-	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	lyricScroll     *ui.ScrollState
-	lyricGlide      lyricGlide
+	nowPlaying                     *ui.Signal[bool]
+	controlsVisible, controlsPopup *ui.Signal[bool]
+	npT                            *ui.Signal[float32] // how far open Now Playing last showed, 0 to 1
+	npShift                        *ui.Signal[float32] // how far down it last showed, pulled
+	npPull                         float32             // how far the pointer has pulled it down
+	npHeld                         *ui.Signal[bool]    // whether the pointer presses on it, to pull it
+	npStill                        *ui.Signal[bool]    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npFrom                         ui.Rect             // the player bar's cover, which it grows out of
+	npPane                         *ui.Signal[int]     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
+	npPrevPane                     int                 // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	lyricScroll                    *ui.ScrollState
+
 	lyricAt         int
 	lyricTrack      string
 	lyricDisplay    lyricDisplayCache
@@ -419,7 +443,8 @@ type app struct {
 	comments        commentState
 	tabCount        rollState // the count on the comments' tab, as it rolls
 
-	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
+	resourceCommentsOpen *ui.Signal[bool]
+	resourceComments     *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
 
 	// mv 是在线 MV 背景：绑定、解析结果与正在播放的静音视频。
 	mv                mvState
@@ -467,6 +492,7 @@ type app struct {
 	roam          roamState
 
 	volume              float64
+	volumeValue         *ui.Signal[float64]
 	volumeOpen          *ui.Signal[bool] // the volume popover of the player bar shows
 	mutedFrom           float64
 	sleep               sleepTimerState
@@ -554,7 +580,6 @@ func (a *app) post(fn func()) {
 
 func (a *app) redraw() {
 	if a.win != nil {
-		// TODO(mygo 1.0): w.Invalidate() only repaints in 1.0, and runs no view again: keep what the view shows in signals, and set them (from a goroutine, in c.Post or w.Update)
 		a.win.Invalidate()
 	}
 	if a.notch != nil && a.notch.win != nil {
@@ -728,8 +753,6 @@ func Run() error {
 		lyricAt:     -1,
 		queueAt:     -1,
 		cacheUsed:   -1,
-		pageScroll:  ui.NewScrollState(),
-		navScroll:   ui.NewScrollState(),
 		logPath:     logPath,
 	}
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
@@ -742,10 +765,7 @@ func Run() error {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()
 		}
 		a.startupTray = initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
-		a.npPane = a.lyricsPaneChosen()
-		if a.settings.PlayerStyle != "" {
-			go retroBitmaps() // rendered before Now Playing first shows them
-		}
+		a.initViewState()
 		a.makeSources()
 		// 登录 Cookie 只从系统凭据库读入内存；失败时按未登录继续。
 		a.loadMVLogin()
@@ -760,17 +780,6 @@ func Run() error {
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
-		a.ps = newPlayerState()
-		a.nowPlaying = ui.NewSignal(false)
-		a.stagePanelOpen = ui.NewSignal(false)
-		a.settingsRev = ui.NewSignal(0)
-		a.settingEditsRev = ui.NewSignal(0)
-		a.updaterRev = ui.NewSignal(0)
-		a.queueOpen = ui.NewSignal(false)
-		a.volumeOpen = ui.NewSignal(false)
-		a.accountOpen = ui.NewSignal(false)
-		a.speedOpen = ui.NewSignal(false)
-		a.voiceOpen = ui.NewSignal(false)
 		a.pl = player.New(func(fn func()) {
 			a.post(func() {
 				fn()

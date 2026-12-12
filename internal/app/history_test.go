@@ -21,13 +21,13 @@ func TestBackAndForward(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.Peek() != stations {
-		t.Fatalf("back went to %+v", a.route.Peek())
+	if a.route != stations {
+		t.Fatalf("back went to %+v", a.route)
 	}
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route.Peek() != list {
-		t.Fatalf("forward went to %+v", a.route.Peek())
+	if a.route != list {
+		t.Fatalf("forward went to %+v", a.route)
 	}
 
 	// Back closes Now Playing before it leaves the page under it.
@@ -36,8 +36,8 @@ func TestBackAndForward(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.nowPlaying.Peek() || a.route.Peek() != list {
-		t.Fatalf("back with Now Playing open: open %v, page %+v", a.nowPlaying.Peek(), a.route.Peek())
+	if a.nowPlaying.Peek() || a.route != list {
+		t.Fatalf("back with Now Playing open: open %v, page %+v", a.nowPlaying.Peek(), a.route)
 	}
 
 	// A new page leaves nothing to go forward to.
@@ -47,7 +47,7 @@ func TestBackAndForward(t *testing.T) {
 	a.open(home)
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route.Peek() != home {
-		t.Fatalf("forward after a new page went to %+v", a.route.Peek())
+	if a.route != home {
+		t.Fatalf("forward after a new page went to %+v", a.route)
 	}
 }

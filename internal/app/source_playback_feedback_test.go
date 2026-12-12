@@ -73,7 +73,6 @@ func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
 		ui.Button("Play test song").Key("test-song").OnClick(func() {
 			a.pl.PlayQueue([]music.Track{track}, 0)
 		})
-		// TODO(mygo 1.0): playerBar no longer takes a context: give the key to the element it makes with .Key
 		a.playerBar()
 	}, 920, 360)
 	click := func(label string) {
@@ -171,11 +170,8 @@ func TestSourceSettingsModePermissionsAndHealthSummary(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 		a.pluginCard(remoteLib, a.pal)
-		// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 		a.pluginCard(onLib, a.pal)
-		// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 		a.pluginCard(disabledLib, a.pal)
 	}, 720, 960)
 	tt.Frame()
@@ -238,7 +234,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			wantCategory: "category=sign-in",
 			clickAction:  "Sign In",
 			checkAfter: func(t *testing.T, a *app, lib *library) {
-				if !a.signIn.open || a.signIn.lib != lib {
+				if !ensureSignal(&a.signIn.open).Peek() || a.signIn.lib != lib {
 					t.Fatalf("did not open sign-in dialog for %s", lib.id)
 				}
 			},
@@ -291,7 +287,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			}
 			until(t, ch, func() bool { return a.pl.Err() != "" })
 			settled(tt)
-			if tc.name == "sign-in" && a.signIn.open {
+			if tc.name == "sign-in" && ensureSignal(&a.signIn.open).Peek() {
 				// 首次失败弹出的登录框关闭后，持久播放详情里仍可再次打开登录入口。
 				if err := tt.Click("Cancel"); err != nil {
 					t.Fatal(err)
@@ -497,14 +493,13 @@ func TestPlaybackDetailsKeyboardNavigation(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		// TODO(mygo 1.0): playerBar no longer takes a context: give the key to the element it makes with .Key
 		a.playerBar()
 	}, 920, 360)
 	settled(tt)
 	opened := false
 	for range tt.AccessAll() {
 		tt.Key(0, ui.KeyTab)
-		if info, ok := tt.Access("Playback details"); ok && info.Focused {
+		if info, ok := tt.AccessNamed("Playback details"); ok && info.Focused {
 			tt.Key(0, ui.KeyEnter)
 			settled(tt)
 			opened = a.playbackDetailsOpen
@@ -553,11 +548,8 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
 			a.pal = paletteFor(c.Theme())
-			// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 			a.pluginCard(onLib, a.pal)
-			// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 			a.pluginCard(remoteLib, a.pal)
-			// TODO(mygo 1.0): pluginCard no longer takes a context: give the key to the element it makes with .Key
 			a.pluginCard(offLib, a.pal)
 		}, 760, 720)
 		tt.SetDark(dark)
@@ -590,7 +582,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 		tr.Source = "fake"
 		a.pl.PlayTrack([]music.Track{tr}, 0)
 		until(t, ch, func() bool { return a.pl.Err() != "" })
-		tt := ui.NewTester(a.view, tc.w, tc.h)
+		tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))
 		tt.SetDark(tc.dark)
 		settled(tt)
 		_ = tt.Click("Playback details")

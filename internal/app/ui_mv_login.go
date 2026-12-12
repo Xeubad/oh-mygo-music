@@ -238,17 +238,14 @@ func (a *app) mvLoginDialog() {
 	}
 	p := a.pal
 	d := &a.mvLogin
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(s.Width(420)).Padding(20).Radius(18).Gap(12).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, s.RGBA(0, 0, 0, 0.4)).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(s.Width(420), s.Padding(20), s.Radius(18), s.Gap(12),
+			s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			ui.Column().Style(s.Gap(10)).Children(func() {
 				ui.Text(T("Bilibili Account")).Style(s.FontSize(17), s.FontWeight(700))
-				a.mvLoginBody(p, T("Close"), func() { d.open = false })
+				a.mvLoginBody(p, T("Close"), func() { ensureSignal(&d.open).Set(false) })
 			})
 		})
 	})
@@ -258,17 +255,13 @@ func (a *app) mvLoginDialog() {
 // mvLoginBody 是登录内容，主窗口弹窗和设置页内联共用同一份状态。
 func (a *app) mvLoginBody(p palette, closeLabel string, close func()) {
 	d := &a.mvLogin
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.mvCredential != "" {
 		if a.mvAccount != "" {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(Tf("Signed in as %s", a.mvAccount)).Style(s.FontSize(13), s.TextColor(p.muted))
 		} else {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Bilibili signed in.")).Style(s.FontSize(13), s.TextColor(p.muted))
 		}
 		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(nil, T("Sign Out"), p.hover.Over(p.bg), p.text).Key("mv-login-out").OnClick(func() {
 				a.signOutMV()
 			})
@@ -278,15 +271,11 @@ func (a *app) mvLoginBody(p palette, closeLabel string, close func()) {
 		})
 		return
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if d.err != "" {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(d.err).Style(s.FontSize(12), s.TextColor(p.muted))
 	} else if d.status != "" {
-		// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(d.status).Style(s.FontSize(12), s.TextColor(p.muted))
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if code := d.qrCode; code != nil {
 		ui.Row().Style(s.Justify(s.Center)).Children(func() {
 			ui.Box().Style(s.Width(192), s.Height(192), s.Radius(12), s.Background(s.Hex("#ffffff"))).
@@ -298,10 +287,9 @@ func (a *app) mvLoginBody(p palette, closeLabel string, close func()) {
 			a.startMVQR()
 		})
 	})
-	// TODO(mygo 1.0): .Background(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Style(s.Height(1), s.Background(p.hairline))
-	// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.cookie in a *ui.Signal and pass it
-	input := ui.TextInput(&d.cookie).
+	input := draftInput(&d.cookie)
+	input.
 		Password(true).Placeholder(T("SESSDATA=...")).Key("mv-login-cookie").
 		Label(T("Bilibili Cookie")).Style(s.FontSize(12))
 	input.OnSubmit(func() {

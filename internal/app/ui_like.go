@@ -69,6 +69,7 @@ func (a *app) askLiked(lib *library, ids []string) {
 	go func() {
 		liked, err := lib.src.IsLiked(ask)
 		a.post(func() {
+			defer bump(a.likesRev)
 			// Forgotten meanwhile, as the listener signed out, it's asked anew;
 			// and it's no one else's who signed in since.
 			if lib.liked == nil || lib.listener() != who || lib.likeEpoch != epoch {
@@ -104,7 +105,10 @@ func (l *library) listener() string {
 }
 
 // isLiked reports whether the listener likes tr.
-func (a *app) isLiked(tr *music.Track) bool { return a.trackLib(tr).liked[tr.ID] }
+func (a *app) isLiked(tr *music.Track) bool {
+	ensureSignal(&a.likesRev).Get()
+	return a.trackLib(tr).liked[tr.ID]
+}
 
 // canLike reports whether tr's source likes it: an episode it may not, though
 // it likes songs.
@@ -153,6 +157,7 @@ func (a *app) setLike(lib *library, tr music.Track, like, quiet bool) {
 	}
 	write.track, write.quiet = tr, quiet
 	lib.liked[id] = like
+	bump(a.likesRev)
 	delete(lib.likesPending, id)
 	delete(lib.likesFailed, id)
 	lib.likeVersions[id]++
@@ -183,6 +188,7 @@ func (a *app) sendLike(lib *library, id string, write *likeWrite) {
 			if a.libOf(lib.id) != lib {
 				// 停用来源会复用此缓存；只结算已发请求，取消后续意图并释放占位。
 				lib.liked[id] = write.confirmed
+				bump(a.likesRev)
 				delete(lib.likeWrites, id)
 				return
 			}
@@ -193,6 +199,7 @@ func (a *app) sendLike(lib *library, id string, write *likeWrite) {
 			delete(lib.likeWrites, id)
 			if err != nil {
 				lib.liked[id] = write.confirmed
+				bump(a.likesRev)
 				if !quiet {
 					a.actionFailed(lib, err, T("That didn't work. Try again later."), "Like")
 					return
@@ -253,38 +260,60 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 		return ui.Element{}
 	}
 	a.wantLike(tr)
-	liked := a.isLiked(tr)
-	icon, label := iconHeart, T("Like")
-	if liked {
-		icon, color, label = iconHeartFill, a.pal.accent, T("Unlike")
+	liked := ui.NewMemo(func() bool { return a.isLiked(tr) })
+	icon := func() *ui.SVG {
+		if liked.Get() {
+			return iconHeartFill
+		}
+		return iconHeart
+	}
+	ink := func() s.Color {
+		if liked.Get() {
+			return a.pal.accent
+		}
+		return color
+	}
+	label := func() string {
+		if liked.Get() {
+			return T("Unlike")
+		}
+		return T("Like")
 	}
 	// The burst goes on a wrapper, which the heart's pop does not scale.
 	wrap := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
 	var b ui.Element
-	wrap.Children(func() { b = iconButton(icon, size, color, label) })
-	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	b.Scale(scale, scale)
-	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
+	wrap.Children(func() { b = iconButtonDyn(icon, size, ink, label) })
+	scale := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	b.Style(s.Scale(scale.Get))
 	burst := ui.NewSignal(time.Time{})
 	b.OnClick(func() {
 		switch {
 		case lib.signedOut():
-		case liked:
-			b.Jump("pop", 0.8)
+		case liked.Get():
+			scale.Jump(0.8)
+			scale.Set(1)
 		default:
-			b.Jump("pop", 0.2)
+			scale.Jump(0.2)
+			scale.Set(1)
 			burst.Set(c.Now())
 		}
 		a.toggleLike(tr)
 	})
-	if !burst.Get().IsZero() {
-		start, accent := burst.Get(), a.pal.accent
-		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
-				p.AnimationFrame()
-			}
-		})
-	}
+	accent := a.pal.accent
+	ui.Effect(func() {
+		if !burst.Get().IsZero() {
+			wrap.Repaint()
+		}
+	})
+	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		start := burst.Get()
+		if start.IsZero() {
+			return
+		}
+		if drawBurst(p, r, size, p.Now().Sub(start), accent) {
+			p.AnimationFrame()
+		}
+	})
 	return wrap
 }
 

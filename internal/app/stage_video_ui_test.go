@@ -32,7 +32,7 @@ func TestStageVideoExportDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.stageVideoDraft.open {
+	if ensureSignal(&a.stageVideoDraft.open).Peek() {
 		t.Fatal("cancel did not close the dialog")
 	}
 }
@@ -67,7 +67,7 @@ func TestStageVideoExportStartsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.stageVideoDraft.open {
+	if ensureSignal(&a.stageVideoDraft.open).Peek() {
 		t.Fatal("the dialog stayed open")
 	}
 	if len(a.backgroundTasks) != 1 {

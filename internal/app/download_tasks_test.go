@@ -796,7 +796,7 @@ func TestDownloadTaskFailureCategoriesAndRecoveryActions(t *testing.T) {
 			wantStatus:  "Sign in required to download",
 			clickAction: "Sign In",
 			checkAfter: func(t *testing.T, a *app) {
-				if !a.signIn.open || a.signIn.lib != a.library {
+				if !ensureSignal(&a.signIn.open).Peek() || a.signIn.lib != a.library {
 					t.Fatal("Sign In action did not open sign-in dialog")
 				}
 			},
@@ -1054,7 +1054,7 @@ func TestDownloadTaskKeyboardControls(t *testing.T) {
 	canceledByKeyboard := false
 	for range tt.AccessAll() {
 		tt.Key(0, ui.KeyTab)
-		if info, ok := tt.Access("Cancel download: Key Song"); ok && info.Focused {
+		if info, ok := tt.AccessNamed("Cancel download: Key Song"); ok && info.Focused {
 			tt.Key(0, ui.KeyEnter)
 			canceledByKeyboard = true
 			break
@@ -1069,7 +1069,7 @@ func TestDownloadTaskKeyboardControls(t *testing.T) {
 	retriedByKeyboard := false
 	for range tt.AccessAll() {
 		tt.Key(0, ui.KeyTab)
-		if info, ok := tt.Access("Retry download: Key Song"); ok && info.Focused {
+		if info, ok := tt.AccessNamed("Retry download: Key Song"); ok && info.Focused {
 			tt.Key(0, ui.KeyEnter)
 			retriedByKeyboard = true
 			break
@@ -1119,7 +1119,7 @@ func TestDownloadTasksFrames(t *testing.T) {
 		a.playlists["42"] = &music.Playlist{ID: "42", Name: "Downloads", Tracks: []music.Track{running.track, failed.track, done.track}}
 		a.route = route{page: pagePlaylist, src: "fake", id: "42"}
 		a.backgroundTasksOpen = true
-		tt := ui.NewTester(a.view, tc.w, tc.h)
+		tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))
 		tt.SetDark(tc.dark)
 		settled(tt)
 		saveFrame(t, dir, tc.name, tt.Image())
@@ -1452,7 +1452,7 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 		active.card.cancel = func() {}
 
 		a.route = route{page: pageDownloads, src: "fake"}
-		tt := ui.NewTester(a.view, tc.w, tc.h)
+		tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))
 		tt.SetDark(tc.dark)
 		settled(tt)
 		saveFrame(t, dir, tc.name, tt.Image())

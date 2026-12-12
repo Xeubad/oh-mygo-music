@@ -81,12 +81,14 @@ func (a *app) loadAlternatives(d *alternativeState, finder music.AlternativeFind
 		return
 	}
 	d.loading, d.err = true, ""
+	bump(a.candidatesRev)
 	go func() {
 		tracks, err := finder.Alternatives(d.seed.ID)
 		a.post(func() {
 			if !a.alternativesCurrent(d) {
 				return
 			}
+			defer bump(a.candidatesRev)
 			d.loading = false
 			if err != nil {
 				a.sourceResult(d.lib, "Alternatives", err)
@@ -111,83 +113,83 @@ func (a *app) loadAlternatives(d *alternativeState, finder music.AlternativeFind
 }
 
 func (a *app) alternativesView() {
-	c := ui.Current()
-	d := a.alternatives
-	open := ui.NewSignal(d != nil && a.alternativesCurrent(d))
-	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
-		sz := c.Size().Get()
-		w, h := sz.Width, sz.Height
-		panel.Style(s.Width(min(480, w-24))).Height(min(380, h-24)).Padding(16).Gap(10).Radius(12).
-			Background(p.bg).Border(1, p.hairline).Label(T("Other versions"))
-		panel.Children(func() {
-			ui.Text(T("Other versions")).Style(s.FontSize(15), s.FontWeight(700))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(d.seed.Name).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(T("Choosing a version replaces Up Next and starts from the beginning.")).Style(s.FontSize(12), s.TextColor(p.muted))
-			ui.ScrollView().Key("alternative-tracks").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
-				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				switch {
-				case d.loading:
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("Loading…")).Style(s.FontSize(13), s.TextColor(p.muted))
-				case d.err != "":
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(d.err).Style(s.FontSize(13), s.TextColor(p.muted))
-					ui.Button(T("Retry")).Key("retry-alternatives").OnClick(func() {
-						_, finder := a.alternativeSource(&d.seed)
-						if finder != nil && a.alternativesCurrent(d) {
-							a.loadAlternatives(d, finder)
-						}
-					})
-				case len(d.tracks) == 0:
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(T("No playable alternatives found.")).Style(s.FontSize(13), s.TextColor(p.muted))
-				}
-				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-				for i, track := range d.tracks {
-					row := ui.ButtonBase().Key(i).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(8), s.Radius(6), s.Gap(3)).Label(track.Name)
-					row.Style(s.Hover(s.Background(p.hover)))
-					row.Children(func() {
-						ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
-						var meta []string
-						for _, text := range []string{track.ArtistNames(), track.Album.Name} {
-							if text != "" {
-								meta = append(meta, text)
+	ui.DynamicOn(a.candidatesRev.Get, func(int) {
+		c := ui.Current()
+		d := a.alternatives
+		if d == nil {
+			return
+		}
+		open := ui.NewSignal(a.alternativesCurrent(d))
+		// 切歌或重试后使旧候选失效，迟到的结果仍按原播放代次校验。
+		ui.Watch(a.ps.rev.Get, func(_, _ int) {
+			if !a.alternativesCurrent(d) {
+				open.Set(false)
+			}
+		})
+		ui.Watch(open.Get, func(show, _ bool) {
+			if !show && a.alternatives == d {
+				a.alternatives = nil
+				bump(a.candidatesRev)
+			}
+		})
+		p := a.pal
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+			sz := c.Size().Get()
+			w, h := sz.Width, sz.Height
+			panel.Style(s.Width(min(480, w-24)), s.Height(min(380, h-24)), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Other versions"))
+			panel.Children(func() {
+				ui.Text(T("Other versions")).Style(s.FontSize(15), s.FontWeight(700))
+				ui.Text(d.seed.Name).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
+				ui.Text(T("Choosing a version replaces Up Next and starts from the beginning.")).Style(s.FontSize(12), s.TextColor(p.muted))
+				ui.ScrollView().Key("alternative-tracks").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
+					switch {
+					case d.loading:
+						ui.Text(T("Loading…")).Style(s.FontSize(13), s.TextColor(p.muted))
+					case d.err != "":
+						ui.Text(d.err).Style(s.FontSize(13), s.TextColor(p.muted))
+						ui.Button(T("Retry")).Key("retry-alternatives").OnClick(func() {
+							_, finder := a.alternativeSource(&d.seed)
+							if finder != nil && a.alternativesCurrent(d) {
+								a.loadAlternatives(d, finder)
 							}
-						}
-						if track.Duration > 0 {
-							meta = append(meta, clock(track.Length()))
-						}
-						if len(meta) != 0 {
-							// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-							ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
-						}
+						})
+					case len(d.tracks) == 0:
+						ui.Text(T("No playable alternatives found.")).Style(s.FontSize(13), s.TextColor(p.muted))
+					}
+					for i, track := range d.tracks {
+						row := ui.ButtonBase().Key(i).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(8), s.Radius(6), s.Gap(3)).Label(track.Name)
+						row.Style(s.Hover(s.Background(p.hover)))
+						row.Children(func() {
+							ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+							var meta []string
+							for _, text := range []string{track.ArtistNames(), track.Album.Name} {
+								if text != "" {
+									meta = append(meta, text)
+								}
+							}
+							if track.Duration > 0 {
+								meta = append(meta, clock(track.Length()))
+							}
+							if len(meta) != 0 {
+								ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+							}
+						})
+						row.OnClick(func() {
+							if a.alternativesCurrent(d) {
+								// shortcut: 其他版本直接替换队列，需要保留原队列时再升级为插入或单项替换。
+								a.pl.PlayTrack(d.tracks, i)
+								open.Set(false)
+							}
+						})
+					}
+				})
+				ui.Row().Style(s.Justify(s.End)).Children(func() {
+					ui.Button(T("Close")).Key("close").OnClick(func() {
+						open.Set(false)
 					})
-					// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-					row.OnClick(func() {
-						if a.alternativesCurrent(d) {
-							// shortcut: 其他版本直接替换队列，需要保留原队列时再升级为插入或单项替换。
-							a.pl.PlayTrack(d.tracks, i)
-							open.Set(false)
-						}
-					})
-				}
-			})
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				// TODO(mygo 1.0): this handler changes open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
-				ui.Button(T("Close")).Key("close").OnClick(func() {
-					open.Set(false)
 				})
 			})
 		})
 	})
-
-	if !open.Get() {
-		a.alternatives = nil
-	}
 }

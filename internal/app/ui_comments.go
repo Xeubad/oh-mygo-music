@@ -12,10 +12,10 @@ import (
 	"mygo-music/internal/music"
 )
 
-// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // commentState is the comments of the song or episode Now Playing shows,
 // loaded a page at a time as they scroll, for a source that has them.
 type commentState struct {
+	rev     *ui.Signal[int]
 	track   string // whose comments they are: its source and ID
 	lib     *library
 	id      string          // its ID
@@ -28,7 +28,7 @@ type commentState struct {
 	loaded  bool
 	loading bool
 	err     string
-	scroll  ui.ScrollState
+	scroll  *ui.ScrollState
 	draft   string // what the listener is writing
 	posting bool
 }
@@ -39,7 +39,7 @@ type commentState struct {
 func (a *app) commentsFor(tr *music.Track) *commentState {
 	cs := &a.comments
 	if key := tr.Source + "\x00" + tr.ID; cs.track != key {
-		*cs = commentState{track: key, lib: a.trackLib(tr), id: tr.ID}
+		*cs = commentState{rev: cs.rev, track: key, lib: a.trackLib(tr), id: tr.ID}
 		if cs.lib.can("comments") {
 			a.loadComments()
 		}
@@ -61,6 +61,7 @@ func (a *app) loadComments() {
 			if cs.track != track {
 				return
 			}
+			defer bump(cs.rev)
 			cs.loading = false
 			if err != nil {
 				cs.err = a.problem(lib, err, T("Couldn't load the comments"), "Comments")
@@ -110,64 +111,16 @@ func (a *app) commentCount() int {
 	return a.tabCount.n
 }
 
-// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
 // rollState is a count as it rolls from one value to another.
-type rollState struct {
-	n    int
-	up   bool       // whether it went up, last it changed
-	exit *ui.Motion // where the characters shown go as it changes
+type rollState struct{ n int }
+
+func rollCount(st *rollState, n int, text string, fg style.Color) {
+	st.n = n
+	ui.Text(text).Style(style.FontSize(13), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg)).
+		ContentTransition(ui.ContentTransition{Numeric: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}}})
 }
 
 // rollLine is how far a character rolls, about a line of the tab's text.
-const rollLine = 16
-
-// rollCount shows n as text, each character in a slot of its own, as
-// the wheels of a counter: one that changes rolls out as the next rolls
-// in, upward as n grows and downward as it shrinks, the others staying.
-func rollCount(st *rollState, n int, text string, fg style.Color) {
-	if n != st.n {
-		st.up = n > st.n
-		dir := float32(1)
-		if !st.up {
-			dir = -1
-		}
-		if st.exit != nil {
-			// The characters shown leave from this frame on, which first
-			// knows the way.
-			st.exit.Y = -dir * rollLine
-		}
-		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		st.n, st.exit = n, &ui.Motion{}
-	}
-	dir := float32(1)
-	if !st.up {
-		dir = -1
-	}
-	chars := []rune(text)
-	// Clipped to its line, a character leaves out of sight.
-	ui.Row().Style(style.Overflow(style.ClipY)).Children(func() {
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		for i, ch := range chars {
-			// Slots go by their place from the right, as the wheels of a
-			// counter do: the units are always the last.
-			k := len(chars) - 1 - i
-			roll := ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}, Delay: time.Duration(k) * 30 * time.Millisecond}
-			// TODO(mygo 1.0): transitions are the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…), in 1.0
-			// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
-			slot := ui.Box().Key(k).Transition(ui.ElementTransition{
-				Animation: &roll, Size: true,
-				Enter: &ui.Motion{Y: dir * rollLine, Collapse: true},
-				Exit:  &ui.Motion{Collapse: true},
-			})
-			slot.Children(func() {
-				ui.Text(string(ch)).Key(ch).Style(style.FontSize(13), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg)).
-					Transition(ui.ElementTransition{Animation: &roll, Colors: true, Enter: &ui.Motion{Y: dir * rollLine}, Exit: st.exit})
-			})
-		}
-	})
-}
-
-// count formats a count shortly, as people read it in the listener's language.
 func count(n int) string { return i18n.Count(n) }
 
 // commentsPane lists the comments of tr, which load on as they scroll into
@@ -178,7 +131,10 @@ func (a *app) commentsPane(tr *music.Track) {
 	if cs.lib.can("postComment") {
 		a.commentBox(cs)
 	}
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	ui.DynamicOn(ensureSignal(&cs.rev).Get, func(int) { a.songCommentList(c, cs) })
+}
+
+func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 	if len(cs.list) == 0 {
 		if cs.loading || !cs.loaded && cs.err == "" {
 			ui.Column().Style(style.Grow(1), style.Padding(4, 8, 0, 0), style.Gap(2)).Children(func() {
@@ -192,7 +148,6 @@ func (a *app) commentsPane(tr *music.Track) {
 			switch {
 			case cs.err != "":
 				ui.Text(cs.err).Style(style.FontSize(15), style.TextColor(white.Alpha(0.5)))
-				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				pillButton(iconComment, T("Retry"), white.Alpha(0.14), white).Key("retry").OnClick(func() {
 					a.loadComments()
 				})
@@ -204,20 +159,20 @@ func (a *app) commentsPane(tr *music.Track) {
 		return
 	}
 	now := c.Now()
-	scroll := ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(&cs.scroll)
+	if cs.scroll == nil {
+		cs.scroll = ui.NewScrollState()
+	}
+	scroll := ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll)
 	var end ui.Rect
 	scroll.Children(func() {
 		ui.Column().Style(style.Gap(2)).Children(func() {
 			for i := range cs.list {
-				// TODO(mygo 1.0): commentRow no longer takes a context: give the key to the element it makes with .Key
 				a.commentRow(cs, &cs.list[i], now)
 			}
 			if cs.loading {
-				// TODO(mygo 1.0): commentSkeleton no longer takes a context: give the key to the element it makes with .Key
 				commentSkeleton(npShimmer(), 2)
 			}
 			ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch {
 				case cs.loading:
 				case cs.err != "":
@@ -252,14 +207,12 @@ func (a *app) commentBox(cs *commentState) {
 		bg, fg = a.pal.hover.Over(a.pal.bg), a.pal.text
 	}
 	ui.Row().Key("comment-box").Style(style.Gap(8), style.Align(style.Center), style.Margin(0, 8, 8, 0)).Children(func() {
-		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep cs.draft in a *ui.Signal and pass it
-		in := ui.TextInput(&cs.draft).Placeholder(T("Write a comment…")).Key("draft").Label(T("Write a comment…")).Style(style.FontSize(13.5), style.Grow(1), style.Shrink(1), style.MinWidth(0))
-		// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
+		draft := ui.NewSignal(cs.draft)
+		in := ui.TextInput(draft).OnChange(func() { cs.draft = draft.Peek() })
+		ui.Watch(ensureSignal(&cs.rev).Get, func(_, _ int) { draft.Set(cs.draft) })
+		in.Placeholder(T("Write a comment…")).Key("draft").Label(T("Write a comment…")).Style(style.FontSize(13.5), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		send := pillButton(nil, T("Post"), bg, fg).Key("send")
-		if strings.TrimSpace(cs.draft) == "" || cs.posting {
-			// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
-			send.Disabled(true).Style(ui.LiveOpacity(0.5))
-		}
+		send.Disabled(func() bool { cs.rev.Get(); return strings.TrimSpace(draft.Get()) == "" || cs.posting })
 		send.OnClick(func() { a.postComment(cs) })
 		in.OnSubmit(func() { a.postComment(cs) })
 	})
@@ -281,20 +234,25 @@ func (a *app) postComment(cs *commentState) {
 		a.promptSignIn(lib)
 		return
 	}
+	before := cs.draft
 	cs.posting = true
+	bump(cs.rev)
 	go func() {
 		cm, err := lib.src.PostComment(id, text)
 		a.post(func() {
 			if cs.track != track {
 				return
 			}
+			defer bump(cs.rev)
 			cs.posting = false
 			if err != nil {
 				a.actionFailed(lib, err, T("Couldn't post your comment. Try again later."), "Post Comment")
 				return
 			}
 			a.sourceResult(lib, "Post Comment", nil)
-			cs.draft = ""
+			if cs.draft == before {
+				cs.draft = ""
+			}
 			if cm != nil {
 				cs.list = append([]music.Comment{*cm}, cs.list...)
 				cs.total++
@@ -316,13 +274,10 @@ func (a *app) commentRow(cs *commentState, cm *music.Comment, now time.Time) {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(cm.Author).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 				ui.Spacer()
-				// TODO(mygo 1.0): commentLike no longer takes a context: give the key to the element it makes with .Key
 				a.commentLike(cs, cm)
 			})
 			ui.Text(cm.Text).Style(style.FontSize(15), style.LineHeight(1.55), style.TextColor(text))
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if cm.Time > 0 {
-				// TODO(mygo 1.0): .TextColor(muted.Alpha(0.7)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(i18n.Ago(time.UnixMilli(cm.Time), now)).Style(style.FontSize(11.5), style.TextColor(muted.Alpha(0.7)))
 			}
 		})
@@ -361,7 +316,6 @@ func (a *app) commentLike(cs *commentState, cm *music.Comment) {
 			icon = iconThumbFill
 		}
 		ui.Icon(icon).Style(style.Width(13), style.Height(13))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if cm.Likes > 0 {
 			ui.Text(count(cm.Likes)).Style(style.FontSize(12), style.FontFeatures("tnum"))
 		}
@@ -423,6 +377,7 @@ func (cs *commentState) find(id string) *music.Comment {
 // out.
 func (cs *commentState) setLiked(id string, like bool) {
 	if cm := cs.find(id); cm != nil && cm.Liked != like {
+		defer bump(cs.rev)
 		cm.Liked = like
 		if like {
 			cm.Likes++

@@ -23,6 +23,7 @@ import (
 )
 
 func (a *app) publishOnlineShare(draft *shareDraft) {
+	defer a.shareChanged(draft)
 	if draft.onlinePublishing || a.quitting {
 		return
 	}
@@ -130,6 +131,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		}
 		// 只停止本机处理和等待，不能把已交给服务端的分享冒充为已撤销。
 		draft.onlinePublishing = false
+		defer a.shareChanged(draft)
 		draft.onlineError, draft.status = context.Canceled, task.status
 		task.retry = func() { a.retryBackgroundShare(draft) }
 	}
@@ -167,6 +169,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				draft.onlineURL = ""
 				draft.status = T("Preparing online share…")
 				task.status = draft.status
+				if a.sharing == draft {
+					bump(a.shareRev)
+				}
 			}
 		})
 		tempDir, err := os.MkdirTemp("", "mygo-share-")
@@ -218,6 +223,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			}
 			if task.update(generation, backgroundTaskRunning, status) {
 				draft.status = task.status
+				if a.sharing == draft {
+					bump(a.shareRev)
+				}
 			}
 		})
 
@@ -238,6 +246,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				if !a.quitting && task.update(generation, backgroundTaskRunning, T("Processing online share…")) {
 					draft.status = T("Processing online share…")
 					task.status = draft.status
+					if a.sharing == draft {
+						bump(a.shareRev)
+					}
 				}
 			})
 			fallbackUploaded := false
@@ -262,6 +273,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					a.post(func() {
 						if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
 							draft.status = task.status
+							if a.sharing == draft {
+								bump(a.shareRev)
+							}
 						}
 					})
 					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio, uploadProgress)
@@ -299,6 +313,7 @@ func (a *app) stopSharePreview(draft *shareDraft) {
 }
 
 func (a *app) previewShareClip(draft *shareDraft) {
+	defer a.shareChanged(draft)
 	if draft.clipPreviewLoading {
 		return
 	}
@@ -322,6 +337,7 @@ func (a *app) previewShareClip(draft *shareDraft) {
 		if err != nil {
 			a.post(func() {
 				if a.sharing == draft && serial == draft.clipPreviewSerial {
+					defer a.shareChanged(draft)
 					draft.clipPreviewLoading = false
 					draft.clipPreviewCancel = nil
 					draft.status = T("Could not preview clip")
@@ -343,6 +359,7 @@ func (a *app) previewShareClip(draft *shareDraft) {
 			// 被取消的试听不能改动主播放器，当前请求则使用载入期间调整过的边界。
 			if a.quitting || a.sharing != draft || !ensureSignal(&draft.open).Get() || serial != draft.clipPreviewSerial || err != nil || workerErr != nil {
 				if a.sharing == draft && ensureSignal(&draft.open).Get() && serial == draft.clipPreviewSerial {
+					defer a.shareChanged(draft)
 					draft.clipPreviewLoading = false
 					draft.clipPreviewCancel = nil
 					draft.status = T("Could not preview clip")
@@ -353,6 +370,7 @@ func (a *app) previewShareClip(draft *shareDraft) {
 				os.RemoveAll(directory)
 				return
 			}
+			defer a.shareChanged(draft)
 			draft.clipPreviewLoading = false
 			draft.status = ""
 			draft.clipPreview = preview
@@ -396,6 +414,7 @@ func (a *app) shareUploadProgress(task *backgroundTask, generation uint64) func(
 		a.post(func() {
 			if !a.quitting && task.generation == generation && task.state == backgroundTaskRunning {
 				task.progress = &value
+				bump(a.tasksRev)
 			}
 		})
 	}
@@ -407,6 +426,7 @@ func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err erro
 		if task == nil || task.removed || task.generation != generation || task.state != backgroundTaskRunning || a.quitting {
 			return
 		}
+		defer a.shareChanged(draft)
 		draft.onlinePublishing = false
 		draft.onlineError = err
 		if err != nil {

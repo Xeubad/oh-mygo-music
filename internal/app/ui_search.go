@@ -87,6 +87,7 @@ func (a *app) moreResults(lib *library, r route, d *searchData) {
 			if !a.libraryCurrent(lib, epoch) || lib.searches[r] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.page.loading = false
 			if err != nil {
 				d.page.err = a.problem(lib, err, T("The search failed"), "Search")
@@ -145,7 +146,7 @@ func (a *app) searchPage() {
 			return
 		}
 		a.trackRows(d.res.Tracks, true, header, func() {
-			a.pageFoot(&d.page, more)
+			a.pageFoot(func() paged { return d.page }, more)
 			a.searchEmpty(d)
 		})
 		return
@@ -153,29 +154,23 @@ func (a *app) searchPage() {
 	a.scrollPage(func() {
 		header()
 		res := &d.res
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch r.kind {
 		case music.SearchArtists:
-			// TODO(mygo 1.0): .Columns(a.columns(artistCardMinWidth)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Columns(style.Repeat(a.columns(artistCardMinWidth), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Artists {
-					// TODO(mygo 1.0): artistCard no longer takes a context: give the key to the element it makes with .Key
 					a.artistCard(&res.Artists[i])
 				}
 			})
 		case music.SearchAlbums:
 			a.albumGrid(res.Albums)
 		case music.SearchPlaylists:
-			// TODO(mygo 1.0): .Columns(a.columns(156)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Columns(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Box().Style(style.Columns(style.Repeat(a.columns(156), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Playlists {
-					// TODO(mygo 1.0): playlistCard no longer takes a context: give the key to the element it makes with .Key
 					a.playlistCard(&res.Playlists[i])
 				}
 			})
 		case music.SearchShows:
 			for i := range res.Shows {
-				// TODO(mygo 1.0): showRow no longer takes a context: give the key to the element it makes with .Key
 				a.showRow(&res.Shows[i])
 			}
 		}
@@ -183,7 +178,7 @@ func (a *app) searchPage() {
 			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)
 			return
 		}
-		a.pageFoot(&d.page, more)
+		a.pageFoot(func() paged { return d.page }, more)
 		a.searchEmpty(d)
 	})
 }
@@ -203,10 +198,8 @@ func (a *app) searchHeader(d *searchData) {
 		sub = Tf("Search · %s", i18n.Songs(len(d.res.Tracks)))
 	}
 	a.heading("“"+r.query+"”", sub)
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
 		ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … }) (left as it is: the if has an init, an else, or leaves the function)
 			b := a.wallBrowseButton(T("Search Results"), d.res.Tracks)
 			b.OnClick(func() {
 				a.browseWall(T("Search Results"), d.res.Tracks)
@@ -236,7 +229,6 @@ func (a *app) searchHeader(d *searchData) {
 		})
 	}
 	a.searchScopeControl()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if r.kind == music.SearchTracks && a.countDownloadable(d.res.Tracks) > 0 {
 		ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(0, 0, 14, 0)).Children(func() {
 			a.batchDownloadButtons(d.res.Tracks)
@@ -248,21 +240,19 @@ func (a *app) searchHeader(d *searchData) {
 func (a *app) artistCard(ar *music.Artist) {
 	p := a.pal
 	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(ar.Name)
-	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	hovered := card.Hovered()
+	hovered := ui.NewSignal(false)
+	card.OnHover(hovered.Set)
 	card.Children(func() {
 		art := ui.Box().Style(style.AspectRatio(1), style.Radius(999))
-		if hovered {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-			art.Style(style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}))
-		} else {
-			// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-			art.Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}))
-		}
+		art.Style(style.Y(func() float32 { return -3 * b2f(hovered.Get()) }), style.Shadow(func() style.BoxShadow {
+			if hovered.Get() {
+				return style.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+			}
+			return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+		}), ui.Animate(&ui.Transition{Pose: true, Shadow: true, Animation: ui.Snappy}))
 		art.Children(func() { a.coverFill(ar.ImageURL, 400, 999) })
 		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 	card.OnClick(func() {
 		if a.can("artist") {
 			a.open(route{page: pageArtist, id: ar.ID})

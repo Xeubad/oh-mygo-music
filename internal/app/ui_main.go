@@ -15,8 +15,7 @@ const sidebarWidth = 232
 
 func (a *app) view() {
 	c := ui.Current()
-	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if a.stageWeb.open && (!a.nowPlaying.Get() || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
+	if a.stageWeb.open && (!a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden().Get()) {
 		a.leaveWebStage()
 	}
 	// Now Playing 关掉后，下一次打开的墙回到播放队列。
@@ -30,29 +29,29 @@ func (a *app) view() {
 	t.Selection = p.accent.Alpha(0.3)
 	c.SetTheme(&t)
 
+	a.watchPlaybackClock()
 	a.checkSleepTimer()
-	a.shortcuts()
-	if a.nowPlaying.Get() {
-		a.queueOpen.Set(false)
-	}
+	ui.Dynamic(a.shortcuts)
+	ui.Watch(a.nowPlaying.Get, func(open, _ bool) {
+		if open {
+			a.queueOpen.Set(false)
+		}
+	})
 
 	// Back to the front, after the listener may have changed their
 	// playlists elsewhere.
-	// TODO(mygo 1.0): c.WindowActive() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	active := c.WindowActive()
+	active := c.WindowActive().Get()
 	if active && a.wasBehind {
 		a.freshen()
 	}
 	a.wasBehind = !active
 
-	// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if c.Vibrancy() {
+	if c.Vibrancy().Get() {
 		c.Root().Style(s.Background(s.Transparent))
 	}
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-	a.updateStageControls(root)
-	// TODO(mygo 1.0): c.Focused(h) is gone: el.Focused() in a binding, or .OnFocus(fn), on the ui.Element itself
-	if !c.Focused(a.searchBox) && !ensureSignal(&a.commandPalette.open).Get() && !a.stagePanelOpen.Get() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Get()) && !ensureSignal(&a.sleep.open).Get() && !ensureSignal(&a.recognition.open).Get() && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
+	ui.Dynamic(func() { a.updateStageControls(root) })
+	if !a.searchBox.Focused() && !ensureSignal(&a.commandPalette.open).Get() && !a.stagePanelOpen.Get() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Get()) && !ensureSignal(&a.sleep.open).Get() && !ensureSignal(&a.recognition.open).Get() && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -60,60 +59,52 @@ func (a *app) view() {
 		root.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
 		// And where nothing has the focus, as once Now Playing covers the
 		// button that had it.
-		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen := a.nowPlaying.Get() && (a.pl.Current() != nil || a.wallBrowse != nil)
-	npSettled := a.npAtRest(npOpen)
+	npOpen := ui.NewMemo(func() bool { return a.nowPlaying.Get() && (a.ps.track.Get() != nil || a.wallBrowse != nil) })
+	npCovered := ui.NewMemo(func() bool { return npOpen.Get() && a.npAtRest(true) })
 	root.Children(func() {
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if !(npOpen && npSettled) {
-			// 浏览页整窗底层绘出独立封面氛围，侧栏、主内容区与悬浮胶囊共享同一片通透底色。
-			page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-			// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-			if !c.Vibrancy() && !a.settings.CoverBackdrop {
-				// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-				page.Style(s.Background(p.bg))
-				a.browseBackdrop = browseBackdropCache{}
-			}
-			page.Children(func() {
-				// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-				if !c.Vibrancy() && a.settings.CoverBackdrop {
-					a.browseBackdropView()
+		ui.DynamicOn(func() bool { a.settingsRev.Get(); return a.settings.CoverBackdrop }, func(bool) {
+			ui.Show(func() bool { return !npCovered.Get() }, func() {
+				page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+				if !c.Vibrancy().Get() && !a.settings.CoverBackdrop {
+					page.Style(s.Background(p.bg))
+					a.browseBackdrop = browseBackdropCache{}
 				}
-				// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
-				ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
-					side := ui.Column().Style(s.Width(sidebarWidth), s.Padding(10, 4, 10, 10))
-					side.Children(func() {
-						card := ui.Column().Key("sidebar-glass").Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(18), s.Overflow(s.Clip))
-						// TODO(mygo 1.0): c.Vibrancy() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-						if !c.Vibrancy() {
-							g := shellGlass(p.dark, 0.40, 0.48)
-							// TODO(mygo 1.0): .Shadow is an attribute now: put s.Shadow(…) in the element's Style, given a signal or a function of the state
-							// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-							card.Material(glass.Glass{Style: glass.Regular, Clarity: 0.78, Tint: g.tint}).
-								Border(1, g.border).Shadow(0, 10, 28, -8, g.shade)
-						}
-						card.Children(func() { a.sidebar() })
-					})
-					// Keyed, so that a popover of the sidebar opening or closing
-					// keeps what the page and its bars hold, their edges' fades.
-					ui.Box().Key("main").Style(s.Grow(1)).Children(func() {
-						a.content()
-						// The bars float over the page, which scrolls under them:
-						// positioned, they paint over it.
-						a.pageTop()
-						a.playerBar()
+				page.Children(func() {
+					if !c.Vibrancy().Get() && a.settings.CoverBackdrop {
+						a.browseBackdropView()
+					}
+					// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
+					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
+						side := ui.Column().Style(s.Width(sidebarWidth), s.Padding(10, 4, 10, 10))
+						side.Children(func() {
+							card := ui.Column().Key("sidebar-glass").Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(18), s.Overflow(s.Clip))
+							if !c.Vibrancy().Get() {
+								g := shellGlass(p.dark, 0.40, 0.48)
+								card.Material(glass.Glass{Style: glass.Regular, Clarity: 0.78, Tint: g.tint}).
+									Style(s.BorderWidth(1), s.BorderColor(g.border), s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Spread: -8, Color: g.shade}))
+							}
+							card.Children(func() { ui.DynamicOn(a.pageRev.Get, func(int) { a.sidebar() }) })
+						})
+						// Keyed, so that a popover of the sidebar opening or closing
+						// keeps what the page and its bars hold, their edges' fades.
+						ui.Box().Key("main").Style(s.Grow(1)).Children(func() {
+							// 切页只替换正文和导航，不中断播放条上的拖动。
+							ui.DynamicOn(a.pageRev.Get, func(int) {
+								a.content()
+								a.pageTop()
+							})
+							ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
+						})
 					})
 				})
 			})
-		}
-		a.nowPlayingLayer(npOpen, npSettled)
-		a.syncNPWindowButtons(npOpen)
-		// 推荐条画在封面页之后：封面页打开时浏览页整个不再绘制，放在
-		// 浏览页里就永远看不到它。
-		a.aiSuggestOverlay(npOpen && npSettled)
-		a.stageLoading()
+		})
+		a.nowPlayingLayer(npOpen)
+		ui.Watch(func() bool { a.npPane.Get(); return npOpen.Get() }, func(open, _ bool) { a.syncNPWindowButtons(open) })
+		ui.Dynamic(func() { a.aiSuggestOverlay(npCovered.Get()) })
+		ui.Dynamic(a.stageLoading)
 	})
 	a.backgroundTasksLayer()
 	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。
@@ -160,17 +151,18 @@ func (a *app) view() {
 }
 
 func (a *app) shortcuts() {
+	a.candidatesRev.Get()
+	a.shareRev.Get()
 	if ensureSignal(&a.commandPalette.open).Get() {
-		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		ui.Shortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
 		ui.Shortcut(0, ui.KeyEscape, a.closeCommandPalette)
 		return
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.openCommandPalette)
-	if a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil {
+	if a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.pl.Current() != nil {
 		ui.Shortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
-	if a.stagePanelOpen.Get() || (a.sharing != nil && ensureSignal(&a.sharing.open).Get()) || ensureSignal(&a.downloadPrompt.open).Get() || ensureSignal(&a.recognition.open).Get() || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
+	if a.stagePanelOpen.Get() || (a.sharing != nil && ensureSignal(&a.sharing.open).Get()) || ensureSignal(&a.downloadPrompt.open).Get() || ensureSignal(&a.recognition.open).Get() || a.playbackSwitch != nil || a.alternatives != nil || a.resourceCommentsOpen.Get() {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
@@ -183,10 +175,9 @@ func (a *app) shortcuts() {
 		a.nowPlaying.Set(false)
 		a.searchBox.Focus()
 	})
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.nowPlaying.Get() {
 		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
-		if a.npPane == paneWall && !a.wallState.settingsOpen {
+		if a.npPane.Get() == paneWall && !a.wallState.settingsOpen {
 			ui.Shortcut(0, ui.KeyLeft, func() { a.wallStep(ui.KeyLeft) })
 			ui.Shortcut(0, ui.KeyRight, func() { a.wallStep(ui.KeyRight) })
 			ui.Shortcut(0, ui.KeyUp, func() { a.wallStep(ui.KeyUp) })
@@ -194,7 +185,7 @@ func (a *app) shortcuts() {
 			ui.Shortcut(0, ui.KeyEnter, a.wallOpenFocused)
 		}
 		ui.Shortcut(0, ui.KeyEscape, func() {
-			if a.npPane == paneStage {
+			if a.npPane.Get() == paneStage {
 				a.stageBack()
 				return
 			}
@@ -204,23 +195,24 @@ func (a *app) shortcuts() {
 				return
 			}
 			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
-			if a.npPane == paneWall && a.wallBrowse != nil {
+			if a.npPane.Get() == paneWall && a.wallBrowse != nil {
 				a.wallBrowse = nil
 				a.nowPlaying.Set(false)
 				a.wallReset()
 				return
 			}
 			// 墙上开着预览卡：先回到当前歌的大卡并走展开动画；已经对着当前歌再按才退出。
-			if a.npPane == paneWall && a.wallState.expanded {
+			if a.npPane.Get() == paneWall && a.wallState.expanded {
 				if a.wallState.expID != a.wallState.playingID {
 					a.wallState.followNow = true
+					bump(a.wallState.tick)
 					return
 				}
 				a.nowPlaying.Set(false)
 				return
 			}
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
-			if a.mv.watching && a.npPane == paneMV {
+			if a.mv.watching && a.npPane.Get() == paneMV {
 				a.mv.watching, a.mv.controls = false, false
 				return
 			}
@@ -266,7 +258,9 @@ func (a *app) show(r route) {
 	if r != a.route {
 		// 离开就作废弹窗，快速返回同一页也不能恢复旧请求或旧点击。
 		a.resourceComments = nil
+		a.resourceCommentsOpen.Set(false)
 		a.alternatives = nil
+		bump(a.candidatesRev)
 		a.exitTrackSelect()
 	}
 	if r.page == pagePlayStats && r != a.route {
@@ -278,6 +272,7 @@ func (a *app) show(r route) {
 		a.query, a.searched = r.query, r
 	}
 	a.load(r)
+	bump(a.pageRev)
 }
 
 // load loads what the page of r shows, unless it has.
@@ -362,7 +357,7 @@ func (a *app) sidebar() {
 	// traffic lights do; elsewhere, as close to the top as to the sides.
 	c := ui.Current()
 	top := float32(12)
-	if c.TitleBar().Left > 0 {
+	if c.TitleBar().Get().Left > 0 {
 		top = max(12, topBar()-6)
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
@@ -417,7 +412,6 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 		fadeLayer(p.press, func() bool { return selected }, 8)
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
 		// 选中指示条同样靠淡入淡出，选中时展开到可见。
-		// TODO(mygo 1.0): .Background(p.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		marker := ui.Box().Key("nav-active").Style(s.Position(s.Absolute), s.Left(-1), s.Top(9), s.Width(3), s.Height(16), s.Radius(2), s.Background(p.accent))
 		marker.Style(s.Opacity(func() float32 {
 			if selected {
@@ -425,9 +419,7 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 			}
 			return 0
 		}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}}))
-		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(color))
-		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color))
 	})
 	b.OnClick(func() {
@@ -480,7 +472,7 @@ func topBar() float32 {
 		// centers on their glyphs.
 		return buttonsHeight
 	}
-	return max(c.TitleBar().Height, topBarHeight)
+	return max(c.TitleBar().Get().Height, topBarHeight)
 }
 
 // topBarHeight is the least height of the strip along the top.
@@ -502,7 +494,6 @@ func (a *app) endMark() {
 	c := ui.Current()
 	b := ui.Box().Key("end-mark").Style(s.Height(0)).Bounds()
 	if b.W > 0 {
-		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
 		_, h := sz.Width, sz.Height
 		_, bottom := a.insets()
@@ -513,13 +504,6 @@ func (a *app) endMark() {
 // edgeShown returns how much of a scroll edge shows over el: fully while
 // content is under its bar or the pointer is over it, and none at rest, as
 // AppKit shows its edges.
-func edgeShown(el ui.Element, under bool) float32 {
-	target := float32(0)
-	if under {
-		target = 1
-	}
-	return el.AnimateTo("shown", target, ui.Animation{Duration: 180 * time.Millisecond})
-}
 
 // shellGlass 为悬浮玻璃侧栏、顶部导航胶囊与底部播放胶囊提供一致的浅/深色调色参数。
 func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, border, shade s.Color }) {
@@ -540,29 +524,24 @@ func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, bor
 func (a *app) pageTop() {
 	top, _ := a.insets()
 	// 顶部条只负责拖动窗口，不画材质——浅色主题下的实心白条会盖住封面氛围。
-	// TODO(mygo 1.0): .Height(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Height(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Box().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top)).DragWindow()
-	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(a.history) > 0 || len(a.forward) > 0 {
 		g := shellGlass(a.pal.dark, 0.50, 0.54)
-		// TODO(mygo 1.0): .Border(g.border) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .Shadow(g.shade) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Shadow(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		pill := ui.Row().Key("nav-pill").Style(s.Position(s.Absolute), s.Top(10), s.Left(16), s.Height(34), s.Padding(0, 6, 0, 6), s.Gap(2), s.Radius(999), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(g.border), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: g.shade})).Material(glass.Glass{Style: glass.Regular, Clarity: 0.74, Tint: g.tint})
 
 		pill.Children(func() {
-			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			back := iconButton(iconBack, 17, a.pal.text.Alpha(0.75), T("Back")).Key("back").Disabled(len(a.history) == 0)
 			if len(a.history) == 0 {
-				// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
 				back.Style(ui.LiveOpacity(0.35))
 			}
 			back.OnClick(func() {
 				a.back()
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			len(a.forward) > 0 && iconButton(iconForward, 17, a.pal.text.Alpha(0.75), T("Forward")).Key("forward").OnClick(func() {
-				a.goForward()
-			})
+			if len(a.forward) > 0 {
+				iconButton(iconForward, 17, a.pal.text.Alpha(0.75), T("Forward")).Key("forward").OnClick(func() {
+					a.goForward()
+				})
+			}
 		})
 	}
 }
@@ -624,17 +603,15 @@ func (a *app) content() {
 // listener to sign in or set it up, it offers that.
 func (a *app) centered(err string, retry func()) {
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): .Padding(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Padding(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.Column().Style(s.Grow(1), s.Padding(top, 0, bottom, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
-		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(err).Style(s.TextColor(a.pal.muted), s.FontSize(13), s.TextAlign(s.Center), s.MaxWidth(520))
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			a.remedy()
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			retry != nil && ui.Button(T("Retry")).Key("retry").OnClick(func() {
-				retry()
-			})
+			if retry != nil {
+				ui.Button(T("Retry")).Key("retry").OnClick(func() {
+					retry()
+				})
+			}
 		})
 	})
 }
@@ -643,7 +620,6 @@ func (a *app) centered(err string, retry func()) {
 // fixed, if it said one.
 func (a *app) remedy() {
 	lib := a.library
-	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	switch {
 	case lib.needsSignIn && lib.signedOut():
 		ui.PrimaryButton(T("Sign In")).Key("sign-in").OnClick(func() {
@@ -685,6 +661,7 @@ func (a *app) loadHome(lib *library) {
 			if !a.libraryCurrent(lib, epoch) {
 				return
 			}
+			defer bump(a.pageRev)
 			lib.homeLoading = false
 			// 临时失败不能抹掉可操作缓存；成功的空结果仍然可以清空旧内容。
 			if homeErr == nil && recentErr == nil || home != nil || len(recent) > 0 {
@@ -745,6 +722,7 @@ func (a *app) loadPlaylist(lib *library, id string, thenPlay bool) {
 			if !a.libraryCurrent(lib, epoch) {
 				return
 			}
+			defer bump(a.pageRev)
 			delete(lib.loadingPl, id)
 			if err != nil {
 				lib.plErr[id] = a.problem(lib, err, T("Couldn't load this playlist"), "Playlist")
@@ -782,6 +760,7 @@ func (a *app) freshenPlaylist(lib *library, id string) {
 				return
 			}
 			lib.playlists[id], lib.plAt[id] = pl, at
+			bump(a.pageRev)
 		})
 	}()
 }

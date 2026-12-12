@@ -32,7 +32,6 @@ func (a *app) listeningModes(d *browseData) bool {
 	}
 	cols := a.columns(156)
 	top, bottom := a.insets()
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	_, height := sz.Width, sz.Height
 	width := a.pageWidth()
@@ -44,26 +43,22 @@ func (a *app) listeningModes(d *browseData) bool {
 	}
 	capacity := cols * rows
 	// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
-	// TODO(mygo 1.0): .Margin(top) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Margin(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
 		heading := ui.Column().Style(s.NoShrink(true))
 		if explore >= 0 {
 			ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])
 			ps.reflow(width, capacity)
 			// 测量内容高度而不是屏幕 Y，滚动不会额外增加页容量。尺寸稳定后不再请求帧。
-			// TODO(mygo 1.0): c.Services is gone: take c := ui.Current() before a goroutine starts and change signals in c.Post
-			view := c.Services()
 			heading.Draw(func(_ *ui.Painter, r ui.Rect) {
 				if r.H != d.headingHeight {
 					d.headingHeight = r.H
-					view.Invalidate()
+					a.redraw()
 				}
 			})
 		}
 		heading.Children(func() {
 			ui.Column().Style(s.Padding(0, 12, 0, 12)).Children(func() { a.browseHeader(d.page) })
 			if common >= 0 {
-				// TODO(mygo 1.0): commonModes no longer takes a context: give the key to the element it makes with .Key
 				a.commonModes(d, &d.page.Sections[common], cols)
 			}
 			if explore >= 0 {
@@ -118,7 +113,6 @@ func (a *app) commonModes(d *browseData, sec *music.Section, cols int) {
 	from := at * cols
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(20), s.Margin(0, 12)).Children(func() {
 		for i := from; i < min(from+cols, len(stations)); i++ {
-			// TODO(mygo 1.0): stationCard no longer takes a context: give the key to the element it makes with .Key
 			a.stationCard(&stations[i])
 		}
 	})

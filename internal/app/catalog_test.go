@@ -67,8 +67,8 @@ func TestSearchKinds(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Key(0, ui.KeyBack)
-	if a.route.Peek().page != pageHome {
-		t.Errorf("back went to %+v", a.route.Peek())
+	if a.route.page != pageHome {
+		t.Errorf("back went to %+v", a.route)
 	}
 }
 
@@ -84,8 +84,8 @@ func TestSearchKindFromSongs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.Peek().kind != music.SearchArtists {
-		t.Fatalf("on %+v", a.route.Peek())
+	if a.route.kind != music.SearchArtists {
+		t.Fatalf("on %+v", a.route)
 	}
 	if len(asked) > 0 {
 		t.Error("the artists found were searched for again")
@@ -108,7 +108,7 @@ func TestSearchPlaylists(t *testing.T) {
 		t.Fatalf("searched %+v", got)
 	}
 
-	a.searches[a.route.Peek()] = &searchData{
+	a.searches[a.route] = &searchData{
 		res:  music.SearchResult{Playlists: []music.Playlist{{ID: "42", Name: "迷途人偶", TrackCount: 52}}},
 		page: paged{loaded: true},
 	}
@@ -119,8 +119,8 @@ func TestSearchPlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "42"}) {
-		t.Errorf("clicked through to %+v", a.route.Peek())
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "42"}) {
+		t.Errorf("clicked through to %+v", a.route)
 	}
 }
 
@@ -169,8 +169,8 @@ func TestSearchHistoryChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query.Peek() != "壱雫空" {
-			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query.Peek())
+		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query != "壱雫空" {
+			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query)
 		}
 		if !slices.Equal(a.settings.SearchHistory, []string{"壱雫空", "迷星叫"}) {
 			t.Errorf("keys %v: history %q", keys, a.settings.SearchHistory)
@@ -201,7 +201,7 @@ func TestSearchFieldClickFocuses(t *testing.T) {
 		tt.Frame()
 		tt.Type("迷星叫")
 		tt.Frame()
-		if a.query.Peek() != "迷星叫" {
+		if a.query != "迷星叫" {
 			t.Errorf("a click on the field's %s left it unfocused", at.name)
 		}
 	}
@@ -222,21 +222,21 @@ func TestClearSearch(t *testing.T) {
 		if !onPage {
 			a.open(route{page: pageLiked})
 		}
-		before := a.route.Peek()
+		before := a.route
 		tt.Frame()
 		if err := tt.Click("Clear Search"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if tt.HasText("Search Results") || a.query.Peek() != "" {
-			t.Errorf("on page %v: the results stay in the sidebar, field %q", onPage, a.query.Peek())
+		if tt.HasText("Search Results") || a.query != "" {
+			t.Errorf("on page %v: the results stay in the sidebar, field %q", onPage, a.query)
 		}
 		want := before
 		if onPage {
 			want = route{page: pageHome, src: "fake"}
 		}
-		if a.route.Peek() != want {
-			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route.Peek(), want)
+		if a.route != want {
+			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route, want)
 		}
 	}
 }
@@ -327,8 +327,8 @@ func TestSuggestionSearches(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.Peek().page != pageSearch || a.route.Peek().query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
-		t.Fatalf("opened %+v, history %q", a.route.Peek(), a.settings.SearchHistory)
+	if a.route.page != pageSearch || a.route.query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
+		t.Fatalf("opened %+v, history %q", a.route, a.settings.SearchHistory)
 	}
 }
 
@@ -389,8 +389,8 @@ func TestEpisodeOpensShow(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.nowPlaying.Peek() || a.route.Peek() != (route{page: pageShow, src: "fake", id: "5"}) {
-		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying.Peek(), a.route.Peek())
+	if a.nowPlaying.Peek() || a.route != (route{page: pageShow, src: "fake", id: "5"}) {
+		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying.Peek(), a.route)
 	}
 }
 
@@ -410,8 +410,8 @@ func TestShowOpensPublisher(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if want := (route{page: pageBrowse, src: "fake", id: "user:7"}); a.route.Peek() != want {
-		t.Fatalf("route %+v", a.route.Peek())
+	if want := (route{page: pageBrowse, src: "fake", id: "user:7"}); a.route != want {
+		t.Fatalf("route %+v", a.route)
 	}
 }
 
@@ -427,8 +427,8 @@ func TestPodcastsPageLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.Peek().page != pageShows {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route.page != pageShows {
+		t.Fatalf("opened %+v", a.route)
 	}
 	wait(t, asked, "the shows")
 }
@@ -452,13 +452,13 @@ func TestShowCard(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
-	if cur := a.pl.Current(); cur == nil || cur.ID != "40" || a.route.Peek().page != pageShows {
-		t.Fatalf("playing %+v on %+v", cur, a.route.Peek())
+	if cur := a.pl.Current(); cur == nil || cur.ID != "40" || a.route.page != pageShows {
+		t.Fatalf("playing %+v on %+v", cur, a.route)
 	}
 	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.W/2})
 	tt.Frame()
-	if a.route.Peek() != (route{page: pageShow, src: "fake", id: "5"}) {
-		t.Fatalf("opened %+v", a.route.Peek())
+	if a.route != (route{page: pageShow, src: "fake", id: "5"}) {
+		t.Fatalf("opened %+v", a.route)
 	}
 }
 
@@ -537,8 +537,8 @@ func TestAlbumLinkInRow(t *testing.T) {
 	}
 	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route.Peek() != (route{page: pageAlbum, src: "fake", id: "8"}) || a.pl.Current() != nil {
-		t.Fatalf("opened %+v, playing %+v", a.route.Peek(), a.pl.Current())
+	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
 	}
 }
 
@@ -552,7 +552,7 @@ func TestAlbumKeyboardInRow(t *testing.T) {
 	settled(tester)
 	for range tester.AccessAll() {
 		tester.Key(0, ui.KeyTab)
-		album, ok := tester.Access(track.Album.Name)
+		album, ok := tester.AccessNamed(track.Album.Name)
 		if ok && album.Focused {
 			tester.Key(0, ui.KeyEnter)
 			settled(tester)

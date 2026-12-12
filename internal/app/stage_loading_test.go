@@ -32,7 +32,7 @@ func TestStageLoadingCoversFirstPresentation(t *testing.T) {
 	if _, ok := tt.Find(T("Preparing lyric stage…")); ok {
 		t.Fatal("switching songs in the same stage showed loading again")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("settled stage kept asking for loading frames")
 	}
 }
@@ -72,7 +72,7 @@ func TestStageLoadingReduceMotionSettles(t *testing.T) {
 	a.stageWeb.presented = true
 	tt.Frame()
 	settled(tt)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("reduced-motion stage loading kept asking for frames")
 	}
 }

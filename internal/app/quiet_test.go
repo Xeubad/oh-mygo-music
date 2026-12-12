@@ -123,13 +123,13 @@ func TestStageQuietFrames(t *testing.T) {
 	}{{"light", true}, {"dark", false}} {
 		a, _, _ := quietApp(5 * time.Second)
 		a.nowPlaying.Set(true)
-		a.npPane = paneStage
+		a.npPane.Set(paneStage)
 		a.webStageTheme(stageWebKey{light: sample.light, art: &artwork{tint: style.Hex("#c7773c")}}, songStagePalette{})
 		// Tester 用真实网页舞台传给宿主的色板绘制原生层。
 		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
 		tt := ui.NewTesterWith(a.view, 1166, 756, ui.TesterOptions{Dark: !sample.light})
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Move(580, 200)
+		tt.MoveTo(ui.Point{X: 580, Y: 200})
 		settled(tt)
 		saveFrame(t, dir, "stage-quiet-"+sample.name+".png", tt.Image())
 	}

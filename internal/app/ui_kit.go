@@ -86,7 +86,6 @@ var (
 	)
 )
 
-// useAccent makes the app's accent the theme's, with its hover and press: left
 // switchSetting 把持久化的 bool 设置接给 1.0 的开关：控件读写信号，
 // OnChange 在用户改动的那一刻把值写回字段再保存，避免读回旧值。
 func switchSetting(v *bool, label string, save func()) ui.Element {
@@ -100,6 +99,7 @@ func switchSetting(v *bool, label string, save func()) ui.Element {
 	return e
 }
 
+// useAccent makes the app's accent the theme's, with its hover and press: left
 // alone, those stay MyGo's blue, which primary buttons turned under the pointer.
 // They go darker in light mode; in dark mode hover goes lighter, as MyGo's do.
 func useAccent(t *ui.Theme, p palette) {

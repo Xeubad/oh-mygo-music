@@ -39,15 +39,15 @@ func TestSaveCoverFrames(t *testing.T) {
 		if !ok {
 			t.Fatal("the bar has no cover")
 		}
-		tt.Move(info.X+24, info.Y+info.H/2)
+		tt.MoveTo(ui.Point{X: info.X + 24, Y: info.Y + info.H/2})
 		settled(tt)
 		bar := tt.Image()
 		saveFrame(t, dir, "save-cover-bar-"+suffix+".png", crop(t, bar, info.X-16, info.Y-20, 420, 110))
 
 		// Now Playing 的控制行，按钮夹在点赞和更多之间。
-		tt.Move(0, 0)
+		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		a.nowPlaying.Set(true)
-		a.npPane = paneQueue
+		a.npPane.Set(paneQueue)
 		settled(tt)
 		np := tt.Image()
 		if r, ok := tt.Find(T("Save Cover")); ok {

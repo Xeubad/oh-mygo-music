@@ -69,6 +69,7 @@ func TestBackgroundTaskCollapsedStatus(t *testing.T) {
 		t.Fatal("failure was not shown in the collapsed center")
 	}
 	running.state = backgroundTaskSucceeded
+	bump(a.tasksRev)
 	tester.Frame()
 	if _, ok := tester.Find("Completed · Scan"); !ok {
 		t.Fatal("completion was not shown in the collapsed center")
@@ -94,7 +95,7 @@ func TestBackgroundTaskCenterScrollsToOlderTask(t *testing.T) {
 		a.backgroundTasksLayer()
 	}, 800, 600)
 	tester.Frame()
-	tester.Scroll(700, 350, 0, 2000)
+	tester.Scroll(ui.Point{X: 700, Y: 350}, 0, 2000)
 	tester.Frame()
 	if err := tester.Click("Open task: Library 0"); err != nil || !opened {
 		t.Fatalf("older task was unreachable after scrolling: opened=%v, error=%v", opened, err)
@@ -126,8 +127,9 @@ func TestBackgroundTaskHooksHideReopenAndRemove(t *testing.T) {
 	if err := tester.Click("Library scan"); err != nil || opened != 1 {
 		t.Fatalf("hidden task could not reopen: opened=%d, error=%v", opened, err)
 	}
-	task.update(task.generation, backgroundTaskSucceeded, "Scan complete")
+	// 与下载和分享任务一致，在发布完成状态前设置结果操作。
 	task.actions = []backgroundTaskAction{{label: "Export index", run: func() { exported++ }}}
+	task.update(task.generation, backgroundTaskSucceeded, "Scan complete")
 	tester.Frame()
 	if err := tester.Click("Export index"); err != nil || exported != 1 {
 		t.Fatalf("result action: exported=%d, error=%v", exported, err)
@@ -239,7 +241,7 @@ func TestBackgroundSharesCompleteOutOfOrderWithFrozenCards(t *testing.T) {
 	if err := tester.Click("Open task: Second"); err != nil {
 		t.Fatal(err)
 	}
-	if a.sharing == first || a.sharing.track.ID != "second" || !a.sharing.open {
+	if a.sharing == first || a.sharing.track.ID != "second" || !ensureSignal(&a.sharing.open).Peek() {
 		t.Fatal("task did not reopen its own share editor")
 	}
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 && !a.sharing.rendering })
@@ -355,7 +357,7 @@ func TestBackgroundSharingLeavesPlayerShortcutsAvailable(t *testing.T) {
 	defer out.Close()
 	a.history = []route{{page: pageHome}}
 	a.route = route{page: pageLiked}
-	a.sharing = &shareDraft{open: false, onlinePublishing: true}
+	a.sharing = &shareDraft{open: ui.NewSignal(false), onlinePublishing: true}
 	task := a.newBackgroundTask("Preparing share", "Track")
 	task.hidden = true
 	tester := ui.NewTester(a.view, 1200, 800)
@@ -408,8 +410,8 @@ func TestBackgroundTaskFrame(t *testing.T) {
 		{1200, 800, "background-task-playing.png", true, true},
 	} {
 		a.nowPlaying.Set(size.nowPlaying)
-		a.npPane = paneStage
-		tester := ui.NewTester(a.view, size.width, size.height)
+		a.npPane.Set(paneStage)
+		tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 		tester.SetDark(size.dark)
 		settled(tester)
 		saveFrame(t, dir, size.name, tester.Image())
@@ -441,7 +443,7 @@ func TestBackgroundTaskFrame(t *testing.T) {
 	}
 	// 收起期间新增任务不会自己撑开，验收溢出布局前手动展开一次。
 	a.nowPlaying.Set(false)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	tester = ui.NewTester(a.view, 760, 640)
 	tester.SetDark(true)
 	tester.Advance(2 * time.Second)

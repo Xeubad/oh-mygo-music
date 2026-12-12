@@ -81,6 +81,11 @@ func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current
 		if !current() {
 			return
 		}
+		if a.playbackSwitch != nil && cs == &a.playbackSwitch.search {
+			defer bump(a.candidatesRev)
+		} else {
+			defer bump(a.pageRev)
+		}
 		g.page.loading = false
 		if err != nil {
 			g.page.err = describeError(err)
@@ -175,35 +180,30 @@ func (a *app) crossSourceChips(cs *crossSearch) {
 }
 
 func (a *app) crossChip(cs *crossSearch, id, label string) {
-	if a.sourceChip("cross-filter:"+id, label, cs.filter == id) {
+	a.sourceChip("cross-filter:"+id, label, cs.filter == id).OnClick(func() {
 		cs.filter = id
-	}
+		bump(a.pageRev)
+	})
 }
 
 // sourceChip is the pill that filters results by source; it says whether it
 // was clicked this frame.
-func (a *app) sourceChip(key, label string, on bool) bool {
+func (a *app) sourceChip(key, label string, on bool) ui.Element {
 	p := a.pal
 	chip := ui.ButtonBase().Key(key).Style(s.Height(26), s.Padding(0, 11, 0, 11), s.Radius(999), s.Align(s.Center), s.Justify(s.Center)).FocusRing(false).Label(label)
 	if on {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		chip.Style(s.Background(p.accent.Alpha(0.14))).Border(1, p.accent.Alpha(0.5))
+		chip.Style(s.Background(p.accent.Alpha(0.14))).Style(s.BorderWidth(1), s.BorderColor(p.accent.Alpha(0.5)))
 	} else {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		chip.Style(s.Background(p.hover)).Border(1, p.hairline)
+		chip.Style(s.Background(p.hover)).Style(s.BorderWidth(1), s.BorderColor(p.hairline))
 	}
 	chip.Children(func() {
 		text := p.muted
 		if on {
 			text = p.accent
 		}
-		// TODO(mygo 1.0): .TextColor(text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(label).Style(s.FontSize(12), s.TextColor(text), s.SingleLine(true))
 	})
-	// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-	return chip.Clicked()
+	return chip
 }
 
 // searchScopeControl switches between the active source and every source.
@@ -236,20 +236,16 @@ func (a *app) crossGroupSection(g *crossGroup) {
 	ui.Column().Style(s.Margin(0, 0, 20, 0)).Children(func() {
 		ui.Row().Style(s.Height(30), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(g.lib.name()).Style(s.FontSize(13), s.FontWeight(700))
-			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			switch {
 			case g.page.loading:
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(T("Loading…")).Style(s.FontSize(12), s.TextColor(p.muted))
 			case g.page.err != "":
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(g.page.err).Style(s.FontSize(12), s.TextColor(p.muted))
 				ui.Box().Style(s.Width(4))
 				ui.Button(T("Retry")).Key("cross-retry:"+g.lib.id).Style(s.Height(24), s.Padding(0, 10, 0, 10)).OnClick(func() {
 					a.retryCrossGroup(g)
 				})
 			case g.page.loaded:
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Text(i18n.Songs(len(g.res.Tracks))).Style(s.FontSize(12), s.TextColor(p.muted))
 				if g.page.more {
 					ui.Box().Style(s.Width(4))
@@ -259,14 +255,12 @@ func (a *app) crossGroupSection(g *crossGroup) {
 				}
 			}
 		})
-		// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		switch {
 		case g.page.loading && !g.page.loaded:
 			return
 		case g.page.err != "" && len(g.res.Tracks) == 0:
 			return
 		case len(g.res.Tracks) == 0:
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("Nothing found")).Style(s.FontSize(12.5), s.TextColor(p.muted), s.Padding(2, 12, 10, 12))
 		default:
 			for i := range g.res.Tracks {

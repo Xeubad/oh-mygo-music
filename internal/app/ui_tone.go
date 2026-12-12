@@ -104,7 +104,6 @@ func (a *app) voiceButton(kind string, color s.Color, dark, centerAnchor bool) {
 	button.Children(func() {
 		ui.Text(currentLabel).Style(s.FontSize(11.5), s.FontWeight(650), s.SingleLine(true))
 	})
-	// TODO(mygo 1.0): this handler changes a.voiceOpen.Peek(), a.voiceAnchor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
 		if a.voiceOpen.Peek() && a.voiceAnchor == kind {
 			a.voiceOpen.Set(false)
@@ -113,7 +112,6 @@ func (a *app) voiceButton(kind string, color s.Color, dark, centerAnchor bool) {
 			a.voiceAnchor = kind
 		}
 	})
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(button, a.voiceOpen, func(panel ui.Element) {
 		a.voicePopover(panel, setting, current, key, dark)
 		panel.Key("voice-popover")
@@ -129,10 +127,7 @@ func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key
 		muted = s.RGBA(235, 235, 245, 0.56)
 		hover = s.RGBA(255, 255, 255, 0.08)
 	}
-	panel.Style(s.Margin(0, 0, 10, 0)).Width(240).Padding(12).Gap(8).Radius(14).
-		Background(pop.fill).Border(0.5, pop.edge).
-		Shadow(0, 8, 28, -4, s.RGBA(0, 0, 0, 0.24)).
-		TextColor(ink).Label(setting.Label)
+	panel.Style(s.Margin(0, 0, 10, 0), s.Width(240), s.Padding(12), s.Gap(8), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(setting.Label)
 	ui.Text(setting.Label).Style(s.FontSize(13), s.FontWeight(650))
 	for _, option := range setting.Options {
 		selected := option.Value == current
@@ -145,11 +140,9 @@ func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key
 		row.Children(func() {
 			ui.Text(option.Label).Style(s.FontSize(12.5), s.FontWeight(600), s.Grow(1), s.SingleLine(true))
 			if selected {
-				// TODO(mygo 1.0): .TextColor(a.pal.accent) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.accent))
 			}
 		})
-		// TODO(mygo 1.0): this handler changes a.voiceOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		row.OnClick(func() {
 			a.voiceOpen.Set(false)
 			a.changeTone(setting, key, option.Value)

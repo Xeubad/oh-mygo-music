@@ -74,7 +74,7 @@ func openListeningFixture(t *testing.T, w, h int) (*app, *ui.Tester, chan func()
 		}
 		return nil, fmt.Errorf("unexpected browse %q", id)
 	}
-	tt := ui.NewTester(a.view, w, h)
+	tt := ui.NewTester(a.view, float32(w), float32(h))
 	settled(tt)
 	clickListening(t, tt, "听歌模式")
 	runPost(t, ch)
@@ -136,7 +136,7 @@ func TestBrowsePagerFrames(t *testing.T) {
 			theme = "dark"
 		}
 		saveFrame(t, dir, "pager-"+theme+".png", tt.Image())
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Error("the page asks for frames while idle")
 		}
 		if err := tt.Click("Next page"); err != nil {

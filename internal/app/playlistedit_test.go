@@ -28,7 +28,7 @@ func editTestApp() *app {
 		song("1", "一张相片", "林宥嘉"),
 		song("2", "宝船", "DOUDOU"),
 	}}
-	a.route.Set(route{page: pagePlaylist, src: "fake", id: "10"})
+	a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 	return a
 }
 
@@ -217,7 +217,7 @@ func TestRemoveSongFromPlaylist(t *testing.T) {
 func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 	a := editTestApp()
 	a.playlists["20"] = &music.Playlist{ID: "20", Name: "飙升榜", Tracks: a.playlists["10"].Tracks}
-	a.route.Set(route{page: pagePlaylist, src: "fake", id: "20"})
+	a.route = route{page: pagePlaylist, src: "fake", id: "20"}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
@@ -281,8 +281,8 @@ func TestCreatePlaylistForSong(t *testing.T) {
 	tt.Type("周末")
 	tt.Key(0, ui.KeyEnter)
 	runPost(t, ch)
-	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "12"}) || a.naming.open.Peek() || a.editable("12") == nil {
-		t.Fatalf("on %+v, dialog open %v, listed %+v", a.route.Peek(), a.naming.open.Peek(), a.mine)
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "12"}) || a.naming.open.Peek() || a.editable("12") == nil {
+		t.Fatalf("on %+v, dialog open %v, listed %+v", a.route, a.naming.open.Peek(), a.mine)
 	}
 	if got := wait(t, added, "the adding"); got != "12:2" {
 		t.Errorf("added %s", got)
@@ -296,7 +296,7 @@ func TestRenamePlaylist(t *testing.T) {
 	calls := make(chan rename, 1)
 	a := editTestApp()
 	fake(a).rename = func(id, name string) error { calls <- rename{id, name}; return nil }
-	a.route.Set(route{page: pageHome, src: "fake"})
+	a.route = route{page: pageHome, src: "fake"}
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -332,7 +332,7 @@ func TestDeletePlaylist(t *testing.T) {
 	a := editTestApp()
 	fake(a).remove = func(id string) error { ids <- id; return nil }
 	a.homeLoading = true
-	a.route.Set(route{page: pageHome, src: "fake"})
+	a.route = route{page: pageHome, src: "fake"}
 	a.open(route{page: pagePlaylist, id: "10"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -359,8 +359,8 @@ func TestDeletePlaylist(t *testing.T) {
 	if a.editable("10") != nil {
 		t.Error("the sidebar still lists it")
 	}
-	if a.route.Peek().page != pageHome || len(a.history) != 0 || len(a.forward) != 0 {
-		t.Errorf("on %+v, history %v, forward %v; want Home with nowhere to go", a.route.Peek(), a.history, a.forward)
+	if a.route.page != pageHome || len(a.history) != 0 || len(a.forward) != 0 {
+		t.Errorf("on %+v, history %v, forward %v; want Home with nowhere to go", a.route, a.history, a.forward)
 	}
 }
 
@@ -368,7 +368,7 @@ func TestDeletePlaylist(t *testing.T) {
 func TestCancelDeletingPlaylist(t *testing.T) {
 	a := editTestApp()
 	fake(a).remove = func(string) error { t.Error("deleted the playlist"); return nil }
-	a.route.Set(route{page: pageHome, src: "fake"})
+	a.route = route{page: pageHome, src: "fake"}
 	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -456,8 +456,8 @@ func TestMoveSongGoesBack(t *testing.T) {
 		t.Fatal("not moved at once")
 	}
 	runPost(t, ch)
-	if a.playlists["10"].Tracks[0].ID != "1" || a.toast.Peek() == "" {
-		t.Errorf("the first is %s, toast %q", a.playlists["10"].Tracks[0].ID, a.toast.Peek())
+	if a.playlists["10"].Tracks[0].ID != "1" || a.toast == "" {
+		t.Errorf("the first is %s, toast %q", a.playlists["10"].Tracks[0].ID, a.toast)
 	}
 }
 
@@ -470,7 +470,7 @@ func TestPlaylistEditsGoBack(t *testing.T) {
 	ch := posts(a)
 	fake(a).rename = func(string, string) error { return offline }
 	a.naming.open.Set(true)
-	a.naming.name.Set("助眠")
+	a.naming.name = "助眠"
 	a.naming.rename = "11"
 	a.submitName()
 	if a.mine[1].Name != "助眠" {
@@ -580,7 +580,7 @@ func TestFixedPlaylist(t *testing.T) {
 		t.Error("the sidebar offered to delete the fixed playlist")
 	}
 	tt.Frame()
-	a.route.Set(route{page: pagePlaylist, src: "fake", id: "5"})
+	a.route = route{page: pagePlaylist, src: "fake", id: "5"}
 	tt.Frame()
 	if err := tt.RightClick("晴天"); err != nil {
 		t.Fatal(err)

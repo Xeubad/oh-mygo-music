@@ -48,12 +48,12 @@ func TestShareEditorFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.sharing = &shareDraft{open: true, track: track, lines: lines, selected: selected, cover: cover, preview: preview, png: png}
+	a.sharing = &shareDraft{open: ui.NewSignal(true), track: track, lines: lines, selected: selected, cover: cover, preview: preview, png: png}
 	for _, size := range []struct {
 		width, height int
 		name          string
 	}{{1200, 800, "share-editor.png"}, {760, 640, "share-editor-compact.png"}} {
-		tester := ui.NewTester(a.view, size.width, size.height)
+		tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 		settled(tester)
 		saveFrame(t, dir, size.name, tester.Image())
 	}
@@ -160,7 +160,7 @@ func TestPlaylistFrame(t *testing.T) {
 	}
 	a.saved = []music.Playlist{{ID: "20", Name: "Staff Picks", ImageURL: "cover:2", Saved: true}}
 	a.playlists["10"] = &music.Playlist{ID: "10", Name: "Evening Walks", Owner: "Alex", Description: "For the long way home.", ImageURL: "cover:0", Mine: true, Tracks: tracks}
-	a.route.Set(route{page: pagePlaylist, src: "fake", id: "10"})
+	a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -170,13 +170,13 @@ func TestPlaylistFrame(t *testing.T) {
 	if !ok {
 		t.Fatal("no album link")
 	}
-	tt.Move(album.X+album.W/2, album.Y+album.H/2)
+	tt.MoveTo(ui.Point{X: album.X + album.W/2, Y: album.Y + album.H/2})
 	settled(tt)
 	saveFrame(t, dir, "playlist-album-hover.png", tt.Image())
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "playlist-album-hover-dark.png", tt.Image())
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	settled(tt)
 	saveFrame(t, dir, "playlist-dark.png", tt.Image())
 }
@@ -237,12 +237,12 @@ func TestRoamFrame(t *testing.T) {
 		}
 		saveFrame(t, dir, name+".png", tt.Image())
 	}
-	a.roam.config = true
+	ensureSignal(&a.roam.config).Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "roam-config-dark.png", tt.Image())
-	a.roam.config = false
+	ensureSignal(&a.roam.config).Set(false)
 	tracks := framesTracks(a)
 	// 用真正的合成电台进入漫游，页面状态才和播放器一致。
 	a.pl.PlayRadio(roamRadioName(), tracks, a.radioFeed(roamRadioName()))
@@ -262,11 +262,11 @@ func TestStageStylePanelFrame(t *testing.T) {
 	dir := framesDir(t)
 	a, tester, _ := playingApp()
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	settled(tester)
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	tester.Advance(time.Second)
 	a.stagePanelOpen.Set(true)
 	tester.Frame()
@@ -281,7 +281,7 @@ func TestStageStylePanelFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	tester.Scroll(600, 350, 0, 700)
+	tester.Scroll(ui.Point{X: 600, Y: 350}, 0, 700)
 	settled(tester)
 	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())
 }
@@ -294,7 +294,7 @@ func TestStageStylesFrame(t *testing.T) {
 	track.Album.ImageURL = "stage-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
 	a.nowPlaying.Set(true)
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})

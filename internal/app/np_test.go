@@ -184,7 +184,7 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 	if tt.HasText(T("Wall mode")) {
 		t.Fatal("the menu showed without the pointer on the tab")
 	}
-	tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
+	tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
 	settle()
 	if _, ok := tt.Find(T("Wall mode")); !ok {
 		t.Fatalf("hovering Up Next showed no menu: %q", tt.Texts())
@@ -196,7 +196,7 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle()
-	if a.npPane != paneWall {
+	if a.npPane.Peek() != paneWall {
 		t.Fatalf("Wall mode chose pane %d, want the wall", a.npPane)
 	}
 	// 墙模式没有自己的页签，待播清单仍停在原位。
@@ -207,7 +207,7 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle()
-	if a.npPane != paneQueue {
+	if a.npPane.Peek() != paneQueue {
 		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
 	}
 }
@@ -232,7 +232,7 @@ func TestUpNextModeIsRemembered(t *testing.T) {
 		t.Fatal("no Up Next tab")
 	}
 	open := func() {
-		tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
+		tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
 		settle()
 	}
 	choose := func(label string) {
@@ -260,7 +260,7 @@ func TestUpNextModeIsRemembered(t *testing.T) {
 		t.Fatal("choosing the wall was not remembered")
 	}
 	leaveAndReturn()
-	if a.npPane != paneWall {
+	if a.npPane.Peek() != paneWall {
 		t.Fatalf("Up Next opened pane %d, want the wall", a.npPane)
 	}
 	b, err := os.ReadFile(a.settings.path)
@@ -280,7 +280,7 @@ func TestUpNextModeIsRemembered(t *testing.T) {
 		t.Fatal("choosing the list did not clear the memory")
 	}
 	leaveAndReturn()
-	if a.npPane != paneQueue {
+	if a.npPane.Peek() != paneQueue {
 		t.Fatalf("Up Next opened pane %d, want the list", a.npPane)
 	}
 }
@@ -317,6 +317,8 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	}
 	for _, pane := range []int{paneStage, paneLyrics} {
 		a.npPane.Set(pane)
+		// 舞台空闲两秒会收起工具栏，比较布局时把指针停在页签上。
+		tt.MoveTo(first.Center())
 		a.comments.loaded, a.comments.total = true, 0
 		bump(a.comments.rev)
 		settle()
@@ -531,7 +533,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 		t.Fatal("no Up Next tab")
 	}
 	open := func() {
-		tt.Move(tab.X+tab.W/2, tab.Y+tab.H/2)
+		tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
 		tt.Frame()
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
@@ -541,7 +543,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.npPane != paneWall {
+	if a.npPane.Peek() != paneWall {
 		t.Fatalf("the menu chose pane %d, want the wall", a.npPane)
 	}
 	// 拖一下再把一张封面展开，点卡里的播放才切歌。
@@ -549,7 +551,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 	drag(tt, r, -200, 200*time.Millisecond)
 	tt.Frame()
 	next := wallRectInView(t, a, 2)
-	tt.ClickAt(next.X+next.W/2, next.Y+next.H/2)
+	tt.ClickAt(ui.Point{X: next.X + next.W/2, Y: next.Y + next.H/2})
 	tt.Frame()
 	if a.wallState.expID != a.pl.QueueEntryID(2) {
 		t.Fatalf("clicking song 3 opened another card")
@@ -567,7 +569,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.npPane != paneQueue {
+	if a.npPane.Peek() != paneQueue {
 		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
 	}
 	if !tt.HasText("歌002") {

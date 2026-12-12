@@ -11,7 +11,6 @@ import (
 // 命令面板：⌘K 打开，输入命令或队列里的歌，↑↓ 选择、Enter 执行、Esc 关闭。
 // 命令标题按当前语言显示，匹配同时认英文、中文和拼音（textMatches）。
 
-// TODO(mygo 1.0): ui.Handle is gone: an ui.Element lasts as long as the element; keep it with .Ref(&el)
 type commandPaletteState struct {
 	open      *ui.Signal[bool]
 	query     string
@@ -174,32 +173,19 @@ func (a *app) commandPaletteView() {
 		return
 	}
 	p := a.pal
-	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, h := sz.Width, sz.Height
-	if st.query != st.lastQuery {
-		st.at, st.lastQuery = 0, st.query
-	}
-	st.matches = a.paletteMatches(st.query)
-	if st.at >= len(st.matches) {
-		st.at = max(0, len(st.matches)-1)
-	}
+	query := ui.NewSignal(st.query)
+	selection := ui.NewSignal(0)
 	// 遮罩吃掉指针，点空白处关闭面板。
-	// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
 	ui.Box().Key("command-overlay").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Background(s.RGBA(0, 0, 0, 0.45))).
-		HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
 				a.closeCommandPalette()
 			}
-			return true
 		})
 	panelW := min(float32(560), w-80)
-	// TODO(mygo 1.0): .Top(min(float32(96), h*0.14)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Top(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Left((w - panelW) / 2) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Left(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Width(panelW) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Width(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Background(p.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .Border(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.BorderWidth(…), s.BorderColor(…), or the style s.Dynamic(func() s.Attr {…})
-	panel := ui.Column().Key("command-panel").Style(s.Position(s.Absolute), s.Top(min(float32(96), h*0.14)), s.Left((w-panelW)/2), s.Width(panelW), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: -8, Color: s.RGBA(0, 0, 0, 0.45)}), s.Overflow(s.Clip)).HandleInput(func(ui.InputEvent) bool { return true })
+	panel := ui.Column().Key("command-panel").Style(s.Position(s.Absolute), s.Top(min(float32(96), h*0.14)), s.Left((w-panelW)/2), s.Width(panelW), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: -8, Color: s.RGBA(0, 0, 0, 0.45)}), s.Overflow(s.Clip)).OnPointer(func(ui.PointerEvent) {})
 	panel.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown {
 			return
@@ -207,8 +193,10 @@ func (a *app) commandPaletteView() {
 		switch ev.Key {
 		case ui.KeyUp:
 			st.at = max(0, st.at-1)
+			bump(selection)
 		case ui.KeyDown:
 			st.at = min(max(0, len(st.matches)-1), st.at+1)
+			bump(selection)
 		case ui.KeyEnter:
 			if !ev.Repeat {
 				a.runCommandAt(st.at)
@@ -218,53 +206,51 @@ func (a *app) commandPaletteView() {
 		}
 	})
 	panel.Children(func() {
-		// TODO(mygo 1.0): .Background(p.hover) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Row().Style(s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Background(p.hover)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
-			// TODO(mygo 1.0): ui.TextInputBase takes a signal in 1.0, not a pointer: keep st.query in a *ui.Signal and pass it
-			// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
-			ui.TextInputBase(&st.query).
+			ui.TextInputBase(query).
 				Placeholder(T("Type a command or song")).Key("command-query").Ref(&st.box).Style(s.Grow(1), s.MinWidth(0), s.FontSize(16), s.PaddingStart(10)).Label(T("Search"))
 			if st.focus {
 				st.box.Focus()
 				st.focus = false
 			}
 		})
-		// TODO(mygo 1.0): .Background(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(s.Height(1), s.Margin(0, 4), s.Background(p.hairline))
-		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		if len(st.matches) == 0 {
-			ui.Row().Style(s.Height(64), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(T("Nothing found")).Style(s.FontSize(13), s.TextColor(p.muted))
-			})
-		}
-		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-		for i, item := range st.matches {
-			index := i
-			row := ui.ButtonBase().Key("command-"+item.title).Style(s.Direction(s.Horizontal), s.Gap(10), s.Height(38), s.Padding(0, 16), s.Align(s.Center)).FocusRing(false).Label(item.title)
-			if i == st.at {
-				row.Style(s.Background(p.accent.Alpha(0.14)))
-			} else {
-				row.Style(s.Hover(s.Background(p.hover)))
+		// 只更新候选列表，输入框保留焦点和输入法状态。
+		ui.Dynamic(func() {
+			selection.Get()
+			st.query = query.Get()
+			if st.query != st.lastQuery {
+				st.at, st.lastQuery = 0, st.query
 			}
-			row.Children(func() {
-				// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(item.title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true), s.Grow(1))
-				if item.hint != "" {
-					// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(item.hint).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true))
+			st.matches = a.paletteMatches(st.query)
+			st.at = min(st.at, max(0, len(st.matches)-1))
+			if len(st.matches) == 0 {
+				ui.Row().Style(s.Height(64), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+					ui.Text(T("Nothing found")).Style(s.FontSize(13), s.TextColor(p.muted))
+				})
+			}
+			for i, item := range st.matches {
+				index := i
+				row := ui.ButtonBase().Key("command-"+item.title).Style(s.Direction(s.Horizontal), s.Gap(10), s.Height(38), s.Padding(0, 16), s.Align(s.Center)).FocusRing(false).Label(item.title)
+				if i == st.at {
+					row.Style(s.Background(p.accent.Alpha(0.14)))
+				} else {
+					row.Style(s.Hover(s.Background(p.hover)))
 				}
-			})
-			row.OnClick(func() {
-				a.runCommandAt(index)
-			})
-		}
-		// TODO(mygo 1.0): .Background(p.hairline) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				row.Children(func() {
+					ui.Text(item.title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true), s.Grow(1))
+					if item.hint != "" {
+						ui.Text(item.hint).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true))
+					}
+				})
+				row.OnClick(func() {
+					a.runCommandAt(index)
+				})
+			}
+		})
 		ui.Box().Style(s.Height(1), s.Margin(0, 4), s.Background(p.hairline))
 		ui.Row().Style(s.Height(32), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
-			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(T("↑↓ to choose · ↵ to run · Esc to close")).Style(s.FontSize(11.5), s.TextColor(p.muted))
 		})
 	})
