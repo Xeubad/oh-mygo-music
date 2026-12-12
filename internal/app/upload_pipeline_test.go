@@ -8,6 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/music"
 	"mygo-music/internal/upload"
 )
@@ -198,33 +200,85 @@ func TestUploadReplacedFile(t *testing.T) {
 	}
 }
 
-// 导出失败重试必须复用原卡和确认过的目标；旧回调不能取消或再次启动新任务。
+// 导出失败后的「重试」也要确认公开投稿，取消后仍能在原卡改成仅导出。
 func TestStageVideoRetryUsesOriginalCard(t *testing.T) {
 	a := newTestApp()
+	a.settings.UploadSkipPublicConfirm = true
 	prev, find := startStageVideoFunc, findStageVideoFFmpeg
 	t.Cleanup(func() { startStageVideoFunc, findStageVideoFFmpeg = prev, find })
 	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
 	starts := 0
 	startStageVideoFunc = func(a *app, tr music.Track, output string, opts stageVideoOptions) (*stageVideoJob, error) {
 		starts++
+		if starts == 1 {
+			return nil, errors.New("start")
+		}
 		a.stageVideo = &stageVideoJob{track: tr, outputPath: output, options: opts, recordDone: make(chan struct{})}
 		return a.stageVideo, nil
 	}
 	d := stageVideoDraftForTest(a)
 	d.targets = []string{"douyin"}
 	d.posts = a.uploadPostsFor(d.track, d.targets)
-	a.beginStageVideoTask(d, "demo.mp4")
-	first := a.stageVideo
-	cancel := first.task.cancel
-	a.finishStageVideoRecording(first, errors.New("render"))
-	retry := first.task.retry
-	retry()
-	cancel()
-	retry()
-	if starts != 2 || len(a.backgroundTasks) != 1 || a.stageVideo == nil || a.stageVideo.task != first.task || first.task.state != backgroundTaskRunning || a.stageVideo.options.posts["douyin"].title != "甲" {
-		t.Fatal("retry duplicated or lost the export")
+	output := filepath.Join(t.TempDir(), "demo.mp4")
+	a.beginStageVideoTask(d, output)
+	task := a.backgroundTasks[0]
+	retry := task.retry
+	tt := ui.NewTester(a.view, 960, 680)
+	settled(tt)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
 	}
-	a.stageVideo.task.cancel()
+	label := Tf("Retry task: %s", task.title)
+	click(label)
+	if starts != 1 || a.uploadAsk == nil || !slices.Equal(a.uploadAsk.targets, d.targets) {
+		t.Fatal("retry bypassed the public upload preview")
+	}
+	click(T("Cancel"))
+	a.uploadPreset("douyin").Title = "{song} - Live"
+	click(label)
+	click(T("Export and publish"))
+	if starts != 2 || a.stageVideo == nil || a.stageVideo.task != task || a.stageVideo.options.posts["douyin"].title != "甲 - Live" {
+		t.Fatal("retry lost the previewed post or created a second card")
+	}
+	cancel := task.cancel
+	a.finishStageVideoRecording(a.stageVideo, errors.New("render"))
+	retry()
+	if a.uploadAsk != nil || starts != 2 {
+		t.Fatal("stale callback reopened the first retry")
+	}
+	settled(tt)
+	click(label)
+	click(T("Export only"))
+	cancel()
+	if starts != 3 || len(a.backgroundTasks) != 1 || a.stageVideo == nil || a.stageVideo.outputPath != output || a.stageVideo.task != task || len(a.stageVideo.options.targets) != 0 || len(a.stageVideo.options.posts) != 0 {
+		t.Fatal("local retry duplicated the export or kept a public target")
+	}
+	task.cancel()
+}
+
+// 原路径已被另一条视频占用时，取消另存必须保留原文件和失败卡，不能直接开始编码。
+func TestStageVideoRetryChecksOccupiedPath(t *testing.T) {
+	a := newTestApp()
+	d := stageVideoDraftForTest(a)
+	d.retryTask = a.newBackgroundTask(d.track.Name, "stage")
+	path := filepath.Join(t.TempDir(), "claimed.mp4")
+	if err := os.WriteFile(path, []byte("another export"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prevSave, prevFind := saveStageVideoAs, findStageVideoFFmpeg
+	t.Cleanup(func() { saveStageVideoAs, findStageVideoFFmpeg = prevSave, prevFind })
+	asked := false
+	saveStageVideoAs = func(*app, string, string) (string, error) { asked = true; return "", nil }
+	findStageVideoFFmpeg = func(string) (string, bool) { t.Fatal("started an unconfirmed overwrite"); return "", false }
+	a.failStageVideoTask(d, path, "failed")
+	d.retryTask.retry()
+	if !asked || d.retryTask.state != backgroundTaskFailed || a.stageVideo != nil {
+		t.Fatal("canceling the new destination did not leave the task alone")
+	}
 }
 
 // 页面主动报错后释放导出槽位，晚到的成功回调不能启动投稿或覆盖失败结果。

@@ -10,12 +10,13 @@ import (
 
 // uploadAsk 是一次等用户确认公开投稿的上传；确认后才真正开始。
 type uploadAsk struct {
-	track    music.Track
-	targets  []string
-	remember bool
-	review   *uploadPlatform
-	upload   *videoUpload
-	run      func(targets []string)
+	track       music.Track
+	targets     []string
+	canRemember bool
+	remember    bool
+	review      *uploadPlatform
+	upload      *videoUpload
+	run         func(targets []string)
 }
 
 // uploadPreset 是一个平台写死在设置里的投稿预设：标题模板、简介、标签。

@@ -81,7 +81,7 @@ func (a *app) uploadAskDialog(c *ui.Context) {
 				})
 			})
 		}
-		if ask.upload == nil {
+		if ask.canRemember {
 			ui.Checkbox(c.Key("upload-ask-remember"), &ask.remember, T("Don't ask again")).FontSize(12.5)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {

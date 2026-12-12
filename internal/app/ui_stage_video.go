@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -260,27 +261,33 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 	d.open = open
 }
 
-// beginStageVideoExport 先让听众选保存位置，再把任务挂到后台；导出期间
-// 主播放器完全不被占用。
 func (a *app) beginStageVideoExport(d stageVideoDraft) {
 	a.stageVideoDraft.open = false
-	// 勾了投稿平台就先确认一次公开投递，用户可以在对话框里关掉以后的询问。
-	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
-		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {
-			d.targets = targets
-			d.posts = a.uploadPostsFor(d.track, targets)
-			a.exportStageVideoDraft(d)
-		}}
-		return
-	}
-	d.posts = a.uploadPostsFor(d.track, d.targets)
-	a.exportStageVideoDraft(d)
+	a.reviewStageVideoExport(d, "")
 }
 
-// exportStageVideoDraft 让听众选保存位置，再把任务挂到后台；导出期间
-// 主播放器完全不被占用。确认过公开投稿的调用也走到这里。
-func (a *app) exportStageVideoDraft(d stageVideoDraft) {
-	// 记住这次勾的平台，下次导出面板默认沿用。
+// 任务卡只写着「重试」，不能凭这次点击直接公开发布。确认时固定本次预览过的内容。
+func (a *app) reviewStageVideoExport(d stageVideoDraft, output string) {
+	run := func(targets []string) {
+		d.targets = targets
+		d.posts = a.uploadPostsFor(d.track, targets)
+		a.exportStageVideoDraft(d, output)
+	}
+	if len(d.targets) > 0 && (d.retryTask != nil || !a.settings.UploadSkipPublicConfirm) {
+		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, canRemember: d.retryTask == nil, run: run}
+		return
+	}
+	run(d.targets)
+}
+
+func (a *app) exportStageVideoDraft(d stageVideoDraft, previousOutput string) {
+	// 重试可以沿用空闲路径。如果已有其他成片占用，重新选择，不能静默覆盖。
+	if previousOutput != "" {
+		if _, err := os.Stat(previousOutput); os.IsNotExist(err) {
+			a.startStageVideoTask(d, previousOutput)
+			return
+		}
+	}
 	output, err := a.pickStageVideoOutput(d.track)
 	if err != nil {
 		a.toast = T("Could not choose where to save")
@@ -289,6 +296,7 @@ func (a *app) exportStageVideoDraft(d stageVideoDraft) {
 	if output == "" {
 		return
 	}
+	// 记住这次勾的平台，下次导出面板默认沿用。
 	a.setUploadTargets(d.targets)
 	a.settings.StageVideoLanguage = stageVideoLanguageID(d.language)
 	if err := a.settings.save(); err != nil {
@@ -353,8 +361,7 @@ func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
 	task.status = T("Preparing…")
 	job, err := startStageVideoFunc(a, d.track, output, stageVideoOptionsOf(d))
 	if err != nil {
-		task.update(task.generation, backgroundTaskFailed, T("Could not start the export"))
-		task.retry = func() { a.startStageVideoTask(d, output) }
+		a.failStageVideoTask(d, output, T("Could not start the export"))
 		a.toast = T("Could not start the export")
 		return
 	}
@@ -375,10 +382,8 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 		return
 	}
 	if job.recordErr != nil {
-		job.task.update(job.task.generation, backgroundTaskFailed, T("Could not export the video"))
 		// 只保留导出配置，避免失败的卡片一直持有歌词、封面和整首频谱。
-		d, output := retryStageVideoDraft(job), job.outputPath
-		job.task.retry = func() { a.startStageVideoTask(d, output) }
+		a.failStageVideoTask(retryStageVideoDraft(job), job.outputPath, T("Could not export the video"))
 		return
 	}
 	if job.recordDone != nil {
@@ -394,11 +399,23 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 	a.queueUpload(u, job.options.targets, job.options.posts)
 }
 
+func (a *app) failStageVideoTask(d stageVideoDraft, output, status string) {
+	task := d.retryTask
+	generation := task.generation
+	task.update(generation, backgroundTaskFailed, status)
+	task.retry = func() {
+		if task.removed || task.generation != generation || task.state != backgroundTaskFailed || a.uploadAsk != nil {
+			return
+		}
+		a.reviewStageVideoExport(d, output)
+	}
+}
+
 func retryStageVideoDraft(job *stageVideoJob) stageVideoDraft {
 	o := job.options
 	return stageVideoDraft{track: job.track, style: o.style, bg: o.bg, intensity: o.intensity,
 		language: o.language, beats: o.beats, lyrics: o.lyrics, height: o.height, portrait: o.portrait,
-		targets: o.targets, posts: o.posts, retryTask: job.task}
+		targets: o.targets, retryTask: job.task}
 }
 
 // stageVideoDownloadDialog 在下载编码器前问用户一次，说明大小和来源。
