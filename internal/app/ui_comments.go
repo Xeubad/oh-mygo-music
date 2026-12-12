@@ -260,11 +260,8 @@ func (a *app) commentBox(cs *commentState) {
 			// TODO(mygo 1.0): .Opacity is an attribute now: put s.Opacity(…) in the element's Style, given a signal or a function of the state
 			send.Disabled(true).Style(ui.LiveOpacity(0.5))
 		}
-		// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-		// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-		if send.Clicked() || in.Submitted() {
-			a.postComment(cs)
-		}
+		send.OnClick(func() { a.postComment(cs) })
+		in.OnSubmit(func() { a.postComment(cs) })
 	})
 }
 

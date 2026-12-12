@@ -440,11 +440,8 @@ func (a *app) sleepTimerPopover(panel ui.Element, dark bool) {
 			setBtn.Children(func() {
 				ui.Text(T("Set")).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
-			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-			if setBtn.Clicked() || in.Submitted() {
-				submitCustom()
-			}
+			setBtn.OnClick(submitCustom)
+			in.OnSubmit(submitCustom)
 		})
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if a.sleep.customError != "" {

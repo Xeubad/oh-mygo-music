@@ -696,10 +696,11 @@ func (a *app) installDialog(p palette) {
 				action = T("Downloading…")
 			}
 			empty := strings.TrimSpace(in.repo) == ""
-			// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-			if field.Submitted() && !in.busy && !empty {
-				a.installFromRepo()
-			}
+			field.OnSubmit(func() {
+				if !in.busy && !empty {
+					a.installFromRepo()
+				}
+			})
 			buttons(action, in.busy || empty, action, a.installFromRepo)
 		default:
 			// One from this computer on its way in, or what went wrong with it.

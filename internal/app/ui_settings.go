@@ -1405,10 +1405,12 @@ func (a *app) sourceSetting(lib *library, st music.Setting, p palette) {
 	ui.Column().Style(mygostyle.Gap(4)).Children(func() {
 		ui.Text(st.Label).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(500))
 		in := ui.TextInput(text).Key("value").Style(mygostyle.AlignSelf(mygostyle.Start), mygostyle.Width(320), mygostyle.MaxWidth(mygostyle.Percent(100)), mygostyle.FontSize(13)).Label(st.Label)
-		// TODO(mygo 1.0): Submitted() is gone: run the code in .OnSubmit(func() { … })
-		if in.Submitted() || !in.Focused() && *text != a.pendingSetting(lib, st.Key) {
-			a.keepSetting(lib, st.Key, *text)
-		}
+		in.OnSubmit(func() { a.keepSetting(lib, st.Key, *text) })
+		in.OnFocusLeave(func() {
+			if *text != a.pendingSetting(lib, st.Key) {
+				a.keepSetting(lib, st.Key, *text)
+			}
+		})
 		if st.Help != "" {
 			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Text(st.Help).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(p.muted), mygostyle.LineHeight(1.4))
