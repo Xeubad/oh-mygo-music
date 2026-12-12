@@ -126,7 +126,7 @@ func (a *app) stagePanel() {
 			keyboard bool
 		}
 		// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-		input := ui.Local(panel, "preview-input", func() previewInput { return previewInput{} })
+		input := ui.NewSignal(previewInput{})
 		x, y, _ := backdrop.PointerPosition()
 		if x != input.x || y != input.y {
 			input.x, input.y, input.keyboard = x, y, false

@@ -67,7 +67,7 @@ func (a *app) listenReport(page *music.Browse) bool {
 	}
 	root := ui.Column().Key(a.route).Style(style.Grow(1))
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	view := ui.Local(root, "report", func() listenView { return listenView{seen: map[string]bool{}} })
+	view := &listenView{seen: map[string]bool{}}
 	root.Children(func() {
 		// 每首歌仍是一个虚拟行，较长的月排行不会在读封面时加载全部封面。
 		type reportRow struct {

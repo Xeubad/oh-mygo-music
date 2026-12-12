@@ -265,7 +265,7 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
 	b.Scale(scale, scale)
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
+	burst := ui.NewSignal(time.Time{})
 	if b.Clicked() {
 		switch {
 		case lib.signedOut():
@@ -273,12 +273,12 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 			b.Jump("pop", 0.8)
 		default:
 			b.Jump("pop", 0.2)
-			*burst = c.Now()
+			burst.Set(c.Now())
 		}
 		a.toggleLike(tr)
 	}
-	if !burst.IsZero() {
-		start, accent := *burst, a.pal.accent
+	if !burst.Get().IsZero() {
+		start, accent := burst.Get(), a.pal.accent
 		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
 				p.AnimationFrame()
