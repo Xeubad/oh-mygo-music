@@ -314,13 +314,13 @@ func (a *app) accountRow() {
 	}
 	b := ui.ButtonBase().Key("account").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(10), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
-	if b.Hovered() || a.accountOpen && lib.account != nil {
+	if b.Hovered() || a.accountOpen.Peek() && lib.account != nil {
 		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
 		b.Style(style.Background(p.hover))
 	}
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if lib.account == nil {
-		a.accountOpen = false
+		a.accountOpen.Set(false)
 		if lib.can("signIn") {
 			label := Tf("Sign in to %s", lib.name())
 			b.Label(label).Children(func() {
@@ -351,15 +351,15 @@ func (a *app) accountRow() {
 		return
 	}
 	acc := lib.account
-	b.Label(acc.Name).Expanded(a.accountOpen).Children(func() {
+	b.Label(acc.Name).Expanded(a.accountOpen.Peek()).Children(func() {
 		a.avatar(acc.ImageURL, 26, p.press)
 		ui.Text(acc.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		// TODO(mygo 1.0): .TextColor(p.faint) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
 	})
-	// TODO(mygo 1.0): this handler changes a.accountOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	// TODO(mygo 1.0): this handler changes a.accountOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
-		a.accountOpen = !a.accountOpen
+		a.accountOpen.Set(!a.accountOpen.Peek())
 	})
 	a.accountMenu(b)
 }
@@ -369,8 +369,8 @@ func (a *app) accountRow() {
 // the settings, then signing out.
 func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.accountOpen in a *ui.Signal and pass it
-	ui.PopoverBase(row, &a.accountOpen, func(panel ui.Element) {
+	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.accountOpen.Peek() in a *ui.Signal and pass it
+	ui.PopoverBase(row, a.accountOpen, func(panel ui.Element) {
 		panel.Style(style.Margin(0, 0, 6, 0), style.Padding(5), style.Gap(1),
 			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
 			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
@@ -386,7 +386,7 @@ func (a *app) accountMenu(row ui.Element) {
 		if acc := a.library.account; acc != nil && acc.Page != "" {
 			first = false
 			a.menuItem(iconUser, T("My Page"), "").AutoFocus().OnClick(func() {
-				a.accountOpen = false
+				a.accountOpen.Set(false)
 				a.openMyPage(a.library)
 			})
 		}
@@ -394,18 +394,19 @@ func (a *app) accountMenu(row ui.Element) {
 		if first {
 			settings.AutoFocus()
 		}
-		// TODO(mygo 1.0): this handler changes a.accountOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		// TODO(mygo 1.0): this handler changes a.accountOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		settings.OnClick(func() {
-			a.accountOpen = false
+			a.accountOpen.Set(false)
 			a.openSettings()
 		})
 		// TODO(mygo 1.0): .Background(pop.edge) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
 		a.menuItem(iconSignOut, T("Sign Out"), "").OnClick(func() {
-			a.accountOpen = false
+			a.accountOpen.Set(false)
 			a.signOut(a.library)
 		})
-	}, popoverPlace(ui.SideTop, style.Start)).Key("account-menu")
+		panel.Key("account-menu")
+	}, popoverPlace(ui.SideTop, style.Start))
 
 }
 

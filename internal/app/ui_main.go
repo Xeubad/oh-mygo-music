@@ -33,7 +33,7 @@ func (a *app) view() {
 	a.checkSleepTimer()
 	a.shortcuts()
 	if a.nowPlaying.Get() {
-		a.queueOpen = false
+		a.queueOpen.Set(false)
 	}
 
 	// Back to the front, after the listener may have changed their

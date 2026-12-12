@@ -56,7 +56,7 @@ func (a *app) updateStageControls(root ui.Element) {
 	c := ui.Current()
 	s := &a.stageControls
 	active := a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil
-	overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen || a.speedOpen || a.voiceOpen ||
+	overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Peek() || a.speedOpen.Peek() || a.voiceOpen.Peek() ||
 		a.sleep.open.Get() || a.playbackDetailsOpen
 	if s.overlay && !overlay {
 		// 面板或弹出层关闭后，让仍停在控件附近的指针再获得一个完整展示周期。
@@ -90,7 +90,7 @@ func (a *app) updateStageControls(root ui.Element) {
 	hover := s.shown && over && (y < topBar()+npTabsHeight+16 || y > height-110)
 	s.keyboard = s.keyboard && c.Now().Before(s.keyUntil)
 	hold := hover || s.keyboard || s.popup || a.npScrub.held || a.npScrub.active ||
-		a.stagePanelOpen || a.stageWeb.settingsOpen || a.volumeOpen || a.speedOpen || a.voiceOpen ||
+		a.stagePanelOpen || a.stageWeb.settingsOpen || a.volumeOpen.Peek() || a.speedOpen.Peek() || a.voiceOpen.Peek() ||
 		a.sleep.open.Get() || a.playbackDetailsOpen
 	s.popup = false
 	if hold {

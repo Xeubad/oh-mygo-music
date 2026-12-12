@@ -59,22 +59,19 @@ func (a *app) speedButton(kind string, color s.Color, dark, centerAnchor bool) {
 		ui.Text(speedText(speed)).Style(s.FontSize(11.5), s.FontWeight(650), s.FontFeatures("tnum"), s.SingleLine(true))
 	})
 	button.OnClick(func() {
-		if a.speedOpen && a.speedAnchor == kind {
-			a.speedOpen = false
+		if a.speedOpen.Peek() && a.speedAnchor == kind {
+			a.speedOpen.Set(false)
 		} else {
-			a.speedOpen, a.speedAnchor = true, kind
+			a.speedOpen.Set(true)
+			a.speedAnchor = kind
 		}
 	})
-	open := a.speedOpen && a.speedAnchor == kind
-	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.PopoverBase(button, &open, func(panel ui.Element) {
+	ui.PopoverBase(button, a.speedOpen, func(panel ui.Element) {
 		a.speedPopover(panel, dark)
-	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("speed-popover")
+		panel.Key("speed-popover")
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
 
-	if wasOpen && !open {
-		a.speedOpen = false
-	}
 }
 
 func (a *app) speedPopover(panel ui.Element, dark bool) {
@@ -114,10 +111,10 @@ func (a *app) speedPopover(panel ui.Element, dark bool) {
 			btn.Style(s.Background(bg)).TextColor(fg).Children(func() {
 				ui.Text(speedText(v)).Style(s.FontSize(12.5), s.FontWeight(600), s.SingleLine(true))
 			})
-			// TODO(mygo 1.0): this handler changes a.speedOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			// TODO(mygo 1.0): this handler changes a.speedOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			btn.OnClick(func() {
 				a.setPlaybackSpeed(v)
-				a.speedOpen = false
+				a.speedOpen.Set(false)
 			})
 		}
 	})

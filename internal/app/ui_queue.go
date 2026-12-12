@@ -16,24 +16,24 @@ func (a *app) queueDrawerButton() {
 	c := ui.Current()
 	p := a.pal
 	color := p.muted
-	if a.queueOpen {
+	if a.queueOpen.Peek() {
 		color = p.accent
 	}
 	// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	button := iconButton(iconQueue, 16, color, T("Queue")).Key("queue").Bind(&a.queueButton)
-	// TODO(mygo 1.0): this handler changes a.queueOpen, a.queueDrawer.current, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	// TODO(mygo 1.0): this handler changes a.queueOpen.Peek(), a.queueDrawer.current, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
-		a.queueOpen = !a.queueOpen
-		if a.queueOpen {
+		a.queueOpen.Set(!a.queueOpen.Peek())
+		if a.queueOpen.Peek() {
 			a.queueDrawer.current = 0
 		}
 	})
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	_, height := sz.Width, sz.Height
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.queueOpen in a *ui.Signal and pass it
-	ui.PopoverBase(button, &a.queueOpen, func(panel ui.Element) {
+	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.queueOpen.Peek() in a *ui.Signal and pass it
+	ui.PopoverBase(button, a.queueOpen, func(panel ui.Element) {
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
 		width, _ := sz.Width, sz.Height
@@ -51,7 +51,7 @@ func (a *app) queueDrawerButton() {
 			ui.Textf("%d", len(a.pl.Queue())).Style(s.FontSize(12), s.TextColor(p.muted))
 			close := iconButton(iconX, 16, p.muted, T("Close Queue")).Key("close-queue").AutoFocus()
 			close.OnClick(func() {
-				a.queueOpen = false
+				a.queueOpen.Set(false)
 				a.queueButton.Focus()
 			})
 		})
@@ -59,7 +59,8 @@ func (a *app) queueDrawerButton() {
 			a.queueDrawer.current = 0
 		})
 		a.queueRows(&a.queueDrawer, p.text)
-	}, popoverPlace(ui.SideTop, s.End)).Key("queue-drawer")
+		panel.Key("queue-drawer")
+	}, popoverPlace(ui.SideTop, s.End))
 }
 
 func (a *app) queueRows(state *queueViewState, ink s.Color) {

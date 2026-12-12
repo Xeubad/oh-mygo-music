@@ -237,7 +237,7 @@ func (a *app) activate(lib *library) {
 	a.settings.Source = lib.id
 	a.settings.save()
 	a.dismissSuggestions()
-	a.accountOpen = false
+	a.accountOpen.Set(false)
 	a.startLibrary(lib)
 }
 

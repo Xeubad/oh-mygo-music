@@ -104,24 +104,21 @@ func (a *app) voiceButton(kind string, color s.Color, dark, centerAnchor bool) {
 	button.Children(func() {
 		ui.Text(currentLabel).Style(s.FontSize(11.5), s.FontWeight(650), s.SingleLine(true))
 	})
-	// TODO(mygo 1.0): this handler changes a.voiceOpen, a.voiceAnchor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	// TODO(mygo 1.0): this handler changes a.voiceOpen.Peek(), a.voiceAnchor, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
-		if a.voiceOpen && a.voiceAnchor == kind {
-			a.voiceOpen = false
+		if a.voiceOpen.Peek() && a.voiceAnchor == kind {
+			a.voiceOpen.Set(false)
 		} else {
-			a.voiceOpen, a.voiceAnchor = true, kind
+			a.voiceOpen.Set(true)
+			a.voiceAnchor = kind
 		}
 	})
-	open := a.voiceOpen && a.voiceAnchor == kind
-	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
-	ui.PopoverBase(button, &open, func(panel ui.Element) {
+	ui.PopoverBase(button, a.voiceOpen, func(panel ui.Element) {
 		a.voicePopover(panel, setting, current, key, dark)
-	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("voice-popover")
+		panel.Key("voice-popover")
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
 
-	if wasOpen && !open {
-		a.voiceOpen = false
-	}
 }
 
 func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key string, dark bool) {
@@ -158,9 +155,9 @@ func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key
 				ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.accent))
 			}
 		})
-		// TODO(mygo 1.0): this handler changes a.voiceOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		// TODO(mygo 1.0): this handler changes a.voiceOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 		row.OnClick(func() {
-			a.voiceOpen = false
+			a.voiceOpen.Set(false)
 			a.changeTone(setting, key, option.Value)
 		})
 	}

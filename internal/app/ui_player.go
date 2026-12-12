@@ -191,15 +191,15 @@ func drawSmoke(p *ui.Painter, x, y float32, now time.Time, loud float32, color s
 func (a *app) volumeButton(color style.Color) {
 	// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 	b := iconButton(volumeIcon(a.volume), 16, color, T("Volume")).Key("volume-button")
-	// TODO(mygo 1.0): this handler changes a.volumeOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	// TODO(mygo 1.0): this handler changes a.volumeOpen.Peek(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	b.OnClick(func() {
-		a.volumeOpen = !a.volumeOpen
+		a.volumeOpen.Set(!a.volumeOpen.Peek())
 	})
 	// TODO(mygo 1.0): HandleInput is gone: use OnPointer, OnPointerMove, OnKey, OnScroll and OnTouch
 	b.HandleInput(func(ev ui.InputEvent) bool { return a.scrollVolume(ev) })
 	pop := popoverColors(a.pal.dark)
-	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.volumeOpen in a *ui.Signal and pass it
-	ui.PopoverBase(b, &a.volumeOpen, func(panel ui.Element) {
+	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.volumeOpen.Peek() in a *ui.Signal and pass it
+	ui.PopoverBase(b, a.volumeOpen, func(panel ui.Element) {
 		const arrow = 7
 		panel.Style(style.Margin(0, 0, arrow+3, 0), style.Width(52), style.Padding(11, 0, 12, 0),
 			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
@@ -219,7 +219,8 @@ func (a *app) volumeButton(color style.Color) {
 		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d%%", int(a.volume*100+0.5)).Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
 		a.nativeVolumeSlider(pop)
-	}, popoverPlace(ui.SideTop, style.Center)).Key("volume-popover")
+		panel.Key("volume-popover")
+	}, popoverPlace(ui.SideTop, style.Center))
 
 }
 

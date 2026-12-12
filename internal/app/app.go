@@ -315,8 +315,8 @@ type app struct {
 	history []route
 	forward []route // the pages gone back from, the last first to go to
 
-	accountOpen bool         // the dropdown of the account row shows
-	signIn      signInDialog // signing in to a source
+	accountOpen *ui.Signal[bool] // the dropdown of the account row shows
+	signIn      signInDialog     // signing in to a source
 	// signInPages are the windows of plugins' sign-in pages showing, by
 	// plugin. Main thread only.
 	signInPages map[string]*mygo.Window
@@ -420,7 +420,7 @@ type app struct {
 	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
 	stageVideoDraft stageVideoDraft
 	sharing         *shareDraft
-	queueOpen       bool
+	queueOpen       *ui.Signal[bool]
 	queueButton     ui.Handle
 	queueDrawer     queueViewState
 	queuePaneView   queueViewState
@@ -476,12 +476,12 @@ type app struct {
 	roam          roamState
 
 	volume              float64
-	volumeOpen          bool // the volume popover of the player bar shows
+	volumeOpen          *ui.Signal[bool] // the volume popover of the player bar shows
 	mutedFrom           float64
 	sleep               sleepTimerState
-	speedOpen           bool
+	speedOpen           *ui.Signal[bool]
 	speedAnchor         string
-	voiceOpen           bool
+	voiceOpen           *ui.Signal[bool]
 	voiceAnchor         string
 	now                 func() time.Time
 	globalShortcuts     *shortcutManager
@@ -772,6 +772,11 @@ func Run() error {
 		a.settingsRev = ui.NewSignal(0)
 		a.settingEditsRev = ui.NewSignal(0)
 		a.updaterRev = ui.NewSignal(0)
+		a.queueOpen = ui.NewSignal(false)
+		a.volumeOpen = ui.NewSignal(false)
+		a.accountOpen = ui.NewSignal(false)
+		a.speedOpen = ui.NewSignal(false)
+		a.voiceOpen = ui.NewSignal(false)
 		a.pl = player.New(func(fn func()) {
 			a.post(func() {
 				fn()
