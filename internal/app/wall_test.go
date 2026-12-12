@@ -1032,6 +1032,8 @@ func TestWallMenuRemovesTheClickedEntry(t *testing.T) {
 	if err := tt.RightClick("第二首"); err != nil {
 		t.Fatal(err)
 	}
+	// 等悬停动画重画封面后再点，确保弹出的菜单不会被连带卸载。
+	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 	if err := tt.Click(T("Remove from Queue")); err != nil {
 		t.Fatal(err)

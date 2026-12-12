@@ -938,6 +938,19 @@ func (a *app) wall(y, w, h float32) {
 
 		}
 	})
+	// 卡片会随镜头和悬停重建，右键菜单要由常驻外框持有。打开时就锁定队列项。
+	area.ContextMenu(func(m *ui.Menu) {
+		ref := ws.focus
+		if ws.over && ws.pitch > 0 {
+			ref = wallRefWorld(float64(ws.pointer.X)+ws.cam.x, float64(ws.pointer.Y)+ws.cam.y, ws.pitch, ws.gap, ws)
+		} else if !ws.focusSet {
+			return
+		}
+		if k, ok := ws.slotOf(ref); ok && k < len(ws.tiles) {
+			tile := ws.tiles[k]
+			a.wallSongItems(tile.tr, tile.id)(m)
+		}
+	})
 	area.OnScroll(func(ev ui.ScrollEvent) bool {
 		defer activity()
 		if ev.Mods&ui.Ctrl != 0 {
@@ -1256,7 +1269,7 @@ func (a *app) wallFrame(w, h float32) {
 						ws.schedule(16 * time.Millisecond)
 					}
 					a.wallPoster(tile.tr, tile.pos, ref, r, target[s], tile.playing,
-						ws.focusSet && ref == ws.focus, hv, wallRadius(cell, p), ws.posterDimMul(ref), tile.id)
+						ws.focusSet && ref == ws.focus, hv, wallRadius(cell, p), ws.posterDimMul(ref))
 				}
 			}
 		}
@@ -1449,8 +1462,8 @@ func (a *app) wallPlaceholder(ref wallRef, r wallRect, radius float32) {
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
 // 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度；pos 是
-// 播放顺序里的位置，序号按它显示；entry 是这一格的队列项身份。
-func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing, focused bool, hover, radius, dimMul float32, entry uint64) {
+// 播放顺序里的位置，序号按它显示。
+func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing, focused bool, hover, radius, dimMul float32) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	titleLH, artistLH := float32(1.33), float32(1.33)
@@ -1463,7 +1476,7 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	pal := a.wallState.pal
 	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius)).
-		Label(tr.Name).ContextMenu(a.wallSongItems(tr, entry))
+		Label(tr.Name)
 	card.Children(func() {
 		px := wallCoverPixels(max(r.W, r.H))
 		wallCover(bitmap(a.art.watch(sized(tr.Album.ImageURL, px), false)), radius)
@@ -1584,7 +1597,7 @@ func (a *app) wallBigCard(tr *music.Track, pos int, entry uint64, ref wallRef, r
 	if !playing {
 		edge = edge.Alpha(0.85)
 	}
-	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius), style.Overflow(style.Clip), style.BorderWidth(2), style.BorderColor(edge), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -8, Color: style.RGBA(0, 0, 0, 0.48)})).Label(tr.Name).ContextMenu(a.wallSongItems(tr, entry))
+	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius), style.Overflow(style.Clip), style.BorderWidth(2), style.BorderColor(edge), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -8, Color: style.RGBA(0, 0, 0, 0.48)})).Label(tr.Name)
 
 	card.Children(func() {
 		bmp := bitmap(a.art.watch(sized(tr.Album.ImageURL, 600), false))
