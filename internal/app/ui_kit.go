@@ -27,35 +27,36 @@ type palette struct {
 	subtle    style.Color // hover.Over(bg), for secondary pill buttons
 }
 
+// 封面会在底色上叠一层光晕。次要文字也用实色，避免浅封面让时长和歌手名变淡。
 var lightPalette = palette{
-	bg:        style.Hex("#ffffff"),
-	sidebar:   style.Hex("#f4f4f6"),
-	text:      style.Hex("#1d1d1f"),
-	muted:     style.RGBA(60, 60, 67, 0.62),
-	faint:     style.RGBA(60, 60, 67, 0.32),
-	hairline:  style.RGBA(0, 0, 0, 0.07),
-	hover:     style.RGBA(0, 0, 0, 0.04),
-	press:     style.RGBA(0, 0, 0, 0.08),
-	accent:    style.Oklch(0.6, 0.21, 24),
-	onAccent:  style.Hex("#ffffff"),
-	cardShade: style.RGBA(0, 0, 0, 0.16),
-	subtle:    style.RGBA(0, 0, 0, 0.04).Over(style.Hex("#ffffff")),
+	bg:        style.Hex("#faf8f2"),
+	sidebar:   style.Hex("#f0eee6"),
+	text:      style.Hex("#222520"),
+	muted:     style.Hex("#64665d"),
+	faint:     style.Hex("#77786f"),
+	hairline:  style.RGBA(51, 47, 36, 0.13),
+	hover:     style.RGBA(52, 46, 29, 0.055),
+	press:     style.RGBA(52, 46, 29, 0.11),
+	accent:    style.Hex("#c43d26"),
+	onAccent:  style.Hex("#fffdf7"),
+	cardShade: style.RGBA(51, 38, 19, 0.18),
+	subtle:    style.Hex("#efede5"),
 }
 
 var darkPalette = palette{
 	dark:      true,
-	bg:        style.Hex("#141416"),
-	sidebar:   style.Hex("#1c1c1f"),
-	text:      style.Hex("#f5f5f7"),
-	muted:     style.RGBA(235, 235, 245, 0.56),
-	faint:     style.RGBA(235, 235, 245, 0.3),
-	hairline:  style.RGBA(255, 255, 255, 0.07),
-	hover:     style.RGBA(255, 255, 255, 0.06),
-	press:     style.RGBA(255, 255, 255, 0.1),
-	accent:    style.Oklch(0.66, 0.2, 22),
-	onAccent:  style.Hex("#ffffff"),
+	bg:        style.Hex("#171917"),
+	sidebar:   style.Hex("#20231f"),
+	text:      style.Hex("#f3f1e8"),
+	muted:     style.Hex("#bcbdb3"),
+	faint:     style.Hex("#989c92"),
+	hairline:  style.RGBA(245, 240, 219, 0.13),
+	hover:     style.RGBA(245, 240, 219, 0.07),
+	press:     style.RGBA(245, 240, 219, 0.13),
+	accent:    style.Hex("#ff8065"),
+	onAccent:  style.Hex("#291913"),
 	cardShade: style.RGBA(0, 0, 0, 0.45),
-	subtle:    style.RGBA(255, 255, 255, 0.06).Over(style.Hex("#141416")),
+	subtle:    style.Hex("#292c27"),
 }
 
 // appPalette resolves to lightPalette or darkPalette at paint time, so styles
@@ -70,14 +71,14 @@ var appPalette = palette{
 	hover:     style.LightDark(lightPalette.hover, darkPalette.hover),
 	press:     style.LightDark(lightPalette.press, darkPalette.press),
 	accent:    style.LightDark(lightPalette.accent, darkPalette.accent),
-	onAccent:  style.Hex("#ffffff"),
+	onAccent:  style.LightDark(lightPalette.onAccent, darkPalette.onAccent),
 	cardShade: style.LightDark(lightPalette.cardShade, darkPalette.cardShade),
 	subtle:    style.LightDark(lightPalette.subtle, darkPalette.subtle),
 }
 
 var (
 	pillAccentHover = style.LightDark(
-		lightPalette.accent.Mix(style.RGB(255, 255, 255), 0.12),
+		lightPalette.accent.Mix(style.RGB(0, 0, 0), 0.1),
 		darkPalette.accent.Mix(style.RGB(255, 255, 255), 0.12),
 	)
 	pillSubtleHover = style.LightDark(
@@ -99,11 +100,12 @@ func switchSetting(v *bool, label string, save func()) ui.Element {
 	return e
 }
 
-// useAccent makes the app's accent the theme's, with its hover and press: left
-// alone, those stay MyGo's blue, which primary buttons turned under the pointer.
-// They go darker in light mode; in dark mode hover goes lighter, as MyGo's do.
-func useAccent(t *ui.Theme, p palette) {
+// 原生输入框、弹窗与自绘区域使用相同的底色、边线和焦点色。
+func applyPalette(t *ui.Theme, p palette) {
 	black, white := style.Hex("#000000"), style.Hex("#ffffff")
+	t.Background, t.Text, t.TextMuted = p.bg, p.text, p.muted
+	t.Surface, t.Border, t.Focus = p.subtle, p.hairline, p.accent
+	t.SurfaceHover, t.SurfacePressed = p.hover.Over(p.subtle), p.press.Over(p.subtle)
 	t.Accent, t.AccentText = p.accent, p.onAccent
 	t.AccentHover, t.AccentPressed = p.accent.MixOklab(black, 0.1), p.accent.MixOklab(black, 0.2)
 	if p.dark {
@@ -113,10 +115,10 @@ func useAccent(t *ui.Theme, p palette) {
 
 func appThemes() (light, dark *ui.Theme) {
 	light = ui.LightTheme()
-	useAccent(light, lightPalette)
+	applyPalette(light, lightPalette)
 	light.Selection = lightPalette.accent.Alpha(0.3)
 	dark = ui.DarkTheme()
-	useAccent(dark, darkPalette)
+	applyPalette(dark, darkPalette)
 	dark.Selection = darkPalette.accent.Alpha(0.3)
 	return light, dark
 }
@@ -157,6 +159,14 @@ func iconButtonDyn(icon func() *ui.SVG, size float32, color func() style.Color, 
 	).Label(label)
 	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
 	return b
+}
+
+// 唱片放在封面背后，拖动和点击仍由原封面处理。
+func sleeveRecord(size, out float32) {
+	d := size * 0.94
+	ui.Box().Style(style.Position(style.Absolute), style.Top((size-d)/2), style.Left(size+out-d), style.Width(d), style.Height(d)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		drawRecord(p, r, nil, 0)
+	})
 }
 
 // playButton is the icon button that plays and pauses, its icon turning
@@ -227,9 +237,9 @@ func roundButton(size float32, color style.Color, label string) ui.Element {
 
 func pillHoverColor(bg style.Color) style.Color {
 	switch bg {
-	case appPalette.accent:
+	case lightPalette.accent, darkPalette.accent, appPalette.accent:
 		return pillAccentHover
-	case appPalette.subtle:
+	case lightPalette.subtle, darkPalette.subtle, appPalette.subtle:
 		return pillSubtleHover
 	default:
 		return bg.Mix(style.RGB(255, 255, 255), 0.12)
@@ -239,8 +249,8 @@ func pillHoverColor(bg style.Color) style.Color {
 // pillButton is a rounded button with an icon and a label.
 func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
 	b := ui.ButtonBase().Style(
-		style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8),
-		style.Radius(999), style.Align(style.Center),
+		style.Height(36), style.Padding(0, 15), style.Gap(8),
+		style.Radius(9), style.Align(style.Center),
 		style.TextColor(fg), style.Background(bg),
 		style.Hover(style.Background(pillHoverColor(bg))),
 		style.Pressed(style.Scale(0.96)),
@@ -258,8 +268,8 @@ func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
 // pillButtonDyn is a pillButton whose icon and label can change reactively.
 func pillButtonDyn(icon func() *ui.SVG, label func() string, bg, fg style.Color) ui.Element {
 	b := ui.ButtonBase().Style(
-		style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8),
-		style.Radius(999), style.Align(style.Center),
+		style.Height(36), style.Padding(0, 15), style.Gap(8),
+		style.Radius(9), style.Align(style.Center),
 		style.TextColor(fg), style.Background(bg),
 		style.Hover(style.Background(pillHoverColor(bg))),
 		style.Pressed(style.Scale(0.96)),

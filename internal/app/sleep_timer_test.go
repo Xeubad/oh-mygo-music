@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 type remoteSleepSource struct {
@@ -103,6 +102,8 @@ func TestSleepTimerCountdownAcrossPauseAndSleepWake(t *testing.T) {
 
 	// Simulate computer sleep jumping 20 minutes past the deadline.
 	now = now.Add(20 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 	if a.sleep.active {
 		t.Fatal("sleep timer remained active after waking past deadline")
@@ -125,6 +126,8 @@ func TestSleepTimerAfterTrackPausedAtDeadlineEndsCleanly(t *testing.T) {
 
 	a.startSleepTimer(15, sleepModeEndOfTrack)
 	now = now.Add(15 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 
 	if a.sleep.active || a.sleep.waitingForEnd || a.pl.StopAfterTrack() {
@@ -138,8 +141,7 @@ func TestSleepTimerAfterTrackPausedAtDeadlineEndsCleanly(t *testing.T) {
 func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.pl.SleepEnded = func() { a.clearSleepTimer() }
 
 	now := time.Date(2026, 11, 22, 22, 0, 0, 0, time.UTC)
@@ -197,6 +199,8 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 
 	a.startSleepTimer(15, sleepModeAtDeadline)
 	now = now.Add(16 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 	<-remoteSrc.pauses
 	until(t, ch, func() bool { return a.toast != "" })

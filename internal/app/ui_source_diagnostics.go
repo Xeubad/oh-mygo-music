@@ -31,6 +31,7 @@ func (a *app) sourceDiagnosisButton(lib *library, p palette) {
 	label := T("Source diagnostics")
 	iconButton(iconFlask, 16, p.muted, label).Key("diagnosis").Tooltip(label).OnClick(func() {
 		a.sourceDiagnosis = lib
+		ensureSignal(&a.diagnosisOpen).Set(true)
 	})
 }
 
@@ -133,7 +134,8 @@ const timeFormatDiagnostic = "2006-01-02 15:04:05 -0700"
 func (a *app) sourceDiagnosisView() {
 	c := ui.Current()
 	lib := a.sourceDiagnosis
-	open := ui.NewSignal(lib != nil)
+	open := a.diagnosisOpen
+	ui.OnCleanup(func() { a.sourceDiagnosis = nil })
 	p := a.pal
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
@@ -174,8 +176,4 @@ func (a *app) sourceDiagnosisView() {
 			})
 		})
 	})
-
-	if !open.Get() {
-		a.sourceDiagnosis = nil
-	}
 }

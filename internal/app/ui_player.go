@@ -5,7 +5,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -393,31 +392,38 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 func (a *app) transport(color, dim, on style.Color, size float32) {
 	pl := a.pl
 	ui.Row().Style(style.Gap(size*0.5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-		shuffle := dim
-		if pl.Shuffle() {
-			shuffle = on
-		}
-		iconButton(iconShuffle, size*0.62, shuffle, T("Shuffle")).Key("shuffle").OnClick(func() {
-			pl.ToggleShuffle()
+		ui.DynamicOn(a.ps.shuffle.Get, func(enabled bool) {
+			shuffle := dim
+			if enabled {
+				shuffle = on
+			}
+			iconButton(iconShuffle, size*0.62, shuffle, T("Shuffle")).Key("shuffle").OnClick(func() {
+				pl.ToggleShuffle()
+			})
 		})
 		iconButton(iconPrev, size*0.85, color, T("Previous")).Key("prev").OnClick(func() {
 			pl.Prev()
 		})
-		playButton(a.ps.playing.Get, size*1.25, color).Key("play").OnClick(func() {
+		playButton(a.ps.playing.Get, size, white).Key("play").Style(
+			style.Width(size+20), style.Height(size+20), style.NoShrink(true),
+			style.Background(lightPalette.accent), style.Hover(style.Background(style.Hex("#e04e32"))),
+		).OnClick(func() {
 			pl.TogglePlay()
 		})
 		iconButton(iconNext, size*0.85, color, T("Next")).Key("next").OnClick(func() {
 			pl.Next()
 		})
-		repeat, ricon := dim, iconRepeat
-		switch pl.Repeat() {
-		case player.RepeatAll:
-			repeat = on
-		case player.RepeatOne:
-			repeat, ricon = on, iconRepeat1
-		}
-		iconButton(ricon, size*0.62, repeat, T("Repeat")).Key("repeat").OnClick(func() {
-			pl.CycleRepeat()
+		ui.DynamicOn(a.ps.repeat.Get, func(mode player.RepeatMode) {
+			repeat, ricon := dim, iconRepeat
+			switch mode {
+			case player.RepeatAll:
+				repeat = on
+			case player.RepeatOne:
+				repeat, ricon = on, iconRepeat1
+			}
+			iconButton(ricon, size*0.62, repeat, T("Repeat")).Key("repeat").OnClick(func() {
+				pl.CycleRepeat()
+			})
 		})
 	})
 }
@@ -429,14 +435,12 @@ func (a *app) playerBar() {
 	pl := a.pl
 	tr := pl.Current()
 
-	// 底部边缘不画材质——浅色主题下的实心白条会盖住封面氛围。
-	ui.Box().Key("bottom-edge").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight))
-	// 底部采用悬浮圆角玻璃播放胶囊，左右留出 16px、距底边 12px 呼吸边距。
-	const controls = 4*32 + 3*4 // lyrics, queue, sleep timer and the speaker
-	g := shellGlass(p.dark, 0.48, 0.52)
-	bar := ui.Row().Key("player-capsule").Style(style.Position(style.Absolute), style.Left(16), style.Right(16), style.Bottom(12), style.Height(72), style.Padding(0, 16, 0, 16), style.Gap(16), style.Align(style.Center), style.Radius(20), style.BorderWidth(1), style.BorderColor(g.border), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -6, Color: g.shade})).Material(glass.Glass{Style: glass.Regular, Clarity: 0.72, Tint: g.tint})
+	// 固定底栏隔开滚动内容，避免长歌单从半透明按钮下方透出。
+	const controls = 5*32 + 4*4
+	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, 24), style.Gap(16), style.Align(style.Center), style.Background(p.bg))
 
 	bar.Children(func() {
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(1), style.Background(p.hairline)).PassThrough(true)
 		// What plays.
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(140)).Children(func() {
 			if tr == nil {
@@ -455,7 +459,7 @@ func (a *app) playerBar() {
 			info.Children(func() {
 				// Now Playing grows out of the cover, which is gone from the
 				// bar while it shows.
-				mini = ui.Box().Key("mini-cover").Style(style.Width(48), style.Height(48), style.NoShrink(true))
+				mini = ui.Box().Key("mini-cover").Ref(&a.barCover).Style(style.Width(48), style.Height(48), style.NoShrink(true))
 				mini.Style(ui.LiveOpacity(func() float32 {
 					if a.npT.Get() > 0 && !a.npStill.Get() {
 						return 0
@@ -523,19 +527,19 @@ func (a *app) playerBar() {
 		})
 
 		// Controls over the progress.
-		ui.Column().Style(style.Width(440), style.Shrink(1), style.MinWidth(250), style.Gap(0), style.Align(style.Stretch)).Children(func() {
+		ui.Column().Style(style.Width(396), style.Shrink(1), style.MinWidth(230), style.Gap(3), style.Align(style.Stretch)).Children(func() {
 			a.transport(p.text, p.muted, p.accent, 18)
-			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
-				ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				a.scrubber(&a.barScrub, p.press, p.text.Alpha(0.75), 14, p.accent).Style(style.Grow(1))
-				ui.Text(func() string { return clock(a.ps.dur.Get()) }).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.Width(38), style.TextAlign(style.End))
+				a.scrubber(&a.barScrub, p.press, p.accent, 16, p.accent).Style(style.Grow(1))
+				ui.Text(func() string { return clock(a.ps.dur.Get()) }).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.Width(38))
 			})
 		})
 
 		// Lyrics and volume.
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(controls), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
 			lyr := p.muted
-			if a.nowPlaying.Get() {
+			if a.nowPlaying.Peek() {
 				lyr = p.accent
 			}
 			label := T("Lyrics")

@@ -40,8 +40,9 @@ func TestStageLightThemeBackdropCoversControls(t *testing.T) {
 // 无头截图覆盖桌面外壳、歌词播放页和紧凑窗口，封面可用本机图片替换。
 func TestDesktopAtmosphereFrames(t *testing.T) {
 	dir := framesDir(t)
+	language := i18n.Language()
 	i18n.SetLanguage(i18n.Chinese)
-	defer i18n.SetLanguage(i18n.English)
+	defer i18n.SetLanguage(language)
 	cover := coverImage(s.RGB(45, 102, 115), s.RGB(174, 196, 164))
 	if path := os.Getenv("MM_FRAME_COVER"); path != "" {
 		file, err := os.Open(path)
@@ -73,7 +74,11 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 			a.playlists["10"] = &music.Playlist{
 				ID: "10", Name: "山海之间", Owner: "Alex", Description: "让旋律陪你走过山海。", ImageURL: "cover:0", Tracks: tracks,
 			}
-			a.home = &music.Browse{Sections: []music.Section{{Title: "Recently Played", Tracks: tracks}}}
+			fake(a).info.Name = "随身乐库"
+			a.home = &music.Browse{Sections: []music.Section{
+				{Title: "今日推荐", Tracks: tracks},
+				{Title: "最近播放", Tracks: tracks[:4]},
+			}}
 			a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 			a.pl.Cue(tracks)
 			a.pl.SetLyrics(lyrics.Build(
@@ -90,10 +95,10 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 			tester.MoveTo(ui.Point{X: float32(size.width - 80), Y: 45})
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-library.png", size.name, appearance), tester.Image())
-			a.route.page = pageHome
+			a.open(route{page: pageHome})
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-home.png", size.name, appearance), tester.Image())
-			a.route.page = pagePlaylist
+			a.open(route{page: pagePlaylist, id: "10"})
 			settled(tester)
 			a.nowPlaying.Set(true)
 			a.npPane.Set(paneLyrics)

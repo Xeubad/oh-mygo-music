@@ -371,6 +371,7 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 			}
 		})
 	}
+	open := ui.NewSignal(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
 	btn.OnClick(func() {
 		if a.playbackDetailsOpen && a.playbackDetailsAnchor == kind {
 			a.playbackDetailsOpen = false
@@ -381,11 +382,11 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 			a.playbackDetailsSource = tr.Source
 			a.playbackDetailsFailure = fb.Failure
 		}
+		open.Set(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
 	})
-	open := ui.NewSignal(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
 	ui.PopoverBase(btn, open, func(panel ui.Element) {
 		panel.Key("playback-details-popover")
-		a.playbackDetailsPopover(panel, tr, fb, dark)
+		a.playbackDetailsPopover(panel, tr, fb, dark, open)
 	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
 
 	ui.Watch(open.Get, func(shown, wasOpen bool) {
@@ -395,7 +396,7 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 	})
 }
 
-func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark bool) {
+func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark bool, open *ui.Signal[bool]) {
 	c := ui.Current()
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover := th.pop, th.ink, th.muted, th.hover
@@ -478,24 +479,24 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 			case "sign-in":
 				if lib != nil && lib.can("signIn") {
 					ui.PrimaryButton(T("Sign In")).Key("sign-in").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
-						a.playbackDetailsOpen = false
+						open.Set(false)
 						a.promptSignIn(lib)
 					})
 				} else {
 					ui.PrimaryButton(T("Open Plugins")).Key("open-settings").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
-						a.playbackDetailsOpen = false
+						open.Set(false)
 						a.openPlugins()
 					})
 				}
 			case "setup", "source-unavailable":
 				ui.PrimaryButton(T("Open Plugins")).Key("open-settings").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
-					a.playbackDetailsOpen = false
+					open.Set(false)
 					a.openPlugins()
 				})
 			default:
 				if lib != nil {
 					ui.PrimaryButton(T("Retry playback")).Key("retry").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
-						a.playbackDetailsOpen = false
+						open.Set(false)
 						a.pl.RetryCurrent(attempt)
 					})
 				}
@@ -503,14 +504,14 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 			// 授权/登录后也允许直接原地重试，同时隔离过期尝试号。
 			if lib != nil && (fb.Failure == "sign-in" || fb.Failure == "setup") {
 				ui.Button(T("Retry playback")).Key("retry-secondary").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
-					a.playbackDetailsOpen = false
+					open.Set(false)
 					a.pl.RetryCurrent(attempt)
 				})
 			}
 		}
 		ui.Button(T("Copy playback diagnostics")).Key("copy-diagnostics").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
 			copyText(a.playbackDiagnostics(fb, tr))
-			a.playbackDetailsOpen = false
+			open.Set(false)
 			a.toast = T("Copied playback diagnostics")
 		})
 	})

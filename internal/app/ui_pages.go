@@ -45,7 +45,10 @@ func (a *app) homeHello(now time.Time) {
 	if a.account != nil && a.account.Name != "" {
 		hello = Tf("%s, %s", hello, a.account.Name)
 	}
-	a.heading(hello, i18n.Today(now))
+	ui.Row().Style(style.Align(style.Center), style.Gap(18), style.Margin(0, 0, 22, 0)).Children(func() {
+		ui.Text(hello).Style(style.FontSize(30), style.FontWeight(750), style.LetterSpacing(-0.6), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+		ui.Text(i18n.Today(now)).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(a.pal.muted), style.NoShrink(true))
+	})
 }
 
 // homePage is what the source makes up itself, if it does; else what it played
@@ -127,12 +130,8 @@ func (a *app) emptyHome() {
 	lib := a.library
 	top, bottom := a.insets()
 	ui.Column().Key("empty-home").Style(style.Grow(1), style.Padding(top, 40, bottom, 40), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
-		ui.Box().Style(style.Width(72), style.Height(72), style.Radius(20), style.Align(style.Center), style.Justify(style.Center), style.Background(p.hover), style.Margin(0, 0, 8, 0)).Children(func() {
-			icon := iconNote
-			if lib.id == local.ID {
-				icon = iconFolder
-			}
-			ui.Icon(icon).Style(style.Width(32), style.Height(32), style.TextColor(p.muted))
+		ui.Box().Style(style.Width(108), style.Height(108), style.Margin(0, 0, 14, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
+			drawRecord(p, r, nil, 0)
 		})
 		switch {
 		case lib.id == local.ID && a.local != nil && a.local.Scanning():
@@ -288,23 +287,41 @@ func (a *app) playlistPage() {
 	ui.Column().Style(style.Grow(1)).Children(func() {
 		top, _ := a.insets()
 		ui.Row().Style(style.Padding(top+pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
-			a.pageSearchRow(pl.Tracks, &tracks, false, T("Search in This Playlist"))
+			a.pageSearchRow(false, T("Search in This Playlist"))
 		})
-		a.trackRowsFixed(tracks, true, header, func() {
-			a.playlistSearchFoot(pl, s, tracks)
+		ui.DynamicOn(s.results.Get, func(int) {
+			tracks = filterTracks(s.query, pl.Tracks)
+			a.trackRowsFixed(tracks, true, header, func() {
+				a.playlistSearchFoot(pl, s, tracks)
+			})
 		})
 	})
 }
 
 func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch func()) {
 	p := a.pal
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
-		ui.Box().Style(style.Width(212), style.Height(212), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
-			a.coverFill(pl.ImageURL, 600, 14)
+	// 封套只在宽屏露出唱片，窄屏把空间让给歌名和操作。
+	size, out := float32(192), float32(46)
+	if ui.Current().Size().Get().Width-sidebarWidth < 820 {
+		size, out = 156, 0
+	}
+	ui.Row().Style(style.Gap(30), style.Align(style.Center), style.Padding(0, 12, 28, 12)).Children(func() {
+		ui.Box().Style(style.Width(size+out), style.Height(size), style.NoShrink(true)).Children(func() {
+			if out > 0 {
+				sleeveRecord(size, out)
+			}
+			sleeve := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(8), style.Background(p.subtle), style.Shadow(style.BoxShadow{Y: 10, Blur: 24, Spread: -6, Color: p.cardShade}))
+			sleeve.Children(func() {
+				a.coverFill(pl.ImageURL, 600, 8)
+				if pl.ImageURL == "" {
+					sleeve.Style(style.Align(style.Center), style.Justify(style.Center))
+					ui.Icon(iconNote).Style(style.Width(42), style.Height(42), style.TextColor(p.muted))
+				}
+			})
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text(T("Playlist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(pl.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			ui.Text(pl.Name).Style(style.FontSize(34), style.FontWeight(750), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			var meta []string
 			if pl.Owner != "" {
 				meta = append(meta, pl.Owner)
@@ -315,6 +332,20 @@ func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch 
 				count = pl.TrackCount
 			}
 			meta = append(meta, i18n.Songs(count))
+			// 分页未加载完，或音源没有提供时长时，不把部分时长当作总时长。
+			if count == len(pl.Tracks) {
+				var total time.Duration
+				for _, tr := range pl.Tracks {
+					if tr.Length() <= 0 {
+						total = 0
+						break
+					}
+					total += tr.Length()
+				}
+				if total > 0 {
+					meta = append(meta, formatListenDuration(total.Milliseconds()))
+				}
+			}
 			ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
 			if d := strings.TrimSpace(pl.Description); d != "" {
 				ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45), style.Margin(2, 0, 0, 0))
@@ -333,7 +364,7 @@ func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch 
 				}
 				if len(tracks) > 0 {
 					color := p.muted
-					if ensureSignal(&a.localSearch.open).Get() {
+					if ensureSignal(&a.localSearch.open).Peek() {
 						color = p.accent
 					}
 					iconButton(iconSearch, 16, color, T("Search Songs")).Key("search-songs").OnClick(func() {
@@ -466,7 +497,7 @@ func (a *app) likedPage() {
 					ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
 						a.playButtons(tracks)
 						color := p.muted
-						if ensureSignal(&s.open).Get() {
+						if ensureSignal(&s.open).Peek() {
 							color = p.accent
 						}
 						iconButton(iconSearch, 16, color, T("Search Songs")).Key("search-songs").OnClick(func() {
@@ -501,14 +532,17 @@ func (a *app) likedPage() {
 	ui.Column().Style(style.Grow(1)).Children(func() {
 		top, _ := a.insets()
 		ui.Row().Style(style.Padding(top+pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
-			a.pageSearchRow(lib.likedList, &tracks, lib.likedPaged.loading || lib.likedPaged.more, T("Search in Liked Songs"))
+			a.pageSearchRow(lib.likedPaged.loading || lib.likedPaged.more, T("Search in Liked Songs"))
 		})
-		// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
-		if strings.TrimSpace(s.query) != "" && lib.likedPaged.more &&
-			!lib.likedPaged.loading && lib.likedPaged.err == "" {
-			a.loadLikedPage(lib)
-		}
-		a.trackRowsFixed(tracks, true, header, footer)
+		ui.DynamicOn(s.results.Get, func(int) {
+			tracks = filterTracks(s.query, lib.likedList)
+			// 有查询时把剩下的页也加载完，搜索才覆盖整个喜欢列表。
+			if strings.TrimSpace(s.query) != "" && lib.likedPaged.more &&
+				!lib.likedPaged.loading && lib.likedPaged.err == "" {
+				a.loadLikedPage(lib)
+			}
+			a.trackRowsFixed(tracks, true, header, footer)
+		})
 	})
 }
 
@@ -662,6 +696,7 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 								ui.Text(T("Plays")).Style(style.Width(76), style.TextAlign(style.End), style.SingleLine(true))
 							}
 							ui.Text(T("Duration")).Style(style.Width(52), style.TextAlign(style.End), style.SingleLine(true))
+							ui.Box().Style(style.Width(30)) // 留给每行末尾的更多菜单。
 						})
 						ui.Box().Style(style.Height(0.5), style.Background(a.pal.hairline))
 					})
@@ -707,7 +742,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	w, _ := sz.Width, sz.Height
 	// An album's page has no column of the album its songs are on.
 	wide := w-sidebarWidth > 820 && a.route.page != pageAlbum
-	playing := sameTrack(a.pl.Current(), tr)
+	playing := ui.NewMemo(func() bool { return sameTrack(a.ps.track.Get(), tr) })
 	selecting := a.trackSelectActive()
 	selected := selecting && a.isTrackSelected(tr)
 	// 歌曲行内有独立入口，以组合控件暴露子项，避免专辑和收藏被父按钮折叠。
@@ -718,12 +753,13 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	row.OnHover(hovered.Set).OnFocus(focused.Set)
 	// 选中、播放中、悬停只亮一层，避免叠色。
 	selectedLayer := func() bool { return selected }
-	playingLayer := func() bool { return playing && !selected }
-	hoverLayer := func() bool { return (hovered.Get() || focused.Get()) && !selected && !playing }
+	playingLayer := func() bool { return playing.Get() && !selected }
+	hoverLayer := func() bool { return (hovered.Get() || focused.Get()) && !selected && !playing.Get() }
 	if tr.Unavailable && !selecting {
 		row.Style(ui.LiveOpacity(0.42))
 	}
 	a.wantLike(tr)
+	var cover ui.Element
 	row.Children(func() {
 		fadeLayer(p.accent.Alpha(0.12), selectedLayer, 10)
 		fadeLayer(p.accent.Alpha(0.09), playingLayer, 10)
@@ -739,7 +775,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 						ink = a.reportBlue()
 					}
 					ui.Textf("%02d", i+1).Style(style.FontSize(17), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(ink))
-				case playing:
+				case playing.Get():
 					a.nowPlayingBars()
 				case hovered.Get() && !tr.Unavailable:
 					ui.Icon(iconPlay).Style(style.Width(13), style.Height(13), style.TextColor(p.text))
@@ -749,18 +785,14 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 			})
 		})
 		if covers {
-			cover := a.cover(tr.Album.ImageURL, 96, 38, 6)
-			if b := cover.LayoutBounds(); b.W > 0 {
-				if a.rowCovers == nil {
-					a.rowCovers = map[trackKey]ui.Rect{}
-				}
-				a.rowCovers[trackKey{tr.Source, tr.ID}] = b
-			}
+			cover = a.cover(tr.Album.ImageURL, 96, 38, 6)
 		}
 		ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
-			name := p.text
-			if playing {
-				name = p.accent
+			name := func() style.Color {
+				if playing.Get() {
+					return p.accent
+				}
+				return p.text
 			}
 			title := ui.Text(tr.Name).Style(style.FontSize(14), style.FontWeight(500), style.SingleLine(true))
 			title.Style(style.TextColor(name), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
@@ -811,8 +843,9 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 			a.toggleTrackSelected(tr)
 		} else if !tr.Unavailable {
 			// 播放栏的封面从这一行飞过去，行与栏之间连起来。
-			if b, ok := a.rowCovers[trackKey{tr.Source, tr.ID}]; ok && covers {
-				a.startCoverFlight(tr.Album.ImageURL, b, a.npFrom)
+			if covers {
+				// 事件触发时布局才可用，同一首歌出现多次也会从实际点击的行起飞。
+				a.startCoverFlight(tr.Album.ImageURL, cover.LayoutBounds(), a.barCover.LayoutBounds())
 			}
 			play()
 		}

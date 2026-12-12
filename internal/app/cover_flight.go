@@ -24,11 +24,12 @@ func (a *app) startCoverFlight(img string, from, to ui.Rect) {
 		return
 	}
 	a.coverFlight = &coverFlight{img: img, from: from, to: to, start: c.Now()}
+	bump(a.coverFlightTick)
 }
 
 // coverFlightView 把飞行中的封面画在页面和播放栏之上，到达后停下。
 func (a *app) coverFlightView() {
-	tick := ui.NewSignal(0)
+	tick := ensureSignal(&a.coverFlightTick)
 	ui.Dynamic(func() { tick.Get(); a.coverFlightFrame(tick) })
 }
 

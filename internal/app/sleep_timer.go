@@ -31,6 +31,7 @@ type sleepTimerState struct {
 	deadline      time.Time // 使用 Round(0) 剥离单调时钟，确保系统休眠期间按实际墙钟时间流逝
 	waitingForEnd bool      // 倒计时已结束，正在等待当前播放曲目播完
 	open          *ui.Signal[bool]
+	rev           *ui.Signal[int]
 	anchor        string
 	customMinutes string
 	customError   string
@@ -73,6 +74,7 @@ func (a *app) startSleepTimer(minutes int, mode sleepMode) {
 	// 剥离 monotonic clock，避免电脑休眠时单调时钟停走导致唤醒后继续计时。
 	a.sleep.deadline = a.currentTime().Add(time.Duration(minutes) * time.Minute).Round(0)
 	a.sleep.customError = ""
+	bump(a.sleep.rev)
 	a.scheduleSleepTimer()
 }
 
@@ -81,6 +83,7 @@ func (a *app) setSleepMode(mode sleepMode) {
 		return
 	}
 	a.sleep.mode = mode
+	bump(a.sleep.rev)
 	if a.sleep.active && a.sleep.waitingForEnd && mode == sleepModeAtDeadline {
 		// 等待曲尾阶段改回“到点暂停”时，倒计时已过期，应立即暂停并结束定时。
 		a.triggerSleepPause()
@@ -103,6 +106,7 @@ func (a *app) clearSleepTimer() {
 	a.sleep.active = false
 	a.sleep.waitingForEnd = false
 	a.sleep.deadline = time.Time{}
+	bump(a.sleep.rev)
 }
 
 func (a *app) scheduleSleepTimer() {
@@ -154,6 +158,7 @@ func (a *app) checkSleepTimer() {
 			a.sleep.timer = nil
 		}
 		a.sleep.waitingForEnd = true
+		bump(a.sleep.rev)
 		a.pl.SetStopAfterTrack(true)
 		return
 	}
@@ -174,6 +179,7 @@ func (a *app) triggerSleepPause() {
 func (a *app) syncSleepTimerPlayback() {
 	if a.sleep.active && a.pl != nil && a.pl.Remote() && a.sleep.mode == sleepModeEndOfTrack {
 		a.sleep.mode = sleepModeAtDeadline
+		bump(a.sleep.rev)
 	}
 	a.checkSleepTimer()
 }
@@ -243,6 +249,13 @@ func (a *app) sleepTimerTick() *ui.Signal[int] {
 }
 
 func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAnchor bool) {
+	// 仅在启动、取消或切换模式时重建，倒计时每秒只更新文本。
+	ui.DynamicOn(a.sleep.rev.Get, func(int) {
+		a.sleepTimerControl(kind, color, dark, centerAnchor)
+	})
+}
+
+func (a *app) sleepTimerControl(kind string, color style.Color, dark, centerAnchor bool) {
 	tick := a.sleepTimerTick()
 	active := a.sleep.active
 	accent := a.pal.accent
@@ -260,19 +273,20 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 			ui.Text(func() string { tick.Get(); return a.sleepStatusText() }).Style(style.FontSize(11.5), style.FontWeight(650), style.FontFeatures("tnum"), style.SingleLine(true))
 		})
 	}
+	open := ui.NewSignal(ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == kind)
 	button.OnClick(func() {
-		if ensureSignal(&a.sleep.open).Get() && a.sleep.anchor == kind {
+		if ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == kind {
 			ensureSignal(&a.sleep.open).Set(false)
 		} else {
 			ensureSignal(&a.sleep.open).Set(true)
 			a.sleep.anchor = kind
 			a.sleep.customError = ""
 		}
+		open.Set(a.sleep.open.Peek())
 	})
-	open := ui.NewSignal(ensureSignal(&a.sleep.open).Get() && a.sleep.anchor == kind)
 	ui.PopoverBase(button, open, func(panel ui.Element) {
 		panel.Key("sleep-timer-popover")
-		a.sleepTimerPopover(panel, tick, dark)
+		ui.DynamicOn(a.ps.ready.Get, func(bool) { a.sleepTimerPopover(panel, tick, dark) })
 	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
 
 	ui.Watch(open.Get, func(shown, wasOpen bool) {
@@ -315,7 +329,7 @@ func (a *app) sleepTimerPopover(panel ui.Element, tick *ui.Signal[int], dark boo
 		ui.Icon(iconSleep).Style(style.Width(16), style.Height(16), style.TextColor(a.pal.accent))
 		ui.Text(T("Sleep Timer")).Style(style.FontSize(14), style.FontWeight(650), style.Grow(1))
 		if a.sleep.active {
-			ui.Text(a.sleepStatusText()).Style(style.FontSize(12), style.FontWeight(650), style.FontFeatures("tnum"), style.TextColor(a.pal.accent))
+			ui.Text(func() string { tick.Get(); return a.sleepStatusText() }).Style(style.FontSize(12), style.FontWeight(650), style.FontFeatures("tnum"), style.TextColor(a.pal.accent))
 		}
 	})
 
@@ -394,10 +408,12 @@ func (a *app) sleepTimerPopover(panel ui.Element, tick *ui.Signal[int], dark boo
 
 	// 自定义整分钟输入（1–720）
 	ui.Column().Style(style.Gap(5)).Children(func() {
+		errText := ui.NewSignal(a.sleep.customError)
 		submitCustom := func() {
 			mins, ok := parseSleepMinutes(a.sleep.customMinutes)
 			if !ok {
 				a.sleep.customError = T("Enter a whole number from 1 to 720")
+				errText.Set(a.sleep.customError)
 				return
 			}
 			a.sleep.customError = ""
@@ -408,7 +424,7 @@ func (a *app) sleepTimerPopover(panel ui.Element, tick *ui.Signal[int], dark boo
 			in.
 				Placeholder(T("1–720 min")).Key("sleep-custom-minutes").
 				Label(T("Custom minutes")).Style(style.FontSize(12.5), style.Grow(1), style.MinWidth(0))
-			in.OnChange(func() { a.sleep.customError = "" })
+			in.OnChange(func() { a.sleep.customError = ""; errText.Set("") })
 			setBtn := ui.ButtonBase().Key("sleep-set").Style(style.Height(30), style.Padding(0, 12, 0, 12), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Background(a.pal.accent), style.TextColor(a.pal.onAccent)).Label(T("Set")).FocusRing(false)
 			setBtn.Children(func() {
 				ui.Text(T("Set")).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
@@ -416,9 +432,9 @@ func (a *app) sleepTimerPopover(panel ui.Element, tick *ui.Signal[int], dark boo
 			setBtn.OnClick(submitCustom)
 			in.OnSubmit(submitCustom)
 		})
-		if a.sleep.customError != "" {
-			ui.Text(a.sleep.customError).Style(style.FontSize(11), style.TextColor(style.RGB(218, 72, 72)))
-		}
+		ui.Show(func() bool { return errText.Get() != "" }, func() {
+			ui.Text(errText.Get).Style(style.FontSize(11), style.TextColor(style.RGB(218, 72, 72)))
+		})
 	})
 	if a.sleep.active {
 		cancelBtn := ui.ButtonBase().Key("sleep-cancel").Style(style.Height(32), style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).

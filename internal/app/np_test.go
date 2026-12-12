@@ -344,8 +344,14 @@ func pullNowPlaying(t *testing.T, dy float32, steps int, rest time.Duration) (*a
 	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
-	x, y := float32(450), float32(300)
+	// 封面宽度随窗口变化，从封面与列表之间的空隙起拖，避开切歌手势。
+	cover, ok := tt.Find("Album Cover")
+	if !ok {
+		t.Fatal("missing album cover")
+	}
+	x, y := cover.X+cover.W+56, cover.Y+cover.H/2
 	tt.Press(ui.Point{X: x, Y: y}, 0)
+	// MoveTo 每次自带一帧，额外推进时钟会把快划测成慢拖。
 	for i := 1; i <= steps; i++ {
 		tt.MoveTo(ui.Point{X: x, Y: y + dy*float32(i)/float32(steps)})
 	}

@@ -11,15 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
 )
 
 // 播放详情把插件、实际平台与音质分开说：本地文件能确认，平台和音质没有就明确标未确认。
 func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	tr := song("one", "A local song")
 	tr.Source = "fake"
@@ -47,8 +45,7 @@ func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	defer func() { a.pl.RemoveQueued(a.pl.QueueEntryID(0)) }()
 	requested := make(chan string, 4)
 	complete := make(chan struct{})
@@ -73,7 +70,7 @@ func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
 		ui.Button("Play test song").Key("test-song").OnClick(func() {
 			a.pl.PlayQueue([]music.Track{track}, 0)
 		})
-		a.playerBar()
+		ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
 	}, 920, 360)
 	click := func(label string) {
 		t.Helper()
@@ -255,8 +252,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTestApp()
 			ch := posts(a)
-			a.pl = player.New(a.post)
-			a.pl.Source = a.sourceByID
+			usePostedPlayer(a)
 			a.pl.Failed = a.sourceFailed
 			t.Cleanup(func() {
 				if a.settingsWin != nil {
@@ -344,8 +340,6 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 // 成功播放后播放页展示实际来源与可确认音质，音质未知时明确标为未知。
 func TestNowPlayingShowsActualSourceAndUnknownQuality(t *testing.T) {
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
 	a.settings.Quality = "lossless"
 	tr := song("one", "Track One")
 	tr.Source = "fake"
@@ -401,8 +395,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 		a := newTestApp()
 		addFake(a, newFakeSource("other"))
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrUnavailable
 		}
@@ -425,8 +418,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 	t.Run("sign-out", func(t *testing.T) {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		a.account = &music.Account{ID: "u1", Name: "Listener"}
 		a.accountAsked = true
 		fake(a).account = func() (*music.Account, error) { return nil, nil }
@@ -454,8 +446,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 	t.Run("remove-queue-item", func(t *testing.T) {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrUnavailable
 		}
@@ -480,8 +471,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 func TestPlaybackDetailsKeyboardNavigation(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	fake(a).stream = func(_, _ string) (*music.Stream, error) {
 		return nil, music.ErrUnavailable
 	}
@@ -493,7 +483,7 @@ func TestPlaybackDetailsKeyboardNavigation(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playerBar()
+		ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
 	}, 920, 360)
 	settled(tt)
 	opened := false
@@ -572,8 +562,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	} {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		a.settings.Quality = "lossless"
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrSignIn
@@ -592,8 +581,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 
 	// 3. 播放页实际来源与未知音质反馈
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	tr := song("one", "Northern Lights", "The Polar Lights")
 	tr.Source = "fake"
@@ -610,8 +598,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	// 4. 成功播放详情：本地文件、取流步骤与未标明的平台
 	a = newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	path, err := filepath.Abs("../player/testdata/seek.mp3")
 	if err != nil {

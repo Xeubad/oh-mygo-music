@@ -453,6 +453,18 @@ func newTestApp() *app {
 	return a
 }
 
+// 替换播放器时沿用主窗口的通知方式，同步操作和异步取流都会更新界面。
+func usePostedPlayer(a *app) {
+	a.pl = player.New(func(fn func()) {
+		a.post(func() {
+			fn()
+			a.syncPlayer()
+		})
+	})
+	a.pl.Source = a.sourceByID
+	a.pl.Changed = a.syncPlayer
+}
+
 // pluginsView builds the main window on the Plugins page, as tall as h.
 func pluginsView(a *app, h int) *ui.Tester {
 	a.route = route{page: pagePlugins, src: a.library.id}

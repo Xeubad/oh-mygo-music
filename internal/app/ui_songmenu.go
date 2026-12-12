@@ -42,10 +42,10 @@ func (a *app) copyTrackList(tracks []music.Track) {
 		lines = append(lines, line)
 	}
 	if err := copyText(strings.Join(lines, "\n")); err != nil {
-		a.toast = T("Could not copy track list")
+		ui.Current().Toast(T("Could not copy track list"))
 		return
 	}
-	a.toast = Tf("Copied %d tracks", len(lines))
+	ui.Current().Toast(Tf("Copied %d tracks", len(lines)))
 }
 
 func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element {

@@ -15,19 +15,22 @@ const sidebarWidth = 232
 
 func (a *app) view() {
 	c := ui.Current()
-	if a.stageWeb.open && (!a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden().Get()) {
-		a.leaveWebStage()
-	}
-	// Now Playing 关掉后，下一次打开的墙回到播放队列。
-	if !a.nowPlaying.Get() {
-		a.wallBrowse = nil
-	}
-	t := *c.Theme()
-	a.pal = paletteFor(&t)
+	c.SetThemes(appThemes())
+	// 画布、封面氛围和弹层都按当前明暗取色，只在主题切换时重新挂载。
+	ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.mainView() })
+}
+
+func (a *app) mainView() {
+	c := ui.Current()
+	ui.Watch(func() bool {
+		return a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.ps.track.Get() != nil && a.ps.track.Get().ShowID == "" && !c.WindowHidden().Get()
+	}, func(visible, _ bool) {
+		if !visible && a.stageWeb.open {
+			a.leaveWebStage()
+		}
+	})
+	a.pal = paletteFor(c.Theme())
 	p := a.pal
-	useAccent(&t, p)
-	t.Selection = p.accent.Alpha(0.3)
-	c.SetTheme(&t)
 
 	a.watchPlaybackClock()
 	a.checkSleepTimer()
@@ -40,52 +43,60 @@ func (a *app) view() {
 
 	// Back to the front, after the listener may have changed their
 	// playlists elsewhere.
-	active := c.WindowActive().Get()
-	if active && a.wasBehind {
-		a.freshen()
-	}
-	a.wasBehind = !active
+	ui.Watch(c.WindowActive().Get, func(active, _ bool) {
+		if active && a.wasBehind {
+			a.freshen()
+		}
+		a.wasBehind = !active
+	})
 
-	if c.Vibrancy().Get() {
-		c.Root().Style(s.Background(s.Transparent))
-	}
+	vib := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vib.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	ui.Dynamic(func() { a.updateStageControls(root) })
-	if !a.searchBox.Focused() && !ensureSignal(&a.commandPalette.open).Get() && !a.stagePanelOpen.Get() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Get()) && !ensureSignal(&a.sleep.open).Get() && !ensureSignal(&a.recognition.open).Get() && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
-		// Space plays and pauses wherever the focus is, as in Music. On
-		// the container around everything, it comes before a button the
-		// pointer focused, which would take Space as a click; on the
-		// window, it would come after.
-		root.OnShortcut(0, ui.KeySpace, a.pl.TogglePlay)
-		// And where nothing has the focus, as once Now Playing covers the
-		// button that had it.
-		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
+	// 输入框与弹窗优先处理空格，关闭后再恢复全局播放快捷键。
+	canToggle := func() bool {
+		return !a.searchBox.Focused() && !ensureSignal(&a.commandPalette.open).Peek() && !a.stagePanelOpen.Peek() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Peek()) && !ensureSignal(&a.sleep.open).Peek() && !ensureSignal(&a.recognition.open).Peek() && a.playbackSwitch == nil && a.alternatives == nil && !a.resourceCommentsOpen.Peek()
 	}
+	root.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods == 0 && ev.Key == ui.KeySpace && canToggle() {
+			a.pl.TogglePlay()
+			return true
+		}
+		return false
+	})
 	npOpen := ui.NewMemo(func() bool { return a.nowPlaying.Get() && (a.ps.track.Get() != nil || a.wallBrowse != nil) })
 	npCovered := ui.NewMemo(func() bool { return npOpen.Get() && a.npAtRest(true) })
 	root.Children(func() {
-		ui.DynamicOn(func() bool { a.settingsRev.Get(); return a.settings.CoverBackdrop }, func(bool) {
+		type backgroundMode struct{ backdrop, vibrancy bool }
+		ui.DynamicOn(func() backgroundMode {
+			a.settingsRev.Get()
+			return backgroundMode{a.settings.CoverBackdrop, vib.Get()}
+		}, func(mode backgroundMode) {
 			ui.Show(func() bool { return !npCovered.Get() }, func() {
 				page := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-				if !c.Vibrancy().Get() && !a.settings.CoverBackdrop {
+				if !mode.vibrancy && !mode.backdrop {
 					page.Style(s.Background(p.bg))
 					a.browseBackdrop = browseBackdropCache{}
 				}
 				page.Children(func() {
-					if !c.Vibrancy().Get() && a.settings.CoverBackdrop {
-						a.browseBackdropView()
+					if !mode.vibrancy && mode.backdrop {
+						ui.Dynamic(a.browseBackdropView)
 					}
 					// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
 					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
-						side := ui.Column().Style(s.Width(sidebarWidth), s.Padding(10, 4, 10, 10))
+						side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.NoShrink(true), s.Overflow(s.Clip))
+						if !mode.vibrancy {
+							side.Style(s.Background(p.sidebar))
+						}
 						side.Children(func() {
-							card := ui.Column().Key("sidebar-glass").Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(18), s.Overflow(s.Clip))
-							if !c.Vibrancy().Get() {
-								g := shellGlass(p.dark, 0.40, 0.48)
-								card.Material(glass.Glass{Style: glass.Regular, Clarity: 0.78, Tint: g.tint}).
-									Style(s.BorderWidth(1), s.BorderColor(g.border), s.Shadow(s.BoxShadow{Y: 10, Blur: 28, Spread: -8, Color: g.shade}))
-							}
-							card.Children(func() { ui.DynamicOn(a.pageRev.Get, func(int) { a.sidebar() }) })
+							ui.Dynamic(func() { a.pageRev.Get(); a.sidebar() })
+							ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(1), s.Background(p.hairline)).PassThrough(true)
 						})
 						// Keyed, so that a popover of the sidebar opening or closing
 						// keeps what the page and its bars hold, their edges' fades.
@@ -114,7 +125,7 @@ func (a *app) view() {
 	a.playlistNameDialog()
 	a.aiSuggestionDialog()
 	a.aiRefineDialog()
-	a.sourceDiagnosisView()
+	ui.Show(ensureSignal(&a.diagnosisOpen), a.sourceDiagnosisView)
 	a.mvDialogView()
 	a.playbackSwitchView()
 	a.alternativesView()
@@ -170,6 +181,9 @@ func (a *app) shortcuts() {
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
 	// and swipes between pages, and the keys of Music.
+	ui.Show(func() bool { return !a.searchBox.Focused() && !ensureSignal(&a.sleep.open).Get() }, func() {
+		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
+	})
 	ui.Shortcut(0, ui.KeyBack, a.back)
 	ui.Shortcut(0, ui.KeyForward, a.goForward)
 	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
@@ -359,13 +373,13 @@ func (a *app) sidebar() {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
 	c := ui.Current()
-	top := float32(12)
+	top := float32(16)
 	if c.TitleBar().Get().Left > 0 {
-		top = max(12, topBar()-6)
+		top = max(16, topBar()+4)
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 8, 12, 8), s.Gap(4)).DragWindow().Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 12, 14), s.Gap(4)).DragWindow().Children(func() {
 		a.sidebarBrand()
 		a.sourceSwitcher()
 		if a.can("search") {
@@ -409,21 +423,17 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	b.OnHover(hot.Set)
 	color := p.text
 	if selected {
-		color = p.accent
+		color = p.bg
+		b.Style(s.Background(p.text))
 	}
 	b.Children(func() {
-		fadeLayer(p.press, func() bool { return selected }, 8)
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
-		// 选中指示条同样靠淡入淡出，选中时展开到可见。
-		marker := ui.Box().Key("nav-active").Style(s.Position(s.Absolute), s.Left(-1), s.Top(9), s.Width(3), s.Height(16), s.Radius(2), s.Background(p.accent))
-		marker.Style(s.Opacity(func() float32 {
-			if selected {
-				return 1
-			}
-			return 0
-		}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}}))
 		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(color))
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color))
+		if selected {
+			ui.Spacer()
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex("#f36847")))
+		}
 	})
 	b.OnClick(func() {
 		a.open(r)
@@ -558,7 +568,7 @@ func (a *app) content() {
 	case pageHome:
 		a.homePage()
 	case pagePlaylist:
-		a.playlistPage()
+		ui.Dynamic(a.playlistPage)
 	case pageSearch:
 		a.searchPage()
 	case pageStations:
@@ -576,7 +586,7 @@ func (a *app) content() {
 	case pageSimilar:
 		a.similarPage()
 	case pageLiked:
-		a.likedPage()
+		ui.Dynamic(a.likedPage)
 	case pageSavedAlbums:
 		a.savedAlbumsPage()
 	case pageBrowse:
@@ -882,10 +892,10 @@ func (a *app) sourceSwitcher() {
 	b := sel.Trigger.Key("source").Style(s.Height(height), s.PaddingX(7), s.Gap(4), s.Radius(7), s.Align(s.Center)).
 		FocusRing(false).Label(T("Plugin"))
 	if left := c.TitleBar().Get().Left; left > 0 {
-		// 外层已有 10px 边距，窗口按钮旁的来源选择器也扣除这段外边距。
-		b.Style(s.Position(s.Absolute), s.Top(max(4, (topBar()-height)/2-10)), s.Left(max(4, left+2)), s.MaxWidth(sidebarWidth-left-26))
+		// 侧栏贴齐窗口上沿，来源选择器与窗口按钮在同一条水平线上。
+		b.Style(s.Position(s.Absolute), s.Top(max(4, (topBar()-height)/2)), s.Left(max(4, left+2)), s.MaxWidth(sidebarWidth-left-26))
 	} else {
-		b.Style(s.AlignSelf(s.Start), s.Margin(0, 0, 4, -7), s.MaxWidth(sidebarWidth-32))
+		b.Style(s.AlignSelf(s.Start), s.Margin(0, 0, 4, 0), s.MaxWidth(sidebarWidth-32))
 	}
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)

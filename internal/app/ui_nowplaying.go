@@ -284,6 +284,7 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 		ui.Show(visible.Get, func() {
 			ui.Dynamic(func() {
 				a.ps.track.Get()
+				a.ps.stream.Get()
 				a.settingsRev.Get()
 				a.previewRev.Get()
 				a.npPane.Get()
@@ -300,8 +301,8 @@ func (a *app) npFromRect(w, h float32) ui.Rect {
 	if a.npFrom.W > 0 {
 		return a.npFrom
 	}
-	// 对齐底部悬浮玻璃播放胶囊（Left:16, PaddingX:16, Bottom:12, Height:72）内小封面默认位置。
-	return ui.Rect{X: sidebarWidth + 32, Y: h - 72, W: 48, H: 48}
+	// 尚未点过小封面时也要落在底栏中线。
+	return ui.Rect{X: sidebarWidth + 24, Y: h - (playerBarHeight+48)/2, W: 48, H: 48}
 }
 
 // npMorph moves e, a cover of Now Playing, out of the player bar's cover
@@ -700,7 +701,7 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 		side := float32(math.Min(float64(w)*0.36, 440))
 		// The cover leaves room above it for the tabs, starting as far
 		// under them as the wall's song does.
-		coverSize := min(side, h-436)
+		coverSize := max(96, min(side, h-414))
 		// The column is as wide as the cover, for the cover, what plays
 		// and the tabs over it to start at one edge, but wide enough for
 		// the controls.
@@ -723,19 +724,23 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 				ui.Box().Key("over-cover").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinHeight(npCoverTop))
 				// The cover flies out of the bar's as Now Playing opens.
 				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize), mygostyle.AlignSelf(mygostyle.Start))).Children(func() {
+					if w >= 960 && coverSize >= 236 {
+						sleeveRecord(coverSize, 46)
+					}
 					a.npCover(func() *artwork { return art }, func() float32 { return coverSize }, func() mygostyle.Color { return accent })
 				})
 
-				// 保留左侧圆角艺术封面卡片，将下方曲目信息、进度、播控与音量收进紧凑圆角玻璃控制胶囊。
-				ctrl := a.npRise(ui.Column().Key("np-controls").Style(mygostyle.Margin(18, 0, 0, 0), mygostyle.Padding(14, 16), mygostyle.Radius(20), mygostyle.BorderWidth(1), mygostyle.BorderColor(white.Alpha(0.14)), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -8, Color: mygostyle.RGBA(0, 0, 0, 0.35)})).Material(forcedGlass{}),
-					1)
+				// 播控直接排在封面下方，保留整列宽度给歌名与进度。
+				ctrl := a.npRise(ui.Column().Key("np-controls").Style(mygostyle.Margin(20, 0, 0, 0)), 1)
 				ctrl.Children(func() {
 					ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Margin(0, 0, 12, 0)).Children(func() {
 						ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
-							if r := pl.Radio(); r != "" {
-								a.radioChip(r)
-							}
-							ui.Text(tr.Name).Style(mygostyle.FontSize(21), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
+							ui.DynamicOn(a.ps.radio.Get, func(r string) {
+								if r != "" {
+									a.radioChip(r)
+								}
+							})
+							ui.Text(tr.Name).Style(mygostyle.FontSize(23), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
 							a.artistLinks(tr, white.Alpha(0.65), white, true).Style(mygostyle.FontSize(14.5), mygostyle.SingleLine(true))
 						})
 						a.likeButton(tr, 21, white.Alpha(0.75))
@@ -746,7 +751,7 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 					// As tall with the quality's badge as without it: the badge goes
 					// while the next song loads, and the column would move with it.
 					ui.Row().Style(mygostyle.Height(16), mygostyle.Align(mygostyle.Center)).Children(func() {
-						ui.Text(clock(pl.Position())).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
+						ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
 						ui.Spacer()
 						fb := pl.Feedback()
 						a.syncPlaybackDetailsState(tr, fb)
@@ -769,18 +774,19 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 							}
 						}
 						ui.Spacer()
-						status := "-" + clock(pl.Duration()-pl.Position())
-						if pl.Loading() && fb.Stage == "" {
-							status = T("Buffering…")
-						}
-						ui.Text(status).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
+						ui.Text(func() string {
+							if a.ps.loading.Get() && pl.Feedback().Stage == "" {
+								return T("Buffering…")
+							}
+							return "-" + clock(a.ps.dur.Get()-a.ps.pos.Get())
+						}).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
 					})
 					ui.Box().Style(mygostyle.Margin(10, 0, 12, 0)).Children(func() {
-						a.transport(white, white.Alpha(0.45), accent, 27)
+						a.transport(white, white.Alpha(0.65), accent, 27)
 					})
 					// 窄窗口下音量、倍速、音色、定时放不进一行：换行，别画到卡片外面。
 					ui.Row().Style(mygostyle.Wrap(true), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
-						a.volumeSlider(white.Alpha(0.75), white.Alpha(0.18), min(168, side-72))
+						a.volumeSlider(white.Alpha(0.75), white.Alpha(0.18), min(168, side-172))
 						a.speedButton("np", white.Alpha(0.75), true, true)
 						a.voiceButton("np", white.Alpha(0.75), true, true)
 						a.sleepTimerButton("np", white.Alpha(0.75), true, true)
@@ -1472,7 +1478,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 		scroll.Style(mygostyle.Opacity(0)).IgnoreInput(true)
 	}
 	defer a.quietCard(dim, h*0.18)
-	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{size: 30, weight: 800, lineHeight: 1.25, shadow: a.mvShown(), lyricTiming: true}, func() bool { return quiet }, nil)
+	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{size: 30, weight: 650, lineHeight: 1.3, shadow: a.mvShown(), lyricTiming: true}, func() bool { return quiet }, nil)
 }
 
 // linesStyle is how timedLines sets its lines: the size, weight and
@@ -1586,16 +1592,16 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 				}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}})
 
 				alpha := ui.AnimateTo(func() float32 {
-					al := float32(0.28)
+					al := float32(0.36)
 					if on.Get() {
 						al = 1
 					} else if hovered.Get() {
 						al = 0.55
 					} else if distance := abs32(float32(curFn() - i)); curFn() >= 0 && distance <= 2 {
 						if distance == 1 {
-							al = 0.6
+							al = 0.68
 						} else {
-							al = 0.38
+							al = 0.48
 						}
 					}
 					if quietFn != nil && quietFn() {
@@ -1616,6 +1622,9 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 				ui.OnCleanup(func() { delete(lineEls, i) })
 
 				line.Children(func() {
+					if st.lyricTiming {
+						ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(16), mygostyle.Width(3), mygostyle.Height(25), mygostyle.Radius(2), mygostyle.Background(darkPalette.accent), ui.LiveOpacity(func() float32 { return b2f(on.Get()) * alpha.Get() })).PassThrough(true)
+					}
 					// The line fades at paint time without rebuilding styles.
 					text := ui.Column().Style(
 						mygostyle.Align(mygostyle.Start), mygostyle.Gap(6),

@@ -143,11 +143,14 @@ func (a *app) featureCard(sec *music.Section, pageID string, at int, now time.Ti
 
 		ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Padding(0, dailyPadX), style.Gap(28), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
-				ui.Text(i18n.Today(now)).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.66)), style.MaxLines(1))
-				ui.Text(sec.Title).Style(style.FontSize(32), style.FontWeight(800), style.LetterSpacing(-0.8), style.LineHeight(1.15))
+				ui.Row().Style(style.Align(style.Center), style.Gap(9)).Children(func() {
+					ui.Box().Style(style.Width(24), style.Height(3), style.Radius(2), style.Background(style.Hex("#ff7658")))
+					ui.Text(a.library.name()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.78)), style.MaxLines(1))
+				})
+				ui.Text(sec.Title).Style(style.FontSize(34), style.FontWeight(750), style.LetterSpacing(-0.8), style.LineHeight(1.15), style.MaxLines(1))
 				ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.8)), style.MaxLines(1))
 				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
-					a.dailyPlayButton(sec.Title, songs, ours.Get(), playing.Get())
+					a.dailyPlayButton(sec.Title, songs, ours, playing)
 					pillButton(iconWall, T("Browse as Wall"), white.Alpha(0.16), white).Key("browse-wall").OnClick(func() { a.browseWall(sec.Title, songs) })
 					lib := a.library
 					ui.Show(func() bool {
@@ -161,7 +164,7 @@ func (a *app) featureCard(sec *music.Section, pageID string, at int, now time.Ti
 				})
 			})
 			ui.Show(showPicks, func() {
-				a.dailyPicks(sec.Title, songs, ours.Get())
+				a.dailyPicks(sec.Title, songs, ours)
 			})
 			ui.Show(showStack, func() {
 				a.dailyStack(songs, hovered, playing, out)
@@ -229,13 +232,13 @@ func (a *app) dayCover(songs []music.Track, now time.Time) {
 
 // The daily card's measures; the stack of covers is laid out by hand.
 const (
-	dailyHeight = 212
-	dailyRadius = 24
+	dailyHeight = 224
+	dailyRadius = 14
 	dailyPadX   = 32
-	stackWidth  = 300
+	stackWidth  = 312
 	sleeveLeft  = 64 // where the first cover's sleeve is in the stack
-	sleeveSize  = 156
-	recordSize  = 146
+	sleeveSize  = 164
+	recordSize  = 156
 )
 
 // dailyRate is how many frames a second the daily card draws what moves
@@ -247,7 +250,7 @@ const dailyRate = 60
 
 // recordOut is how far right of its sleeve's middle the record's is, as
 // far out as out.
-func recordOut(out float32) float32 { return 30 + 46*out }
+func recordOut(out float32) float32 { return 56 + 34*out }
 
 // dailyPlaying reports whether songs are what plays, and whether they play now
 // rather than paused.
@@ -271,7 +274,9 @@ func dailyColors(art *artwork) (deep, rich, glow style.Color) {
 			h, s = th, min(max(ts*1.2, 0.5), 0.78)
 		}
 	}
-	return hsvColor(h, s, 0.24), hsvColor(math.Mod(h+16, 360), s*0.9, 0.5), hsvColor(math.Mod(h+32, 360), s*0.55, 1)
+	// 文字区以墨色为底，封面的颜色只在唱片一侧展开。
+	ink := style.Hex("#18201e")
+	return ink.Mix(hsvColor(h, s, 0.26), 0.24), ink.Mix(hsvColor(h, s, 0.55), 0.54), hsvColor(h, s*0.5, 1)
 }
 
 // drawDailyBackdrop paints the daily card in r: a gradient of the cover's
@@ -286,7 +291,7 @@ func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 			{Color: deep, At: 0.1}, {Color: rich, At: 0.85}, {Color: rich.Mix(deep, 0.3), At: 1},
 		}}, 0)
 		if blurred != nil {
-			p.ImageRegion(blurred, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.28)})
+			p.ImageRegion(blurred, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.15)})
 		}
 		// Deeper behind the words, at the left.
 		p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
@@ -301,7 +306,7 @@ func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 		off := float32(math.Floor(float64(ripple)))
 		const gap = rippleGap
 		for rr := float32(recordSize/2+6) + off; rr < r.W; rr += gap {
-			a := 0.05 * (1 - (rr-recordSize/2)/(r.H*1.6))
+			a := 0.11 * (1 - (rr-recordSize/2)/(r.H*1.6))
 			if a <= 0.004 {
 				break
 			}
@@ -393,11 +398,11 @@ func dailyArtists(songs []music.Track) string {
 
 // dailyPlayButton plays the songs; while they play it says so, its
 // bars dancing, and pauses them; paused, it goes on.
-func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing bool) {
+func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing *ui.Memo[bool]) {
 	ink := style.Hex("#1d1d1f")
 	// As wide hovered as not: narrower, it would leave the pointer, and flicker
 	// between the two.
-	b := ui.ButtonBase().Style(style.Height(38), style.MinWidth(112), style.Padding(0, 20, 0, 20), style.Gap(8), style.Radius(999), style.Align(style.Center), style.TextColor(ink), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: style.RGBA(0, 0, 0, 0.35)}))
+	b := ui.ButtonBase().Style(style.Height(38), style.MinWidth(112), style.Padding(0, 20, 0, 20), style.Gap(8), style.Radius(9), style.Align(style.Center), style.TextColor(ink), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: -6, Color: style.RGBA(0, 0, 0, 0.35)}))
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)
 	fill := ui.AnimateColorTo(func() style.Color {
@@ -410,11 +415,11 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 		ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 	label := func() string {
 		switch {
-		case playing && hot.Get():
+		case playing.Get() && hot.Get():
 			return T("Pause")
-		case playing:
+		case playing.Get():
 			return T("Playing")
-		case ours:
+		case ours.Get():
 			return T("Resume")
 		default:
 			return T("Play")
@@ -422,7 +427,7 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 	}
 	b.Label(label)
 	b.Children(func() {
-		ui.Show(func() bool { return playing && !hot.Get() }, func() {
+		ui.Show(func() bool { return playing.Get() && !hot.Get() }, func() {
 			accent := a.pal.accent
 			ui.Box().Style(style.Width(14), style.Height(13)).Draw(func(p *ui.Painter, r ui.Rect) {
 				lv, live := a.pl.Levels()
@@ -433,16 +438,17 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 				}
 			})
 		}, func() {
-			icon := iconPlay
-			if playing {
-				icon = iconPause
-			}
-			ui.Icon(icon).Style(style.Width(14), style.Height(14))
+			ui.Icon(func() *ui.SVG {
+				if playing.Get() {
+					return iconPause
+				}
+				return iconPlay
+			}).Style(style.Width(14), style.Height(14))
 		})
 		ui.Text(label).Style(style.FontSize(14), style.FontWeight(650), style.SingleLine(true))
 	})
 	b.OnClick(func() {
-		if ours {
+		if ours.Peek() {
 			a.pl.TogglePlay()
 		} else {
 			a.playQueueFrom(title, songs, firstPlayable(songs))
@@ -452,8 +458,7 @@ func (a *app) dailyPlayButton(title string, songs []music.Track, ours, playing b
 
 // dailyPicks lists the first songs, numbered, the one playing with
 // its bars; each plays the songs from it.
-func (a *app) dailyPicks(title string, songs []music.Track, ours bool) {
-	cur := a.pl.Current()
+func (a *app) dailyPicks(title string, songs []music.Track, ours *ui.Memo[bool]) {
 	ui.Column().Key("picks").Style(style.Width(236), style.NoShrink(true), style.Gap(2)).Children(func() {
 		for i := range min(3, len(songs)) {
 			tr := &songs[i]
@@ -461,14 +466,14 @@ func (a *app) dailyPicks(title string, songs []music.Track, ours bool) {
 				ContextMenu(a.songItems(tr, ""))
 			row.Style(style.Background(white.Alpha(0)), style.Hover(style.Background(white.Alpha(0.1))),
 				ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
-			current := ours && sameTrack(cur, tr)
+			current := func() bool { return ours.Get() && sameTrack(a.ps.track.Get(), tr) }
 			row.Children(func() {
 				ui.Box().Style(style.Width(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					if current {
+					ui.Show(current, func() {
 						ui.Icon(iconPlay).Style(style.Width(11), style.Height(11), style.TextColor(white))
-					} else {
+					}, func() {
 						ui.Textf("%02d", i+1).Style(style.FontSize(12), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.45)))
-					}
+					})
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 					ui.Text(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
@@ -594,7 +599,7 @@ func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 	// The label, turning: clipped still, its cover turning inside.
 	lr := d * 0.18
 	label := ui.Rect{X: cx - lr, Y: cy - lr, W: 2 * lr, H: 2 * lr}
-	p.Fill(label, style.Hex("#d8262d"), lr)
+	p.Fill(label, style.Hex("#e64a2e"), lr)
 	if bmp != nil {
 		p.Clip(label, lr, func() {
 			p.Transform(ui.Rotation(angle).Around(cx, cy), func() { p.Image(bmp, label, ui.Cover) })

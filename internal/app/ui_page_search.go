@@ -19,7 +19,7 @@ type localSearchState struct {
 	key     string
 	open    *ui.Signal[bool]
 	query   string
-	applied string // 上一次用于过滤的关键词，变化时列表回到顶部
+	results *ui.Signal[int] // 只重建搜索结果，输入法组合和光标留在原控件上
 	box     ui.Element
 
 	// 歌单只载入了第一页时，可以按需再拉一页继续搜；noMore 由音源的
@@ -45,7 +45,7 @@ func (a *app) localSearchKey() string {
 func (a *app) localSearchFor() *localSearchState {
 	s := &a.localSearch
 	if key := a.localSearchKey(); s.key != key {
-		*s = localSearchState{key: key}
+		*s = localSearchState{key: key, results: ui.NewSignal(0)}
 	}
 	return s
 }
@@ -63,7 +63,7 @@ func (a *app) toggleLocalSearch() {
 func (a *app) closeLocalSearch() {
 	s := &a.localSearch
 	ensureSignal(&s.open).Set(false)
-	s.query, s.applied = "", ""
+	s.query = ""
 }
 
 // filterTracks 返回 tracks 里与 query 匹配的歌；空查询返回原列表。
@@ -102,9 +102,8 @@ func textMatches(word, text string) bool {
 	return pinyinContains(text, word)
 }
 
-// pageSearchRow 画出固定的搜索栏，并把这一帧的过滤结果写进 shown。outer
-// 负责留出页边距与标题栏高度。
-func (a *app) pageSearchRow(tracks []music.Track, shown *[]music.Track, loading bool, placeholder string) {
+// 查找栏与结果列表分开挂载，翻页、输入和清空都只更新下面的列表。
+func (a *app) pageSearchRow(loading bool, placeholder string) {
 	s := &a.localSearch
 	p := a.pal
 	// 一条窄查找控件，不横贯整页；框尾的 × 清空关键词，空时收起查找栏。
@@ -116,47 +115,43 @@ func (a *app) pageSearchRow(tracks []music.Track, shown *[]music.Track, loading 
 			style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.2)})))
 		field.Children(func() {
 			// 输入框让出左侧图标和右侧清除按钮的位置；展开时直接接收键盘。
-			in := draftInput(&s.query)
+			query := ui.NewSignal(s.query)
+			change := func() {
+				s.query = query.Peek()
+				if a.trackList != nil {
+					a.trackList.ScrollTo(0, style.Start)
+				}
+				bump(s.results)
+			}
+			in := ui.TextInput(query).OnChange(change)
 			in.
 				Placeholder(placeholder).Key("page-search").Ref(&s.box).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(28), style.FontSize(13)).
 				Label(placeholder).AutoFocus()
 			ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(8.5)).IgnoreInput(true)
-			in.OnShortcut(0, ui.KeyEscape, func() {
-				// 先清空关键词，再按一次收起查找栏。
-				if strings.TrimSpace(s.query) != "" {
-					s.query = ""
-				} else {
+			clear := func() {
+				if query.Peek() == "" {
 					a.closeLocalSearch()
+					return
 				}
-			})
-			label := T("Clear Search")
-			if s.query == "" {
-				label = T("Close Search")
+				query.Set("")
+				change()
 			}
-			x := ui.ButtonBase().Key("clear-page-search").Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Position(style.Absolute), style.Right(4), style.Top(4)).
-				KeepFocus().FocusRing(false).Label(label)
-			x.Children(func() {
-				ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
-					ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
-				})
-			})
-			x.OnClick(func() {
-				if s.query != "" {
-					s.query = ""
-				} else {
-					a.closeLocalSearch()
+			in.OnShortcut(0, ui.KeyEscape, clear)
+			ui.DynamicOn(func() bool { return query.Get() == "" }, func(empty bool) {
+				label := T("Clear Search")
+				if empty {
+					label = T("Close Search")
 				}
+				x := ui.ButtonBase().Key("clear-page-search").Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Position(style.Absolute), style.Right(4), style.Top(4)).
+					KeepFocus().FocusRing(false).Label(label)
+				x.Children(func() {
+					ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
+						ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
+					})
+				})
+				x.OnClick(clear)
 			})
 		})
-		q := strings.TrimSpace(s.query)
-		// 结果位置随行数变化，换了关键词就回到列表顶部。
-		if q != s.applied {
-			s.applied = q
-			if a.trackList != nil {
-				a.trackList.ScrollTo(0, style.Start)
-			}
-		}
-		*shown = filterTracks(q, tracks)
 		if loading {
 			ui.Text(T("Loading…")).Style(style.FontSize(12), style.TextColor(p.muted), style.MarginStart(12))
 		}
@@ -251,6 +246,7 @@ func (a *app) loadMorePlaylistTracks(pl *music.Playlist, s *localSearchState) {
 	key := s.key
 	offset := len(pl.Tracks)
 	s.loadingMore, s.moreErr = true, ""
+	bump(s.results)
 	epoch := lib.pageEpoch
 	go func() {
 		page, err := answered(pager.PlaylistTracks(pl.ID, offset))
@@ -260,6 +256,7 @@ func (a *app) loadMorePlaylistTracks(pl *music.Playlist, s *localSearchState) {
 				return
 			}
 			s.loadingMore = false
+			defer bump(s.results)
 			if err != nil {
 				s.moreErr = a.problem(lib, err, T("Couldn't load more songs"), "Playlist")
 				return

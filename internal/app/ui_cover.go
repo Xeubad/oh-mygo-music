@@ -192,26 +192,15 @@ func (a *app) npCover(artFn func() *artwork, sizeFn func() float32, tintFn func(
 				}
 			})
 
-			var animAttrs []mygostyle.Attr
+			// 换歌时父视图也可能重新挂载，首帧不会播放 Enter，位移由封面自己驱动。
+			motion := coverSlide
 			if enterFrom != 0 {
-				animAttrs = append(animAttrs,
-					mygostyle.Enter(mygostyle.X(enterFrom), mygostyle.Opacity(0.15)),
-					mygostyle.Exit(mygostyle.Opacity(0)),
-					ui.Animate(&ui.Transition{Animation: coverSwing, Pose: true, Opacity: true}),
-				)
-			} else if slideDir != 0 {
-				sz := ui.Untrack(sizeFn)
-				animAttrs = append(animAttrs,
-					mygostyle.Enter(mygostyle.X(slideDir*sz*0.5), mygostyle.Scale(0.92), mygostyle.Opacity(0)),
-					mygostyle.Exit(mygostyle.Scale(0.92), mygostyle.Opacity(0)),
-					ui.Animate(&ui.Transition{Animation: coverSlide, Pose: true, Opacity: true}),
-				)
+				motion = coverSwing
 			} else {
-				animAttrs = append(animAttrs,
-					mygostyle.Exit(mygostyle.Scale(0.92), mygostyle.Opacity(0)),
-					ui.Animate(&ui.Transition{Animation: coverSlide, Pose: true, Opacity: true}),
-				)
+				enterFrom = slideDir * ui.Untrack(sizeFn) * 0.5
 			}
+			arrival := ui.NewAnimated(enterFrom, motion)
+			arrival.Set(0)
 
 			// Flying to or from the bar, it neither tilts nor shines.
 			over := ui.NewMemo(func() bool {
@@ -234,9 +223,15 @@ func (a *app) npCover(artFn func() *artwork, sizeFn func() float32, tintFn func(
 					if f > 0.01 {
 						return 1 - 0.85*min(f, 1)
 					}
+					if enterFrom != 0 {
+						return 1 - 0.85*clamp01(arrival.Get()/enterFrom)
+					}
 					return 1
 				}),
-			).Style(animAttrs...).Label(T("Album Cover"))
+				ui.LivePose(ui.AnimatedPose{X: arrival}),
+				mygostyle.Exit(mygostyle.Scale(0.92), mygostyle.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: motion, Pose: true, Opacity: true}),
+			).Label(T("Album Cover"))
 
 			wrap.Draggable(off, ui.DraggableOptions{
 				Axis: mygostyle.Horizontal,

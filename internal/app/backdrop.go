@@ -138,12 +138,12 @@ type browseBackdropCache struct {
 // browseBackdropView 在主界面底层绘制克制的封面漫射氛围，切歌平滑过渡、静止零动画开销。
 func (a *app) browseBackdropView() {
 	c := ui.Current()
-	tr := a.pl.Current()
+	tr := a.ps.track.Get()
 	var art *artwork
 	key := ""
 	if tr != nil && tr.Album.ImageURL != "" {
 		key = tr.Source + "\x00" + tr.ID + "\x00" + tr.Album.ImageURL
-		art = a.art.get(sized(tr.Album.ImageURL, 600), true)
+		art = a.art.watch(sized(tr.Album.ImageURL, 600), true)
 	}
 	bb := &a.browseBackdrop
 	// 仅在已知封面已加载完毕或当前切到无封面曲目时更新目标，加载期间保持上一首氛围防闪烁。

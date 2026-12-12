@@ -303,7 +303,10 @@ func TestHomeFeatureCardPlayingFrameBudget(t *testing.T) {
 	a.home = &music.Browse{Sections: []music.Section{{Title: "For You", Tracks: a.pl.Queue()}}}
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.Advance(time.Second)
-	if !tester.FrameRequested() || a.dailySpin.speed <= 0 {
+	// 限帧绘制用定时器等待下一帧，FrameRequested 只统计立即重绘。
+	angle := a.dailySpin.angle
+	tester.Advance(100 * time.Millisecond)
+	if a.dailySpin.angle == angle || a.dailySpin.speed <= 0 {
 		t.Fatal("the feature card stopped requesting frames while its record plays")
 	}
 }

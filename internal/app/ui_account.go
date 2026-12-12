@@ -456,20 +456,24 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		return
 	}
 	p := a.pal
+	// 折叠只更换下方的列表，标题保留焦点，回车可以再次展开。
+	expanded := ui.NewSignal(!*collapsed)
 	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(18, 4, 6, 6)).Children(func() {
 		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
 		b.OnClick(func() {
 			*collapsed = !*collapsed
+			expanded.Set(!*collapsed)
 		})
-		b.Expanded(!*collapsed)
+		b.Expanded(expanded)
 		b.Style(style.Hover(style.Background(p.hover)))
 		b.Children(func() {
 			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
-			arrow := iconDown
-			if *collapsed {
-				arrow = iconForward
-			}
-			ui.Icon(arrow).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
+			ui.Icon(func() *ui.SVG {
+				if expanded.Get() {
+					return iconDown
+				}
+				return iconForward
+			}).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
 		})
 		if canCreate {
 			iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
@@ -477,37 +481,36 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 			})
 		}
 	})
-	if *collapsed {
-		return
-	}
-	for i := range lists {
-		pl := &lists[i]
-		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying.Get()
-		b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
-		if selected {
-			b.Style(style.Background(p.press))
-		} else {
-			b.Style(style.Hover(style.Background(p.hover)))
-		}
-		b.Children(func() {
-			a.cover(pl.ImageURL, 80, 22, 5)
-			ui.Text(pl.Name).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-		})
-		switch {
-		case mine && pl.Fixed:
-		case mine && (a.can("renamePlaylist") || a.can("deletePlaylist")):
-			b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
-		case !mine && a.can("savePlaylist"):
-			b.ContextMenu(func(m *ui.Menu) {
-				m.Item(T("Remove from Saved")).OnClick(func() {
-					a.toggleSaved(*pl)
+	ui.Show(expanded, func() {
+		for i := range lists {
+			pl := &lists[i]
+			selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying.Get()
+			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
+			if selected {
+				b.Style(style.Background(p.accent.Alpha(0.11)), style.TextColor(p.accent))
+			} else {
+				b.Style(style.Hover(style.Background(p.hover)))
+			}
+			b.Children(func() {
+				a.cover(pl.ImageURL, 80, 22, 5)
+				ui.Text(pl.Name).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			})
+			switch {
+			case mine && pl.Fixed:
+			case mine && (a.can("renamePlaylist") || a.can("deletePlaylist")):
+				b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
+			case !mine && a.can("savePlaylist"):
+				b.ContextMenu(func(m *ui.Menu) {
+					m.Item(T("Remove from Saved")).OnClick(func() {
+						a.toggleSaved(*pl)
+					})
 				})
+			}
+			b.OnClick(func() {
+				a.open(route{page: pagePlaylist, id: pl.ID})
 			})
 		}
-		b.OnClick(func() {
-			a.open(route{page: pagePlaylist, id: pl.ID})
-		})
-	}
+	})
 }
 
 // playlistMenu has what can be done with a playlist of the listener's, as far
