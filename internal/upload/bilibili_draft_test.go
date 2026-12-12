@@ -186,11 +186,15 @@ editor.querySelector('.submit').onclick = () => {
   if (!preview?.naturalWidth) return;
 };
 </script>`, "")
-	if err := waitJS(ctx, w, `!!document.querySelector('.cover-slot')`, 5*time.Second); err != nil {
+	if err := waitJS(ctx, w, `!!window.actions && !!document.querySelector('.cover-slot')`, 25*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := setBilibiliCover(ctx, w, cover); err != nil {
+	var fallback bool
+	if err := setBilibiliCover(ctx, w, cover, func(step Step) error { fallback = step == DefaultCover; return nil }); err != nil {
 		t.Fatal(err)
+	}
+	if !fallback {
+		t.Fatal("the default cover was not reported")
 	}
 	// 完成被拒后必须自动取消，且不把这次封面当成成功。
 	if v, err := w.Page().Eval(`JSON.stringify(actions)`); err != nil || v != `["cover","cancel"]` {
@@ -202,7 +206,7 @@ editor.querySelector('.submit').onclick = () => {
 	if _, err := w.Page().Eval(`document.body.insertAdjacentHTML('beforeend', '<section id="queue"><p>本地浏览器存在30个未提交的视频</p><button>继续编辑</button><button>不用了</button></section><div id="hidden-captcha" class="risk-captcha-adapt" style="display:none;width:100px;height:100px"></div>')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitBilibiliUploadQueue(w); err == nil {
+	if err := waitBilibiliUploadQueue(ctx, w); err == nil {
 		t.Fatal("pending local upload queue was not detected")
 	}
 	if _, err := w.Page().Eval(`document.querySelector('#queue').remove()`); err != nil {
@@ -230,13 +234,23 @@ func TestBilibiliSaveDraftButton(t *testing.T) {
 	defer w.Destroy()
 	w.Page().LoadHTML(`<body><div class="submit-bar"><div class="btn"><span>存草稿</span></div></div>
 <script>window.clicks = []; document.querySelector('.btn').onclick = () => window.clicks.push('save');</script>`, "")
-	if err := waitJS(ctx, w, `!!document.querySelector('.btn')`, 5*time.Second); err != nil {
+	if err := waitJS(ctx, w, `!!window.clicks && !!document.querySelector('.btn')`, 25*time.Second); err != nil {
 		t.Fatal(err)
+	}
+	// 缺少可用按钮时只能等，轮询本身不能触发点击。
+	if v, err := w.Page().Eval(bilibiliButtonJS("body", "存草稿", false)); err != nil || v != true {
+		t.Fatalf("draft button not available: %v, %v", v, err)
 	}
 	if err := clickBilibiliText(ctx, w, "body", "存草稿"); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := w.Page().Eval(`JSON.stringify(window.clicks)`); err != nil || v != `["save"]` {
 		t.Fatalf("save draft clicks = %v, %v", v, err)
+	}
+	if _, err := w.Page().Eval(`document.querySelector('.btn').setAttribute('aria-disabled', 'true')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := clickBilibiliText(ctx, w, "body", "存草稿"); err == nil {
+		t.Fatal("clicked a disabled button")
 	}
 }

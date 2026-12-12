@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,9 +27,10 @@ type BilibiliPost struct {
 	Tag   string
 	// Tags 是预设里拆好的多个标签，逐个填进标签框；Tag 仍优先使用。
 	Tags []string
-	// Description 是稿件简介；页面上的简介框找不到时跳过，不算失败。
+	// 显式填写的简介必须能回读，避免遗漏署名。
 	Description string
 	Cover       string
+	Progress    Progress
 }
 
 // SubmitBilibiliDraft 上传视频并保存为草稿，不会公开投稿。
@@ -39,7 +39,7 @@ func SubmitBilibiliDraft(ctx context.Context, w *mygo.Window, post BilibiliPost)
 }
 
 // PublishBilibili 上传并公开投稿；调用方应先取得用户对公开发布的确认。
-// 页面出现验证码或风控时返回错误，窗口留给用户接管，不自动重试。
+// 页面出现验证码或风控时停止，不自动重试。
 func PublishBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost) error {
 	return submitBilibili(ctx, w, post, "立即投稿", true)
 }
@@ -48,30 +48,40 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if post.Video == "" || post.Title == "" {
 		return errors.New("upload: bilibili requires a video path and title")
 	}
+	if err := post.Progress.advance(ctx, Checking); err != nil {
+		return err
+	}
 	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
 		return fmt.Errorf("upload: bilibili open upload page: %w", err)
 	}
 	if err := waitBilibiliUploadPage(ctx, w); err != nil {
 		return err
 	}
-	if err := waitBilibiliUploadQueue(w); err != nil {
-		return err
-	}
 	if err := waitBilibiliNotChallenged(ctx, w); err != nil {
 		return err
 	}
 
+	if err := post.Progress.advance(ctx, Transferring); err != nil {
+		return err
+	}
+	// 在拖放前最后检查一次，不能自动清理用户已有的未提交视频。
+	if err := waitBilibiliUploadQueue(ctx, w); err != nil {
+		return err
+	}
 	if err := dropFiles(ctx, w, ".bcc-upload-wrapper", []string{post.Video}); err != nil {
 		return fmt.Errorf("upload: bilibili video: %w", err)
 	}
 	// 一次拖放已交给网页后不再重复，避免页面慢时发起重复上传。
-	if err := waitJS(ctx, w, `document.querySelector('input[placeholder="请输入稿件标题"]') !== null`, 8*time.Minute); err != nil {
-		return fmt.Errorf("upload: bilibili form did not open: %w (%s)", err, bilibiliSnapshot(w))
+	if err := waitJS(ctx, w, guardedPageJS(`document.querySelector('input[placeholder="请输入稿件标题"]') !== null`), 8*time.Minute); err != nil {
+		return fmt.Errorf("upload: bilibili form did not open: %w", err)
 	}
 	if err := waitBilibiliNotChallenged(ctx, w); err != nil {
 		return err
 	}
-	if err := setBilibiliInput(w, `input[placeholder="请输入稿件标题"]`, post.Title); err != nil {
+	if err := post.Progress.advance(ctx, Editing); err != nil {
+		return err
+	}
+	if err := setBilibiliInput(ctx, w, `input[placeholder="请输入稿件标题"]`, post.Title); err != nil {
 		return fmt.Errorf("upload: bilibili title: %w", err)
 	}
 	tags := post.Tags
@@ -82,10 +92,10 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 		if tag == "" {
 			continue
 		}
-		if err := setBilibiliInput(w, `input[placeholder="按回车键Enter创建标签"]`, tag); err != nil {
+		if err := setBilibiliInput(ctx, w, `input[placeholder="按回车键Enter创建标签"]`, tag); err != nil {
 			return fmt.Errorf("upload: bilibili tag: %w", err)
 		}
-		if v, err := w.Page().Eval(`(() => {
+		if v, err := w.Page().EvalContext(ctx, `(() => {
 			const el = document.querySelector('input[placeholder="按回车键Enter创建标签"]');
 			if (!el) return false;
 			el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', bubbles:true}));
@@ -95,17 +105,14 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 			return fmt.Errorf("upload: bilibili tag submit failed: %v", err)
 		}
 	}
-	if post.Description != "" {
-		// 简介不是投稿必需项：填不进去就记一条日志继续，不让整次投稿失败。
-		if err := setBilibiliDescription(w, post.Description); err != nil {
-			log.Printf("upload: bilibili description: %v", err)
-		}
-	}
 	if err := selectBilibiliMusic(ctx, w); err != nil {
 		return fmt.Errorf("upload: bilibili category: %w", err)
 	}
 	if post.Cover != "" {
-		if err := setBilibiliCover(ctx, w, post.Cover); err != nil {
+		if err := post.Progress.advance(ctx, SettingCover); err != nil {
+			return err
+		}
+		if err := setBilibiliCover(ctx, w, post.Cover, post.Progress); err != nil {
 			return fmt.Errorf("upload: bilibili cover: %w", err)
 		}
 	}
@@ -113,34 +120,49 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 		return err
 	}
 	// 封面等步骤会重渲染表单，提交前再确认标题，避免草稿落成视频文件名。
-	if err := setBilibiliInput(w, `input[placeholder="请输入稿件标题"]`, post.Title); err != nil {
+	if err := setBilibiliInput(ctx, w, `input[placeholder="请输入稿件标题"]`, post.Title); err != nil {
 		return fmt.Errorf("upload: bilibili title before submit: %w", err)
 	}
-	if err := clickBilibiliText(ctx, w, "body", action); err != nil {
-		return fmt.Errorf("upload: bilibili %s: %w", action, err)
+	if post.Description != "" {
+		if err := setBilibiliDescription(ctx, w, post.Description); err != nil {
+			return fmt.Errorf("upload: bilibili description: %w: %w", ErrForm, err)
+		}
 	}
-
-	if !published {
-		// 草稿列表可能显示视频文件名而不是稿件标题，两者任一命中即视为本次记录。
-		return waitBilibiliRecord(ctx, w, []string{post.Title, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video))}, "草稿")
+	if err := post.Progress.advance(ctx, Waiting); err != nil {
+		return err
 	}
-	return waitBilibiliRecord(ctx, w, []string{post.Title}, "已发布")
+	if err := waitJS(ctx, w, bilibiliButtonJS("body", action, false), 10*time.Minute); err != nil {
+		return err
+	}
+	return submitOnce(ctx, post.Progress, func() error {
+		return clickBilibiliText(ctx, w, "body", action)
+	}, func() error {
+		if !published {
+			// 草稿列表有时只显示不带扩展名的文件名，公开投稿只能按标题核验。
+			return waitBilibiliRecord(ctx, w, []string{post.Title, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video))}, "草稿")
+		}
+		return waitBilibiliRecord(ctx, w, []string{post.Title}, "已发布")
+	})
 }
 
-// setBilibiliDescription 填稿件简介。简介框是自绘的 textarea，按 maxlength
-// 或占位文案找；找不到返回错误由调用方记日志，不影响其余步骤。
-func setBilibiliDescription(w *mygo.Window, description string) error {
+// B 站会在不同编辑器之间切换，填入后核对文本，避免把简介写到别的输入框。
+func setBilibiliDescription(ctx context.Context, w *mygo.Window, description string) error {
 	script := fmt.Sprintf(`(() => {
-		const el = [...document.querySelectorAll('textarea')].find(t =>
-			(t.getAttribute('maxlength') || '') === '2000' || (t.placeholder || '').includes('简介'));
-		if (!el) return false;
-		const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-		el.focus();
-		setter.call(el, %q);
-		el.dispatchEvent(new Event('input', { bubbles: true }));
-		return true;
-	})()`, description)
-	v, err := w.Page().Eval(script)
+		const el = [...document.querySelectorAll('textarea')].find(t => t.offsetHeight &&
+			(t.maxLength === 2000 || (t.placeholder || '').includes('简介')));
+		const text = %[1]s.replace(/\r\n/g, '\n');
+		if (el) {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, text);
+			el.dispatchEvent(new Event('input', { bubbles:true }));
+			return el.value === text;
+		}
+		const editor = document.querySelector('.video-desc [contenteditable=true], .desc-container [contenteditable=true], .ql-editor[contenteditable=true]');
+		if (!editor || !editor.offsetHeight) return false;
+		editor.focus();
+		window.getSelection().selectAllChildren(editor);
+		return document.execCommand('insertText', false, text) && editor.innerText.trim() === text.trim();
+	})()`, jsString(description))
+	v, err := w.Page().EvalContext(ctx, script)
 	if err != nil {
 		return err
 	}
@@ -151,33 +173,30 @@ func setBilibiliDescription(w *mygo.Window, description string) error {
 }
 
 func waitBilibiliUploadPage(ctx context.Context, w *mygo.Window) error {
-	if err := waitJS(ctx, w, `document.querySelector('.bcc-upload-wrapper') !== null || location.host === 'passport.bilibili.com'`, 2*time.Minute); err != nil {
-		return fmt.Errorf("upload: bilibili upload page: %w", err)
-	}
-	if v, err := w.Page().Eval(`location.host === 'passport.bilibili.com'`); err == nil && v == true {
+	err := waitJS(ctx, w, guardedPageJS(`location.origin === 'https://member.bilibili.com' && !!document.querySelector('.bcc-upload-wrapper')`), 2*time.Minute)
+	if errors.Is(err, ErrSignInRequired) {
 		return ErrBilibiliSignInRequired
 	}
-	return nil
+	return err
 }
 
-// BilibiliSignedIn 判断窗口是否还带着 B 站登录态：停在投稿页说明已登录，
-// 被引到 passport 说明需要重新扫码。
+// BilibiliSignedIn 只有在投稿页加载成功后才视为已登录。
 func BilibiliSignedIn(ctx context.Context, w *mygo.Window) (bool, error) {
 	if err := w.Page().LoadURL(bilibiliUploadURL); err != nil {
 		return false, err
 	}
-	if err := waitJS(ctx, w, `document.querySelector('.bcc-upload-wrapper') !== null || location.host === 'passport.bilibili.com'`, 2*time.Minute); err != nil {
-		return false, err
+	err := waitBilibiliUploadPage(ctx, w)
+	if errors.Is(err, ErrBilibiliSignInRequired) {
+		return false, nil
 	}
-	v, err := w.Page().Eval(`location.host !== 'passport.bilibili.com'`)
-	if err != nil {
-		return false, err
-	}
-	signedIn, _ := v.(bool)
-	return signedIn, nil
+	return err == nil, err
 }
+
 func dropFiles(ctx context.Context, w *mygo.Window, selector string, paths []string) error {
 	if err := waitJS(ctx, w, fmt.Sprintf(`!!document.querySelector(%s)`, jsString(selector)), time.Minute); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	done := make(chan error, 1)
@@ -192,8 +211,8 @@ func dropFiles(ctx context.Context, w *mygo.Window, selector string, paths []str
 	}
 }
 
-func setBilibiliInput(w *mygo.Window, selector, value string) error {
-	v, err := w.Page().Eval(fmt.Sprintf(`(() => {
+func setBilibiliInput(ctx context.Context, w *mygo.Window, selector, value string) error {
+	v, err := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);
 		if (!el) return false;
 		const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -205,14 +224,17 @@ func setBilibiliInput(w *mygo.Window, selector, value string) error {
 		return err
 	}
 	if v != true {
-		return errors.New("input value was not accepted")
+		return ErrForm
 	}
 	return nil
 }
 
 func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 	for attempt := 0; attempt < 3; attempt++ {
-		v, err := w.Page().Eval(`(() => {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v, err := w.Page().EvalContext(ctx, `(() => {
 			const host = document.querySelector('.video-human-type');
 			if (!host) return 'missing';
 			return host.querySelector('.select-controller')?.innerText.trim() === '音乐' ? 'selected' : 'open';
@@ -227,7 +249,7 @@ func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 			if err := waitJS(ctx, w, `[...document.querySelectorAll('.drop-list-v2-item')].some(e => (e.innerText || '').trim() === '音乐')`, 5*time.Second); err != nil {
 				continue
 			}
-			if v, err := w.Page().Eval(`(() => {
+			if v, err := w.Page().EvalContext(ctx, `(() => {
 				const item = [...document.querySelectorAll('.drop-list-v2-item')].find(e => (e.innerText || '').trim() === '音乐');
 				if (!item) return false;
 				item.click();
@@ -240,11 +262,11 @@ func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 			return nil
 		}
 	}
-	return errors.New("music category was not selected")
+	return fmt.Errorf("music category was not selected: %w", ErrForm)
 }
 
-func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string) error {
-	if _, err := w.Page().Eval(`window.__mygoCoverBefore = document.querySelector('.cover-slot img')?.src || ''`); err != nil {
+func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string, progress Progress) error {
+	if _, err := w.Page().EvalContext(ctx, `window.__mygoCoverBefore = document.querySelector('.cover-slot img')?.src || ''`); err != nil {
 		return err
 	}
 	if err := clickBilibiliElement(ctx, w, `.cover-slot`); err != nil {
@@ -254,7 +276,7 @@ func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string) error {
 		return err
 	}
 	// 预览原本已有视频截图，只能以文件注入后预览变化作为就绪信号。
-	if _, err := w.Page().Eval(`window.__mygoPreviewBefore = document.querySelector('.cover-phone-view-home-video-img img')?.src || ''`); err != nil {
+	if _, err := w.Page().EvalContext(ctx, `window.__mygoPreviewBefore = document.querySelector('.cover-phone-view-home-video-img img')?.src || ''`); err != nil {
 		return err
 	}
 	if err := setFile(ctx, w, `input[type=file][accept*="image"]`, cover); err != nil {
@@ -273,7 +295,7 @@ func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string) error {
 	})()`, 10*time.Second); err != nil {
 		// B 站还要求 16:9「个人空间」封面，网页自动化拿不到该槽位；取消本次封面，改用平台默认封面继续存草稿。
 		// 这是已知限制，不当成功处理，也不阻塞草稿。
-		if _, closeErr := w.Page().Eval(`(() => {
+		if ok, closeErr := w.Page().EvalContext(ctx, `(() => {
 			const buttons = [...document.querySelectorAll('.cover-editor .cover-editor-button .button')];
 			const cancel = buttons.find(e => e.offsetHeight && (e.innerText || '').trim() === '取消');
 			if (!cancel) return false;
@@ -285,18 +307,21 @@ func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string) error {
 			cancel.dispatchEvent(new MouseEvent('mouseup', {...init, buttons:0}));
 			cancel.dispatchEvent(new MouseEvent('click', {...init, buttons:0}));
 			return true;
-		})()`); closeErr != nil {
+		})()`); closeErr != nil || ok != true {
 			return fmt.Errorf("cover editor did not close and could not be cancelled: %w", err)
 		}
 		if err := waitJS(ctx, w, `!document.querySelector('.cover-editor')?.offsetHeight`, 10*time.Second); err != nil {
 			return fmt.Errorf("cover editor stayed open after cancel: %w", err)
 		}
-		return nil
+		return progress.advance(ctx, DefaultCover)
 	}
 	return nil
 }
 
 func setFile(ctx context.Context, w *mygo.Window, selector, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	done := make(chan error, 1)
 	if err := w.SetFileInputFiles(selector, []string{path}, func(err error) { done <- err }); err != nil {
 		return err
@@ -310,7 +335,7 @@ func setFile(ctx context.Context, w *mygo.Window, selector, path string) error {
 }
 
 func clickBilibiliElement(ctx context.Context, w *mygo.Window, selector string) error {
-	v, err := w.Page().Eval(fmt.Sprintf(`(() => {
+	v, err := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);
 		if (!el || !el.offsetHeight) return false;
 		const rect = el.getBoundingClientRect();
@@ -331,13 +356,18 @@ func clickBilibiliElement(ctx context.Context, w *mygo.Window, selector string) 
 	return nil
 }
 
-func clickBilibiliText(ctx context.Context, w *mygo.Window, root, text string) error {
-	v, err := w.Page().Eval(fmt.Sprintf(`(() => {
+// 等待和点击使用相同的匹配条件，自绘按钮从唯一可见的文字节点冒泡。
+func bilibiliButtonJS(root, text string, click bool) string {
+	return guardedPageJS(fmt.Sprintf(`(() => {
 		const host = document.querySelector(%s);
-		if (!host) return false;
-		// B 站按钮是自绘 div/span，按文案找到可见叶子节点，点击后事件冒泡到真正的处理器。
-		const el = [...host.querySelectorAll('*')].find(e => e.children.length === 0 && e.offsetHeight && (e.innerText || '').trim() === %s);
-		if (!el) return false;
+		if (!host || (location.protocol === 'https:' && location.origin !== 'https://member.bilibili.com')) return false;
+		if ([...host.querySelectorAll('.upload-progress, .upload-item, .file-item')].some(e => visible(e) && /正在上传|上传中/.test(e.innerText))) return false;
+		if (/本地浏览器存在\s*\d+\s*个未提交的视频/.test(host.innerText)) return 'pending';
+		const matches = [...host.querySelectorAll('*')].filter(e => !e.children.length && visible(e) && e.innerText?.trim() === %s);
+		if (matches.length !== 1) return false;
+		const el = matches[0];
+		if (el.closest('[disabled],[aria-disabled=true],.disabled')) return false;
+		if (!%t) return true;
 		const rect = el.getBoundingClientRect();
 		const init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1, clientX:rect.left + rect.width / 2, clientY:rect.top + rect.height / 2};
 		el.dispatchEvent(new PointerEvent('pointerdown', {...init, pointerId:1, pointerType:'mouse'}));
@@ -346,17 +376,22 @@ func clickBilibiliText(ctx context.Context, w *mygo.Window, root, text string) e
 		el.dispatchEvent(new MouseEvent('mouseup', {...init, buttons:0}));
 		el.dispatchEvent(new MouseEvent('click', {...init, buttons:0}));
 		return true;
-	})()`, jsString(root), jsString(text)))
+	})()`, jsString(root), jsString(text), click))
+}
+
+func clickBilibiliText(ctx context.Context, w *mygo.Window, root, text string) error {
+	v, err := w.Page().EvalContext(ctx, bilibiliButtonJS(root, text, true))
 	if err != nil {
 		return err
 	}
 	if v != true {
-		return fmt.Errorf("button %q not found in %s", text, root)
+		return ErrForm
 	}
-	return waitBilibiliNotChallenged(ctx, w)
+	return nil
 }
-func waitBilibiliUploadQueue(w *mygo.Window) error {
-	v, err := w.Page().Eval(`(() => {
+
+func waitBilibiliUploadQueue(ctx context.Context, w *mygo.Window) error {
+	v, err := w.Page().EvalContext(ctx, `(() => {
 		const text = document.body.innerText || '';
 		return text.includes('本地浏览器存在') && text.includes('个未提交的视频');
 	})()`)
@@ -364,43 +399,27 @@ func waitBilibiliUploadQueue(w *mygo.Window) error {
 		return fmt.Errorf("upload: inspect bilibili pending uploads: %w", err)
 	}
 	if v == true {
-		return errors.New("upload: bilibili has unsubmitted local videos; resolve the pending upload queue in Creator Center before retrying")
+		return ErrPendingVideos
 	}
 	return nil
 }
 
 func waitBilibiliNotChallenged(ctx context.Context, w *mygo.Window) error {
-	for attempt := 0; attempt < 20; attempt++ {
-		v, err := w.Page().Eval(`(() => {
-		const visible = e => {
-			if (!e || !e.getClientRects().length) return false;
-			for (let node = e; node && node !== document.documentElement; node = node.parentElement) {
-				const style = getComputedStyle(node);
-				if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-			}
-			const rect = e.getBoundingClientRect();
-			return rect.width > 0 && rect.height > 0;
-		};
-		return JSON.stringify([...document.querySelectorAll('body .risk-captcha-adapt, body [class*=captcha], body iframe[src*=captcha]')].map(e => ({tag:e.tagName,cls:String(e.className||''),text:(e.innerText||'').slice(0,100),visible:visible(e),rect:(()=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()})).filter(e=>e.visible));
-	})()`)
-		if err == nil && v != `[]` {
-			return fmt.Errorf("upload: bilibili verification required; transfer the window to the user (%v)", v)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	return nil
+	return waitJS(ctx, w, guardedPageJS("true"), 4*time.Second)
 }
 
 func waitBilibiliRecord(ctx context.Context, w *mygo.Window, ids []string, state string) error {
 	patterns := make([]string, 0, len(ids))
 	for _, id := range ids {
-		patterns = append(patterns, fmt.Sprintf(`document.body.innerText.includes(%s)`, jsString(id)))
+		if id != "" {
+			patterns = append(patterns, jsString(id))
+		}
 	}
-	return waitJS(ctx, w, fmt.Sprintf(`location.href.includes(%s) && document.body.innerText.includes(%s) && (%s)`, jsString(bilibiliManageURL), jsString(state), strings.Join(patterns, " || ")), 3*time.Minute)
+	return waitJS(ctx, w, guardedPageJS(fmt.Sprintf(`(() => {
+		if (location.origin + location.pathname !== %s) return false;
+		const lines = document.body.innerText.split('\n').map(s => s.trim());
+		return lines.some(s => s === %s || s.startsWith(%s + ' ')) && lines.some(s => [%s].includes(s));
+	})()`, jsString(bilibiliManageURL), jsString(state), jsString(state), strings.Join(patterns, ","))), 3*time.Minute)
 }
 
 func bilibiliSnapshot(w *mygo.Window) string {

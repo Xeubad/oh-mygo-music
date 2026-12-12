@@ -48,16 +48,9 @@ func TestSetFileInputFiles(t *testing.T) {
 window.changes = 0;
 document.getElementById('f').addEventListener('change', () => { window.changes++ });
 </script>`, "")
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		v, err := w.Page().Eval(`!!document.getElementById('f')`)
-		if err == nil && v == true {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("page did not load: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
+	// 多个 WebView 连续创建时浏览器进程可能重启，等本次 HTML 里的监听器实际装好。
+	if err := waitJS(t.Context(), w, `window.changes === 0 && !!document.getElementById('f')`, 25*time.Second); err != nil {
+		t.Fatalf("page did not load: %v", err)
 	}
 
 	done := make(chan error, 1)
