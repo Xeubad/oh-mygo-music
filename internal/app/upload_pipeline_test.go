@@ -161,6 +161,31 @@ func TestUploadCheckpointFailure(t *testing.T) {
 	}
 }
 
+// 表单重置时网页能明确拒绝点击，重启后也不应要求用户去找从未发出的稿件。
+func TestUploadBlockedBeforeClick(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	path := filepath.Join(t.TempDir(), "pending.json")
+	a.restoreUploads(path)
+	u := uploadForTest(t, a, "demo")
+	fakeUpload(t, func(ctx context.Context, attempt uploadAttempt, progress upload.Progress) error {
+		if err := progress(upload.Submitting); err != nil {
+			return err
+		}
+		return errors.Join(upload.ErrNotClicked, upload.ErrForm)
+	})
+	a.queueUpload(u, []string{"bilibili"}, nil)
+	until(t, ch, func() bool { return len(a.uploadQueue) == 0 })
+	if r := u.results["bilibili"]; !r.retryable() || !errors.Is(r.problem, upload.ErrForm) {
+		t.Fatal("form refusal was reported as a possible submission")
+	}
+	b := newTestApp()
+	b.restoreUploads(path)
+	if len(b.backgroundTasks) != 1 || b.backgroundTasks[0].retry == nil || len(b.uploadQueue) != 0 {
+		t.Fatal("restart did not keep a manual retry")
+	}
+}
+
 // 同一路径被下一首歌覆盖后，旧卡补投必须在打开浏览器之前失败。
 func TestUploadReplacedFile(t *testing.T) {
 	u := uploadForTest(t, newTestApp(), "demo")

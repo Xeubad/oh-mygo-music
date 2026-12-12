@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 )
 
 const (
-	douyinUploadURL = "https://creator.douyin.com/creator-micro/content/upload"
+	douyinUploadURL   = "https://creator.douyin.com/creator-micro/content/upload"
+	douyinTitle       = `input[placeholder^="填写作品标题"]`
+	douyinDescription = `div.zone-container.editor-kit-container.editor`
 	// 发布成功后抖音停在这里，作品按最新发布排在最前。
 	DouyinManageURL = "https://creator.douyin.com/creator-micro/content/manage"
 )
@@ -50,7 +53,7 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	}
 
 	// 编辑页出现才算真的收下了文件；之后页面还会上传一阵。
-	if err := waitJS(ctx, w, guardedPageJS(`document.querySelector('input[placeholder^="填写作品标题"]') !== null`), 3*time.Minute); err != nil {
+	if err := waitJS(ctx, w, guardedPageJS(`!!field(`+jsString(douyinTitle)+`)`), 3*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin editor: %w", err)
 	}
 	if err := post.Progress.advance(ctx, Editing); err != nil {
@@ -64,50 +67,23 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	})()`)
 
 	if post.Title != "" {
-		// React 的受控输入只认原生 setter 再派发 input，直接改 value 不会同步。
-		if v, err := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
-			const el = document.querySelector('input[placeholder^="填写作品标题"]');
-			if (!el) return false;
-			const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-			setter.call(el, %s);
-			el.dispatchEvent(new Event('input', { bubbles: true }));
-			return el.value === %s;
-		})()`, jsString(post.Title), jsString(post.Title))); err != nil || v != true {
-			return fmt.Errorf("upload: douyin title: %w", ErrForm)
+		if err := fillPostField(ctx, w, douyinTitle, post.Title); err != nil {
+			return fmt.Errorf("upload: douyin title: %w", err)
 		}
 	}
 	if text := douyinDescriptionText(post); text != "" {
-		if err := setDouyinDescription(ctx, w, text); err != nil {
-			return fmt.Errorf("upload: douyin description: %w: %w", ErrForm, err)
+		if err := fillPostField(ctx, w, douyinDescription, text); err != nil {
+			return fmt.Errorf("upload: douyin description: %w", err)
 		}
 	}
 	if err := post.Progress.advance(ctx, Waiting); err != nil {
 		return err
 	}
-	// 同一段校验在等待和点击时各执行一次，重复或禁用的发布按钮不能触发提交。
-	button := func(click bool) string {
-		return guardedPageJS(fmt.Sprintf(`(() => {
-		if (location.origin !== 'https://creator.douyin.com') return false;
-		const title = document.querySelector('input[placeholder^="填写作品标题"]');
-		if (!title || (%[1]s && title.value !== %[1]s)) return false;
-		const buttons = [...document.querySelectorAll('button')].filter(b => b.offsetHeight && b.innerText.trim() === '发布');
-		if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
-		if (%[2]t) buttons[0].click();
-		return true;
-	})()`, jsString(post.Title), click))
-	}
-	if err := waitJS(ctx, w, button(false), 10*time.Minute); err != nil {
+	if err := waitJS(ctx, w, douyinButtonJS(post, false), 10*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin publish button: %w", err)
 	}
 	return submitOnce(ctx, post.Progress, func() error {
-		v, err := w.Page().EvalContext(ctx, button(true))
-		if err != nil {
-			return err
-		}
-		if v != true {
-			return ErrForm
-		}
-		return nil
+		return clickSubmit(ctx, w, douyinButtonJS(post, true))
 	}, func() error {
 		// 作品管理页也可能在后台传输，不能提前销毁窗口。
 		return waitJS(ctx, w, guardedPageJS(fmt.Sprintf(`location.origin + location.pathname === %s &&
@@ -122,7 +98,8 @@ func douyinDescriptionText(post Post) string {
 	text := strings.TrimSpace(post.Description)
 	for _, tag := range post.Tags {
 		tag = strings.TrimSpace(tag)
-		if tag == "" || strings.Contains(text, "#"+tag) {
+		// 已有 #音乐可视化 时仍要保留独立的 #音乐。
+		if tag == "" || slices.Contains(strings.Fields(text), "#"+tag) {
 			continue
 		}
 		text = strings.TrimSpace(text + " #" + tag)
@@ -130,31 +107,17 @@ func douyinDescriptionText(post Post) string {
 	return text
 }
 
-// setDouyinDescription 填作品描述。编辑器的初始文案是标题，先全选再输入替换。
-func setDouyinDescription(ctx context.Context, w *mygo.Window, text string) error {
-	v, err := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
-		const el = document.querySelector('div.zone-container.editor-kit-container.editor') ||
-			[...document.querySelectorAll('div[contenteditable="true"]')].find(d => d.offsetHeight > 40);
-		if (!el) return false;
-		el.focus();
-		const sel = window.getSelection();
-		const range = document.createRange();
-		range.selectNodeContents(el);
-		sel.removeAllRanges();
-		sel.addRange(range);
-		if (!document.execCommand('insertText', false, %s)) {
-			el.textContent = %s;
-			el.dispatchEvent(new Event('input', { bubbles: true }));
-		}
-		return el.innerText.trim() === %s;
-	})()`, jsString(text), jsString(text), jsString(text)))
-	if err != nil {
-		return err
-	}
-	if v != true {
-		return errors.New("the description box was not found")
-	}
-	return nil
+// 等待和点击时都检查标题及带话题的完整描述，避免重绘后提交默认值。
+func douyinButtonJS(post Post, click bool) string {
+	return guardedPageJS(fmt.Sprintf(`(() => {
+		if (location.origin !== 'https://creator.douyin.com') return false;
+		const buttons = [...document.querySelectorAll('button')].filter(b => visible(b) && b.innerText.trim() === '发布');
+		if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
+		const title = field(%s), expected = %s;
+		if (!title || (expected && title.value !== expected) || !matchesDescription(%s, %s)) return 'form';
+		if (%t) buttons[0].click();
+		return true;
+	})()`, jsString(douyinTitle), jsString(post.Title), jsString(douyinDescription), jsString(douyinDescriptionText(post)), click))
 }
 
 // DouyinSignedIn 和投稿共用登录判据，加载失败不能当作已退出登录。

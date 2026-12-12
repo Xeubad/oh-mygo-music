@@ -4,18 +4,16 @@ package upload
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
 )
-
-// 清理用户明确授权删除的固定数量未提交视频；提示数量或按钮结构不符则不操作。
 
 // debugHeadful 让真实投稿窗口显示出来：设 MYGO_UPLOAD_HEADFUL=1 时，
 // 自动化走到哪一步都能直接看见，卡住时截图就是现场。
@@ -27,6 +25,7 @@ func debugHeadful() bool {
 	return false
 }
 
+// 清理用户明确授权删除的固定数量未提交视频；提示数量或按钮结构不符则不操作。
 func TestBilibiliClearPendingQueue(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" || os.Getenv("MM_BILI_CLEAR_QUEUE") == "" {
 		t.Skip("set MYGO_E2E=1 MM_BILI_CLEAR_QUEUE=1 MM_BILI_CLEAR_COUNT=N to clear the authorized pending queue")
@@ -223,34 +222,102 @@ editor.querySelector('.submit').onclick = () => {
 	}
 }
 
-// 真实页面的「存草稿」是自绘 div 里的 span，按文案找按钮必须能点中它。
+// 只在内存里的测试页面提供平台地址，生产脚本始终检查真实来源。
+func localCreatorPage(origin, script string) string {
+	return "((location) => " + script + ")(new URL(" + jsString(origin) + "))"
+}
+
+// 抖音重绘时可能把描述重置为标题，点击前要确保署名和话题仍在。
+func TestDouyinFormRedraw(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live">
+<div hidden><div class="zone-container editor-kit-container editor" contenteditable="true"></div></div>
+<div id="desc" class="zone-container editor-kit-container editor" contenteditable="true"></div>
+<button onclick="window.clicks++">发布</button><script>window.clicks = 0;</script>`, "")
+	if err := waitJS(ctx, w, `window.clicks === 0`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	post := Post{Title: "Live", Description: "Artist\nCredits", Tags: []string{"Music"}}
+	script := func(click bool) string { return localCreatorPage(douyinUploadURL, douyinButtonJS(post, click)) }
+	if err := fillPostField(ctx, w, douyinDescription, douyinDescriptionText(post)); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Page().EvalContext(ctx, `document.querySelector('#desc').innerText = 'Live'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, ErrForm) {
+		t.Fatalf("missing description: %v", err)
+	}
+	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(0) {
+		t.Fatalf("published after a redraw: %v, %v", n, err)
+	}
+}
+
+// 真实页面的「存草稿」是自绘按钮。只填可见的编辑器，重绘丢掉预设时不得点击。
 func TestBilibiliSaveDraftButton(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" {
 		t.Skip("set MYGO_E2E=1 to run the local WebView test")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480})
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
 	defer w.Destroy()
-	w.Page().LoadHTML(`<body><div class="submit-bar"><div class="btn"><span>存草稿</span></div></div>
-<script>window.clicks = []; document.querySelector('.btn').onclick = () => window.clicks.push('save');</script>`, "")
-	if err := waitJS(ctx, w, `!!window.clicks && !!document.querySelector('.btn')`, 25*time.Second); err != nil {
+	w.Page().LoadHTML(`<body>
+<div id="state">上传中...</div><div>基本设置</div>
+<div hidden><input placeholder="请输入稿件标题"><div class="ql-editor" contenteditable="true"></div></div>
+<input id="title" placeholder="请输入稿件标题">
+<div class="video-human-type"><div class="select-controller">音乐</div></div>
+<div>标签</div><div id="selected">律动视频</div><div>还可以添加6个标签</div><div>推荐标签：</div><div>律动视频</div>
+<div>简介</div><textarea maxlength="2000"></textarea>
+<div>不需等待上传完成哦</div><div class="btn"><span>存草稿</span></div>
+<script>window.clicks = 0; document.querySelector('.btn').onclick = () => window.clicks++;</script>`, "")
+	if err := waitJS(ctx, w, `window.clicks === 0`, 25*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	// 缺少可用按钮时只能等，轮询本身不能触发点击。
-	if v, err := w.Page().Eval(bilibiliButtonJS("body", "存草稿", false)); err != nil || v != true {
-		t.Fatalf("draft button not available: %v, %v", v, err)
+	post := BilibiliPost{Title: "Title", Description: "Artist\r\nCredits", Tags: []string{"律动视频"}}
+	script := func(click bool) string {
+		return localCreatorPage(BilibiliUploadURL, bilibiliButtonJS(post, "存草稿", click))
 	}
-	if err := clickBilibiliText(ctx, w, "body", "存草稿"); err != nil {
+	if err := fillPostField(ctx, w, bilibiliTitle, post.Title); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := w.Page().Eval(`JSON.stringify(window.clicks)`); err != nil || v != `["save"]` {
-		t.Fatalf("save draft clicks = %v, %v", v, err)
-	}
-	if _, err := w.Page().Eval(`document.querySelector('.btn').setAttribute('aria-disabled', 'true')`); err != nil {
+	if err := fillPostField(ctx, w, bilibiliDescription, post.Description); err != nil {
 		t.Fatal(err)
 	}
-	if err := clickBilibiliText(ctx, w, "body", "存草稿"); err == nil {
-		t.Fatal("clicked a disabled button")
+	if v, err := w.Page().EvalContext(ctx, script(false)); err != nil || v != false {
+		t.Fatalf("accepted an unfinished upload: %v, %v", v, err)
+	}
+	if _, err := w.Page().EvalContext(ctx, `document.querySelector('#state').innerText = '上传完成'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := clickSubmit(ctx, w, script(true)); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		`document.querySelector('#title').value = 'file'`,
+		`document.querySelector('#title').value = 'Title'; document.querySelector('#selected').remove()`,
+		`document.querySelector('.btn').setAttribute('aria-disabled', 'true')`,
+	} {
+		if _, err := w.Page().EvalContext(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) {
+			t.Fatalf("changed form %q: %v", change, err)
+		}
+	}
+	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(1) {
+		t.Fatalf("save draft clicks = %v, %v", n, err)
 	}
 }

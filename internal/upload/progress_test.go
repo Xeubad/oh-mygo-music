@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+// 标签是完整话题，同名前缀不能吞掉用户选中的短标签。
+func TestDouyinDescriptionTopics(t *testing.T) {
+	text := douyinDescriptionText(Post{Description: "Live #MusicVideo", Tags: []string{"Music", "MusicVideo", "Music"}})
+	if text != "Live #MusicVideo #Music" {
+		t.Fatal(text)
+	}
+}
+
 // 回归：发布后的跳转有时使脚本报错，不能像轮询按钮那样再点一次。
 func TestSubmitOnce(t *testing.T) {
 	for _, test := range []struct {

@@ -203,6 +203,9 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		switch {
 		case err == nil:
 			r.State = uploadConfirmed
+		case r.Step == upload.Submitting && errors.Is(err, upload.ErrNotClicked):
+			// 最后一次检查明确拒绝点击，恢复记录也应允许修正后重试。
+			r.Step, r.State, r.problem = upload.Waiting, uploadFailed, err
 		case r.Step == upload.Submitting || r.Step == upload.Verifying:
 			// 包括提交后由用户取消等待。此时平台可能已经收到了稿件。
 			r.State = uploadUncertain
