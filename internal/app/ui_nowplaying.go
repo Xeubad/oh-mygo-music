@@ -282,13 +282,55 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 
 	layer.Children(func() {
 		ui.Show(visible.Get, func() {
+			// 切歌、切换页签或修改设置后校正一次，避免在绘制期间回写状态。
+			type paneState struct{ selected, available int }
+			ui.Watch(func() paneState {
+				a.settingsRev.Get()
+				pane := a.npPane.Get()
+				return paneState{pane, a.availablePane(a.ps.track.Get(), pane)}
+			}, func(p, _ paneState) {
+				if p.selected != p.available {
+					a.npPane.Set(p.available)
+				}
+			})
+			// 解码器的开关属于页签生命周期，绘制和尺寸变化不应重新发起加载。
+			type movie struct {
+				track *music.Track
+				rev   int
+			}
+			ui.Watch(func() movie {
+				a.settingsRev.Get()
+				tr := a.ps.track.Get()
+				if a.mvShown() {
+					return movie{tr, a.mvRev.Get()}
+				}
+				return movie{}
+			}, func(m, _ movie) {
+				if m.track != nil {
+					a.openMV()
+				} else if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
+					a.closeMV()
+				}
+			})
 			ui.Dynamic(func() {
-				a.ps.track.Get()
+				tr := a.ps.track.Get()
 				a.ps.stream.Get()
 				a.settingsRev.Get()
 				a.previewRev.Get()
-				a.npPane.Get()
-				a.nowPlayingView()
+				pane := a.npPane.Get()
+				if pane == paneStage {
+					a.webStageRev.Get()
+					c.WindowHidden().Get()
+					a.nowPlaying.Get()
+				}
+				video := false
+				if pane == paneMV && a.mvShown() {
+					a.mvRev.Get()
+					if tr != nil && a.mv.key == bindingKeyOf(tr) {
+						video = a.mv.frame != nil || a.mv.player != nil && a.mv.player.Ready()
+					}
+				}
+				a.nowPlayingView(pane, video)
 			})
 		})
 	})
@@ -378,8 +420,7 @@ func (a *app) npRise(e ui.Element, n int) ui.Element {
 	)
 }
 
-// normalizePane returns a valid Now Playing pane for tr.
-func (a *app) nowPlayingView() {
+func (a *app) nowPlayingView(pane int, video bool) {
 	c := ui.Current()
 	a.backdropCache.covered = ui.Rect{} // 只相信本次构建的舞台；切页、无歌词或尺寸变动时完整绘制。
 	pl := a.pl
@@ -404,7 +445,7 @@ func (a *app) nowPlayingView() {
 	if art == nil && tr.Album.ImageURL != "" {
 		shown = a.npArt
 	}
-	if a.npPane.Get() == paneStage && (art == nil || art.failed) {
+	if pane == paneStage && (art == nil || art.failed) {
 		// 封面刚切换时不要用上一首的强调色冒充本曲的本地配色。
 		shown = nil
 	}
@@ -414,7 +455,7 @@ func (a *app) nowPlayingView() {
 		tint = shown.tint
 	}
 	accent := tint.Mix(white, 0.45)
-	if a.npPane.Get() == paneStage {
+	if pane == paneStage {
 		a.stagePalette.ink = a.resolveStageInk(tr, accent)
 		// 先更新色板，暂停时换歌或切配色也能在同一帧换底色和原生控件。
 		if a.webStageVisible() && a.stageWeb.view != nil && !c.WindowHidden().Get() {
@@ -422,6 +463,9 @@ func (a *app) nowPlayingView() {
 			webTick := ui.NewSignal(0)
 			ui.Dynamic(func() {
 				webTick.Get()
+				a.ps.lyricsRev.Get()
+				a.ps.seekRev.Get()
+				a.ps.playing.Get()
 				if !a.webStageVisible() || a.stageWeb.view == nil || ui.Current().WindowHidden().Get() {
 					return
 				}
@@ -436,11 +480,11 @@ func (a *app) nowPlayingView() {
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := mygostyle.Hex("#0b0b0d")
-	readingStage := a.npPane.Get() == paneStage && (a.stageStyleFor(tr) == "fume" || a.stageStyleFor(tr) == "cadenza") && !a.settings.Fog
+	readingStage := pane == paneStage && (a.stageStyleFor(tr) == "fume" || a.stageStyleFor(tr) == "cadenza") && !a.settings.Fog
 	if readingStage {
 		bg = tint.Mix(bg, 0.84)
 	}
-	if a.npPane.Get() == paneStage && a.stagePalette.ink.bg.A != 0 {
+	if pane == paneStage && a.stagePalette.ink.bg.A != 0 {
 		bg = a.stagePalette.ink.bg
 	}
 	background := func() mygostyle.Color {
@@ -457,11 +501,7 @@ func (a *app) nowPlayingView() {
 		// 在线 MV 背景：歌有绑定且当前视图该显示时，静音视频铺在最底层。
 		// 无绑定或关闭时保持原封面背景，不占解码器。
 		if a.mvShown() {
-			a.openMV()
 			a.mvLayer(tr, w, h)
-		} else if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
-			// 离开 MV 页、减少动态效果或关掉 MV 时，不再让静音视频占用解码器。
-			a.closeMV()
 		}
 		// Its colors bloom out of the bar's cover as it opens.
 		bloom := ui.Box().Key("bloom").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true)
@@ -483,9 +523,9 @@ func (a *app) nowPlayingView() {
 			if a.webStageVisible() {
 				return
 			}
-			if a.npPane.Get() == paneStage && a.stagePalette.ink.bg.A != 0 {
+			if pane == paneStage && a.stagePalette.ink.bg.A != 0 {
 				// 无视频时根节点已经铺好实底，省去一遍全屏混合。
-				if a.mvShown() && a.mv.hasPicture(tr) {
+				if video {
 					ui.Box().Key("song-stage-color").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Background(bg.Alpha(0.90))).PassThrough(true)
 					return
 				}
@@ -512,13 +552,13 @@ func (a *app) nowPlayingView() {
 				return
 			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
-			useMaterial := !c.Preferences().ReduceTransparency && a.npPane.Get() != paneWall
-			if a.npPane.Get() == paneStage && a.settings.CoverBackdrop {
+			useMaterial := !c.Preferences().ReduceTransparency && pane != paneWall
+			if pane == paneStage && a.settings.CoverBackdrop {
 				// 舞台每拍都要重绘，用封面缓存里的模糊图；无封面的渐变本身就是平滑的。
 				useMaterial = false
 			}
 			// MV 已经是背景了，封面背景不再画，免得把视频盖住。
-			if !a.mvShown() || !a.mv.hasPicture(tr) {
+			if !video {
 				a.backdrop(shown, tint, useMaterial)
 			}
 			style := a.settings.CoverBackdropStyle
@@ -528,14 +568,14 @@ func (a *app) nowPlayingView() {
 			radius := 80 * clamp01(float32(style.Blur/100))
 			blur := a.settings.CoverBackdrop && useMaterial && radius > 0
 			switch {
-			case a.npPane.Get() == paneStage && a.settings.CoverBackdrop:
+			case pane == paneStage && a.settings.CoverBackdrop:
 				// 律动舞台无左侧卡片，轻柔模糊底层封面并压低亮度，避免封面细节与大字歌词争夺视线。
 				shade := ui.Box().Key("np-stage-blur").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Background(mygostyle.RGBA(8, 9, 13, 0.24*style.shadeScale()))).PassThrough(true)
 
 				if blur {
 					shade.Material(glass.Blur{Radius: radius * 0.65})
 				}
-			case blur && !(a.mvShown() && a.mv.hasPicture(tr)):
+			case blur && !video:
 				// blur.go 只读取 Mask.From/To 端点透明度；从窗口 26% 处向右侧歌词区渐进模糊，保留左侧清晰封面光影。
 				ui.Box().Key("np-pane-blur").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(w*0.26), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true).
 					Material(glass.Blur{Radius: radius, Mask: &ui.LinearGradient{From: mygostyle.Transparent, To: mygostyle.RGB(0, 0, 0), Angle: 90}})
@@ -544,11 +584,11 @@ func (a *app) nowPlayingView() {
 		// Over the backdrop, which is positioned too: positioned elements
 		// paint over those in the flow.
 		body := ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0))
-		if a.mvShown() && a.mv.hasPicture(tr) {
+		if video {
 			// 正文的空白区要把指针事件交给画面，歌词和按钮仍可操作。
 			body.PassThrough(true)
 		}
-		body.Children(func() { a.nowPlayingBody(tr, art, accent, w, h, pointerIn) })
+		body.Children(func() { a.nowPlayingBody(pane, video, tr, art, accent, w, h, pointerIn) })
 		if a.mvShown() {
 			if label := a.mvFailureLabel(tr); label != "" {
 				ui.Row().Key("mv-failure").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(24), mygostyle.Bottom(84), mygostyle.Height(36)).Children(func() {
@@ -628,40 +668,45 @@ func (a *app) mvLayer(tr *music.Track, w, h float32) {
 	}
 }
 
-func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool]) {
+// 歌曲与播客能打开的页签不同。先确定可用页签，再让背景、按钮和正文共用同一结果。
+func (a *app) availablePane(tr *music.Track, pane int) int {
+	if tr == nil {
+		return pane
+	}
+	episode := tr.ShowID != ""
+	if pane == paneComments && !a.trackLib(tr).can("comments") {
+		return a.upNextPane()
+	}
+	if pane == paneMV && (!a.settings.MVBackground || episode) {
+		pane = a.lyricsPaneChosen()
+	}
+	if !episode {
+		if pane == paneShow || pane == paneCaptions {
+			return a.lyricsPaneChosen()
+		}
+		return pane
+	}
+	switch {
+	case pane == paneWall:
+		return paneQueue
+	case pane == paneStage || pane == paneLyrics && !a.trackLib(tr).can("lyrics"):
+		if a.captionsOn() && a.captionsShown() {
+			return paneCaptions
+		}
+		return paneShow
+	case pane == paneCaptions && !a.captionsShown():
+		return paneShow
+	}
+	return pane
+}
+
+func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool]) {
 	pl := a.pl
 	a.commentsFor(tr)
-	// An episode has what it is about and its captions in place of lyrics; a
-	// song, lyrics in place of those. Comments are for a source that has them.
-	switch episode := tr.ShowID != ""; {
-	case episode && a.npPane.Get() == paneWall:
-		a.npPane.Set(paneQueue)
-	case episode && a.npPane.Get() == paneStage:
-		a.npPane.Set(paneShow)
-		if a.captionsOn() {
-			a.npPane.Set(paneCaptions)
-		}
-	// 播客单集：来源自己有逐句歌词就用它，没有才退回简介/本地转写。
-	case episode && a.npPane.Get() == paneLyrics && !a.trackLib(tr).can("lyrics"):
-		a.npPane.Set(paneShow)
-		if a.captionsOn() {
-			a.npPane.Set(paneCaptions)
-		}
-	case episode && a.npPane.Get() == paneCaptions && !a.captionsShown():
-		a.npPane.Set(paneShow)
-	case !episode && (a.npPane.Get() == paneShow || a.npPane.Get() == paneCaptions):
-		a.npPane.Set(a.lyricsPaneChosen())
-	}
-	if a.npPane.Get() == paneComments && !a.trackLib(tr).can("comments") {
-		a.npPane.Set(a.upNextPane())
-	}
-	if a.npPane.Get() == paneMV && (!a.settings.MVBackground || tr.ShowID != "") {
-		a.npPane.Set(a.lyricsPaneChosen())
-	}
-	if a.npPane.Get() != paneQueue {
+	if pane != paneQueue {
 		a.queueAt = -1
 	}
-	if a.npPane.Get() != paneWall {
+	if pane != paneWall {
 		// 离开墙时收起大卡和未完成的动画，回来重新从当前歌铺开。
 		// 帧时钟也归零，别把离开的时长当成一帧算进镜头。
 		ws := &a.wallState
@@ -672,13 +717,13 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 		ws.lyricCur, ws.lyricPrev = -1, -1
 	}
 	// MV 是独立页签：只有选中它时，视频才成为主体。
-	if a.npPane.Get() == paneMV {
-		a.mvBody(tr, accent, w, h, pointerIn)
+	if pane == paneMV {
+		a.mvBody(tr, accent, w, h, pointerIn, video)
 		return
 	}
 	{
-		webStage := a.npPane.Get() == paneStage && a.mountWebStage(tr)
-		if a.npPane.Get() == paneStage {
+		webStage := pane == paneStage && a.mountWebStage(tr, w)
+		if pane == paneStage {
 			if !webStage {
 				ui.Column().Key("native-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
 					Children(func() { a.stage(tr, accent) })
@@ -690,10 +735,10 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 			return
 		}
 		// 墙的关闭条在墙之后绘制，普通播放页保留顶部的布局占位。
-		if a.npPane.Get() != paneWall {
+		if pane != paneWall {
 			a.npClose(pointerIn, false)
 		}
-		if a.npPane.Get() == paneWall {
+		if pane == paneWall {
 			// The wall takes the whole view too, under the song playing.
 			a.wallPane(tr, art, accent, w, h, pointerIn)
 			return
@@ -795,9 +840,9 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 				ui.Box().Key("under-controls").Style(mygostyle.Grow(1), mygostyle.Basis(0))
 			})
 
-			pane := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0))
-			a.npRise(pane, 2)
-			pane.Children(func() {
+			content := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0))
+			a.npRise(content, 2)
+			content.Children(func() {
 				// The pane starts where the cover does as tall as its room,
 				// below the tabs, which start level with the pane's top: they
 				// come and go with the pointer, so they sit out of the flow,
@@ -806,8 +851,8 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 				// with the cover, it left the top of the window empty, cutting
 				// off the lines before the one sung.
 				ui.Box().Style(mygostyle.Height(npCoverTop))
-				a.npZoomFusion(a.npPane.Get(), func() {
-					switch a.npPane.Get() {
+				a.npZoomFusion(pane, func() {
+					switch pane {
 					case paneLyrics:
 						a.lyricsPane(tr, h)
 					case paneComments:
@@ -827,7 +872,7 @@ func (a *app) nowPlayingBody(tr *music.Track, art *artwork, accent mygostyle.Col
 
 // mvBody 是 MV 开启时的正文：歌词居中单列，底部一条纯色控制条。
 // 不用玻璃模糊：视频逐帧变化，实时模糊会糊成噪点且更费。
-func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool]) {
+func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool], video bool) {
 	// 观看模式默认藏起所有控件和歌词；普通模式仍跟随指针进出窗口。
 	controls := pointerIn
 	if a.mv.watching {
@@ -836,7 +881,7 @@ func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, poin
 	// 点击层放在控件之前：点画面切换显隐，控件在上层仍可正常操作。
 	if a.mv.watching {
 		ui.Box().Key("mv-watch-toggle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
-			OnClick(func() { a.mv.controls = !a.mv.controls; controls.Set(a.mv.controls) })
+			OnClick(func() { a.mv.controls = !a.mv.controls; bump(a.mvRev) })
 	}
 	showChrome := !a.mv.watching || a.mv.controls
 	if showChrome {
@@ -851,15 +896,14 @@ func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, poin
 		})
 		a.npRise(reveal(npTabsRow(w), controls), 0).Children(func() {
 			a.paneTabs()
-			a.mvButton(tr)
+			a.mvButton(tr, video)
 		})
 	}
-	showingVideo := a.mvShown() && a.mv.hasPicture(tr)
 	// 观看模式强制隐藏歌词；退出后恢复用户自己的「隐藏 MV 歌词」设置。
-	if !a.mv.watching && (!a.settings.MVHideLyrics || !showingVideo) {
+	if !a.mv.watching && (!a.settings.MVHideLyrics || !video) {
 		// 歌词列居中，最大 620px；顶栏 72px，底部控制条 72px。
 		ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(72), mygostyle.Left(max((w-620)/2, 24)), mygostyle.Width(min(w-48, 620)), mygostyle.Bottom(72)).Children(func() {
-			a.npZoomFusion(a.npPane.Get(), func() {
+			a.npZoomFusion(paneMV, func() {
 				a.lyricsPane(tr, h)
 			})
 		})
@@ -879,33 +923,37 @@ func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, poin
 }
 
 // npZoomFusion 让窗格切换有个过渡：画面型窗格缩放加模糊，列表型窗格短位移淡入。
-// 这类进入/退出过渡由布局驱动，只在切换后的三四百毫秒内重建视图；
-// 静止后不再请求帧。减少动效时直接切到目标。
+// 只在切换期间请求帧。减少动效时直接到位。
 func (a *app) npZoomFusion(pane int, fn func()) {
 	c := ui.Current()
 	prev := a.npPrevPane
 	a.npPrevPane = pane
 
-	// 外层容器保持同一个 key，只让内部窗格按 pane 换 key：
-	// 这样旧窗格才能以退出动画离开，新窗格以入场动画进来。
 	wrap := ui.Column().Style(mygostyle.Grow(1))
 	if pane == prev || a.npT.Peek() < 1 || c.Preferences().ReduceMotion {
 		wrap.Children(func() { ui.Column().Key(pane).Style(mygostyle.Grow(1)).Children(fn) })
 		return
 	}
 
-	// 画面型窗格（歌词、律动、照片墙）保留缩放与模糊；
-	// 列表型窗格只做短位移与淡入，不把长列表拉糊。
+	// 父视图随页签重建，首帧不会自动播放 Enter。位移只绑定到当前窗格。
 	visual := func(p int) bool { return p == paneLyrics || p == paneStage || p == paneWall || p == paneMV }
-	anim := ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.1}}
-	enter := mygostyle.Enter(mygostyle.Scale(0.95), mygostyle.Opacity(0), mygostyle.Blur(4))
-	exit := mygostyle.Exit(mygostyle.Scale(1.05), mygostyle.Opacity(0), mygostyle.Blur(4))
-	if !visual(pane) || !visual(prev) {
-		anim = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut}
-		enter = mygostyle.Enter(mygostyle.Translate(0, 4), mygostyle.Opacity(0))
-		exit = mygostyle.Exit(mygostyle.Translate(0, -4), mygostyle.Opacity(0))
+	zoom := visual(pane) && visual(prev)
+	anim := ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut}
+	if zoom {
+		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.1}}
 	}
-	wrap.Style(enter, exit, ui.Animate(&ui.Transition{Animation: anim, Pose: true, Opacity: true}))
+	entrance := ui.NewAnimated(0, anim)
+	ui.Watch(a.npPane.Get, func(current, _ int) {
+		if current == pane {
+			entrance.Set(1)
+		}
+	})
+	wrap.Style(ui.LiveOpacity(func() float32 { return clamp01(entrance.Get()) }))
+	if zoom {
+		wrap.Style(mygostyle.Scale(func() float32 { return 0.95 + 0.05*entrance.Get() }), mygostyle.Blur(func() float32 { return 4 * (1 - clamp01(entrance.Get())) }))
+	} else {
+		wrap.Style(mygostyle.Y(func() float32 { return 4 * (1 - entrance.Get()) }))
+	}
 	wrap.Children(func() { ui.Column().Key(pane).Style(mygostyle.Grow(1)).Children(fn) })
 }
 
@@ -940,11 +988,12 @@ func (a *app) npClose(pointerIn *ui.Signal[bool], overlay bool) {
 		row = row.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0))
 	}
 	height := topBar()
-	if a.npPane.Get() == paneStage {
+	stage := a.npPane.Peek() == paneStage
+	if stage {
 		height = a.stageControlTop()
 	}
 	row = row.Style(mygostyle.Height(height)).Style(mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center))
-	if a.npPane.Get() != paneStage || !a.stageControls.fullScreen {
+	if !stage || !a.stageControls.fullScreen {
 		row.DragWindow()
 	}
 	a.npRise(row, 0).Children(func() {
@@ -1090,10 +1139,11 @@ func (a *app) npStageControlText(hot *ui.Signal[bool]) mygostyle.Color {
 func (a *app) paneTabs() {
 	c := ui.Current()
 	tabs := a.npTabs()
+	pane := a.npPane.Peek()
 	selected := 0
 	for i, t := range tabs {
 		// 墙模式没有自己的页签，高亮仍停在待播清单那一格。
-		if t.pane == a.npPane.Get() || (t.pane == paneQueue && a.npPane.Get() == paneWall) {
+		if t.pane == pane || (t.pane == paneQueue && pane == paneWall) {
 			selected = i
 			break
 		}
@@ -1120,7 +1170,7 @@ func (a *app) paneTabs() {
 	position := ui.AnimateTo(func() float32 { return float32(selected) },
 		ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond}})
 	track.Draw(func(p *ui.Painter, bounds ui.Rect) {
-		pill := ui.Rect{X: bounds.X + inset + position.Get()*segW, Y: bounds.Y + inset,
+		pill := ui.Rect{X: bounds.X + inset + position.Peek()*segW, Y: bounds.Y + inset,
 			W: segW, H: bounds.H - 2*inset}
 		fill := mygostyle.Hex("#ffffff").Alpha(0.92)
 		if theme.Dark && !lightStage {
@@ -1241,7 +1291,7 @@ func (a *app) upNextModes(seg ui.Element, width float32) {
 						}
 						return mygostyle.Transparent
 					}, ui.Animation{Duration: 120 * time.Millisecond}).Get))
-					chosen := a.npPane.Get() == pane
+					chosen := a.npPane.Peek() == pane
 					row.Children(func() {
 						// 两种模式都带自己的图标；打勾留在选中项的右边。
 						ui.Icon(icon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(iconInk))

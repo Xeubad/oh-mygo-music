@@ -619,8 +619,14 @@ func TestMVBackgroundDragPersistsPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	pan := a.mv.pan
-	a.closeMV()
+	// 真正离开再进入页签，确保重新挂载时从磁盘持久化的百分比还原位置。
+	a.npPane.Set(paneLyrics)
+	tester.Frame()
+	if a.mv.frame != nil || a.mv.key != "" {
+		t.Fatal("MV resources survived leaving the pane")
+	}
 	a.mv.key, a.mv.frame = bindingKeyOf(&tr), frame
+	a.npPane.Set(paneMV)
 	tester.Frame()
 	if difference := a.mv.pan.X - pan.X; difference < -0.01 || difference > 0.01 {
 		t.Fatalf("restored position %+v, want %+v", a.mv.pan, pan)
@@ -689,9 +695,11 @@ func TestMVFailureShowsFallbackStatus(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	a.settings.MVBackground = true
-	a.npPane.Set(paneMV)
 	a.mv.key = bindingKeyOf(&tr)
-	a.mv.err = "synthetic failure"
+	a.npPane.Set(paneMV)
+	tt.Frame()
+	// 模拟异步失败回调，直接赋值不会通知已挂载的播放页。
+	a.mvFailed("resolve", "synthetic failure")
 	label := a.mvFailureLabel(a.pl.Current())
 	if label == "" {
 		t.Fatalf("failure state missing: key=%q current=%q err=%q", a.mv.key, bindingKeyOf(a.pl.Current()), a.mv.err)

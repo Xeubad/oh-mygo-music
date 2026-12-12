@@ -44,6 +44,7 @@ type aiSuggestionState struct {
 	evidenceOpen bool
 	task         *backgroundTask
 	cancel       context.CancelFunc
+	request      context.Context
 }
 
 // aiBarStage is where the auto suggestion is: searching the web, asking the
@@ -84,7 +85,7 @@ type aiRefineState struct {
 	lib        *library
 	candidates []ai.Candidate
 	history    []ai.Message
-	draft      string
+	draft      *ui.Signal[string]
 	pick       ai.Suggestion
 	name       string
 	prefs      []string
@@ -129,9 +130,12 @@ func (a *app) openAISuggestion(tr *music.Track) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.aiSuggestion = aiSuggestionState{
-		open: ui.NewSignal(true), busy: true, track: *tr, lib: lib,
+		open: ensureSignal(&a.aiSuggestion.open), busy: true, track: *tr, lib: lib, request: ctx,
 		stage: stage, query: query, cancel: cancel,
 	}
+	// 弹窗在根视图挂载时就已订阅开关，重试时只更新这次请求的内容。
+	a.aiSuggestion.open.Set(true)
+	bump(a.aiRev)
 	go func() {
 		defer cancel()
 		var results []websearch.Result
@@ -146,10 +150,11 @@ func (a *app) openAISuggestion(tr *music.Track) {
 		}
 		a.post(func() {
 			d := &a.aiSuggestion
-			if d.track.ID != tr.ID || (!ensureSignal(&d.open).Get() && d.task == nil) {
+			if d.request != ctx || (!ensureSignal(&d.open).Peek() && d.task == nil) {
 				return
 			}
 			d.stage, d.sources = aiBarThinking, results
+			bump(a.aiRev)
 			if d.task != nil && d.task.state == backgroundTaskRunning {
 				d.task.status = aiStageStatus(aiBarThinking)
 			}
@@ -157,7 +162,7 @@ func (a *app) openAISuggestion(tr *music.Track) {
 		})
 		candidates := a.aiCandidates(lib, tr, aiSampleCount(a.settings.AIManualSamples))
 		if len(candidates) == 0 {
-			a.post(func() { a.finishAISuggestion(tr.ID, ai.Suggestion{}, "", false) })
+			a.post(func() { a.finishAISuggestion(ctx, ai.Suggestion{}, "", false) })
 			return
 		}
 		// 联网的 reasoning 模型可能接近一分钟，手动入口给它更长的余地。
@@ -177,18 +182,19 @@ func (a *app) openAISuggestion(tr *music.Track) {
 			}
 		}
 		a.post(func() {
-			a.finishAISuggestion(tr.ID, pick, name, err == nil && pick.PlaylistID != "")
+			a.finishAISuggestion(ctx, pick, name, err == nil && pick.PlaylistID != "")
 		})
 	}()
 }
 
 // finishAISuggestion settles the manual dialog, and the folded task if the
 // listener put it in the background while the model was working.
-func (a *app) finishAISuggestion(id string, pick ai.Suggestion, name string, ok bool) {
+func (a *app) finishAISuggestion(request context.Context, pick ai.Suggestion, name string, ok bool) {
 	d := &a.aiSuggestion
-	if d.track.ID != id {
+	if d.request != request {
 		return
 	}
+	defer bump(a.aiRev)
 	d.busy = false
 	d.stage = aiBarDone
 	if ok {
@@ -267,7 +273,6 @@ func (a *app) retryAISuggestion() {
 	if task := d.task; task != nil {
 		a.removeBackgroundTask(task)
 	}
-	a.aiSuggestion = aiSuggestionState{}
 	a.openAISuggestion(&tr)
 }
 
@@ -284,10 +289,11 @@ func (a *app) dropAISuggestion() {
 		}
 		a.removeBackgroundTask(task)
 	}
-	a.aiSuggestion = aiSuggestionState{}
+	a.aiSuggestion = aiSuggestionState{open: d.open}
 	ensureSignal(&a.aiBar.open).Set(false)
 	a.aiBar = aiBarState{open: a.aiBar.open}
-	a.aiRefine = aiRefineState{}
+	ensureSignal(&a.aiRefine.open).Set(false)
+	a.aiRefine = aiRefineState{open: a.aiRefine.open}
 	ensureSignal(&a.aiSuggestion.open).Set(false)
 	a.redraw()
 }
@@ -369,17 +375,24 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		row(T("Base URL"), T("Any endpoint that answers the OpenAI chat completions protocol."), func() {
 			in := draftInput(&s.AIBaseURL)
 			in.Key("ai-base-url").Label(T("Base URL")).Style(style.FontSize(13))
-			in.OnChange(a.changed)
+			in.OnChange(func() {
+				a.settings.save()
+				bump(a.settingEditsRev)
+			})
 		})
 		row(T("Model"), "", func() {
 			in := draftInput(&s.AIModel)
 			in.Key("ai-model").Label(T("Model")).Style(style.FontSize(13))
-			in.OnChange(a.changed)
+			in.OnChange(func() {
+				a.settings.save()
+				bump(a.settingEditsRev)
+			})
 		})
 		row(T("API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
 			ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
-				draftInput(&a.aiKeyDraft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
-				ui.Button(T("Save Key")).Key("ai-save-key").Disabled(strings.TrimSpace(a.aiKeyDraft) == "").OnClick(func() {
+				draft := ensureSignal(&a.aiKeyDraft)
+				ui.TextInput(draft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
+				ui.Button(T("Save Key")).Key("ai-save-key").Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
 					a.saveAIKey()
 				})
 				if a.aiStatus != "" {
@@ -389,7 +402,10 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		})
 		row(T("Test Connection"), "", func() {
 			ui.Button(T("Test Connection")).Key("ai-test").
-				Disabled(a.aiTesting || s.AIBaseURL == "" || s.AIModel == "").OnClick(func() {
+				Disabled(func() bool {
+					a.settingEditsRev.Get()
+					return a.aiTesting || s.AIBaseURL == "" || s.AIModel == ""
+				}).OnClick(func() {
 				a.testAIConnection()
 			})
 		})
@@ -417,7 +433,11 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			ui.Select(chosen, names).Key("ai-web-provider").Label(T("Web Search")).Style(style.Width(170)).OnChange(func() {
 				for index, name := range names {
 					if name == chosen.Peek() {
-						s.AIWebProvider = values[index]
+						if s.AIWebProvider != values[index] {
+							// 切换检索服务时清空尚未保存的密钥，避免带给另一家服务。
+							a.aiWebKeyDraft, a.aiWebStatus = nil, ""
+							s.AIWebProvider = values[index]
+						}
 						break
 					}
 				}
@@ -428,9 +448,10 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		if s.AIWebProvider == "tavily" || s.AIWebProvider == "anysearch" {
 			row(T("Search API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
 				ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(100)), style.Gap(6)).Children(func() {
-					draftInput(&a.aiWebKeyDraft).Password(true).Key("ai-web-key").Label(T("Search API Key")).Style(style.FontSize(13))
+					draft := ensureSignal(&a.aiWebKeyDraft)
+					ui.TextInput(draft).Password(true).Key("ai-web-key").Label(T("Search API Key")).Style(style.FontSize(13))
 					ui.Button(T("Save Key")).Key("ai-web-save-key").
-						Disabled(strings.TrimSpace(a.aiWebKeyDraft) == "").OnClick(func() {
+						Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
 						a.saveAIWebKey()
 					})
 					if a.aiWebStatus != "" {
@@ -520,7 +541,7 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 				iconButton(iconTrash, 15, p.muted, T("Remove")).Key("ai-pref-remove").
 					Style(style.Width(28), style.Height(28), style.Radius(7)).OnClick(func() {
 					a.aiPrefs.remove(a.library.id, a.library.listener(), i)
-					a.redraw()
+					bump(a.settingsRev)
 				})
 			})
 		}
@@ -529,13 +550,14 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 			ui.Row().Key("ai-pref-add-row").Style(style.Padding(8, 16, 12, 16)).Children(func() {
 				ui.Button(T("Add a Preference")).Key("ai-pref-add").OnClick(func() {
 					a.aiPrefOpen = true
-					a.redraw()
+					bump(a.settingsRev)
 				})
 			})
 			return
 		}
 		ui.Row().Key("ai-pref-new").Style(style.Padding(8, 16, 12, 16), style.Gap(8), style.Align(style.Center)).Children(func() {
-			in := draftInput(&a.aiPrefDraft)
+			draft := ensureSignal(&a.aiPrefDraft)
+			in := ui.TextInput(draft)
 			in.
 				Placeholder(T("How should the AI pick playlists?")).Key("ai-pref-draft").
 				Label(T("Add a Preference")).
@@ -544,13 +566,13 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 				a.addAIPreference()
 			})
 			ui.Button(T("Save")).Key("ai-pref-save").
-				Disabled(strings.TrimSpace(a.aiPrefDraft) == "").OnClick(func() {
+				Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
 				a.addAIPreference()
 			})
 			ui.Button(T("Cancel")).Key("ai-pref-cancel").OnClick(func() {
-				a.aiPrefDraft = ""
+				a.aiPrefDraft.Set("")
 				a.aiPrefOpen = false
-				a.redraw()
+				bump(a.settingsRev)
 			})
 		})
 	})
@@ -559,50 +581,53 @@ func (a *app) aiPreferencesSettings(p palette, block settingsBlock) {
 // addAIPreference keeps what the listener typed by hand, bound to the active
 // source and account like a learned one.
 func (a *app) addAIPreference() {
-	text := strings.TrimSpace(a.aiPrefDraft)
+	text := strings.TrimSpace(ensureSignal(&a.aiPrefDraft).Peek())
 	if text == "" || a.aiPrefs == nil {
 		return
 	}
 	a.aiPrefs.add(Preference{Source: a.library.id, Account: a.library.listener(), Text: text})
-	a.aiPrefDraft = ""
+	a.aiPrefDraft.Set("")
 	a.aiPrefOpen = false
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 func (a *app) saveAIKey() {
-	key := strings.TrimSpace(a.aiKeyDraft)
+	key := strings.TrimSpace(ensureSignal(&a.aiKeyDraft).Peek())
 	if key == "" {
 		return
 	}
 	if err := setAISecret(aiSecretKey, []byte(key)); err != nil {
 		a.aiStatus = T("Couldn't save the API key")
+		bump(a.settingsRev)
 		return
 	}
-	a.aiKeyDraft = ""
+	a.aiKeyDraft.Set("")
 	a.aiStatus = T("API key saved")
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 // saveAIWebKey stores the app-side search provider's key under its own
 // secret name, so the AI service key and the search key never mix.
 func (a *app) saveAIWebKey() {
-	key := strings.TrimSpace(a.aiWebKeyDraft)
+	key := strings.TrimSpace(ensureSignal(&a.aiWebKeyDraft).Peek())
 	if key == "" {
 		return
 	}
 	name := "ai-web-key-" + a.settings.AIWebProvider
 	if err := setAISecret(name, []byte(key)); err != nil {
 		a.aiWebStatus = T("Couldn't save the API key")
+		bump(a.settingsRev)
 		return
 	}
-	a.aiWebKeyDraft = ""
+	a.aiWebKeyDraft.Set("")
 	a.aiWebStatus = T("API key saved")
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 func (a *app) testAIConnection() {
 	a.aiTesting = true
 	a.aiStatus = T("Testing…")
+	bump(a.settingsRev)
 	cfg := a.aiConfig(false)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -615,7 +640,7 @@ func (a *app) testAIConnection() {
 			} else {
 				a.aiStatus = T("Connection works")
 			}
-			a.redraw()
+			bump(a.settingsRev)
 		})
 	}()
 }
@@ -756,10 +781,12 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 				stage: aiBarDone, sources: results, query: query,
 			}
 			a.aiBar.open.Set(true)
+			bump(a.aiRev)
 			if a.settings.AIAutoAdd && lib.can("removeFromPlaylist") {
 				a.aiBar.busy = true
 				a.addToThen(lib, pick.PlaylistID, &tr, func(err error) {
 					a.aiBar.busy = false
+					bump(a.aiRev)
 					if err != nil {
 						return
 					}
@@ -815,6 +842,7 @@ func (a *app) closeSuggestion() {
 // including Now Playing, which hides the whole browse page. 封面页没有侧边栏
 // 也没有播放条，两者都贴窗口边。
 func (a *app) aiSuggestOverlay(onNowPlaying bool) {
+	a.aiRev.Get()
 	if !ensureSignal(&a.aiBar.open).Get() {
 		return
 	}
@@ -906,6 +934,7 @@ func (a *app) suggestionBar(p palette, left, bottom float32) {
 				label := Tf("Searched %d pages", len(b.sources))
 				pillButton(nil, label, p.hover.Over(p.bg), p.text).Key("ai-bar-evidence").OnClick(func() {
 					b.evidenceOpen = !b.evidenceOpen
+					bump(a.aiRev)
 				})
 			}
 			// 主操作用 accent，次操作用 hover 底，与对话框按钮的层级一致。
@@ -968,65 +997,71 @@ func (a *app) aiSuggestionDialog() {
 	p := a.pal
 	d := &a.aiSuggestion
 	// 背景点击或 Esc 关闭时，进行中的工作折叠进任务中心，而不是白跑一趟。
-	if d.busy && !ensureSignal(&d.open).Get() && d.task == nil && d.stage != aiBarIdle {
-		a.foldAISuggestion()
-	}
-	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
+	open := ensureSignal(&d.open)
+	ui.Watch(open.Get, func(shown, was bool) {
+		if was && !shown && d.busy && d.task == nil && d.stage != aiBarIdle {
+			a.foldAISuggestion()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		panel.Style(style.Width(420), style.MinHeight(240), style.MaxHeight(560), style.Padding(24), style.Radius(18), style.Gap(14),
 			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
-			ui.Column().Style(style.Gap(12)).Children(func() {
-				ui.Text(T("AI Playlist Suggestion")).Style(style.FontSize(17), style.FontWeight(700))
-				switch {
-				case d.busy:
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						ui.Spinner().Style(style.FontSize(14), style.TextColor(p.accent)).Label(aiStageStatus(d.stage))
-						ui.Text(aiStageStatus(d.stage)).Style(style.FontSize(13), style.TextColor(p.muted))
-					})
-					if d.query != "" {
-						ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
-					}
-				case d.failed:
-					ui.Text(T("Couldn't guess a playlist. Choose one yourself.")).Style(style.FontSize(13), style.TextColor(p.muted))
-					if d.query != "" {
-						ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
-					}
-				default:
-					ui.Text(d.name).Style(style.FontSize(15), style.FontWeight(600))
-					ui.Text(d.pick.Reason).Style(style.FontSize(13), style.TextColor(p.muted))
-					ui.Text(Tf("%d percent confident", int(d.pick.Confidence*100))).Style(style.FontSize(11), style.TextColor(p.faint))
-					if d.query != "" || len(d.sources) > 0 {
-						pillButton(nil,
-							Tf("Evidence · %d pages", len(d.sources)), p.hover.Over(p.bg), p.text).Key("ai-dialog-evidence").OnClick(func() {
-							d.evidenceOpen = !d.evidenceOpen
+			ui.DynamicOn(a.aiRev.Get, func(int) {
+				ui.Column().Style(style.Gap(12)).Children(func() {
+					ui.Text(T("AI Playlist Suggestion")).Style(style.FontSize(17), style.FontWeight(700))
+					switch {
+					case d.busy:
+						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+							ui.Spinner().Style(style.FontSize(14), style.TextColor(p.accent)).Label(aiStageStatus(d.stage))
+							ui.Text(aiStageStatus(d.stage)).Style(style.FontSize(13), style.TextColor(p.muted))
 						})
-						if d.evidenceOpen {
-							a.aiSuggestionEvidence(p)
+						if d.query != "" {
+							ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
+						}
+					case d.failed:
+						ui.Text(T("Couldn't guess a playlist. Choose one yourself.")).Style(style.FontSize(13), style.TextColor(p.muted))
+						if d.query != "" {
+							ui.Text(Tf("Search: %s", d.query)).Style(style.FontSize(12), style.TextColor(p.faint))
+						}
+					default:
+						ui.Text(d.name).Style(style.FontSize(15), style.FontWeight(600))
+						ui.Text(d.pick.Reason).Style(style.FontSize(13), style.TextColor(p.muted))
+						ui.Text(Tf("%d percent confident", int(d.pick.Confidence*100))).Style(style.FontSize(11), style.TextColor(p.faint))
+						if d.query != "" || len(d.sources) > 0 {
+							pillButton(nil,
+								Tf("Evidence · %d pages", len(d.sources)), p.hover.Over(p.bg), p.text).Key("ai-dialog-evidence").OnClick(func() {
+								d.evidenceOpen = !d.evidenceOpen
+								bump(a.aiRev)
+							})
+							if d.evidenceOpen {
+								a.aiSuggestionEvidence(p)
+							}
 						}
 					}
-				}
-				ui.Row().Style(style.Width(372), style.Height(36), style.Gap(10), style.Justify(style.End)).Children(func() {
-					pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("ai-cancel").OnClick(func() {
-						a.dropAISuggestion()
+					ui.Row().Style(style.Width(372), style.Height(36), style.Gap(10), style.Justify(style.End)).Children(func() {
+						pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("ai-cancel").OnClick(func() {
+							a.dropAISuggestion()
+						})
+						if d.busy {
+							pillButton(nil, T("Fold"), p.hover.Over(p.bg), p.text).Key("ai-fold").OnClick(func() {
+								a.foldAISuggestion()
+							})
+						} else if d.failed {
+							// 失败不必关掉弹窗再从头点一遍，原地再问一次。
+							pillButton(nil, T("Retry"), p.accent, p.onAccent).Key("ai-suggestion-retry").OnClick(func() {
+								a.retryAISuggestion()
+							})
+						} else {
+							pillButton(nil, T("Adjust"), p.hover.Over(p.bg), p.text).Key("ai-suggestion-adjust").OnClick(func() {
+								a.openAIRefineFromSuggestion()
+							})
+							pillButton(nil, T("Add"), p.accent, p.onAccent).Key("ai-add").OnClick(func() {
+								a.addSuggested(d.lib, &d.track, d.pick)
+							})
+						}
 					})
-					if d.busy {
-						pillButton(nil, T("Fold"), p.hover.Over(p.bg), p.text).Key("ai-fold").OnClick(func() {
-							a.foldAISuggestion()
-						})
-					} else if d.failed {
-						// 失败不必关掉弹窗再从头点一遍，原地再问一次。
-						pillButton(nil, T("Retry"), p.accent, p.onAccent).Key("ai-suggestion-retry").OnClick(func() {
-							a.retryAISuggestion()
-						})
-					} else {
-						pillButton(nil, T("Adjust"), p.hover.Over(p.bg), p.text).Key("ai-suggestion-adjust").OnClick(func() {
-							a.openAIRefineFromSuggestion()
-						})
-						pillButton(nil, T("Add"), p.accent, p.onAccent).Key("ai-add").OnClick(func() {
-							a.addSuggested(d.lib, &d.track, d.pick)
-						})
-					}
 				})
 			})
 		})
@@ -1084,7 +1119,8 @@ func (a *app) openAIRefineFrom(tr music.Track, lib *library, pick ai.Suggestion,
 	}
 	prefs, _ := a.aiPreferenceTexts(lib, tr.ID)
 	a.aiRefine = aiRefineState{
-		open:    ui.NewSignal(true),
+		open:    ensureSignal(&a.aiRefine.open),
+		draft:   ui.NewSignal(""),
 		track:   tr,
 		lib:     lib,
 		history: []ai.Message{{Role: "assistant", Content: suggestionJSON(pick)}},
@@ -1092,10 +1128,15 @@ func (a *app) openAIRefineFrom(tr music.Track, lib *library, pick ai.Suggestion,
 		name:    name,
 		prefs:   prefs,
 	}
+	a.aiRefine.open.Set(true)
+	draft := a.aiRefine.draft
 	go func() {
 		candidates := a.aiCandidates(lib, &tr, aiSampleCount(a.settings.AIManualSamples))
 		a.post(func() {
-			a.aiRefine.candidates = candidates
+			if a.aiRefine.draft == draft {
+				a.aiRefine.candidates = candidates
+				bump(a.aiRev)
+			}
 		})
 	}()
 }
@@ -1104,29 +1145,36 @@ func (a *app) openAIRefineFrom(tr music.Track, lib *library, pick ai.Suggestion,
 // to.
 func (a *app) refineSuggestion() {
 	d := &a.aiRefine
-	text := strings.TrimSpace(d.draft)
+	draft := ensureSignal(&d.draft)
+	text := strings.TrimSpace(draft.Peek())
 	if text == "" || d.busy || len(d.candidates) == 0 {
 		return
 	}
 	d.busy = true
 	d.failed = false
 	d.history = append(d.history, ai.Message{Role: "user", Content: text})
-	d.draft = ""
+	draft.Set("")
+	bump(a.aiRev)
 	cfg := a.aiConfig(false)
 	prefs := d.prefs
 	history := slices.Clone(d.history)
+	track, candidates := d.track, d.candidates
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 		pick, err := ai.Refine(ctx, newAIClient(cfg), ai.RefineInput{
 			SuggestInput: ai.SuggestInput{
-				Song:        ai.Song{Name: d.track.Name, Artists: d.track.ArtistNames(), Album: d.track.Album.Name},
-				Candidates:  d.candidates,
+				Song:        ai.Song{Name: track.Name, Artists: track.ArtistNames(), Album: track.Album.Name},
+				Candidates:  candidates,
 				Preferences: prefs,
 			},
 			History: history,
 		})
 		a.post(func() {
+			if d.draft != draft {
+				return
+			}
+			defer bump(a.aiRev)
 			d.busy = false
 			if err != nil || pick.PlaylistID == "" {
 				d.failed = true
@@ -1232,20 +1280,23 @@ func (a *app) aiRefineDialog() {
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(14)).Children(func() {
 				ui.Text(T("Adjust the Suggestion")).Style(style.FontSize(17), style.FontWeight(700))
-				// 当前建议收进一张浅底卡片：歌曲、歌单与理由聚在一起，先看清再改。
-				ui.Column().Key("ai-refine-now").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12, 14), style.Gap(4), style.Radius(12), style.Background(p.hover.Over(p.bg))).Children(func() {
-					ui.Text(d.track.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-					ui.Text(Tf("Now: %s", d.name)).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.TextColor(p.text))
-					if d.pick.Reason != "" {
-						ui.Text(d.pick.Reason).Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4))
+				ui.DynamicOn(a.aiRev.Get, func(int) {
+					// 当前建议收进一张浅底卡片：歌曲、歌单与理由聚在一起，先看清再改。
+					ui.Column().Key("ai-refine-now").Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(4), style.Radius(12), style.Background(p.hover.Over(p.bg))).Children(func() {
+						ui.Text(d.track.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+						ui.Text(Tf("Now: %s", d.name)).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.TextColor(p.text))
+						if d.pick.Reason != "" {
+							ui.Text(d.pick.Reason).Style(style.FontSize(11.5), style.TextColor(p.muted), style.LineHeight(1.4))
+						}
+					})
+					if d.failed {
+						// 失败不清对话，用户可以直接换种说法重试。
+						ui.Text(T("Couldn't adjust it. Try saying it another way.")).Key("ai-refine-failed").
+							Role(ui.RoleAlert).Style(style.FontSize(12), style.TextColor(style.RGB(184, 54, 54)), style.LineHeight(1.4))
 					}
 				})
-				if d.failed {
-					// 失败不清对话，用户可以直接换种说法重试。
-					ui.Text(T("Couldn't adjust it. Try saying it another way.")).Key("ai-refine-failed").
-						Role(ui.RoleAlert).Style(style.FontSize(12), style.TextColor(style.RGB(184, 54, 54)), style.LineHeight(1.4))
-				}
-				in := draftInput(&d.draft)
+				draft := ensureSignal(&d.draft)
+				in := ui.TextInput(draft)
 				in.Placeholder(T("Quieter, for the evening")).Key("ai-refine-text").Label(T("How should it change?")).Style(style.FontSize(13)).AutoFocus()
 				in.OnSubmit(func() {
 					a.refineSuggestion()
@@ -1254,19 +1305,22 @@ func (a *app) aiRefineDialog() {
 					pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("ai-refine-cancel").OnClick(func() {
 						ensureSignal(&d.open).Set(false)
 					})
-					action := T("Send")
-					if d.busy {
-						action = T("Thinking…")
-					}
-					pillButton(nil, action, p.accent, p.onAccent).Key("ai-refine-send").Disabled(d.busy || strings.TrimSpace(d.draft) == "").OnClick(func() {
-						a.refineSuggestion()
-					})
-					// 采用是新建议明确后才出现的主操作，按钮比 Send 更醒目。
-					if !d.busy && d.learned != "" {
-						pillButton(nil, T("Use This"), p.accent, p.onAccent).Key("ai-refine-adopt").OnClick(func() {
-							a.adoptRefined()
+					ui.Dynamic(func() {
+						a.aiRev.Get()
+						action := T("Send")
+						if d.busy {
+							action = T("Thinking…")
+						}
+						pillButton(nil, action, p.accent, p.onAccent).Key("ai-refine-send").Disabled(d.busy || len(d.candidates) == 0 || strings.TrimSpace(draft.Get()) == "").OnClick(func() {
+							a.refineSuggestion()
 						})
-					}
+						// 采用是新建议明确后才出现的主操作，按钮比 Send 更醒目。
+						if !d.busy && d.learned != "" {
+							pillButton(nil, T("Use This"), p.accent, p.onAccent).Key("ai-refine-adopt").OnClick(func() {
+								a.adoptRefined()
+							})
+						}
+					})
 				})
 			})
 		})

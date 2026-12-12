@@ -66,7 +66,7 @@ func (a *app) paletteCommands() []paletteItem {
 		out = append(out, paletteItem{title: n.label, run: func() { a.open(r) }})
 	}
 	out = append(out, paletteItem{T("Settings…"), paletteShortcut(","), a.openSettings})
-	out = append(out, paletteItem{T("Search"), paletteShortcut("F"), func() { a.wantSearchFocus = true }})
+	out = append(out, paletteItem{T("Search"), paletteShortcut("F"), func() { a.nowPlaying.Set(false); a.searchBox.Focus() }})
 	if src := a.playSource; src != nil && src.title != "" {
 		source := *src
 		out = append(out, paletteItem{Tf("Playing from %s", source.title), T("Locate"), func() {
@@ -169,12 +169,8 @@ func (a *app) runCommandAt(i int) {
 func (a *app) commandPaletteView() {
 	c := ui.Current()
 	st := &a.commandPalette
-	if !ensureSignal(&st.open).Get() {
-		return
-	}
 	p := a.pal
-	sz := c.Size().Get()
-	w, h := sz.Width, sz.Height
+	size := c.Size()
 	query := ui.NewSignal(st.query)
 	selection := ui.NewSignal(0)
 	// 遮罩吃掉指针，点空白处关闭面板。
@@ -184,8 +180,8 @@ func (a *app) commandPaletteView() {
 				a.closeCommandPalette()
 			}
 		})
-	panelW := min(float32(560), w-80)
-	panel := ui.Column().Key("command-panel").Style(s.Position(s.Absolute), s.Top(min(float32(96), h*0.14)), s.Left((w-panelW)/2), s.Width(panelW), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: -8, Color: s.RGBA(0, 0, 0, 0.45)}), s.Overflow(s.Clip)).OnPointer(func(ui.PointerEvent) {})
+	panelW := func() float32 { return min(560, size.Get().Width-80) }
+	panel := ui.Column().Key("command-panel").Style(s.Position(s.Absolute), s.Top(func() float32 { return min(96, size.Get().Height*0.14) }), s.Left(func() float32 { return (size.Get().Width - panelW()) / 2 }), s.Width(panelW), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: -8, Color: s.RGBA(0, 0, 0, 0.45)}), s.Overflow(s.Clip)).OnPointer(func(ui.PointerEvent) {})
 	panel.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown {
 			return

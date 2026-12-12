@@ -207,6 +207,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 	}
 	if action == "ready" {
 		s.ready, s.force = true, true
+		bump(a.webStageRev)
 		return
 	}
 	if action == "error" {
@@ -225,6 +226,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 			return
 		}
 		s.presented = true
+		bump(a.webStageRev)
 		if s.deadline != nil {
 			s.deadline.Stop()
 			s.deadline = nil
@@ -279,6 +281,7 @@ func (a *app) saveStageTuning(target string, value json.RawMessage) {
 func (a *app) webStageFailure() {
 	a.leaveWebStage()
 	a.stageWeb.failed = true
+	bump(a.webStageRev)
 	a.toast = T("Full lyric stage unavailable. Using native lyrics.")
 }
 
@@ -406,10 +409,10 @@ func webLines(source []lyrics.Line) []stageWebLine {
 
 func stageCSSColor(c mygostyle.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
-func (a *app) mountWebStage(tr *music.Track) bool {
+func (a *app) mountWebStage(tr *music.Track, w float32) bool {
 	c := ui.Current()
 	s := &a.stageWeb
-	if a.win == nil || s.failed || c.WindowHidden().Get() || !a.nowPlaying.Get() {
+	if a.win == nil || s.failed || c.WindowHidden().Peek() || !a.nowPlaying.Peek() {
 		return false
 	}
 	if !s.open {
@@ -417,7 +420,7 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 		a.win.Update(func() {
 			if s.open && s.opening {
 				a.openWebStage()
-				a.redraw()
+				bump(a.webStageRev)
 			}
 		})
 	}
@@ -436,8 +439,6 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 	// 等这一块接上定时信号后再按 quietWait 预约下一条热评。
 	dim, _, _ := a.quietShown(web, tr, lines, loaded)
 	quietUnder(web, dim)
-	sz := c.Size().Get()
-	w, _ := sz.Width, sz.Height
 	a.stageQuiet(dim, min(64, max(36, w*.045)), w)
 	return true
 }

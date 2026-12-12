@@ -16,6 +16,7 @@ import (
 // 结果通过 post 回到主线程，避免网络请求卡住视图。
 type mvDialogState struct {
 	open       *ui.Signal[bool]
+	rev        *ui.Signal[int]
 	track      *music.Track
 	query      string
 	busy       bool
@@ -84,7 +85,7 @@ func (a *app) rankCandidates(found []mv.Candidate, tr music.Track) []mv.Candidat
 }
 
 // mvButton 在 MV 页提供一个入口，已有绑定时把操作收在同一菜单里。
-func (a *app) mvButton(tr *music.Track) {
+func (a *app) mvButton(tr *music.Track, video bool) {
 	c := ui.Current()
 	if tr == nil || tr.ShowID != "" {
 		return
@@ -104,7 +105,7 @@ func (a *app) mvButton(tr *music.Track) {
 	if bound {
 		label = T("Manage MV")
 		accessLabel = label
-		if a.mvShown() && a.mv.hasPicture(tr) {
+		if video {
 			info := a.mv.streamInfo()
 			if resolution := info.Resolution(); resolution > 0 {
 				label = Tf("%dp", resolution)
@@ -140,6 +141,7 @@ func (a *app) mvButton(tr *music.Track) {
 		menu.Item(T("Watch mode")).OnClick(func() {
 			// 进入观看模式时先收起控件，画面保持干净；点击画面再唤出。
 			a.mv.watching, a.mv.controls = true, false
+			bump(a.mvRev)
 		})
 		menu.Separator()
 		menu.Item(Tf("Video offset: %+d ms", binding.OffsetMs)).Disabled(true)
@@ -181,13 +183,14 @@ func (a *app) openMVDialog(tr *music.Track) {
 	query := strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
 	track := *tr
 	open := ensureSignal(&a.mvDialog.open)
-	a.mvDialog = mvDialogState{open: open, track: &track, query: query}
-	open.Set(true)
+	// 每次重开沿用请求序号，防止上一首歌的结果写进新弹窗。
+	a.mvDialog = mvDialogState{open: open, track: &track, query: query, epoch: a.mvDialog.epoch + 1}
 	a.ensureMVStore()
 	if a.mvStore != nil && a.mvStore.HasOtherSourceBinding(track.Source, track.Name, track.ArtistNames()) {
 		a.mvDialog.hint = T("Another source has an MV for this song.")
 	}
 	a.searchMV()
+	open.Set(true)
 }
 
 func (a *app) searchMV() {
@@ -200,6 +203,7 @@ func (a *app) searchMV() {
 	epoch := d.epoch
 	d.busy, d.searchErr, d.bindErr = true, "", ""
 	d.candidates = nil
+	bump(d.rev)
 	tr := *d.track
 	cookie := a.mvCookie()
 	go func() {
@@ -220,6 +224,7 @@ func (a *app) mvSearchDone(epoch uint64, candidates []mv.Candidate, err error) {
 	if epoch != d.epoch {
 		return
 	}
+	defer bump(d.rev)
 	d.busy = false
 	if err != nil {
 		d.searchErr = T("Couldn't search for MVs.")
@@ -230,6 +235,7 @@ func (a *app) mvSearchDone(epoch uint64, candidates []mv.Candidate, err error) {
 
 func (a *app) bindMV(c mv.Candidate) {
 	d := &a.mvDialog
+	defer bump(d.rev)
 	if d.track == nil {
 		return
 	}
@@ -261,7 +267,7 @@ func (a *app) mvDialogView() {
 	d := &a.mvDialog
 	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
-		panel.Style(style.Width(560), style.Height(560), style.Padding(20), style.Radius(18), style.Gap(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(style.Width(func() float32 { return min(560, ui.Current().Size().Get().Width-32) }), style.Height(func() float32 { return min(560, ui.Current().Size().Get().Height-32) }), style.Padding(20), style.Radius(18), style.Gap(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			// 内容列占满面板高度：候选列表靠 Grow(1) 取剩余空间，父列若由内容
 			// 撑高，列表就会撑到面板外面且不被裁剪。
@@ -299,44 +305,46 @@ func (a *app) mvDialogView() {
 				pillButton(iconSearch, T("Search"), p.accent, p.onAccent).Key("mv-search").OnClick(func() {
 					a.searchMV()
 				})
-				if d.searchErr != "" {
-					ui.Text(d.searchErr).Style(style.FontSize(12), style.TextColor(p.muted))
-				}
-				if d.bindErr != "" {
-					ui.Text(d.bindErr).Style(style.FontSize(12), style.TextColor(p.muted))
-				}
-				ui.ScrollView().Key("mv-candidates").Style(style.Grow(1)).Children(func() {
-					if d.busy {
-						ui.Text(T("Searching…")).Style(style.FontSize(13), style.TextColor(p.muted))
-						return
+				ui.DynamicOn(ensureSignal(&d.rev).Get, func(int) {
+					if d.searchErr != "" {
+						ui.Text(d.searchErr).Style(style.FontSize(12), style.TextColor(p.muted))
 					}
-					lastSource := mv.SourceID("")
-					for i, candidate := range d.candidates {
-						row := candidate
-						source := candidateSource(row)
-						if source != lastSource {
-							// 分组标题：两个源的分数不能直接比较，分开显示避免混排误导。
-							ui.Text(T(mv.SourceLabel(source))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.muted), style.Padding(6, 0))
-							lastSource = source
+					if d.bindErr != "" {
+						ui.Text(d.bindErr).Style(style.FontSize(12), style.TextColor(p.muted))
+					}
+					ui.ScrollView().Key("mv-candidates").Style(style.Grow(1)).Children(func() {
+						if d.busy {
+							ui.Text(T("Searching…")).Style(style.FontSize(13), style.TextColor(p.muted))
+							return
 						}
-						item := ui.ButtonBase().Key(i).Style(style.Width(style.Fill), style.Height(style.Fill), style.Direction(style.Vertical), style.Align(style.Start), style.Padding(10, 12), style.Radius(10), style.Gap(3)).FocusRing(false).Label(row.Title)
-						item.Style(style.Hover(style.Background(p.hover.Over(p.bg))))
-						item.Children(func() {
-							ui.Text(row.Title).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
-							if row.Uploader != "" {
-								ui.Text(row.Uploader).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
+						lastSource := mv.SourceID("")
+						for i, candidate := range d.candidates {
+							row := candidate
+							source := candidateSource(row)
+							if source != lastSource {
+								// 分组标题：两个源的分数不能直接比较，分开显示避免混排误导。
+								ui.Text(T(mv.SourceLabel(source))).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.muted), style.Padding(6, 0))
+								lastSource = source
 							}
-							if len(row.Reasons) > 0 {
-								ui.Text(strings.Join(mvReasons(row.Reasons), " · ")).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
-							}
-						})
-						item.OnClick(func() {
-							a.bindMV(row)
-						})
-					}
-					if !d.busy && len(d.candidates) == 0 && d.searchErr == "" {
-						ui.Text(T("No MV found.")).Style(style.FontSize(13), style.TextColor(p.muted))
-					}
+							item := ui.ButtonBase().Key(i).Style(style.Width(style.Fill), style.NoShrink(true), style.Direction(style.Vertical), style.Align(style.Start), style.Padding(10, 12), style.Radius(10), style.Gap(3)).FocusRing(false).Label(row.Title)
+							item.Style(style.Hover(style.Background(p.hover.Over(p.bg))))
+							item.Children(func() {
+								ui.Text(row.Title).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
+								if row.Uploader != "" {
+									ui.Text(row.Uploader).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
+								}
+								if len(row.Reasons) > 0 {
+									ui.Text(strings.Join(mvReasons(row.Reasons), " · ")).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
+								}
+							})
+							item.OnClick(func() {
+								a.bindMV(row)
+							})
+						}
+						if !d.busy && len(d.candidates) == 0 && d.searchErr == "" {
+							ui.Text(T("No MV found.")).Style(style.FontSize(13), style.TextColor(p.muted))
+						}
+					})
 				})
 				ui.Row().Style(style.Justify(style.End)).Children(func() {
 					pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("mv-close").OnClick(func() {

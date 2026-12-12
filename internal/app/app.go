@@ -169,11 +169,14 @@ func (a *app) initViewState() {
 	a.likesRev = ui.NewSignal(0)
 	a.shareRev, a.candidatesRev, a.tasksRev = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
 	a.comments.rev = ui.NewSignal(0)
+	a.captions.rev = ui.NewSignal(0)
+	a.aiRev = ui.NewSignal(0)
 	a.resourceCommentsOpen = ui.NewSignal(false)
 	a.signIn.open = ui.NewSignal(false)
 	a.nowPlaying = ui.NewSignal(false)
 	a.stagePanelOpen = ui.NewSignal(false)
 	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
+	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.settingsTOCAt = ui.NewSignal("")
 	a.settingEditsRev = ui.NewSignal(0)
 	a.updaterRev = ui.NewSignal(0)
@@ -301,6 +304,7 @@ type app struct {
 	pl                      *player.Player
 	ps                      playerState
 	settingsRev, previewRev *ui.Signal[int]
+	mvRev, webStageRev      *ui.Signal[int]
 	settingEditsRev         *ui.Signal[int]
 	updaterRev              *ui.Signal[int]
 	pal                     palette
@@ -343,7 +347,8 @@ type app struct {
 	// to open over: the settings window's, if asked there. Set on the main
 	// thread, read on the plugin's.
 	signInOver     *atomic.Pointer[mygo.Window]
-	naming         nameDialog                   // the name of a playlist asked for
+	naming         nameDialog // the name of a playlist asked for
+	aiRev          *ui.Signal[int]
 	aiSuggestion   aiSuggestionState            // the AI's pick for a song, asked
 	aiToast        *ui.Toast                    // the AI's pick after a like, shown once
 	aiAsked        map[string]bool              // songs already asked about after a like
@@ -524,7 +529,6 @@ type app struct {
 	wallBrowse            *wallBrowse         // 墙正在浏览的列表；nil 时是播放队列
 	stageVideoDownload    *stageVideoPending  // 等待用户确认下载编码器的导出
 	commandPalette        commandPaletteState // ⌘K 的命令面板
-	wantSearchFocus       bool                // 命令面板选了「搜索」，下一帧把焦点给搜索框
 	playSource            *playSource         // 队列从哪一页开始播，用来「播放自」和回到来源
 	locate                *locateRequest      // 来源页打开后要滚到的歌，消费一次
 	barCover              ui.Element          // 播放栏当前的封面，布局完成后读取转场终点
@@ -539,14 +543,14 @@ type app struct {
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
 	updates         bool  // the update plugin is used (useUpdater)
 	shareTokenDraft string
-	aiKeyDraft      string
+	aiKeyDraft      *ui.Signal[string]
 	aiStatus        string
 	aiTesting       bool
 	// aiPrefDraft is the text of a preference being added by hand in the
 	// settings, and aiPrefOpen whether its input row shows.
-	aiPrefDraft         string
+	aiPrefDraft         *ui.Signal[string]
 	aiPrefOpen          bool
-	aiWebKeyDraft       string
+	aiWebKeyDraft       *ui.Signal[string]
 	aiWebStatus         string
 	shareTokenTemp      string
 	shareTokenTempKey   string

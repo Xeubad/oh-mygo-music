@@ -200,7 +200,11 @@ func (a *app) npCover(artFn func() *artwork, sizeFn func() float32, tintFn func(
 				enterFrom = slideDir * ui.Untrack(sizeFn) * 0.5
 			}
 			arrival := ui.NewAnimated(enterFrom, motion)
-			arrival.Set(0)
+			ui.Watch(keyMemo.Get, func(current, _ coverKey) {
+				if current == k {
+					arrival.Set(0)
+				}
+			})
 
 			// Flying to or from the bar, it neither tilts nor shines.
 			over := ui.NewMemo(func() bool {

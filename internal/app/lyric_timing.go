@@ -117,6 +117,8 @@ func (a *app) setLyricOffset(track *music.Track, value int, global, reset bool) 
 		return
 	}
 	a.lyricAt = -2
+	// 校准只改变歌词时钟，暂停时也必须重算当前句，不触发音频跳转。
+	bump(a.ps.lyricsRev)
 	a.publishBetterLyrics()
 	a.redraw()
 }

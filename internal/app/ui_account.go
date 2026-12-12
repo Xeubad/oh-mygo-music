@@ -94,6 +94,9 @@ func (a *app) loadAccount(lib *library) {
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount(lib *library) {
 	defer bump(a.pageRev)
+	if a.library == lib && a.accountOpen != nil {
+		a.accountOpen.Set(false)
+	}
 	if a.pl != nil {
 		a.pl.InvalidateSource(lib.id)
 	}
@@ -329,7 +332,6 @@ func (a *app) accountRow() {
 		return style.Transparent
 	}), style.Hover(style.Background(p.hover)))
 	if lib.account == nil {
-		a.accountOpen.Set(false)
 		if lib.can("signIn") {
 			label := Tf("Sign in to %s", lib.name())
 			b.Label(label).Children(func() {
@@ -484,7 +486,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	ui.Show(expanded, func() {
 		for i := range lists {
 			pl := &lists[i]
-			selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying.Get()
+			selected := a.route.page == pagePlaylist && a.route.id == pl.ID
 			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
 			if selected {
 				b.Style(style.Background(p.accent.Alpha(0.11)), style.TextColor(p.accent))

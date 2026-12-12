@@ -17,7 +17,7 @@ import (
 // it offers to download it.
 func (a *app) captionsPane(tr *music.Track) {
 	c := ui.Current()
-	size := c.Size().Get()
+	size := c.Size()
 	cs := &a.captions
 	key := captionKey(tr)
 
@@ -92,7 +92,7 @@ func (a *app) captionsPane(tr *music.Track) {
 				style.PaddingTop(0),
 				style.PaddingRight(8),
 				style.PaddingLeft(0),
-				style.PaddingBottom(func() float32 { return size.Height * 0.5 }),
+				style.PaddingBottom(func() float32 { return size.Get().Height * 0.5 }),
 			).TrackScroll(a.lyricScroll)
 			a.timedLines(scroll, linesFn, cur.Get, linesStyle{size: 24, weight: 700, lineHeight: 1.4}, nil, func() {
 				ui.Show(func() bool {

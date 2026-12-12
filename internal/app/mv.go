@@ -122,11 +122,6 @@ func (a *app) mvFailureLabel(tr *music.Track) string {
 	return T("MV couldn't load · Choose another")
 }
 
-// hasPicture 在首帧到达前保留封面和歌词。
-func (st *mvState) hasPicture(tr *music.Track) bool {
-	return tr != nil && st.key == bindingKeyOf(tr) && (st.frame != nil || st.player != nil && st.player.Ready())
-}
-
 // mvSync 让画面跟上音频。
 //
 // 声音永远来自音频引擎，视频静音，只负责跟时间轴：小漂移微调播放速率，
@@ -360,12 +355,15 @@ func (a *app) mvReady(resolved *mv.Resolved, resolve func(context.Context) (*mv.
 	}
 	player.SetMuted(true).SetLoop(true)
 	a.mv.player, a.mv.loading = player, false
+	// 解码器就绪后播放页才能订阅首帧，解析完成时先通知一次。
+	bump(a.mvRev)
 }
 
 func (a *app) mvFailed(stage, kind string) {
 	a.mv.info = a.mv.streamInfo()
 	a.releaseMV()
 	a.mv.loading, a.mv.failureStage, a.mv.err = false, stage, kind
+	bump(a.mvRev)
 }
 
 func (st *mvState) streamInfo() mv.StreamInfo {
@@ -444,6 +442,7 @@ func (a *app) closeMV() {
 	}
 	a.releaseMV()
 	a.mv = mvState{epoch: a.mv.epoch + 1}
+	bump(a.mvRev)
 }
 
 // autoMatchMV 在没有绑定时，后台为这首歌找一条 MV 并绑上。
@@ -538,6 +537,7 @@ func (a *app) autoMatchDone(epoch uint64, key string, tr music.Track, pick mv.Ca
 			a.mvAutoNone = map[string]bool{}
 		}
 		a.mvAutoNone[key] = true
+		bump(a.mvRev)
 		return
 	}
 	a.autoMatched(epoch, tr, pick)
@@ -573,6 +573,7 @@ func (a *app) autoMatched(epoch uint64, tr music.Track, pick mv.Candidate) {
 		Uploader:    pick.Uploader,
 		Auto:        true,
 	})
+	bump(a.mvRev)
 }
 
 // ensureMVStore 第一次需要时读取绑定与缓存；失败不阻塞播放。

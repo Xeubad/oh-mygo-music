@@ -14,6 +14,7 @@ import (
 
 type mvLoginState struct {
 	open    *ui.Signal[bool]
+	rev     *ui.Signal[int]
 	inline  bool // 设置页内联展开，不再占用主窗口的弹窗
 	busy    bool
 	status  string
@@ -74,6 +75,7 @@ func (a *app) refreshMVAccount() {
 			if a.mvCredential == cookie {
 				a.mvAccount = account.Name
 				a.mvLogin.account = account.Name
+				bump(a.settingsRev)
 			}
 		})
 	}()
@@ -87,6 +89,7 @@ func (a *app) startMVQR() {
 	}
 	d.epoch++
 	epoch := d.epoch
+	defer bump(d.rev)
 	d.qrCode, d.status, d.err, d.busy = nil, T("Getting a QR code…"), "", true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -96,6 +99,7 @@ func (a *app) startMVQR() {
 			if epoch != d.epoch || !ensureSignal(&d.open).Get() {
 				return
 			}
+			defer bump(d.rev)
 			d.busy = false
 			if err != nil {
 				d.err = T("Couldn't get a QR code.")
@@ -128,6 +132,7 @@ func (a *app) pollMVQR(epoch uint64, key string) {
 				a.post(func() {
 					if epoch == d.epoch && ensureSignal(&d.open).Get() {
 						d.status = T("Couldn't check the QR code.")
+						bump(d.rev)
 					}
 				})
 				return
@@ -137,6 +142,7 @@ func (a *app) pollMVQR(epoch uint64, key string) {
 				if epoch != d.epoch || !ensureSignal(&d.open).Get() {
 					return
 				}
+				defer bump(d.rev)
 				switch result.State {
 				case mv.QRWaiting:
 					d.status = T("Waiting for you to scan…")
@@ -162,10 +168,17 @@ func (a *app) pollMVQR(epoch uint64, key string) {
 
 func (a *app) finishMVLogin(cookie string) {
 	d := &a.mvLogin
+	defer bump(d.rev)
 	cookie = mv.NormalizeCookie(cookie)
 	if cookie == "" {
 		d.err = T("Enter a Bilibili cookie.")
 		return
+	}
+	// 关闭后重新登录时，较早发出的校验不能覆盖新账号。
+	d.epoch++
+	epoch := d.epoch
+	if d.cancel != nil {
+		d.cancel()
 	}
 	d.busy, d.err, d.status = true, "", T("Checking the account…")
 	go func() {
@@ -175,12 +188,13 @@ func (a *app) finishMVLogin(cookie string) {
 		client.Cookie = cookie
 		account, err := client.Account(ctx)
 		a.post(func() {
-			if !ensureSignal(&d.open).Get() {
+			if epoch != d.epoch || !ensureSignal(&d.open).Peek() {
 				return
 			}
 			d.busy = false
 			if err != nil {
 				d.err = T("That Bilibili cookie is not signed in.")
+				bump(d.rev)
 				return
 			}
 			a.saveMVLogin(cookie, account)
@@ -193,6 +207,7 @@ func (a *app) saveMVLogin(cookie string, account mv.Account) {
 	a.mvAccount = account.Name
 	a.mvFromPlugin = false
 	ensureSignal(&a.mvLogin.open).Set(false)
+	bump(a.settingsRev)
 	// 自己登录过一次，就不再记住「使用插件登录」。
 	if a.settings.MVUsePluginLogin {
 		a.settings.MVUsePluginLogin = false
@@ -210,7 +225,10 @@ func (a *app) signOutMV() {
 	if a.mvLogin.cancel != nil {
 		a.mvLogin.cancel()
 	}
-	a.mvLogin = mvLoginState{}
+	open := ensureSignal(&a.mvLogin.open)
+	open.Set(false)
+	a.mvLogin = mvLoginState{open: open, epoch: a.mvLogin.epoch + 1}
+	defer bump(a.settingsRev)
 	if a.mvFromPlugin {
 		// 插件的数据不归 MV 管，只停止复用；记得的选择也一并清掉，
 		// 否则下次启动又会自动读回来。
@@ -271,17 +289,19 @@ func (a *app) mvLoginBody(p palette, closeLabel string, close func()) {
 		})
 		return
 	}
-	if d.err != "" {
-		ui.Text(d.err).Style(s.FontSize(12), s.TextColor(p.muted))
-	} else if d.status != "" {
-		ui.Text(d.status).Style(s.FontSize(12), s.TextColor(p.muted))
-	}
-	if code := d.qrCode; code != nil {
-		ui.Row().Style(s.Justify(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(192), s.Height(192), s.Radius(12), s.Background(s.Hex("#ffffff"))).
-				Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 12) })
-		})
-	}
+	ui.DynamicOn(ensureSignal(&d.rev).Get, func(int) {
+		if d.err != "" {
+			ui.Text(d.err).Style(s.FontSize(12), s.TextColor(p.muted))
+		} else if d.status != "" {
+			ui.Text(d.status).Style(s.FontSize(12), s.TextColor(p.muted))
+		}
+		if code := d.qrCode; code != nil {
+			ui.Row().Style(s.Justify(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(192), s.Height(192), s.Radius(12), s.Background(s.Hex("#ffffff"))).
+					Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 12) })
+			})
+		}
+	})
 	ui.Row().Style(s.Justify(s.Center)).Children(func() {
 		pillButton(nil, T("Refresh QR"), p.hover.Over(p.bg), p.text).Key("mv-login-refresh").OnClick(func() {
 			a.startMVQR()

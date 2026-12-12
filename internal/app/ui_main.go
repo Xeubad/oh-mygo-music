@@ -147,11 +147,6 @@ func (a *app) mainView() {
 	a.coverFlightView()
 	// 命令面板画在所有页面和弹窗之上。
 	ui.Show(ensureSignal(&a.commandPalette.open), a.commandPaletteView)
-	if a.wantSearchFocus {
-		a.wantSearchFocus = false
-		a.nowPlaying.Set(false)
-		a.searchBox.Focus()
-	}
 	if a.aiToast != nil {
 		c.AddToast(*a.aiToast)
 		a.aiToast = nil
@@ -231,6 +226,7 @@ func (a *app) shortcuts() {
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
 			if a.mv.watching && a.npPane.Get() == paneMV {
 				a.mv.watching, a.mv.controls = false, false
+				bump(a.mvRev)
 				return
 			}
 			a.nowPlaying.Set(false)
@@ -415,7 +411,7 @@ func (a *app) sidebar() {
 
 func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	p := a.pal
-	selected := a.route.page == r.page && !a.nowPlaying.Get() && (r.page != pageBrowse || a.route.id == r.id)
+	selected := a.route.page == r.page && (r.page != pageBrowse || a.route.id == r.id)
 	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false)
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。

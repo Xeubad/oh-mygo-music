@@ -592,7 +592,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		settingsHeading(block, T("Playback Display"), iconLyrics)
 		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {
 			ui.Column().Style(mygostyle.Gap(6)).Children(func() {
-				ui.Text(lyricOffsetLabel(s.LyricsOffsetMs)).Style(mygostyle.FontSize(12))
+				ui.Text(func() string { a.ps.lyricsRev.Get(); return lyricOffsetLabel(s.LyricsOffsetMs) }).Style(mygostyle.FontSize(12))
 				a.lyricTimingControls(nil, true)
 			})
 		})
@@ -918,13 +918,15 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		})
 		// 设置是独立窗口，登录内容在分组里展开，主窗口的弹窗看不到这里。
 		block(T("Bilibili Account"), func() {
-			if !ensureSignal(&a.mvLogin.open).Get() || !a.mvLogin.inline {
-				return
-			}
-			ui.Column().Style(mygostyle.Padding(12, 16), mygostyle.Gap(10)).Children(func() {
-				a.mvLoginBody(p, T("Done"), func() {
-					ensureSignal(&a.mvLogin.open).Set(false)
-					a.mvLogin.inline = false
+			ui.Show(ensureSignal(&a.mvLogin.open), func() {
+				if !a.mvLogin.inline {
+					return
+				}
+				ui.Column().Style(mygostyle.Padding(12, 16), mygostyle.Gap(10)).Children(func() {
+					a.mvLoginBody(p, T("Done"), func() {
+						ensureSignal(&a.mvLogin.open).Set(false)
+						a.mvLogin.inline = false
+					})
 				})
 			})
 		})

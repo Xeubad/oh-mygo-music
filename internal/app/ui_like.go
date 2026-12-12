@@ -223,6 +223,10 @@ func (a *app) likedChanged(lib *library, tr music.Track, like bool) {
 		}
 	}
 	lib.likedList = list
+	// 心形会先乐观更新，列表只在来源确认后增删。
+	if a.library == lib && a.route.page == pageLiked {
+		bump(a.pageRev)
+	}
 	if like {
 		a.autoSuggestPlaylist(lib, tr)
 	}
@@ -306,7 +310,7 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 		}
 	})
 	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		start := burst.Get()
+		start := burst.Peek()
 		if start.IsZero() {
 			return
 		}
