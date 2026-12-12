@@ -178,10 +178,9 @@ func (a *app) searchField() {
 		// the searches before last.
 		pop := popoverColors(p.dark)
 		cb.Popup(func(panel ui.Element) {
-			panel.AttachTo(field, style.AnchorBottomStart, style.AnchorTopStart).
-				Margin(6, 0, 0, 0).Padding(5).Gap(1).MaxWidth(sidebarWidth+60).
-				Radius(12).Background(pop.fill).Border(0.5, pop.edge).
-				Shadow(0, 8, 24, -4, style.RGBA(0, 0, 0, 0.2))
+			panel.Style(style.Margin(6, 0, 0, 0), style.Padding(5), style.Gap(1), style.MaxWidth(sidebarWidth+60),
+				style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+				style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}))
 			if w := field.Bounds().W; w > 0 {
 				panel.MinWidth(w)
 			}

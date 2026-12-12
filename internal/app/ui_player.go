@@ -212,9 +212,10 @@ func (a *app) volumeButton(color style.Color) {
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.volumeOpen in a *ui.Signal and pass it
 	ui.PopoverBase(b, &a.volumeOpen, func(panel ui.Element) {
 		const arrow = 7
-		panel.AttachTo(b, style.AnchorTop, style.AnchorBottom).Margin(0, 0, arrow+3, 0).Width(52).Padding(11, 0, 12, 0).
-			Radius(12).Background(pop.fill).Border(0.5, pop.edge).Shadow(0, 8, 24, -4, style.RGBA(0, 0, 0, 0.2)).
-			AlignItems(style.Center).Gap(8).Label(T("Volume"))
+		panel.Style(style.Margin(0, 0, arrow+3, 0), style.Width(52), style.Padding(11, 0, 12, 0),
+			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
+			style.Align(style.Center), style.Gap(8)).Label(T("Volume"))
 		panel.Draw(func(p *ui.Painter, r ui.Rect) {
 			// The arrow pointing at the speaker, its sides edged as the
 			// panel is, over the panel's border.
@@ -229,7 +230,7 @@ func (a *app) volumeButton(color style.Color) {
 		// TODO(mygo 1.0): .TextColor(a.pal.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d%%", int(a.volume*100+0.5)).Style(style.FontSize(11), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(a.pal.muted))
 		a.nativeVolumeSlider(pop)
-	}).Key("volume-popover")
+	}, popoverPlace(ui.SideTop, style.Center)).Key("volume-popover")
 
 }
 

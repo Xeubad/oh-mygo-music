@@ -68,8 +68,8 @@ func (a *app) lyricTimingButton(track *music.Track) {
 	}
 	pop := popoverColors(true)
 	ui.PopoverBase(button, open, func(panel ui.Element) {
-		panel.AttachTo(button, s.AnchorBottomEnd, s.AnchorTopEnd).Margin(8, 0, 0, 0).
-			Width(360).Padding(14).Gap(10).Radius(12).Background(pop.fill).Border(.5, pop.edge).TextColor(white)
+		panel.Style(s.Margin(8, 0, 0, 0), s.Width(360), s.Padding(14), s.Gap(10), s.Radius(12),
+			s.Background(pop.fill), s.BorderWidth(.5), s.BorderColor(pop.edge), s.TextColor(white))
 		ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 		_, overridden := a.settings.SongLyricsOffsets[key]
 		scope := T("Following default timing")
@@ -91,6 +91,6 @@ func (a *app) lyricTimingButton(track *music.Track) {
 		ui.Text(T("Applies immediately and saves automatically. Audio and MV timing stay unchanged.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		ui.Text(T("BetterLyrics receives this timing; keep its extra offset at zero.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		ui.Text(T("Exports and shared audio keep the original timestamps.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
-	}).Key("lyric-timing-popover")
+	}, popoverPlace(ui.SideBottom, style.End)).Key("lyric-timing-popover")
 
 }

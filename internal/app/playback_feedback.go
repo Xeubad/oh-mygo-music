@@ -386,23 +386,18 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(btn, &open, func(panel ui.Element) {
-		a.playbackDetailsPopover(panel, btn, tr, fb, dark, centerAnchor)
-	}).Key("playback-details-popover")
+		a.playbackDetailsPopover(panel, tr, fb, dark)
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("playback-details-popover")
 
 	if wasOpen && !open {
 		a.playbackDetailsOpen = false
 	}
 }
 
-func (a *app) playbackDetailsPopover(panel, anchor ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark, centerAnchor bool) {
+func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark bool) {
 	c := ui.Current()
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover := th.pop, th.ink, th.muted, th.hover
-	if centerAnchor {
-		panel.AttachTo(anchor, s.AnchorTop, s.AnchorBottom)
-	} else {
-		panel.AttachTo(anchor, s.AnchorTopStart, s.AnchorBottomStart)
-	}
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height

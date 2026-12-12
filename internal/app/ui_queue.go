@@ -33,15 +33,16 @@ func (a *app) queueDrawerButton() {
 	sz := c.Size().Get()
 	_, height := sz.Width, sz.Height
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.queueOpen in a *ui.Signal and pass it
-	panel := ui.PopoverBase(button, &a.queueOpen, func(panel ui.Element) {
+	ui.PopoverBase(button, &a.queueOpen, func(panel ui.Element) {
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
 		width, _ := sz.Width, sz.Height
-		panel.AttachTo(button, s.AnchorTopEnd, s.AnchorBottomEnd).
-			Margin(10, 0, 10, 0).Width(min(400, width-sidebarWidth-24)).
-			Height(max(200, height-playerBarHeight-topBar()-32)).
-			Radius(14).Background(p.sidebar).Border(1, p.hairline).
-			Shadow(0, 8, 28, -4, s.RGBA(0, 0, 0, 0.18)).TextColor(p.text).Padding(12).Gap(10)
+		panel.Style(
+			s.Margin(10, 0, 10, 0), s.Width(min(400, width-sidebarWidth-24)),
+			s.Height(max(200, height-playerBarHeight-topBar()-32)),
+			s.Radius(14), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline),
+			s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)}),
+			s.TextColor(p.text), s.Padding(12), s.Gap(10))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			// TODO(mygo 1.0): .TextColor(p.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 			ui.Icon(iconQueue).Style(s.Width(18), s.Height(18), s.TextColor(p.muted))
@@ -58,11 +59,7 @@ func (a *app) queueDrawerButton() {
 			a.queueDrawer.current = 0
 		})
 		a.queueRows(&a.queueDrawer, p.text)
-	}).Key("queue-drawer")
-
-	if panel.Dismissed() {
-		a.queueButton.Focus()
-	}
+	}, popoverPlace(ui.SideTop, s.End)).Key("queue-drawer")
 }
 
 func (a *app) queueRows(state *queueViewState, ink s.Color) {

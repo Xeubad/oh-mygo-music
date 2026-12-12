@@ -116,26 +116,21 @@ func (a *app) voiceButton(kind string, color s.Color, dark, centerAnchor bool) {
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(button, &open, func(panel ui.Element) {
-		a.voicePopover(panel, button, setting, current, key, dark, centerAnchor)
-	}).Key("voice-popover")
+		a.voicePopover(panel, setting, current, key, dark)
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("voice-popover")
 
 	if wasOpen && !open {
 		a.voiceOpen = false
 	}
 }
 
-func (a *app) voicePopover(panel, anchor ui.Element, setting music.Setting, current, key string, dark, centerAnchor bool) {
+func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key string, dark bool) {
 	pop := popoverColors(dark)
 	ink, muted, hover := a.pal.text, a.pal.muted, a.pal.hover
 	if dark && !a.pal.dark {
 		ink = s.Hex("#f5f5f7")
 		muted = s.RGBA(235, 235, 245, 0.56)
 		hover = s.RGBA(255, 255, 255, 0.08)
-	}
-	if centerAnchor {
-		panel.AttachTo(anchor, s.AnchorTop, s.AnchorBottom)
-	} else {
-		panel.AttachTo(anchor, s.AnchorTopEnd, s.AnchorBottomEnd)
 	}
 	panel.Style(s.Margin(0, 0, 10, 0)).Width(240).Padding(12).Gap(8).Radius(14).
 		Background(pop.fill).Border(0.5, pop.edge).

@@ -438,6 +438,20 @@ var (
 // segmented is a segmented control as AppKit draws one: segments of one
 // width in a small gray track, divided by hairlines, the one chosen raised
 // on a capsule that slides to the next as it changes.
+// popoverAlign lines a panel up with its anchor's middle, or with its end.
+func popoverAlign(center bool) style.Alignment {
+	if center {
+		return style.Center
+	}
+	return style.End
+}
+
+// popoverPlace is where a panel goes beside its anchor: above it or below it,
+// lined up with the anchor's start, middle or end.
+func popoverPlace(side ui.Side, align style.Alignment) ui.Placement {
+	return ui.Placement{Side: side, Align: align}
+}
+
 // segmented draws labels as a tab bar that keeps *selected: the signal the base
 // follows is made here, and onChange runs when the user picks another.
 func segmented(selected *int, onChange func(int), labels ...string) ui.Element {

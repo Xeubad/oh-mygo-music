@@ -371,9 +371,10 @@ func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep a.accountOpen in a *ui.Signal and pass it
 	ui.PopoverBase(row, &a.accountOpen, func(panel ui.Element) {
-		panel.AttachTo(row, style.AnchorTopStart, style.AnchorBottomStart).Margin(0, 0, 6, 0).Padding(5).Gap(1).
-			Radius(12).Background(pop.fill).Border(0.5, pop.edge).Shadow(0, 8, 24, -4, style.RGBA(0, 0, 0, 0.2)).
-			Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
+		panel.Style(style.Margin(0, 0, 6, 0), style.Padding(5), style.Gap(1),
+			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
+		).Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
 		if w := row.Bounds().W; w > 0 {
 			panel.Style(style.Width(w))
 		}
@@ -404,7 +405,7 @@ func (a *app) accountMenu(row ui.Element) {
 			a.accountOpen = false
 			a.signOut(a.library)
 		})
-	}).Key("account-menu")
+	}, popoverPlace(ui.SideTop, style.Start)).Key("account-menu")
 
 }
 
