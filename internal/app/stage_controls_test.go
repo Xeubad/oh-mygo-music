@@ -120,20 +120,20 @@ func TestStageFullscreenEscapeOrder(t *testing.T) {
 	a.stagePanelOpen = true
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
-	if a.stagePanelOpen || !a.stageControls.fullScreen || !a.nowPlaying {
+	if a.stagePanelOpen || !a.stageControls.fullScreen || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.stageControls.fullScreen || !a.nowPlaying {
+	if a.stageControls.fullScreen || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not exit just full screen")
 	}
 	tt.Key(0, ui.KeyF11)
 	tt.Key(0, ui.KeyF11)
-	if a.stageControls.fullScreen || !a.nowPlaying {
+	if a.stageControls.fullScreen || !a.nowPlaying.Get() {
 		t.Fatal("F11 did not toggle back to windowed playback")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		t.Fatal("Escape in the normal window did not close Now Playing")
 	}
 }

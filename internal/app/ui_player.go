@@ -483,9 +483,9 @@ func (a *app) playerBar() {
 					}
 				})
 			})
-			// TODO(mygo 1.0): this handler changes a.nowPlaying, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			// TODO(mygo 1.0): this handler changes a.nowPlaying.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			info.OnClick(func() {
-				a.nowPlaying = true
+				a.nowPlaying.Set(true)
 			})
 			fb := pl.Feedback()
 			a.syncPlaybackDetailsState(tr, fb)
@@ -527,7 +527,7 @@ func (a *app) playerBar() {
 		// Lyrics and volume.
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(controls), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
 			lyr := p.muted
-			if a.nowPlaying {
+			if a.nowPlaying.Get() {
 				lyr = p.accent
 			}
 			label := T("Lyrics")
@@ -537,7 +537,8 @@ func (a *app) playerBar() {
 			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			if iconButton(iconLyrics, 16, lyr, label).Key("lyrics").Clicked() && tr != nil {
-				a.nowPlaying, a.npPane = true, a.lyricsPaneChosen()
+				a.nowPlaying.Set(true)
+				a.npPane = a.lyricsPaneChosen()
 			}
 			a.queueDrawerButton()
 			a.speedButton("bar", p.muted, a.pal.dark, false)

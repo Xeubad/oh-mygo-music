@@ -31,7 +31,8 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageSparks = true
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.Frame()
 	tester.Move(600, 400)
 	tester.Advance(time.Second)
@@ -82,7 +83,8 @@ func TestStageStylesUseDisplayedLyrics(t *testing.T) {
 	a.settings.ChineseLyrics[a.lyricKey(a.pl.Current())] = true
 	a.pl.SetLyrics(lyrics.Build("[00:01]我們一起看風景\n[00:10]那是我們的旅程", "[00:01]讓我們一起看風景\n[00:10]那是我們的旅程"))
 	a.pl.Hold(2 * time.Second)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	for _, style := range []string{"", "partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
@@ -110,7 +112,8 @@ func TestStageBoundaryWaitTracksLyrics(t *testing.T) {
 // 样式即时切换，滚动到底仍可选，Escape 只收起面板。
 func TestStageStylePanel(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	a.pl.Seek(2 * time.Second)
 	tt.Frame()
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
@@ -147,7 +150,7 @@ func TestStageStylePanel(t *testing.T) {
 		t.Fatalf("scroll did not reach the last style: %q, %v", a.stageStyleFor(a.pl.Current()), err)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.stagePanelOpen || !a.nowPlaying {
+	if a.stagePanelOpen || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
 	}
 }
@@ -155,7 +158,8 @@ func TestStageStylePanel(t *testing.T) {
 // 分组标题可折叠：收起后这一组的卡片不再出现，只影响这一组，重开面板仍保持。
 func TestStageStyleGroupCollapse(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tt.Frame()
 	tt.Move(600, 400)
 	tt.Advance(time.Second)
@@ -200,7 +204,8 @@ func TestStageStyleGroupCollapse(t *testing.T) {
 // 模组样式的 ID 带冒号，动态预览按换成短横线的文件名读取并播放。
 func TestModStagePreviewPlays(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tt.Frame()
 	tt.Move(600, 400)
 	tt.Advance(time.Second)
@@ -221,7 +226,8 @@ func TestModStagePreviewPlays(t *testing.T) {
 // 悬停只播放一张卡，移出即停，减少动效时始终显示静图。
 func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tt.Frame()
 	tt.Move(600, 400)
 	tt.Advance(time.Second)
@@ -270,7 +276,8 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageTunings = map[string]json.RawMessage{"fume": json.RawMessage(`{"cameraSpeed":1.2}`)}
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	a.stageWeb.ready = true
 	tt.Frame()
 	tt.Move(600, 400)
@@ -339,7 +346,8 @@ func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 // the style.
 func TestStageSparksControl(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	a.settings.StageStyle = ""
 	tt.Frame()
 	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
@@ -393,7 +401,8 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	}
 
 	a.pl.Hold(2500 * time.Millisecond)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)

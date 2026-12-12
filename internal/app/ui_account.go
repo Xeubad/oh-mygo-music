@@ -489,7 +489,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	}
 	for i := range lists {
 		pl := &lists[i]
-		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
+		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying.Get()
 		b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
 		// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 		switch {

@@ -47,7 +47,7 @@ func (a *app) stageBack() {
 	case a.stageControls.fullScreen:
 		a.setStageFullScreen(false)
 	default:
-		a.nowPlaying = false
+		a.nowPlaying.Set(false)
 	}
 	a.stageControls.wake = true
 }
@@ -55,7 +55,7 @@ func (a *app) stageBack() {
 func (a *app) updateStageControls(root ui.Element) {
 	c := ui.Current()
 	s := &a.stageControls
-	active := a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil
+	active := a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil
 	overlay := a.stagePanelOpen || a.stageWeb.settingsOpen || a.volumeOpen || a.speedOpen || a.voiceOpen ||
 		a.sleep.open || a.playbackDetailsOpen
 	if s.overlay && !overlay {

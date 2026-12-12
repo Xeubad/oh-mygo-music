@@ -168,7 +168,7 @@ func TestUpNextTabMenuSwitchesModes(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "一")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		tt.Frame()
@@ -218,7 +218,7 @@ func TestUpNextModeIsRemembered(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.pl.Cue([]music.Track{song("1", "一")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		tt.Frame()
@@ -520,7 +520,7 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 	}
 	a.pl.Cue(tracks)
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)

@@ -106,7 +106,7 @@ func (a *app) stagePanel() {
 		a.stagePreview = stagePreviewMotion{}
 		return
 	}
-	if !a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil {
+	if !a.nowPlaying.Get() || a.npPane != paneStage || a.pl.Current() == nil {
 		a.stagePanelOpen = false
 		return
 	}

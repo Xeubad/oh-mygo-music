@@ -261,7 +261,8 @@ func TestRoamFrame(t *testing.T) {
 func TestStageStylePanelFrame(t *testing.T) {
 	dir := framesDir(t)
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	settled(tester)
@@ -292,7 +293,8 @@ func TestStageStylesFrame(t *testing.T) {
 	track := a.pl.Current()
 	track.Album.ImageURL = "stage-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})

@@ -10,7 +10,8 @@ import (
 // 窗格切换有入场动画，结束后不再请求帧。
 func TestPaneEntranceSettles(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	settled(tester)
 
 	a.npPane = paneQueue
@@ -27,7 +28,8 @@ func TestPaneEntranceSettles(t *testing.T) {
 // 减少动效时窗格直接到位：切过去的第一帧就是最终画面。
 func TestPaneSwitchUnderReduceMotionShowsItsResultAtOnce(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 

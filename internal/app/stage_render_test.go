@@ -33,7 +33,8 @@ func stagePreviewSong() (*app, []lyrics.Line) {
 	}}
 	lines := lyrics.FromSource(source)
 	a.pl.SetLyrics(lines)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	return a, lines
 }
 

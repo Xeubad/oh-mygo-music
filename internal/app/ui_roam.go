@@ -207,14 +207,14 @@ func (a *app) roamCard() {
 			case len(a.roamSelected()) == 0:
 				label = T("Choose Sources")
 			}
-			// TODO(mygo 1.0): this handler changes a.nowPlaying, a.roam.config, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			// TODO(mygo 1.0): this handler changes a.nowPlaying.Get(), a.roam.config, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 			pillButton(iconPlay, label, p.accent, p.onAccent).Key("roam-start").OnClick(func() {
 				switch {
 				case a.roam.starting:
 					// 第一批还在路上，再点没有意义。
 				case a.roamLive():
-					a.nowPlaying = true
+					a.nowPlaying.Set(true)
 				case len(a.roamSelected()) == 0:
 					a.roam.config = true
 				default:

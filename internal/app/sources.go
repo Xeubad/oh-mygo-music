@@ -253,7 +253,7 @@ func (a *app) switchSource(id string) {
 // now of that source; elsewhere, its Home shows.
 func (a *app) leaveSource() {
 	next := a.libs[0]
-	if a.route.page != pagePlugins || a.nowPlaying {
+	if a.route.page != pagePlugins || a.nowPlaying.Get() {
 		a.switchSource(next.id)
 		return
 	}

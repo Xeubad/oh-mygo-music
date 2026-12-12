@@ -76,7 +76,7 @@ func TestSongMenuCopies(t *testing.T) {
 	tr.URL = "https://example.com/song/1859"
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()

@@ -16,7 +16,8 @@ import (
 func TestLyricDisplayGlassPillFeedbackSettles(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]one line", "[00:01]一行译文"))
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	settled(tester)
 	hoverChangesGlass(t, tester, "Lyrics Display")
 	pressThenSettle(t, a, tester, "Lyrics Display")
@@ -31,7 +32,8 @@ func TestLyricDisplayPreferencesSurviveRestart(t *testing.T) {
 		a.pl.Cue([]music.Track{{ID: "display", Source: "fake", Name: "A song"}})
 		a.pl.SetLyrics(lyrics.Build("[00:01]風景\n[00:09]國際風景", "[00:09]a view"))
 		a.pl.Hold(2 * time.Second)
-		a.nowPlaying, a.npPane = true, paneLyrics
+		a.nowPlaying.Set(true)
+		a.npPane = paneLyrics
 		tester := ui.NewTester(a.view, 1200, 800)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 		settled(tester)

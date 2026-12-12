@@ -413,7 +413,7 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 	c := ui.Current()
 	s := &a.stageWeb
 	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying {
+	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying.Get() {
 		return false
 	}
 	if !s.open {

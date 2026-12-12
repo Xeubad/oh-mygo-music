@@ -20,7 +20,8 @@ import (
 func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷\n[00:09]把远方轻轻唤醒", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	settled(tester)
 	for _, label := range []string{"Stage Style", "Stage Language"} {
 		hoverChangesGlass(t, tester, label)
@@ -35,7 +36,8 @@ func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 	hoverChangesGlass(t, tester, "Stage Style")
@@ -49,7 +51,8 @@ func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
 	tester.Move(4, 4)
 	settled(tester)
@@ -148,7 +151,8 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 		a.pl.Cue([]music.Track{{ID: "stage-language", Source: "fake", Name: "Language choices"}})
 		a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]讓風慢慢經過\n[00:09]我們一起出發"))
 		a.pl.Hold(2 * time.Second)
-		a.nowPlaying, a.npPane = true, paneStage
+		a.nowPlaying.Set(true)
+		a.npPane = paneStage
 		tester := ui.NewTester(a.view, 1200, 800)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tester.Move(600, 400)
@@ -277,7 +281,8 @@ func TestStageLanguageFrames(t *testing.T) {
 	a.pl.Current().Name = "春の風 · Spring Breeze"
 	a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]让风慢慢经过\n[00:09]我们一起出发"))
 	a.pl.Hold(4 * time.Second)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Move(600, 400)

@@ -183,7 +183,7 @@ func (a *app) installRepo(repo string) {
 	in.open, in.github = true, true
 	// A link opened in the browser leaves it in front: showMain brings the app.
 	// On the Plugins page, its tab stays.
-	if a.route.page == pagePlugins && !a.nowPlaying {
+	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
 		a.showMain()
 	} else {
 		a.openPlugins()
@@ -256,7 +256,7 @@ func (a *app) confirmInstall() {
 // showInstalled shows a plugin just installed on the Plugins page's Installed
 // tab, from wherever it was installed, its card scrolled to and marked.
 func (a *app) showInstalled(id string) {
-	if a.route.page == pagePlugins && !a.nowPlaying {
+	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
 		a.choosePluginsTab(false)
 	} else {
 		a.open(route{page: pagePlugins})

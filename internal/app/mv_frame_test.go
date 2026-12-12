@@ -58,7 +58,8 @@ func TestMVBackgroundFrame(t *testing.T) {
 	a.pl.Seek(12 * time.Second)
 	track := tr
 	a.mv.key = bindingKeyOf(&track)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
@@ -89,7 +90,8 @@ func TestMVWatchModeFrame(t *testing.T) {
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(lyrics.Build("[00:01]故事的小黄花　从出生那年就飘着\n[00:04]童年的荡秋千　随记忆一直晃到现在", ""))
 	a.mv.key = bindingKeyOf(&tr)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.mv.watching = true
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)
@@ -152,7 +154,8 @@ func TestMVSearchFrame(t *testing.T) {
 	a := newTestApp()
 	tr := song("mv-search", "晴天", "周杰伦")
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	a.mvDialog = mvDialogState{
 		open:  true,
 		track: &tr,
@@ -195,7 +198,8 @@ func TestMVFailureFrame(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "mv-failure")
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	a.settings.MVBackground = false
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.SetDark(true)

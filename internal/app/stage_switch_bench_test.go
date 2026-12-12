@@ -66,7 +66,8 @@ func benchmarkStageSwitch(b *testing.B, withArt bool) {
 				a.pl.Cue(tracks)
 				a.pl.SetLyrics(lines)
 				a.settings.StageStyle = style.id
-				a.nowPlaying, a.npPane = true, paneStage
+				a.nowPlaying.Set(true)
+				a.npPane = paneStage
 				pos := time.Minute
 				// Frame 会排空立即请求的动画帧。逐帧设置暂停位置，只量这张真实画面的一次强制渲染；
 				// 播放时的唤醒次数另在 perf_test 及停帧测试中测量。

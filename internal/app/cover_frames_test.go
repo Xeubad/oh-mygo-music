@@ -46,7 +46,8 @@ func TestSaveCoverFrames(t *testing.T) {
 
 		// Now Playing 的控制行，按钮夹在点赞和更多之间。
 		tt.Move(0, 0)
-		a.nowPlaying, a.npPane = true, paneQueue
+		a.nowPlaying.Set(true)
+		a.npPane = paneQueue
 		settled(tt)
 		np := tt.Image()
 		if r, ok := tt.Find(T("Save Cover")); ok {

@@ -22,7 +22,8 @@ func TestStageLightThemeBackdropCoversControls(t *testing.T) {
 	track := a.pl.Current()
 	track.Album.ImageURL = "stage-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane = paneStage
 	tester.SetDark(false)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
@@ -94,7 +95,8 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-home.png", size.name, appearance), tester.Image())
 			a.route.page = pagePlaylist
 			settled(tester)
-			a.nowPlaying, a.npPane = true, paneLyrics
+			a.nowPlaying.Set(true)
+			a.npPane = paneLyrics
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-player.png", size.name, appearance), tester.Image())
 			a.npPane = paneStage

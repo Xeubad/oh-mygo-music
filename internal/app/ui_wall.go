@@ -1353,7 +1353,8 @@ func (a *app) browseWall(title string, tracks []music.Track) {
 	}
 	a.wallBrowse = &wallBrowse{title: title, tracks: tracks}
 	a.wallReset()
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 }
 
 // wallBrowseButton 是「以墙浏览」入口：把一份列表铺到墙上。

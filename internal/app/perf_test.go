@@ -125,7 +125,8 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// Its rows still, the wall asks for no more than the lyrics beside it
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	lyricsFrames := framesAt(a, tt, 12*time.Second)
 	a.npPane = paneWall
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
@@ -178,7 +179,8 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	a.pl.Attach(out)
 	defer out.Close()
 	out.Seek(12 * time.Second)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
 	if a.pl.Loading() {
@@ -262,7 +264,8 @@ func TestRetroPlayerPausedFrameBudget(t *testing.T) {
 		a.settings.PlayerStyle = style.id
 		a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
 		a.pl.Seek(12 * time.Second) // cued, not playing
-		a.nowPlaying, a.npPane = true, paneQueue
+		a.nowPlaying.Set(true)
+		a.npPane = paneQueue
 		tt := ui.NewTester(a.view, 1200, 800)
 		settled(tt)
 		tt.Advance(2 * time.Second)

@@ -114,7 +114,7 @@ func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
 	if err := tt.Click(T("Save Cover")); err != nil {
 		t.Fatalf("the cover badge is not clickable: %v", err)
 	}
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		t.Error("saving the cover opened Now Playing too")
 	}
 	until(t, posts, func() bool { return saved != "" })
@@ -138,7 +138,8 @@ func TestSongMenuOffersSavingTheCover(t *testing.T) {
 	tr := song("1", "First", "Artist")
 	tr.Album.ImageURL = "https://example.com/cover.jpg"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane = paneQueue
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	if err := tt.Click(T("More")); err != nil {

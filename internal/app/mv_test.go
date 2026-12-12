@@ -34,7 +34,8 @@ func TestMVOpensForBoundTrackAndClosesOnTrackChange(t *testing.T) {
 		t.Skip("no current track in the test app")
 	}
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	if a.mv.key != bindingKeyOf(tr) {
 		t.Fatalf("mv key %q, want %q", a.mv.key, bindingKeyOf(tr))
@@ -56,7 +57,8 @@ func TestMVSkipsUnboundTrack(t *testing.T) {
 	// 自动匹配会为没绑定的歌联网搜索，这条只验证手动路径不发请求。
 	a.settings.MVAutoMatch = false
 	a.mvStore = newTestMVStore(t, "other", "other")
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	if a.mv.loading || a.mv.key != "" {
 		t.Fatalf("mv started for an unbound track: %+v", a.mv)
@@ -88,7 +90,8 @@ func TestMVAutoMatchBindsWhenMVPageShows(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	// 每帧都会调用 openMV，同一首歌只该搜一轮。
 	a.openMV()
 	a.openMV()
@@ -125,7 +128,8 @@ func TestMVAutoMatchOffDoesNotSearch(t *testing.T) {
 	tr := song("auto-off", "晴天", "周杰伦")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 }
 
@@ -158,7 +162,8 @@ func TestMVAutoMatchFallsBackToFirstResult(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	runPost(t, ch)
 	binding, ok := store.CurrentBinding("fake", "fallback-1")
@@ -188,7 +193,8 @@ func TestMVAutoMatchSaysWhenNothingFound(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	runPost(t, ch)
 	if !a.mvAutoRefused(&tr) {
@@ -307,7 +313,8 @@ func TestMVButtonShowsForSongs(t *testing.T) {
 	a := newTestApp()
 	tr := song("t1", "晴天", "周杰伦")
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
 	if _, ok := tt.Find("MV"); !ok {
@@ -322,7 +329,8 @@ func TestMVReducedMotionDoesNotLoadVideo(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "t1")
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -496,7 +504,8 @@ func TestMVDiscardsSupersededLoadResult(t *testing.T) {
 		default:
 		}
 	}()
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	<-firstStarted
 	a.closeMV()
@@ -524,7 +533,8 @@ func TestMVCopyDiagnosticsMenuOmitsPrivateData(t *testing.T) {
 	a.mv.key = bindingKeyOf(&tr)
 	a.mvCredential = "SESSDATA=private-cookie"
 	a.mv.err, a.mv.failureStage = "synthetic upstream details", "untrusted stage"
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	var copied string
 	oldCopy := copyText
 	copyText = func(value string) error {
@@ -580,7 +590,7 @@ func TestMVBackgroundDragPersistsPosition(t *testing.T) {
 	a.mv.key = bindingKeyOf(&tr)
 	frame := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
 	a.mv.frame = frame
-	a.nowPlaying, a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
 
 	tester := ui.NewTester(a.view, 1180, 780)
 	tester.Frame()
@@ -624,7 +634,7 @@ func TestMVHiddenLyricsReturnWithoutVideo(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]"+line, ""))
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.frame = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
-	a.nowPlaying, a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
 	a.settings.MVHideLyrics = true
 	tester := ui.NewTester(a.view, 880, 650)
 	settled(tester)
@@ -645,7 +655,7 @@ func TestMVManageMenuChangesOffset(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
-	a.mv.key, a.nowPlaying, a.npPane, a.npT = bindingKeyOf(&tr), true, paneMV, 1
+	a.mv.key, a.nowPlaying.Get(), a.npPane, a.npT = bindingKeyOf(&tr), true, paneMV, 1
 	tester := ui.NewTester(a.view, 880, 650)
 	tester.Move(160, 60)
 	settled(tester)
@@ -666,7 +676,8 @@ func TestMVFailureShowsFallbackStatus(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	a.mvStore = newTestMVStore(t, "fake", "t1")
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	a.settings.MVBackground = false
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
@@ -701,7 +712,7 @@ func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 	a.mvStore = newTestMVStore(t, tr.Source, tr.ID)
 	a.mv.key = bindingKeyOf(&tr)
 	a.mv.frame = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 18)))
-	a.nowPlaying, a.npPane, a.npT = true, paneMV, 1
+	a.nowPlaying.Get(), a.npPane, a.npT = true, paneMV, 1
 	tester := ui.NewTester(a.view, 880, 650)
 	tester.Move(160, 60)
 	settled(tester)
@@ -811,7 +822,8 @@ func TestMVAutoMatchStopsAtFirstSource(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	runPost(t, ch)
 	if bilibiliSearches != 0 {
@@ -865,7 +877,8 @@ func TestMVFallsBackToNextSource(t *testing.T) {
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
 	ch := posts(a)
-	a.nowPlaying, a.npPane = true, paneMV
+	a.nowPlaying.Set(true)
+	a.npPane = paneMV
 	a.openMV()
 	runPost(t, ch) // 首选源失败，换到下一个源
 	runPost(t, ch) // 下一个源也失败，停在这里
@@ -918,7 +931,8 @@ func TestMVKeepsSourceOnUnsupportedOrAuthFailure(t *testing.T) {
 			tr.Source = "fake"
 			a.pl.Cue([]music.Track{tr})
 			ch := posts(a)
-			a.nowPlaying, a.npPane = true, paneMV
+			a.nowPlaying.Set(true)
+			a.npPane = paneMV
 			a.openMV()
 			runPost(t, ch)
 			if tried != 1 {

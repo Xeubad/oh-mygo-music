@@ -29,7 +29,7 @@ func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.pl.SetStream(&music.Stream{URL: music.FileURL(path), Type: "mp3"})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 960, 700)
 	settled(tt)
 	if err := tt.Click("Playback details"); err != nil {
@@ -283,7 +283,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			first.Source, second.Source = "fake", "fake"
 			a.library.home = &music.Browse{Sections: []music.Section{{Title: "Browse", Tracks: []music.Track{second}}}}
 			tt := ui.NewTester(a.view, 1080, 760)
-			a.nowPlaying = true
+			a.nowPlaying.Set(true)
 			if tc.keepSingleItem {
 				a.pl.PlayQueue([]music.Track{first, second}, 0)
 			} else {
@@ -354,7 +354,7 @@ func TestNowPlayingShowsActualSourceAndUnknownQuality(t *testing.T) {
 	tr := song("one", "Track One")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 
 	var copied string
 	oldCopy := copyText
@@ -606,7 +606,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	tr := song("one", "Northern Lights", "The Polar Lights")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 960, 700)
 	tt.SetDark(true)
 	a.pl.SetStream(&music.Stream{URL: "https://127.0.0.1/audio", Type: "mp3", Platform: "wy", Quality: ""})
@@ -632,7 +632,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	traceTrack.Source = "fake"
 	a.pl.PlayTrack([]music.Track{traceTrack}, 0)
 	until(t, ch, func() bool { return a.pl.Stream() != nil && !a.pl.Loading() })
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt = ui.NewTester(a.view, 960, 700)
 	settled(tt)
 	_ = tt.Click("Playback details")

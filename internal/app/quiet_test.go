@@ -122,7 +122,8 @@ func TestStageQuietFrames(t *testing.T) {
 		light bool
 	}{{"light", true}, {"dark", false}} {
 		a, _, _ := quietApp(5 * time.Second)
-		a.nowPlaying, a.npPane = true, paneStage
+		a.nowPlaying.Set(true)
+		a.npPane = paneStage
 		a.webStageTheme(stageWebKey{light: sample.light, art: &artwork{tint: style.Hex("#c7773c")}}, songStagePalette{})
 		// Tester 用真实网页舞台传给宿主的色板绘制原生层。
 		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink

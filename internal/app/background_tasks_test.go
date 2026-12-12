@@ -407,7 +407,8 @@ func TestBackgroundTaskFrame(t *testing.T) {
 		{1200, 800, "background-task-light.png", false, false},
 		{1200, 800, "background-task-playing.png", true, true},
 	} {
-		a.nowPlaying, a.npPane = size.nowPlaying, paneStage
+		a.nowPlaying.Set(size.nowPlaying)
+		a.npPane = paneStage
 		tester := ui.NewTester(a.view, size.width, size.height)
 		tester.SetDark(size.dark)
 		settled(tester)
@@ -439,7 +440,8 @@ func TestBackgroundTaskFrame(t *testing.T) {
 		extra.open = func() {}
 	}
 	// 收起期间新增任务不会自己撑开，验收溢出布局前手动展开一次。
-	a.nowPlaying, a.npPane = false, paneStage
+	a.nowPlaying.Set(false)
+	a.npPane = paneStage
 	tester = ui.NewTester(a.view, 760, 640)
 	tester.SetDark(true)
 	tester.Advance(2 * time.Second)

@@ -77,7 +77,7 @@ func (a *app) paletteCommands() []paletteItem {
 		for _, t := range a.npTabs() {
 			pane := t.pane
 			out = append(out, paletteItem{title: t.label, hint: T("Now Playing"), run: func() {
-				a.nowPlaying = true
+				a.nowPlaying.Set(true)
 				a.choosePane(pane)
 			}})
 		}

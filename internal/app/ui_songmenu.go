@@ -55,7 +55,7 @@ func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element 
 // songMoreButton 的三点入口和曲目的右键一致，弹原生菜单，不打开侧栏。
 func (a *app) songMoreButton(tr *music.Track, pid string, size float32, color s.Color, label string) ui.Element {
 	button := iconButton(iconMore, size, color, label)
-	if a.nowPlaying && a.npPane == paneStage {
+	if a.nowPlaying.Get() && a.npPane == paneStage {
 		return a.stageControlMenu(button, a.songItems(tr, pid))
 	}
 	return button.Menu(a.songItems(tr, pid))

@@ -32,7 +32,8 @@ func TestPlaySourceBarReturnsToPlaylist(t *testing.T) {
 	if src := a.playSource; src == nil || src.title != pl.Name || src.row != 1 || src.r != a.route {
 		t.Fatalf("play source %+v, want %q row 1 on the playlist", src, pl.Name)
 	}
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane = paneQueue
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
 	label := Tf("Playing from %s", pl.Name)

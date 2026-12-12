@@ -32,7 +32,8 @@ func wallApp(t *testing.T, n, at int) (*app, *ui.Tester) {
 		a.pl.Jump(at)
 	}
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1018,7 +1019,8 @@ func TestWallMenuRemovesTheClickedEntry(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "第一首"), song("2", "第二首"), song("3", "第三首")})
 	a.pl.Hold(18 * time.Second)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetMenuPresentation(ui.PopoverMenus)
@@ -1443,7 +1445,8 @@ func TestWallAsksTheRadioAtItsEdge(t *testing.T) {
 		}
 		got(more)
 	})
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1494,7 +1497,8 @@ func TestWallFeedsAroundTheGapInView(t *testing.T) {
 		}
 		got(more)
 	})
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1546,7 +1550,8 @@ func TestWallGapFillFrames(t *testing.T) {
 		tracks[i].Album.ImageURL = cover(i)
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1612,7 +1617,8 @@ func TestWallFillsVisibleGapsFirst(t *testing.T) {
 				tracks[i] = song(fmt.Sprintf("s%d", i), fmt.Sprintf("歌%03d", i))
 			}
 			a.pl.Cue(tracks)
-			a.nowPlaying, a.npPane = true, paneWall
+			a.nowPlaying.Set(true)
+			a.npPane = paneWall
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
 			tt.Advance(time.Second)
@@ -1695,7 +1701,8 @@ func TestWallShowsOneCopyOfARecording(t *testing.T) {
 		song("b1", "另一首", "歌手"),
 	})
 	a.pl.Hold(18 * time.Second)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetMenuPresentation(ui.PopoverMenus)
@@ -1762,7 +1769,8 @@ func TestWallFeedsPastDuplicateRecordings(t *testing.T) {
 		}
 		got(more)
 	})
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1828,7 +1836,8 @@ func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 		seen:    map[string]bool{},
 	}
 	a.pl.AttachRadio(roamRadioName(), a.radioFeed(roamRadioName()))
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1857,7 +1866,8 @@ func TestWallShowsOneCopyOfARepeatedLive(t *testing.T) {
 	a.pl.Cue([]music.Track{live, live, b})
 	a.pl.Jump(1)
 	a.pl.Hold(18 * time.Second)
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -1890,7 +1900,8 @@ func TestWallDoesNotKeepAskingAnEmptyRadio(t *testing.T) {
 		asked++
 		got(nil)
 	})
-	a.nowPlaying, a.npPane = true, paneWall
+	a.nowPlaying.Set(true)
+	a.npPane = paneWall
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)

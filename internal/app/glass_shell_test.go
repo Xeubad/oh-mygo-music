@@ -61,7 +61,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	browseFirst := a.browseBackdrop.art
 
 	// 打开正在播放页并切换到下一首：播放页应建立独立画布。
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	settled(tt)
 	if a.backdropCache.canvas == nil {
 		t.Fatal("now playing backdrop canvas was not initialized")
@@ -78,7 +78,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	}
 
 	// 关闭正在播放页回到浏览页：浏览页独立刷新为第二首封面并在过渡后静止。
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	settled(tt)
 	if a.browseBackdrop.art == nil || a.browseBackdrop.art == browseFirst {
 		t.Fatal("browse backdrop did not update independently to second cover")
@@ -101,7 +101,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 // 浅色主题关闭透明效果时，模糊层不能用白底覆盖歌词和律动舞台的深色背景。
 func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	a.pl.PauseForSleep(nil)
 	tester.SetDark(false)
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
@@ -136,7 +136,7 @@ func TestCoverBackdropSwitchUpdatesViewsAndSurvivesRestart(t *testing.T) {
 	main := ui.NewTester(a.view, 980, 680)
 	main.SetPreferences(ui.Preferences{ReduceMotion: true})
 	toggleNowPlaying := func(open bool) {
-		a.nowPlaying = open
+		a.nowPlaying.Set(open)
 		settled(main)
 	}
 	toggleNowPlaying(false)
@@ -192,7 +192,7 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	track.Album.ImageURL = "cover:tune-backdrop"
 	giveCover(a, track.Album.ImageURL, patternedCover())
 	a.pl.Cue([]music.Track{track})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 
 	main := ui.NewTester(a.view, 900, 620)
 	main.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
@@ -318,7 +318,8 @@ func TestGlassShellAndImmersiveContrastFrames(t *testing.T) {
 	settled(tt)
 	saveFrame(t, dir, "glass-browse-nav-dark.png", tt.Image())
 
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane = paneLyrics
 	tt.Move(600, 200)
 	settled(tt)
 	saveFrame(t, dir, "glass-immersive-bright-cover.png", tt.Image())

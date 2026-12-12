@@ -31,6 +31,82 @@ func bump(s *ui.Signal[int]) {
 	}
 }
 
+// watchPlaybackClock 在播放时每秒推进一次 a.ps.pos，视图按秒更新即可。
+func (a *app) watchPlaybackClock() {
+	c := ui.Current()
+	ui.Watch(func() bool {
+		return a.ps.playing.Get() && a.ps.ready.Get()
+	}, func(live, _ bool) {
+		if !live {
+			return
+		}
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			pos := a.pl.Position()
+			a.ps.pos.Set(pos)
+			if !a.pl.Playing() || !a.pl.Ready() {
+				return
+			}
+			d := time.Second - pos%time.Second + 10*time.Millisecond
+			cancel = c.After(d, schedule)
+		}
+		pos := a.pl.Position()
+		cancel = c.After(time.Second-pos%time.Second+10*time.Millisecond, schedule)
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
+	})
+}
+
+// watchTimedIndex 跟着歌词行和播放位置走，返回当前该点亮那一行的信号。
+func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []lyrics.Line, pos time.Duration, i int) int) *ui.Signal[int] {
+	c := ui.Current()
+	pl := a.pl
+	eval := func(lines []lyrics.Line, pos time.Duration) (int, int) {
+		raw := lyrics.Index(lines, pos)
+		shown := raw
+		if adjust != nil {
+			shown = adjust(lines, pos, raw)
+		}
+		return raw, shown
+	}
+	_, initShown := eval(ui.Untrack(linesFn), pl.Position())
+	cur := ui.NewSignal(initShown).OwnedWrite()
+	tick := ui.NewSignal(0).OwnedWrite()
+
+	type snap struct {
+		n       int
+		playing bool
+		seek    int
+		tick    int
+	}
+	ui.Watch(func() snap {
+		lines := linesFn()
+		return snap{
+			n:       len(lines),
+			playing: a.ps.playing.Get(),
+			seek:    a.ps.seekRev.Get(),
+			tick:    tick.Get(),
+		}
+	}, func(st, _ snap) {
+		lines := ui.Untrack(linesFn)
+		pos := pl.Position()
+		raw, shown := eval(lines, pos)
+		cur.Set(shown)
+		if st.playing && raw+1 < len(lines) {
+			wait := max(time.Millisecond, lines[raw+1].At-pos+20*time.Millisecond)
+			cancel := c.After(wait, func() {
+				tick.Set(tick.Peek() + 1)
+			})
+			ui.OnCleanup(cancel)
+		}
+	})
+	return cur
+}
+
 // playerState 把 player.Player 镜像成信号，视图读一次也能跟着播放变化，
 // 不用每帧轮询。syncPlayer 是唯一写入方。
 type playerState struct {
@@ -193,13 +269,16 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
-	win   *mygo.Window
-	notch *notch
-	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art   *artCache
-	pl    *player.Player
-	ps    playerState
-	pal   palette
+	win             *mygo.Window
+	notch           *notch
+	tray            *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art             *artCache
+	pl              *player.Player
+	ps              playerState
+	settingsRev     *ui.Signal[int]
+	settingEditsRev *ui.Signal[int]
+	updaterRev      *ui.Signal[int]
+	pal             palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
 	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
@@ -310,7 +389,7 @@ type app struct {
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
-	nowPlaying      bool
+	nowPlaying      *ui.Signal[bool]
 	npT             float32 // how far open Now Playing last showed, 0 to 1
 	npShift         float32 // how far down it last showed, pulled
 	npPull          float32 // how far the pointer has pulled it down
@@ -680,6 +759,10 @@ func Run() error {
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
 		a.ps = newPlayerState()
+		a.nowPlaying.Set(ui.NewSignal(false))
+		a.settingsRev = ui.NewSignal(0)
+		a.settingEditsRev = ui.NewSignal(0)
+		a.updaterRev = ui.NewSignal(0)
 		a.pl = player.New(func(fn func()) {
 			a.post(func() {
 				fn()

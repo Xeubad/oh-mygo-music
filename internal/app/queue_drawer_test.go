@@ -25,8 +25,8 @@ func TestQueueDrawerKeepsBrowsing(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	if a.nowPlaying || a.route.page != pagePlaylist || a.route.id != "10" {
-		t.Fatalf("opening queue left browsing: nowPlaying=%t route=%+v", a.nowPlaying, a.route)
+	if a.nowPlaying.Get() || a.route.page != pagePlaylist || a.route.id != "10" {
+		t.Fatalf("opening queue left browsing: nowPlaying=%t route=%+v", a.nowPlaying.Get(), a.route)
 	}
 	if _, ok := tester.Find("Close Queue"); !ok {
 		t.Fatal("queue drawer has no close action")
@@ -89,7 +89,7 @@ func TestQueueDrawerEscapeRestoresTriggerFocus(t *testing.T) {
 	if _, ok := tester.Find("Close Queue"); !ok {
 		t.Fatal("Enter did not reopen the focused queue trigger")
 	}
-	if a.nowPlaying || a.pl.Playing() {
+	if a.nowPlaying.Get() || a.pl.Playing() {
 		t.Fatal("closing the drawer changed the page or playback")
 	}
 }
@@ -146,7 +146,7 @@ func TestQueueDrawerRemovalIsSharedWithNowPlaying(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	if len(a.pl.Queue()) != 2 || a.pl.Current().ID != "1" || a.pl.Position() != 18*time.Second || a.nowPlaying {
+	if len(a.pl.Queue()) != 2 || a.pl.Current().ID != "1" || a.pl.Position() != 18*time.Second || a.nowPlaying.Get() {
 		t.Fatal("removing a queued item interrupted browsing or playback")
 	}
 	if err := tester.Click("Close Queue"); err != nil {

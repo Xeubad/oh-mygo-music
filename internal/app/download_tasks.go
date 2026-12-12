@@ -448,7 +448,7 @@ func (a *app) attachDownload(d *downloadTask) {
 	d.card.retryLabel = Tf("Retry download: %s", d.track.Name)
 	d.card.open = func() { a.open(route{page: pageDownloads}) }
 	// 从后台任务层新建的下载若正在详情页展示，不展开右下角重复浮窗。
-	if a.route.page == pageDownloads && !a.nowPlaying {
+	if a.route.page == pageDownloads && !a.nowPlaying.Get() {
 		a.backgroundTasksOpen = false
 	}
 	a.downloads.tasks = append(a.downloads.tasks, d)

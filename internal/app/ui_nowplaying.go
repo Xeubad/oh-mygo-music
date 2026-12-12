@@ -82,7 +82,7 @@ func (a *app) nowPlayingLayer(open, settled bool) {
 		if a.npPull > h*0.2 || a.npPull > 24 && vy > 700 {
 			// Let go far enough, or thrown: it falls the rest of the way
 			// as fast as it was thrown.
-			a.nowPlaying, open = false, false
+			a.nowPlaying.Get(), open = false, false
 			spring.Velocity = -max(vy, 0) / h
 		}
 	}
@@ -726,9 +726,9 @@ func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, poin
 			reveal(ui.Box().Key("close-reveal"), controls).Children(func() {
 				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				closeBtn := iconButton(iconDown, 18, white.Alpha(0.8), T("Close")).Key("close")
-				// TODO(mygo 1.0): this handler changes a.nowPlaying, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				// TODO(mygo 1.0): this handler changes a.nowPlaying.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				closeBtn.OnClick(func() {
-					a.nowPlaying = false
+					a.nowPlaying.Set(false)
 				})
 			})
 		})
@@ -858,9 +858,9 @@ func (a *app) npClose(pointerIn, overlay bool) {
 			} else {
 				closeBtn = npGlassControlDark(closeBtn)
 			}
-			// TODO(mygo 1.0): this handler changes a.nowPlaying, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+			// TODO(mygo 1.0): this handler changes a.nowPlaying.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			closeBtn.OnClick(func() {
-				a.nowPlaying = false
+				a.nowPlaying.Set(false)
 			})
 		})
 	})

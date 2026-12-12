@@ -158,7 +158,7 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	a.sleep.waitingForEnd = true
 	a.pl.SetStopAfterTrack(true)
 
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	a.npPane = paneLyrics
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -260,7 +260,7 @@ func TestSleepTimerFrame(t *testing.T) {
 
 	tt.SetDark(true)
 	a.sleep.open = false
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	a.npPane = paneLyrics
 	tt.Frame()
 	tt.Advance(time.Second)

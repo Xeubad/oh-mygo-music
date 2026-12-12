@@ -235,7 +235,7 @@ func (a *app) backgroundTasksLayer() {
 		return
 	}
 	// 在下载详情页中隐藏仅含下载任务的浮窗，避免与详情列表重复或遮挡页面底部操作。
-	if a.route.page == pageDownloads && !a.nowPlaying {
+	if a.route.page == pageDownloads && !a.nowPlaying.Get() {
 		hasOther := false
 		for _, task := range a.backgroundTasks {
 			if task.kind != backgroundTaskDownload {
@@ -255,7 +255,7 @@ func (a *app) backgroundTasksLayer() {
 		panelWidth = min(float32(288), max(1, width-32))
 	}
 	bottom := float32(playerBarHeight + 18)
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		// 播放页的浮动控制栏含内外留白，需要比普通页面多留出垂直空间。
 		bottom += 36
 	}

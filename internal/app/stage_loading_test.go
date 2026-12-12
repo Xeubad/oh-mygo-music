@@ -51,7 +51,7 @@ func TestStageLoadingClearsOnFailureOrLeave(t *testing.T) {
 	}
 
 	a.stageWeb.open, a.stageWeb.opening, a.stageWeb.failed = true, true, false
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
 	if _, ok := tt.Find(T("Preparing lyric stage…")); ok {

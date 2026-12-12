@@ -16,11 +16,11 @@ const sidebarWidth = 232
 func (a *app) view() {
 	c := ui.Current()
 	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if a.stageWeb.open && (!a.nowPlaying || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
+	if a.stageWeb.open && (!a.nowPlaying.Get() || a.npPane != paneStage || a.pl.Current() == nil || a.pl.Current().ShowID != "" || c.WindowHidden()) {
 		a.leaveWebStage()
 	}
 	// Now Playing 关掉后，下一次打开的墙回到播放队列。
-	if !a.nowPlaying {
+	if !a.nowPlaying.Get() {
 		a.wallBrowse = nil
 	}
 	t := *c.Theme()
@@ -32,7 +32,7 @@ func (a *app) view() {
 
 	a.checkSleepTimer()
 	a.shortcuts()
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		a.queueOpen = false
 	}
 
@@ -63,7 +63,7 @@ func (a *app) view() {
 		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	}
-	npOpen := a.nowPlaying && (a.pl.Current() != nil || a.wallBrowse != nil)
+	npOpen := a.nowPlaying.Get() && (a.pl.Current() != nil || a.wallBrowse != nil)
 	npSettled := a.npAtRest(npOpen)
 	root.Children(func() {
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -144,7 +144,7 @@ func (a *app) view() {
 	a.commandPaletteView()
 	if a.wantSearchFocus {
 		a.wantSearchFocus = false
-		a.nowPlaying = false
+		a.nowPlaying.Set(false)
 		a.searchBox.Focus()
 	}
 	if a.aiToast != nil {
@@ -167,7 +167,7 @@ func (a *app) shortcuts() {
 		return
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.openCommandPalette)
-	if a.nowPlaying && a.npPane == paneStage && a.pl.Current() != nil {
+	if a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil {
 		ui.Shortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
 	if a.stagePanelOpen || (a.sharing != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
@@ -180,11 +180,11 @@ func (a *app) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
-		a.nowPlaying = false
+		a.nowPlaying.Set(false)
 		a.searchBox.Focus()
 	})
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
 		if a.npPane == paneWall && !a.wallState.settingsOpen {
 			ui.Shortcut(0, ui.KeyLeft, func() { a.wallStep(ui.KeyLeft) })
@@ -205,7 +205,8 @@ func (a *app) shortcuts() {
 			}
 			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
 			if a.npPane == paneWall && a.wallBrowse != nil {
-				a.wallBrowse, a.nowPlaying = nil, false
+				a.wallBrowse = nil
+				a.nowPlaying.Set(false)
 				a.wallReset()
 				return
 			}
@@ -215,7 +216,7 @@ func (a *app) shortcuts() {
 					a.wallState.followNow = true
 					return
 				}
-				a.nowPlaying = false
+				a.nowPlaying.Set(false)
 				return
 			}
 			// 观看模式先退回普通 MV 页，再按一次才关闭整页。
@@ -223,7 +224,7 @@ func (a *app) shortcuts() {
 				a.mv.watching, a.mv.controls = false, false
 				return
 			}
-			a.nowPlaying = false
+			a.nowPlaying.Set(false)
 		})
 		// ⌘ and a number choose Now Playing's tab of that place.
 		if a.pl.Current() != nil {
@@ -238,7 +239,7 @@ func (a *app) shortcuts() {
 // closes Now Playing over it, though it is the page open. A page of another
 // source makes that source the active one.
 func (a *app) open(r route) {
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	if r.src == "" {
 		r.src = a.route.src
 	}
@@ -330,8 +331,8 @@ func (a *app) load(r route) {
 // back goes to the page before, as the back button of a mouse does, or
 // closes Now Playing, which covers the pages.
 func (a *app) back() {
-	if a.nowPlaying {
-		a.nowPlaying = false
+	if a.nowPlaying.Get() {
+		a.nowPlaying.Set(false)
 		return
 	}
 	if len(a.history) == 0 {
@@ -352,7 +353,7 @@ func (a *app) goForward() {
 	a.history = append(a.history, a.route)
 	r := a.forward[len(a.forward)-1]
 	a.forward = a.forward[:len(a.forward)-1]
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	a.show(r)
 }
 
@@ -402,7 +403,7 @@ func (a *app) sidebar() {
 
 func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	p := a.pal
-	selected := a.route.page == r.page && !a.nowPlaying && (r.page != pageBrowse || a.route.id == r.id)
+	selected := a.route.page == r.page && !a.nowPlaying.Get() && (r.page != pageBrowse || a.route.id == r.id)
 	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false)
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
@@ -440,7 +441,7 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 func (a *app) clearSearch() {
 	a.searched, a.query = route{}, ""
 	a.dismissSuggestions()
-	if a.route.page == pageSearch && !a.nowPlaying {
+	if a.route.page == pageSearch && !a.nowPlaying.Get() {
 		a.open(route{page: pageHome})
 	}
 }
