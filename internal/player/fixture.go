@@ -12,6 +12,13 @@ import (
 // These set a player up as it would be after loading, without loading
 // anything, for the tests of the views that show it.
 
+// 测试直接装入状态时也要通知订阅者，和真实播放回调保持一致。
+func (p *Player) fixtureChanged() {
+	if p.Changed != nil {
+		p.Changed()
+	}
+}
+
 // Cue makes tracks the queue, in order, with the first current.
 func (p *Player) Cue(tracks []music.Track) {
 	p.queue = tracks
@@ -22,11 +29,13 @@ func (p *Player) Cue(tracks []music.Track) {
 	}
 	p.at = 0
 	p.track = &p.queue[0]
+	p.fixtureChanged()
 }
 
 // SetLyrics gives the current track lines, as loaded.
 func (p *Player) SetLyrics(lines []lyrics.Line) {
 	p.lyrics, p.lyricsSource, p.lyricsLoaded = lines, nil, true
+	p.fixtureChanged()
 }
 
 // Hold makes the player play at pos with nothing to play: its position
@@ -34,13 +43,18 @@ func (p *Player) SetLyrics(lines []lyrics.Line) {
 func (p *Player) Hold(pos time.Duration) {
 	p.pending = pos
 	p.playing = true
+	p.fixtureChanged()
 }
 
 // Attach makes out the current track's audio, playing.
 func (p *Player) Attach(out *audio.Player) {
 	p.out = out
 	p.playing = true
+	p.fixtureChanged()
 }
 
 // SetStream makes st what the current track streams.
-func (p *Player) SetStream(st *music.Stream) { p.info = st }
+func (p *Player) SetStream(st *music.Stream) {
+	p.info = st
+	p.fixtureChanged()
+}

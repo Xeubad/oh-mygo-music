@@ -931,6 +931,10 @@ func (p *Player) Seek(t time.Duration) {
 	}
 	if p.out == nil {
 		p.pending = t
+		// 等待解码时也要通知视图，暂停中的歌词没有播放时钟驱动。
+		if p.Changed != nil {
+			p.Changed()
+		}
 		return
 	}
 	out := p.out
@@ -1259,6 +1263,10 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	gen := p.beginPlayback(at, play, from, playback, t, src)
 	p.syncSystemMedia()
 	p.publishTrack(gen, src, p.track)
+	// 队列和当前曲目已切换，封面墙等视图无需等到音频解析完成。
+	if p.Changed != nil {
+		p.Changed()
+	}
 
 	if src != nil && src.Info().Playback == music.PlaybackRemote {
 		p.feedback.Stage = "remote"
