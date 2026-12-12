@@ -54,18 +54,18 @@ func (a *app) reportChart(bars []music.Bar, shown bool) {
 	}
 	chart := ui.Column().Key("chart").Style(s.Gap(6))
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	selected := ui.Local(chart, "selection", func() int { return peak })
-	*selected = min(*selected, len(bars)-1)
+	selected := ui.NewSignal(peak)
+	selected.Set(min(selected.Get(), len(bars)-1))
 	preview := -1
 	blue := a.reportBlue()
 	const plotHeight = 84
 	chart.Children(func() {
 		plot := ui.Row().Style(s.Align(s.End))
 		// 一个进度驱动整张图的错峰生长。切换周期时首次先落在基线，之后无需定时器。
-		mounted := ui.Local(plot, "mounted", func() bool { return false })
-		ready := shown && *mounted
-		if !*mounted {
-			*mounted = true
+		mounted := ui.NewSignal(false)
+		ready := shown && mounted.Get()
+		if !mounted.Get() {
+			mounted.Set(true)
 			// TODO(mygo 1.0): c.Invalidate is gone: change a signal, and what reads it updates (from a goroutine, in c.Post)
 			c.Invalidate()
 		}
@@ -89,9 +89,9 @@ func (a *app) reportChart(bars []music.Bar, shown bool) {
 				}
 				label := Tf("%s, %s", bar.Label, text)
 				cell := ui.ButtonBase().Key(i).Label(label).Tooltip(label).Style(s.Direction(s.Vertical), s.Padding(0), s.Gap(5), s.Basis(0), s.Grow(1), s.MinWidth(0), s.Align(s.Stretch), s.Radius(4))
-				// TODO(mygo 1.0): this handler changes *selected, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+				// TODO(mygo 1.0): this handler changes selected.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				cell.OnClick(func() {
-					*selected = i
+					selected.Set(i)
 				})
 				// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
 				hot := cell.Hovered() || cell.FocusVisible()
@@ -107,7 +107,7 @@ func (a *app) reportChart(bars []music.Bar, shown bool) {
 					}
 					phase := clamp01(progress*1.35 - 0.35*float32(i)/float32(max(1, len(bars)-1)))
 					fill := blue
-					if *selected == i || hot {
+					if selected.Get() == i || hot {
 						fill = blue.MixOklab(a.pal.text, 0.32)
 					}
 					ui.Column().Style(s.Height(plotHeight), s.Justify(s.End), s.Align(s.Center)).Children(func() {
@@ -144,7 +144,7 @@ func (a *app) reportChart(bars []music.Bar, shown bool) {
 		})
 		// 点击固定读数，悬停或键盘焦点只作预览；移开恢复上次选择。
 		if preview < 0 {
-			preview = *selected
+			preview = selected.Get()
 		}
 		bar := bars[preview]
 		text := bar.Text

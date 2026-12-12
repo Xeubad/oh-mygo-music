@@ -84,16 +84,16 @@ func (a *app) coverBackdropSlider(key, label string, value *float64, disabled bo
 	ui.Row().Key(key).Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 		slider := ui.Slider(value, 0, 100).Key("slider").Step(5).Style(mygostyle.Width(112)).Label(label).Disabled(disabled)
 		// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-		dirty := ui.Local(slider, "pending-save", func() bool { return false })
+		dirty := ui.NewSignal(false)
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		if slider.Changed() {
-			*dirty = true
+			dirty.Set(true)
 			a.redraw()
 		}
 		// 拖动时只刷新预览，松开时再写盘，键盘调整则立即保存。
 		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		if *dirty && !slider.Pressed() {
-			*dirty = false
+		if dirty.Get() && !slider.Pressed() {
+			dirty.Set(false)
 			a.settings.save()
 		}
 		ui.Text(strconv.Itoa(int(*value+0.5))+"%").Style(mygostyle.Width(36), mygostyle.FontSize(12), mygostyle.TextAlign(mygostyle.End))
@@ -104,15 +104,15 @@ func (a *app) mvSettingSlider(key, label string, value *float64, low, high float
 	ui.Row().Key(key).Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
 		slider := ui.Slider(value, low, high).Key("slider").Step(1).Style(mygostyle.Width(150)).Label(label)
 		// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-		dirty := ui.Local(slider, "pending-save", func() bool { return false })
+		dirty := ui.NewSignal(false)
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		if slider.Changed() {
-			*dirty = true
+			dirty.Set(true)
 			a.redraw()
 		}
 		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		if *dirty && !slider.Pressed() {
-			*dirty = false
+		if dirty.Get() && !slider.Pressed() {
+			dirty.Set(false)
 			if err := a.settings.save(); err != nil {
 				a.toast = T("Could not save display preferences")
 			}
@@ -129,16 +129,16 @@ func (a *app) intSettingSlider(key, label string, value *int, low, high, step fl
 		// TODO(mygo 1.0): ui.Slider takes a signal in 1.0, not a pointer: keep v in a *ui.Signal and pass it
 		slider := ui.Slider(&v, low, high).Key("slider").Step(step).Style(mygostyle.Width(150)).Label(label)
 		// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-		dirty := ui.Local(slider, "pending-save", func() bool { return false })
+		dirty := ui.NewSignal(false)
 		// TODO(mygo 1.0): Changed() is gone: .OnChange(fn) runs after the user changes the widget's value; ui.Watch or ui.Effect on its signal follow the app's writes too
 		if slider.Changed() {
 			*value = int(v + 0.5)
-			*dirty = true
+			dirty.Set(true)
 			a.redraw()
 		}
 		// TODO(mygo 1.0): Pressed() is gone: style the press with s.Pressed(…), or use .OnPointer
-		if *dirty && !slider.Pressed() {
-			*dirty = false
+		if dirty.Get() && !slider.Pressed() {
+			dirty.Set(false)
 			if err := a.settings.save(); err != nil {
 				a.toast = T("Could not save display preferences")
 			}

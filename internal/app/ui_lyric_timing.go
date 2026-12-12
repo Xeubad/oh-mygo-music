@@ -52,18 +52,18 @@ func (a *app) lyricTimingButton(track *music.Track) {
 	button.Children(func() {
 		ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color { return a.npStageControlText(hot) }))
 	})
-	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	open := ui.Local(button, "open", func() bool { return false })
+	open := ui.NewSignal(false)
 	key := a.lyricTimingKey(track)
-	previous := ui.Local(button, "song", func() string { return key })
-	if *previous != key {
-		*previous, *open = key, false
+	previous := ui.NewSignal(key)
+	if previous.Get() != key {
+		previous.Set(key)
+		open.Set(false)
 	}
-	// TODO(mygo 1.0): this handler changes *open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+	// TODO(mygo 1.0): this handler changes open.Get(), which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	button.OnClick(func() {
-		*open = !*open
+		open.Set(!open.Get())
 	})
-	if a.npPane == paneStage && *open {
+	if a.npPane == paneStage && open.Get() {
 		a.stageControls.popup = true
 	}
 	pop := popoverColors(true)

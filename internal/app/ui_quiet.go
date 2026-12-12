@@ -158,9 +158,9 @@ func (a *app) hotCard(dim, size float32, place func(ui.Element)) {
 	place(card)
 	// Each comment rises in on its own as it takes the last one's place.
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	seen := ui.Local(card, "seen", func() string { return "" })
-	if *seen != cm.ID {
-		*seen = cm.ID
+	seen := ui.NewSignal("")
+	if seen.Get() != cm.ID {
+		seen.Set(cm.ID)
 		// TODO(mygo 1.0): animations keyed on an element are gone: Jump, Velocity and Settled are methods of the *ui.Animated made once (see docs/ui/migration.md#animation)
 		card.Jump("in", 0)
 	}

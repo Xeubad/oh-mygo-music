@@ -122,7 +122,7 @@ func (a *app) updateStageControls(root ui.Element) {
 func (a *app) stageControlMenu(button ui.Element, build func(*ui.Menu)) ui.Element {
 	// 持有展开状态才能在菜单跨出控件区域时继续显示播控，并在关闭后恢复倒计时。
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	open := ui.Local(button, "stage-menu-open", func() bool { return false })
+	open := ui.NewSignal(false)
 	p := a.pal
 	button = button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open, Panel: func(panel ui.Element) {
 		// 弹层用控件底色和比发丝线更清楚的描边，浅色外观下不再与白色面板同色、看不出边界；
@@ -133,7 +133,7 @@ func (a *app) stageControlMenu(button ui.Element, build func(*ui.Menu)) ui.Eleme
 		}
 		panel.Style(style.Background(p.sidebar)).Border(1, edge).LetterSpacing(-0.3)
 	}})
-	if *open {
+	if open.Get() {
 		a.stageControls.popup = true
 	}
 	return button

@@ -1176,13 +1176,13 @@ func statsPlot(values []int64, labels []string, height float32, at int, strong, 
 	maxValue := maxInt64(values)
 	plot := ui.Row().Style(style.Height(height))
 	// TODO(mygo 1.0): ui.Local is gone: make the state in the component with ui.NewSignal, and clean up with ui.OnCleanup
-	seen := ui.Local(plot, "entered", func() bool { return false })
-	if !*seen {
+	seen := ui.NewSignal(false)
+	if !seen.Get() {
 		// TODO(mygo 1.0): .InView takes ui.InViewOptions{Amount, Margin} and returns a ui.Reader[bool] in 1.0: read it with Get in a binding
-		*seen = c.Preferences().ReduceMotion || plot.InView()
+		seen.Set(c.Preferences().ReduceMotion || plot.InView())
 	}
 	// TODO(mygo 1.0): animations keyed on an element are gone: make an animated value once (ui.AnimateTo, ui.Spring) or animate the element's style with ui.Animate(…)
-	progress := plot.AnimateTo("grow", b2f(*seen), ui.Animation{Duration: 380 * time.Millisecond})
+	progress := plot.AnimateTo("grow", b2f(seen.Get()), ui.Animation{Duration: 380 * time.Millisecond})
 	hot := -1
 	// TODO(mygo 1.0): PointerPosition is gone: .OnPointerMove(func(x, y float32) { … }), or X and Y of .OnPointer's ui.PointerEvent
 	// TODO(mygo 1.0): Hovered() is gone: style the hover with s.Hover(…), or follow it with .OnHover(func(in bool) { … })
