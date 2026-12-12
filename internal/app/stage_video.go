@@ -42,6 +42,7 @@ type stageVideoOptions struct {
 	height    int
 	// targets 是这次导出后要投稿的平台，空表示只导出不上传。
 	targets []string
+	posts   map[string]uploadPostFields // 保存确认时的标题和署名，避免录制期间被设置页修改。
 	// portrait 为真时输出竖屏 9:16：舞台仍按横屏渲染，编码时上下补虚化背景。
 	portrait bool
 }
@@ -76,7 +77,6 @@ type stageVideoJob struct {
 	cancel     context.CancelFunc
 	firstFrame chan struct{}
 	deadline   *time.Timer
-	started    time.Time
 
 	// 准备工作在后台完成，主线程只读这里的结果；prepared 之后才有值。
 	src         music.Source
@@ -90,7 +90,6 @@ type stageVideoJob struct {
 	linesLoaded bool
 	cover       []byte
 	prepared    bool
-	prepErr     error
 
 	options stageVideoOptions
 	// width/height 是舞台渲染（也就是截图）的画幅；out* 是输出文件的画幅。
@@ -101,19 +100,12 @@ type stageVideoJob struct {
 	outputPath    string
 	ffmpegPath    string
 	recording     bool
-	sampler       *stagevideo.Sampler
-	encoder       *stagevideo.Encoder
 	recordDone    chan struct{}
 	recordErr     error
 	status        string
 	analysisReady bool
 	analysisTimer *time.Timer
 	task          *backgroundTask
-
-	// 导出成功后的投稿；uploaded 之后任务卡才结案。
-	uploading    bool
-	uploaded     bool
-	uploadStatus string
 }
 
 // stageVideoToken 给导出页面一个只属于本次任务的动作令牌。
@@ -162,7 +154,7 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 	if win == nil {
 		return nil, errors.New("could not create the stage window")
 	}
-	job := &stageVideoJob{token: token, win: win, page: win.Page(), track: tr, epoch: 1, instance: 1, started: time.Now(), outputPath: outputPath, options: options, width: width, height: height, outWidth: outWidth, outHeight: outHeight}
+	job := &stageVideoJob{token: token, win: win, page: win.Page(), track: tr, epoch: 1, instance: 1, outputPath: outputPath, options: options, width: width, height: height, outWidth: outWidth, outHeight: outHeight}
 	// 导出沿用当前舞台的外观，并在启动时固定下来。
 	job.look = a.stageVideoLookFor(tr, options)
 	if outputPath != "" {
@@ -196,11 +188,11 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 		}
 	})
 	go a.runStageVideoUpdates(job)
-	job.deadline = time.AfterFunc(20*time.Second, func() {
+	// 页面未就绪或素材准备一直没返回，也要让任务结束并允许重试。
+	job.deadline = time.AfterFunc(10*time.Minute, func() {
 		a.post(func() {
-			if a.stageVideo == job && !job.presented {
-				log.Print("stage video: no first frame")
-				a.stopStageVideo(job)
+			if a.stageVideo == job && job.scene == nil {
+				a.finishStageVideoRecording(job, errors.New("stage preparation timed out"))
 			}
 		})
 	})
@@ -228,7 +220,7 @@ func (a *app) runStageVideoUpdates(job *stageVideoJob) {
 				log.Printf("stage video: pushing a frame failed: %v", err)
 				a.post(func() {
 					if a.stageVideo == job {
-						a.stopStageVideo(job)
+						a.finishStageVideoRecording(job, err)
 					}
 				})
 				return
@@ -272,13 +264,12 @@ func (a *app) stageVideoAction(job *stageVideoJob, action string, epoch uint64, 
 		if epoch != 0 && epoch != job.epoch {
 			return
 		}
-		log.Printf("stage video: the page reported %s", value)
-		a.stopStageVideo(job)
+		a.finishStageVideoRecording(job, errors.New("stage renderer reported an error"))
 	case "events":
 		a.saveStageVideoEvents(job, value)
 		a.markStageVideoAnalysis(job)
-	case "analysis-unavailable":
-		// 没有分析模型时页面只说一句；导出继续用频谱律动。
+	case "analysis-ready", "analysis-unavailable":
+		// 舞台已读取缓存、无需节拍特效或无法分析时，都可以开始录制。
 		a.markStageVideoAnalysis(job)
 	default:
 		// 导出画面没有播控和设置，交互动作一律忽略。
@@ -352,19 +343,16 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		"beatMode":       "", "modelsReady": false, "analysisKey": song.key,
 		"lines": webLines(lines),
 	}
-	if len(job.levels) > 0 && job.options.beats {
-		// 律动分析由页面按音频自己做；这里只把音频地址交给它。
-		scene["beatMode"] = "on"
-		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
-	}
 	if job.audioFile() != "" {
 		scene["audio"] = "/analysis/" + job.token + "/" + strconv.FormatUint(job.epoch, 10) + "/audio"
 	}
-	// 页面会先读分析缓存；缓存已经在盘上时不用等它再 POST 一次。
-	if job.options.beats && song.key != "" {
-		if _, err := os.Stat(filepath.Join(a.stageWeb.beats.dir, song.key+".json")); err == nil {
-			job.analysisReady = true
-		}
+	if job.options.beats && len(job.levels) > 0 && song.key != "" && job.audioFile() != "" {
+		scene["beatMode"] = "on"
+		scene["exporting"] = true
+		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
+	} else {
+		// 没有发起分析时，页面不会回传完成事件。
+		job.analysisReady = true
 	}
 	if key.tuning != "" {
 		scene["tuning"] = json.RawMessage(key.tuning)
@@ -373,37 +361,34 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		scene["bgTuning"] = json.RawMessage(key.bgTuning)
 	}
 	job.scene, job.last = scene, key
-	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: stageWebClock{Epoch: job.epoch, Pos: 0, Rate: 1, Playing: true}})
-	a.tickStageVideo(job)
+	// 首帧依赖素材。编码器首次下载和音频准备可能远超过 20 秒，不能占用首帧预算。
+	if !job.presented {
+		if job.deadline != nil {
+			job.deadline.Stop()
+		}
+		job.deadline = time.AfterFunc(20*time.Second, func() {
+			a.post(func() {
+				if a.stageVideo == job && !job.presented {
+					a.finishStageVideoRecording(job, errors.New("stage did not present the first frame"))
+				}
+			})
+		})
+	}
+	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: job.frameClock(0)})
 	a.armStageVideoAnalysis(job)
 	if job.presented {
 		a.startStageVideoRecording(job)
 	}
 }
 
-// tickStageVideo 先用真实时间推时钟，让页面动起来；接上音频后改成按播放
-// 位置推进，那时这里只负责把位置交给采样器。
-func (a *app) tickStageVideo(job *stageVideoJob) {
-	go func() {
-		ticker := time.NewTicker(time.Second / 30)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-job.ctx.Done():
-				return
-			case <-ticker.C:
-				pos := time.Since(job.started)
-				if pos > job.duration {
-					return
-				}
-				clock := stageWebClock{Epoch: job.epoch, Pos: pos.Seconds(), Rate: 1, Playing: true}
-				if index := int(pos.Seconds() * 30); index >= 0 && index < len(job.levels) {
-					clock.Levels = job.levels[index][:]
-				}
-				a.sendStageVideo(job, stageWebUpdate{clock: clock})
-			}
-		}
-	}()
+// 导出页保持动画运行，但令 Rate 为零，只按成片帧号推进。准备、分析和编码等待都不计入歌词与节拍时间。
+func (job *stageVideoJob) frameClock(frame int) stageWebClock {
+	pos := float64(frame) / stageVideoFPS
+	clock := stageWebClock{Epoch: job.epoch, Pos: pos, Media: pos, Playing: true}
+	if frame < len(job.levels) {
+		clock.Levels = job.levels[frame][:]
+	}
+	return clock
 }
 
 // sendStageVideo 非阻塞地送出更新；时钟比场景更旧就没意义，满了丢最旧的。
@@ -436,7 +421,11 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 	if err != nil {
 		a.post(func() {
 			if a.stageVideo == job {
-				job.prepared, job.prepErr = true, err
+				if job.outputPath != "" {
+					a.finishStageVideoRecording(job, err)
+					return
+				}
+				job.prepared = true
 				if job.ready {
 					a.pushStageVideoScene(job)
 				}
@@ -482,7 +471,7 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 			candidate := filepath.Join(dir, "audio."+song.Type)
 			if saveErr := song.SaveToContext(ctx, candidate); saveErr == nil {
 				audioPath = candidate
-				if got, levelErr := player.AnalyzeStageLevels(candidate, 30, job.duration); levelErr == nil {
+				if got, levelErr := player.AnalyzeStageLevels(candidate, stageVideoFPS, job.duration); levelErr == nil {
 					levels = got
 				}
 			}
@@ -556,10 +545,7 @@ func (a *app) stopStageVideo(job *stageVideoJob) {
 		job.analysisTimer.Stop()
 		job.analysisTimer = nil
 	}
-	if job.encoder != nil {
-		job.encoder.Kill()
-		job.encoder = nil
-	}
+	// 只通过上下文结束编码进程，输入管道和临时文件统一由录制协程收尾。
 	if job.cancel != nil {
 		job.cancel()
 		job.cancel = nil
@@ -693,7 +679,7 @@ const (
 // startStageVideoRecording 在页面首帧画出来后启动 screencast、采样器和
 // ffmpeg。录制按真实时间推进，采样器再把帧固定成 30fps 交给编码器。
 func (a *app) startStageVideoRecording(job *stageVideoJob) {
-	if job.recording || job.encoder != nil || job.outputPath == "" {
+	if job.recording || job.outputPath == "" {
 		return
 	}
 	// 有节拍特效时先等页面把整首分析完，否则录到的前段没有律动。
@@ -704,30 +690,38 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 		a.finishStageVideoRecording(job, errors.New("the video encoder is unavailable"))
 		return
 	}
-	encoder, err := stagevideo.StartEncoder(job.ffmpegPath, job.audioFile(), job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
+	encoder, err := stagevideo.StartEncoder(job.ctx, job.ffmpegPath, job.audioFile(), job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
 	if err != nil {
 		a.finishStageVideoRecording(job, err)
 		return
 	}
 	sampler := stagevideo.NewSampler(stageVideoFPS, job.duration, encoder.Write)
-	job.encoder, job.sampler, job.recording = encoder, sampler, true
-	// 时钟重置到录制起点，页面和音频都从 0 开始。
-	job.started = time.Now()
+	job.recording = true
 	if err := job.win.StartScreencast(85, job.width, job.height, func(jpeg []byte) {
 		sampler.Push(jpeg, 0)
 	}); err != nil {
+		encoder.Kill()
 		a.finishStageVideoRecording(job, err)
 		return
 	}
 	job.status = T("Recording stage video…")
 	a.updateStageVideoTask(job)
 	sampler.Progress = func(done, total int) {
+		// 当前帧写入后才请求下一帧，任务卡的更新频率不影响舞台时钟。
+		if done < total {
+			a.sendStageVideo(job, stageWebUpdate{clock: job.frameClock(done)})
+		}
 		// 30fps 每帧都发太密，每十帧和最后一帧更新一次任务卡。
 		if done%10 != 0 && done != total {
 			return
 		}
 		a.post(func() {
 			if a.stageVideo != job || job.task == nil || job.task.state != backgroundTaskRunning || total <= 0 {
+				return
+			}
+			if done == total {
+				job.task.progress = nil
+				job.task.status = T("Saving video…")
 				return
 			}
 			value := float64(done) / float64(total)
@@ -753,6 +747,10 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 
 // finishStageVideoRecording 收尾一次录制，成功或失败都通知等待的人。
 func (a *app) finishStageVideoRecording(job *stageVideoJob, err error) {
+	// 取消、超时或页面报错后，迟到的编码回调不得再触发投稿。
+	if a.stageVideo != job {
+		return
+	}
 	job.recording = false
 	job.recordErr = err
 	if err != nil {
@@ -813,6 +811,8 @@ func (a *app) armStageVideoAnalysis(job *stageVideoJob) {
 	if !job.options.beats || job.analysisReady || job.analysisTimer != nil {
 		return
 	}
+	job.status = T("Analyzing the beat…")
+	a.updateStageVideoTask(job)
 	job.analysisTimer = time.AfterFunc(5*time.Minute, func() {
 		a.post(func() {
 			if a.stageVideo != job {

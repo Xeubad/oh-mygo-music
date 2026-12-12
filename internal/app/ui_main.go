@@ -121,9 +121,12 @@ func (a *app) view() {
 	a.mvLoginDialog()
 	a.deletePlaylistDialog()
 	a.stagePanel()
-	a.stageVideoDialog()
-	a.stageVideoDownloadDialog()
-	a.uploadAskDialog()
+	// 导出、下载编码器和公开确认共用一个切换点，任务进度不能重置弹窗内的选择。
+	ui.DynamicOn(a.exportRev.Get, func(int) {
+		a.stageVideoDialog()
+		a.stageVideoDownloadDialog()
+		a.uploadAskDialog()
+	})
 	a.shareDialog()
 	a.downloadPromptDialog()
 	a.recognitionDialog()

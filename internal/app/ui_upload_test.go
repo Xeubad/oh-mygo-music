@@ -1,0 +1,183 @@
+package app
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
+	"mygo-music/internal/music"
+	"mygo-music/internal/upload"
+)
+
+// 在公开确认页改成仅导出，不能夹带平台、预设或顺手关掉下次确认。
+func TestUploadConfirmExportOnly(t *testing.T) {
+	a := newTestApp()
+	previousSave, previousStart, previousFind := saveStageVideoAs, startStageVideoFunc, findStageVideoFFmpeg
+	t.Cleanup(func() {
+		saveStageVideoAs, startStageVideoFunc, findStageVideoFFmpeg = previousSave, previousStart, previousFind
+	})
+	saveStageVideoAs = func(*app, string, string) (string, error) { return filepath.Join(t.TempDir(), "out.mp4"), nil }
+	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
+	var started stageVideoOptions
+	startStageVideoFunc = func(a *app, tr music.Track, path string, options stageVideoOptions) (*stageVideoJob, error) {
+		started = options
+		return &stageVideoJob{track: tr, outputPath: path, options: options, recordDone: make(chan struct{})}, nil
+	}
+	a.settings.UploadTargets = "bilibili,douyin"
+	a.openStageVideoExport(stageVideoTestTrack())
+	tt := ui.NewTester(a.view, 960, 680)
+	settled(tt)
+	for _, label := range []string{T("Continue"), T("Don't ask again"), T("Export only")} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+	}
+	if a.uploadAsk != nil || len(a.backgroundTasks) != 1 || len(started.targets) != 0 || len(started.posts) != 0 || a.settings.UploadSkipPublicConfirm || a.settings.UploadTargets != "none" {
+		t.Fatal("local export still scheduled a public post or changed the confirmation preference")
+	}
+}
+
+// 完成卡可独立补投一个平台，取消确认不上传，重新打开不带入上次取消的选择。
+func TestUploadFromSavedCard(t *testing.T) {
+	a := newTestApp()
+	u := uploadForTest(t, a, "Northern Lights")
+	u.task.update(u.task.generation, backgroundTaskSucceeded, "saved")
+	a.settings.UploadTargets = "none"
+	a.settings.UploadSkipPublicConfirm = true
+	a.settings.UploadShowWindow = true
+	a.uploadPreset("douyin").Description = "{song}\nLive"
+	ch := posts(a)
+	var got []uploadAttempt
+	fakeUpload(t, func(ctx context.Context, attempt uploadAttempt, _ upload.Progress) error {
+		got = append(got, attempt)
+		return nil
+	})
+	tt := ui.NewTester(a.view, 960, 680)
+	settled(tt)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+	}
+	click(T("Upload"))
+	click(T(platformName("bilibili")))
+	if a.uploadAsk == nil || !slices.Equal(a.uploadAsk.targets, []string{"bilibili"}) {
+		t.Fatal("did not select the platform")
+	}
+	click(T("Cancel"))
+	if a.uploadAsk != nil || len(a.uploadQueue) != 0 || len(u.results) != 0 {
+		t.Fatal("canceled upload started")
+	}
+	click(T("Upload"))
+	if len(a.uploadAsk.targets) != 0 {
+		t.Fatal("reused canceled selection")
+	}
+	click(T(platformName("douyin")))
+	click(T("Publish publicly"))
+	until(t, ch, func() bool { return len(a.uploadQueue) == 0 })
+	if len(got) != 1 || got[0].platform != "douyin" || !got[0].show || got[0].fields.description != "Northern Lights\nLive" || u.task.state != backgroundTaskSucceeded || a.settings.UploadTargets != "none" {
+		t.Fatal("manual upload used the wrong platform, settings or text")
+	}
+}
+
+// 核对结果只能修改原平台的状态，未找到稿件时也必须由用户再次确认才能投稿。
+func TestUploadReviewDoesNotSubmit(t *testing.T) {
+	for _, found := range []bool{false, true} {
+		a := newTestApp()
+		u := uploadForTest(t, a, "Paper Boats")
+		u.results["bilibili"] = &uploadResult{State: uploadUncertain, Step: upload.Verifying}
+		u.results["douyin"] = &uploadResult{State: uploadConfirmed}
+		a.setUploadOutcome(u)
+		tt := ui.NewTester(a.view, 900, 650)
+		settled(tt)
+		if err := tt.Click(Tf("Review %s submission", T(platformName("bilibili")))); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+		choice := T("Confirmed not submitted")
+		if found {
+			choice = T("I found the post")
+		}
+		if err := tt.Click(choice); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+		if a.uploadAsk != nil || len(a.uploadQueue) != 0 || u.canUpload() == found || (u.task.state == backgroundTaskSucceeded) != found || u.results["douyin"].State != uploadConfirmed {
+			t.Fatal("review lost another result or started a submission")
+		}
+		if !found {
+			if err := tt.Click(T("Retry upload")); err != nil {
+				t.Fatal(err)
+			}
+			if a.uploadAsk == nil || !slices.Equal(a.uploadAsk.targets, []string{"bilibili"}) {
+				t.Fatal("retry was not scoped to the unsubmitted platform")
+			}
+		}
+	}
+}
+
+// 用实际弹窗和任务中心检查多平台、长简介和小窗口下的排版，不访问创作中心。
+func TestUploadPipelineFrames(t *testing.T) {
+	dir := framesDir(t)
+	previous := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(previous) })
+	a := newTestApp()
+	tracks := framesTracks(a)
+	a.playlists["10"] = &music.Playlist{ID: "10", Name: "Evening Walks", ImageURL: "cover:0", Mine: true, Tracks: tracks}
+	a.route = route{page: pagePlaylist, src: "fake", id: "10"}
+	a.settings.UploadTargets = "bilibili,douyin"
+	a.settings.UploadSignedIn = map[string]bool{"bilibili": true, "douyin": true}
+	a.settings.UploadPresets = map[string]*uploadPreset{
+		"bilibili": {Title: "{song} - {artist}｜歌词舞台律动", Description: "由 oh-mygo-music 导出，舞台使用 Folia Major。\nhttps://github.com/zxbdzh/oh-mygo-music\nhttps://github.com/chthollyphile/folia-major", Tags: "音乐, 律动视频, 音乐可视化"},
+		"douyin":   {Title: "{song}｜歌词舞台", Description: "{artist} · {song}", Tags: "歌词视频, 音乐分享"},
+	}
+	frame := func(name string, tt *ui.Tester) {
+		// 这里直接构造任务状态，刷新已挂载窗口中的卡片和弹窗。
+		bump(a.tasksRev)
+		bump(a.exportRev)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		settled(tt)
+		saveFrame(t, dir, name+".png", tt.Image())
+	}
+	a.settingsPage = "upload"
+	frame("settings", ui.NewTester(a.settingsView, 800, 1020))
+	frame("settings-small", ui.NewTester(a.settingsView, 640, 480))
+	tt := ui.NewTester(a.view, 1120, 760)
+	a.openStageVideoExport(tracks[0])
+	frame("export", tt)
+	a.beginStageVideoExport(a.stageVideoDraft)
+	frame("confirm", tt)
+	frame("confirm-small", ui.NewTester(a.view, 740, 480))
+	a.uploadAsk = nil
+	u := uploadForTest(t, a, tracks[0].Name)
+	u.track = tracks[0]
+	u.task.status = T(platformName("douyin")) + " · " + uploadStepText(upload.Waiting)
+	u.task.cancel = func() {}
+	u.results["bilibili"] = &uploadResult{State: uploadConfirmed, elapsed: 39 * time.Second, DefaultCover: true}
+	u.results["douyin"] = &uploadResult{State: uploadActive, started: time.Now().Add(-24 * time.Second), Step: upload.Waiting}
+	frame("active", tt)
+	a.backgroundTasksOpen = false
+	frame("collapsed", tt)
+	a.backgroundTasksOpen = true
+	u.results["douyin"].State = uploadUncertain
+	u.results["douyin"].Title = a.uploadFieldsFor("douyin", u.track).title
+	a.setUploadOutcome(u)
+	v := uploadForTest(t, a, tracks[1].Name)
+	v.results["bilibili"] = &uploadResult{State: uploadFailed, problem: upload.ErrBilibiliSignInRequired}
+	v.results["douyin"] = &uploadResult{State: uploadConfirmed, elapsed: 42 * time.Second}
+	a.setUploadOutcome(v)
+	frame("attention", tt)
+	tt.SetDark(true)
+	frame("attention-dark", tt)
+	a.uploadAsk = &uploadAsk{track: u.track, upload: u, review: &uploadPlatforms[1]}
+	frame("review", tt)
+}

@@ -179,6 +179,7 @@ func (a *app) initViewState() {
 	a.updaterRev = ui.NewSignal(0)
 	a.queueOpen = ui.NewSignal(false)
 	a.volumeOpen = ui.NewSignal(false)
+	a.exportRev = ui.NewSignal(0)
 	a.accountOpen = ui.NewSignal(false)
 	a.speedOpen = ui.NewSignal(false)
 	a.voiceOpen = ui.NewSignal(false)
@@ -433,6 +434,7 @@ type app struct {
 	stagePalette    stagePaletteState
 	stageWeb        stageWebHost
 	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	exportRev       *ui.Signal[int]
 	stageVideoDraft stageVideoDraft
 	sharing         *shareDraft
 	queueOpen       *ui.Signal[bool]
@@ -552,6 +554,8 @@ type app struct {
 	shareListError      string
 	uploadAccounts      map[string]*uploadAccount
 	uploadAsk           *uploadAsk
+	uploadQueue         []*videoUpload
+	uploadHistoryPath   string
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -799,6 +803,7 @@ func Run() error {
 		a.pl.SetSpeed(a.settings.PlaybackSpeed)
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
+		a.restoreUploads(userDataDir("pending-uploads.json"))
 		a.pl.Changed = func() {
 			// 同步直接操作产生的状态变化，后台回调另由 post 包装同步。
 			a.syncPlayer()

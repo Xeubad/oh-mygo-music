@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -33,8 +34,10 @@ type stageVideoDraft struct {
 	height    int
 	// portrait 为真时输出竖屏 9:16；舞台仍按横屏渲染，编码时上下补虚化背景。
 	portrait bool
-	// targets 为空时只导出，不发起投稿。
-	targets []string
+	// targets 是这次导出后要投稿的平台；空表示只导出不上传。
+	targets   []string
+	posts     map[string]uploadPostFields
+	retryTask *backgroundTask // 经过编码器下载确认后仍复用原卡。
 }
 
 func (a *app) openStageVideoExport(tr music.Track) {
@@ -43,6 +46,7 @@ func (a *app) openStageVideoExport(tr music.Track) {
 		return
 	}
 	a.stageVideoDraft = a.stageVideoDraftFor(tr, false)
+	bump(a.exportRev)
 }
 
 // stageVideoDraftFor 取当前舞台的设置做导出草稿。直接导出（followStage）
@@ -108,7 +112,7 @@ func stageVideoLanguageLabel(language string) string {
 	return T("Bilingual")
 }
 
-func (a *app) stageVideoBackgroundButton(d *stageVideoDraft) ui.Element {
+func (a *app) stageVideoBackgroundButton(d *stageVideoDraft, choices *ui.Signal[int]) ui.Element {
 	bg := d.bg
 	if bg == "" {
 		bg = "latent"
@@ -119,6 +123,7 @@ func (a *app) stageVideoBackgroundButton(d *stageVideoDraft) ui.Element {
 			for _, item := range stageBackgrounds {
 				m.Item(T(item.label)).Radio(item.id == bg).OnClick(func() {
 					d.bg = item.id
+					bump(choices)
 				})
 			}
 		})
@@ -130,145 +135,163 @@ func (a *app) stageVideoDialog() {
 	if !ensureSignal(&d.open).Get() {
 		return
 	}
-	sz := c.Size().Get()
-	w, h := sz.Width, sz.Height
-	width := min(816, w-32)
+
 	p := a.pal
 	open := d.open
+	choices := ui.NewSignal(0)
+	expanded := ui.NewSignal(false)
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
-		panel.Style(s.Width(width), s.Height(min(620, h-32)), s.Padding(16, 20), s.Gap(12),
-			s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
-		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(T("Export Stage Video")).Style(s.FontSize(20), s.FontWeight(700))
-				label := d.track.Name
-				if artists := d.track.ArtistNames(); artists != "" {
-					label += " · " + artists
-				}
-				ui.Text(label).Style(s.FontSize(12.5), s.TextColor(p.muted), s.SingleLine(true))
-			})
-			iconButton(iconX, 18, p.muted, T("Close")).Key("close").OnClick(func() {
-				open.Set(false)
-			})
-		})
-		// 和律动设置用同一个带预览、可折叠分组的样式网格。
-		a.stageStyleGrid("video-styles", width, d.style, ui.NewSignal(false), func(id string) {
-			d.style = id
-		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-			a.stageVideoBackgroundButton(d)
-			ui.Text(T("Motion")).Style(s.FontSize(12.5), s.TextColor(p.muted))
-			for _, option := range []struct{ id, label string }{
-				{"gentle", "Gentle"}, {"lively", "Lively"}, {"", "Off"},
-			} {
-				button := pillButton(nil, T(option.label), p.sidebar, p.text).Key("video-motion-" + option.label).
-					Label(T(option.label))
-				if d.intensity == option.id {
-					button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
-				}
-				button.OnClick(func() {
-					d.intensity = option.id
-				})
-			}
-		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
-			// Switch 的 Label 只给辅助技术，视觉文字要自己排。
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(T("Beat effects")).Style(s.FontSize(12.5), s.TextColor(p.muted))
-				switchSetting(&d.beats, "", nil).Key("video-beats")
-			})
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(T("Lyrics")).Style(s.FontSize(12.5), s.TextColor(p.muted))
-				switchSetting(&d.lyrics, "", nil).Key("video-lyrics")
-			})
-			language := pillButton(iconDown, stageVideoLanguageLabel(d.language), p.sidebar, p.text).Key("video-language").
-				Label(T("Stage Language")).Disabled(!d.lyrics)
-			language.Menu(func(m *ui.Menu) {
-				for _, option := range stageLanguages {
-					item := m.Item(T(option.label)).Radio(stageVideoLanguageID(d.language) == stageVideoLanguageID(option.id))
-					if option.id == "translation" {
-						item.Subtitle(T("Use original lyrics when a translation is missing"))
+		ui.Dynamic(func() {
+			choices.Get()
+			a.settingsRev.Get()
+			sz := c.Size().Get()
+			width, h := min(816, sz.Width-32), sz.Height
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
+			panel.Style(s.Width(width), s.Height(min(620, h-32)), s.Padding(16, 20), s.Gap(12),
+				s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
+			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					ui.Text(T("Export Stage Video")).Style(s.FontSize(20), s.FontWeight(700))
+					label := d.track.Name
+					if artists := d.track.ArtistNames(); artists != "" {
+						label += " · " + artists
 					}
-					item.OnClick(func() { d.language = option.id })
+					ui.Text(label).Style(s.FontSize(12.5), s.TextColor(p.muted), s.SingleLine(true))
+				})
+				iconButton(iconX, 18, p.muted, T("Close")).Key("close").OnClick(func() {
+					open.Set(false)
+				})
+			})
+			// 和律动设置用同一个带预览、可折叠分组的样式网格。
+			a.stageStyleGrid("video-styles", width, d.style, expanded, func(id string) {
+				d.style = id
+				bump(choices)
+			})
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				a.stageVideoBackgroundButton(d, choices)
+				ui.Text(T("Motion")).Style(s.FontSize(12.5), s.TextColor(p.muted))
+				for _, option := range []struct{ id, label string }{
+					{"gentle", "Gentle"}, {"lively", "Lively"}, {"", "Off"},
+				} {
+					button := pillButton(nil, T(option.label), p.sidebar, p.text).Key("video-motion-" + option.label).
+						Label(T(option.label))
+					if d.intensity == option.id {
+						button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
+					}
+					button.OnClick(func() {
+						d.intensity = option.id
+						bump(choices)
+					})
 				}
 			})
-			ui.Spacer()
-			// 画幅先选：竖屏仍按横屏渲染，编码时再补成 9:16。
-			for _, option := range []struct {
-				portrait bool
-				label    string
-			}{{false, "Landscape"}, {true, "Portrait"}} {
-				label := T(option.label)
-				button := pillButton(nil, label, p.sidebar, p.text).Key("video-frame-" + option.label).
-					Label(label)
-				if d.portrait == option.portrait {
-					button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
+			ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
+				switchSetting(&d.beats, T("Beat effects"), nil).Key("video-beats")
+				switchSetting(&d.lyrics, T("Lyrics"), func() { bump(choices) }).Key("video-lyrics")
+				language := pillButton(iconDown, stageVideoLanguageLabel(d.language), p.sidebar, p.text).Key("video-language").
+					Label(T("Stage Language")).Disabled(!d.lyrics)
+				language.Menu(func(m *ui.Menu) {
+					for _, option := range stageLanguages {
+						item := m.Item(T(option.label)).Radio(stageVideoLanguageID(d.language) == stageVideoLanguageID(option.id))
+						if option.id == "translation" {
+							item.Subtitle(T("Use original lyrics when a translation is missing"))
+						}
+						item.OnClick(func() { d.language = option.id; bump(choices) })
+					}
+				})
+				ui.Spacer()
+				// 画幅先选：竖屏仍按横屏渲染，编码时再补成 9:16。
+				for _, option := range []struct {
+					portrait bool
+					label    string
+				}{{false, "Landscape"}, {true, "Portrait"}} {
+					label := T(option.label)
+					button := pillButton(nil, label, p.sidebar, p.text).Key("video-frame-" + option.label).
+						Label(label)
+					if d.portrait == option.portrait {
+						button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
+					}
+					portrait := option.portrait
+					button.OnClick(func() {
+						d.portrait = portrait
+						bump(choices)
+					})
 				}
-				portrait := option.portrait
-				button.OnClick(func() {
-					d.portrait = portrait
-				})
-			}
-			for _, option := range []struct {
-				height int
-				label  string
-			}{{1080, "1080p"}, {720, "720p"}} {
-				button := pillButton(nil, option.label, p.sidebar, p.text).Key("video-size-" + option.label).
-					Label(option.label)
-				if d.height == option.height {
-					button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
+				for _, option := range []struct {
+					height int
+					label  string
+				}{{1080, "1080p"}, {720, "720p"}} {
+					button := pillButton(nil, option.label, p.sidebar, p.text).Key("video-size-" + option.label).
+						Label(option.label)
+					if d.height == option.height {
+						button.Style(s.BorderWidth(1), s.BorderColor(p.accent))
+					}
+					button.OnClick(func() {
+						d.height = option.height
+						bump(choices)
+					})
 				}
-				button.OnClick(func() {
-					d.height = option.height
-				})
-			}
-		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
-			ui.Text(T("Upload to")).Style(s.FontSize(12.5), s.TextColor(p.muted))
-			for _, platform := range uploadPlatforms {
-				id := platform.id
-				checked := ui.NewSignal(uploadTargetChosen(d.targets, id))
-				ui.Checkbox(checked, platform.name).Key("video-upload-" + id).OnChange(func() {
-					d.targets = toggleUploadTarget(d.targets, id)
-				})
-			}
-		})
-		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Text(T("You can keep listening while it exports")).Style(s.FontSize(11.5), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-			ui.Button(T("Cancel")).Key("cancel").OnClick(func() {
-				open.Set(false)
 			})
-			ui.Button(T("Export")).Key("start").OnClick(func() {
-				a.beginStageVideoExport(*d)
-				open.Set(false)
+			ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
+				ui.Text(T("Upload to")).Style(s.FontSize(12.5), s.TextColor(p.muted))
+				for _, platform := range uploadPlatforms {
+					id := platform.id
+					checked := ui.NewSignal(uploadTargetChosen(d.targets, id))
+					ui.Checkbox(checked, T(platform.name)).Key("video-upload-" + id).OnChange(func() {
+						d.targets = toggleUploadTarget(d.targets, id)
+						bump(choices)
+					})
+					ui.Text(a.uploadAccountStatus(id, a.uploadAccount(id))).Style(s.FontSize(11.5), s.TextColor(p.muted))
+				}
+				ui.Spacer()
+				ui.Button(T("Accounts & Upload")).Key("upload-settings").Style(s.FontSize(12)).OnClick(a.openUploadSettings)
+			})
+			label, info := T("Export"), T("Save an MP4 locally. You can upload it later from Background Tasks.")
+			if len(d.targets) > 0 {
+				label, info = T("Continue"), T("Review your posts before exporting.")
+				if a.settings.UploadSkipPublicConfirm {
+					label, info = T("Export and publish"), Tf("The video will be public on %s straight away.", platformNames(d.targets))
+				}
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(info).Style(s.FontSize(12), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
+				ui.Button(T("Cancel")).Key("cancel").OnClick(func() { open.Set(false) })
+				ui.Button(label).Key("start").OnClick(func() {
+					a.beginStageVideoExport(*d)
+					open.Set(false)
+				})
 			})
 		})
 	})
-
-	d.open = open
 }
 
-// beginStageVideoExport 先让听众选保存位置，再把任务挂到后台；导出期间
-// 主播放器完全不被占用。
 func (a *app) beginStageVideoExport(d stageVideoDraft) {
 	ensureSignal(&a.stageVideoDraft.open).Set(false)
-	// 勾了投稿平台就先确认一次公开投递，用户可以在对话框里关掉以后的询问。
-	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
-		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {
-			d.targets = targets
-			a.exportStageVideoDraft(d)
-		}}
-		return
-	}
-	a.exportStageVideoDraft(d)
+	a.reviewStageVideoExport(d, "")
 }
 
-// exportStageVideoDraft 让听众选保存位置，再把任务挂到后台；导出期间
-// 主播放器完全不被占用。确认过公开投稿的调用也走到这里。
-func (a *app) exportStageVideoDraft(d stageVideoDraft) {
-	// 记住这次勾的平台，下次导出面板默认沿用。
-	a.setUploadTargets(d.targets)
+// 任务卡只写着「重试」，不能凭这次点击直接公开发布。确认时固定本次预览过的内容。
+func (a *app) reviewStageVideoExport(d stageVideoDraft, output string) {
+	run := func(targets []string) {
+		d.targets = targets
+		d.posts = a.uploadPostsFor(d.track, targets)
+		a.exportStageVideoDraft(d, output)
+	}
+	if len(d.targets) > 0 && (d.retryTask != nil || !a.settings.UploadSkipPublicConfirm) {
+		defer bump(a.exportRev)
+		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, canRemember: d.retryTask == nil, run: run}
+		return
+	}
+	run(d.targets)
+}
+
+func (a *app) exportStageVideoDraft(d stageVideoDraft, previousOutput string) {
+	// 重试可以沿用空闲路径。如果已有其他成片占用，重新选择，不能静默覆盖。
+	if previousOutput != "" {
+		if _, err := os.Stat(previousOutput); os.IsNotExist(err) {
+			a.startStageVideoTask(d, previousOutput)
+			return
+		}
+	}
 	output, err := a.pickStageVideoOutput(d.track)
 	if err != nil {
 		a.toast = T("Could not choose where to save")
@@ -277,6 +300,8 @@ func (a *app) exportStageVideoDraft(d stageVideoDraft) {
 	if output == "" {
 		return
 	}
+	// 记住这次勾的平台，下次导出面板默认沿用。
+	a.setUploadTargets(d.targets)
 	a.settings.StageVideoLanguage = stageVideoLanguageID(d.language)
 	if err := a.settings.save(); err != nil {
 		log.Printf("stage video: saving the language: %v", err)
@@ -288,7 +313,7 @@ func stageVideoOptionsOf(d stageVideoDraft) stageVideoOptions {
 	return stageVideoOptions{
 		style: d.style, bg: d.bg, intensity: d.intensity,
 		language: d.language, beats: d.beats, lyrics: d.lyrics, height: d.height,
-		targets: d.targets, portrait: d.portrait,
+		targets: d.targets, posts: d.posts, portrait: d.portrait,
 	}
 }
 
@@ -305,6 +330,7 @@ func (a *app) startStageVideoTask(d stageVideoDraft, output string) {
 	// 编码器要下载时先问用户，不在后台悄悄拉 80MB。
 	if output != "" && !a.stageVideoFFmpegReady() {
 		a.stageVideoDownload = &stageVideoPending{draft: d, output: output}
+		bump(a.exportRev)
 		return
 	}
 	a.beginStageVideoTask(d, output)
@@ -321,67 +347,83 @@ func (a *app) stageVideoFFmpegReady() bool {
 }
 
 func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
-	task := a.newBackgroundTask(d.track.Name, T("Stage video"))
+	defer bump(a.tasksRev)
+	if a.stageVideo != nil {
+		a.toast = T("A stage video is already exporting")
+		return
+	}
+	task := d.retryTask
+	if task == nil {
+		task = a.newBackgroundTask(d.track.Name, T("Stage video"))
+		d.retryTask = task
+	} else {
+		if task.removed || task.state != backgroundTaskFailed || task.upload != nil {
+			return
+		}
+		task.generation++
+		task.state, task.retry = backgroundTaskRunning, nil
+	}
+	generation := task.generation
 	task.status = T("Preparing…")
 	job, err := startStageVideoFunc(a, d.track, output, stageVideoOptionsOf(d))
 	if err != nil {
-		task.update(task.generation, backgroundTaskFailed, T("Could not start the export"))
-		task.retry = func() { a.startStageVideoTask(d, output) }
+		a.failStageVideoTask(d, output, T("Could not start the export"))
 		a.toast = T("Could not start the export")
 		return
 	}
 	job.task = task
+	if job.status == "" {
+		job.status = T("Preparing…")
+	}
 	task.status = job.status
 	task.cancel = func() {
-		if task.update(task.generation, backgroundTaskCanceled, T("Canceled")) {
+		if task.update(generation, backgroundTaskCanceled, T("Canceled")) {
 			a.stopStageVideo(job)
 		}
-	}
-	task.actions = []backgroundTaskAction{
-		{label: T("Open"), run: func() { _ = mygo.Shell.OpenPath(output) }},
-		{label: T("Show in Folder"), run: func() { showDownloadedFile(output) }},
-		// 导出时没勾投稿，也能在这里补传本次结果。
-		{label: T("Upload"), run: func() { a.requestStageVideoUpload(job) }},
 	}
 }
 
 func (a *app) updateStageVideoTask(job *stageVideoJob) {
-	if job.task == nil || job.task.state != backgroundTaskRunning {
+	if job.task == nil || job.task.state != backgroundTaskRunning || job.task.removed || job.task.upload != nil {
 		return
 	}
 	if job.recordErr != nil {
-		job.task.update(job.task.generation, backgroundTaskFailed, T("Could not export the video"))
-		job.task.retry = func() { a.restartStageVideo(job) }
+		// 只保留导出配置，避免失败的卡片一直持有歌词、封面和整首频谱。
+		a.failStageVideoTask(retryStageVideoDraft(job), job.outputPath, T("Could not export the video"))
 		return
 	}
 	if job.recordDone != nil {
 		job.task.status = job.status
+		bump(a.tasksRev)
 		return
 	}
-	// 导出成功后如果勾了投稿平台，同一张卡接着传；传完才结案。
-	if job.uploading {
-		job.task.status = job.uploadStatus
+	// 从这里起不再持有舞台场景和音频。补投和重试只使用导出的 MP4。
+	u := a.attachVideoUpload(job.task, job.track, job.outputPath, job.cover)
+	if len(job.options.targets) == 0 {
+		job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
 		return
 	}
-	if !job.uploaded && len(job.options.targets) > 0 {
-		a.beginStageVideoUpload(job, job.options.targets)
-		return
-	}
-	if job.uploaded {
-		job.task.update(job.task.generation, backgroundTaskSucceeded, job.uploadStatus)
-		return
-	}
-	job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
+	a.queueUpload(u, job.options.targets, job.options.posts)
 }
 
-func (a *app) restartStageVideo(job *stageVideoJob) {
-	d := stageVideoDraft{
-		track: job.track, style: job.options.style, bg: job.options.bg,
-		intensity: job.options.intensity, language: job.options.language,
-		beats: job.options.beats, lyrics: job.options.lyrics, height: job.options.height,
-		targets: job.options.targets, portrait: job.options.portrait,
+func (a *app) failStageVideoTask(d stageVideoDraft, output, status string) {
+	defer bump(a.tasksRev)
+	task := d.retryTask
+	generation := task.generation
+	task.update(generation, backgroundTaskFailed, status)
+	task.retry = func() {
+		if task.removed || task.generation != generation || task.state != backgroundTaskFailed || a.uploadAsk != nil {
+			return
+		}
+		a.reviewStageVideoExport(d, output)
 	}
-	a.startStageVideoTask(d, job.outputPath)
+}
+
+func retryStageVideoDraft(job *stageVideoJob) stageVideoDraft {
+	o := job.options
+	return stageVideoDraft{track: job.track, style: o.style, bg: o.bg, intensity: o.intensity,
+		language: o.language, beats: o.beats, lyrics: o.lyrics, height: o.height, portrait: o.portrait,
+		targets: o.targets, retryTask: job.task}
 }
 
 // stageVideoDownloadDialog 在下载编码器前问用户一次，说明大小和来源。
@@ -402,11 +444,11 @@ func (a *app) stageVideoDownloadDialog() {
 		ui.Text(T("Downloads from a mirror when one answers, and checks the file with SHA-256.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 		ui.Row().Style(s.Gap(10), s.Justify(s.End), s.Margin(8, 0, 0, 0)).Children(func() {
 			pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-				a.stageVideoDownload = nil
+				open.Set(false)
 			})
 			pillButton(nil, T("Download and Export"), p.accent, p.onAccent).Key("download").OnClick(func() {
 				d, out := pending.draft, pending.output
-				a.stageVideoDownload = nil
+				open.Set(false)
 				a.beginStageVideoTask(d, out)
 			})
 		})

@@ -45,6 +45,7 @@ type backgroundTask struct {
 	cancel        func()
 	retry         func()
 	retryLabel    string // 为同屏多个重试按钮提供稳定的无头测试和辅助技术名称。
+	upload        *videoUpload
 	failureAction *backgroundTaskAction
 	actions       []backgroundTaskAction
 }
@@ -134,6 +135,9 @@ func (a *app) removeBackgroundTask(task *backgroundTask) {
 		}
 	}
 	a.saveDownloads()
+	if task.upload != nil {
+		a.saveUploads()
+	}
 	if len(a.backgroundTasks) == 0 {
 		a.backgroundTasksOpen = false
 	}
@@ -143,6 +147,8 @@ func (a *app) stopBackgroundTasks() {
 	// 先保留运行中的快照；取消后的迟到回调不得把退出记录清成空列表。
 	a.saveDownloads()
 	a.downloads.history = false
+	// 退出后不再启动下一项，磁盘保留最后一次提交前的记录。
+	a.uploadQueue = nil
 	a.downloads.pending = nil
 	for _, task := range a.backgroundTasks {
 		task.removed = true
@@ -222,13 +228,21 @@ func backgroundTaskCountSummary(counts [4]int) string {
 	return strings.Join(parts, " · ")
 }
 
-// backgroundTaskRep 挑一个最能说明情况的任务放进收起胶囊。
+// 优先显示实际运行中的任务，避免后入队的卡片遮住当前平台的进度。
 func (a *app) backgroundTaskRep() *backgroundTask {
 	for _, state := range backgroundTaskGroupOrder {
+		var waiting *backgroundTask
 		for _, task := range a.backgroundTasks {
-			if task.state == state {
+			if task.state != state {
+				continue
+			}
+			if !task.waiting {
 				return task
 			}
+			waiting = task
+		}
+		if waiting != nil {
+			return waiting
 		}
 	}
 	return nil
@@ -291,13 +305,24 @@ func (a *app) backgroundTasksView() {
 		contentHeight += 20
 		for _, task := range group.tasks {
 			contentHeight += 76
+			if task.upload != nil {
+				contentHeight += float32(8 + len(task.upload.results)*28)
+			}
 			// 运行中的分享多一条进度条，估算高度要把它算进去，否则会被滚动区裁掉。
 			if task.progress != nil && task.state == backgroundTaskRunning {
 				contentHeight += 10
 			}
 		}
 	}
-	panelHeight := min(float32(480), max(float32(120), contentHeight+86))
+	// 没有可清理的记录或下载入口时，任务列表用满底部空间。
+	counts := a.backgroundTaskCounts()
+	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
+	showFooter := terminal > 0 || len(a.downloads.tasks) > 0
+	fixedHeight := float32(47) // 标题和分隔线
+	if showFooter {
+		fixedHeight += 41
+	}
+	panelHeight := min(float32(480), max(float32(120), contentHeight+fixedHeight))
 	panelHeight = min(panelHeight, available)
 	ui.Column().Key("background-tasks").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Align(s.Stretch), s.Radius(16), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline), s.Overflow(s.Clip)).Children(func() {
 		ui.ButtonBase().Key("background-task-toggle").Style(s.Height(46), s.Padding(0, 16, 0, 16), s.Align(s.Center), s.Gap(10)).Label(label).OnClick(func() {
@@ -314,7 +339,7 @@ func (a *app) backgroundTasksView() {
 			ui.Icon(iconDown).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.muted))
 		})
 		ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
-		ui.ScrollView().Key("background-task-list").TrackScroll(a.taskScroll).Style(s.Height(max(0, panelHeight-86))).Children(func() {
+		ui.ScrollView().Key("background-task-list").TrackScroll(a.taskScroll).Style(s.Height(max(0, panelHeight-fixedHeight))).Children(func() {
 			// 拉伸到面板宽度：进度条是没有内容宽度的盒子，父级不拉伸就会宽 0。
 			ui.Column().Style(s.Align(s.Stretch)).Children(func() {
 				for groupIndex, group := range groups {
@@ -322,7 +347,16 @@ func (a *app) backgroundTasksView() {
 						ui.Box().Style(s.Height(1), s.Background(a.pal.hairline), s.Margin(0, 14))
 					}
 					ui.Row().Style(s.Height(20), s.Padding(0, 14, 0, 14), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(backgroundTaskStateLabel(group.state)).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(a.pal.muted))
+						label := backgroundTaskStateLabel(group.state)
+						if group.state == backgroundTaskFailed {
+							for _, t := range group.tasks {
+								if t.upload != nil {
+									label = T("Needs attention")
+									break
+								}
+							}
+						}
+						ui.Text(label).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(a.pal.muted))
 						ui.Text(fmt.Sprint(len(group.tasks))).Style(s.FontSize(10.5), s.TextColor(a.pal.faint))
 					})
 					for index, task := range group.tasks {
@@ -334,8 +368,10 @@ func (a *app) backgroundTasksView() {
 				}
 			})
 		})
-		ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
-		a.backgroundTaskFooter()
+		if showFooter {
+			ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
+			a.backgroundTaskFooter(terminal)
+		}
 	})
 }
 
@@ -347,6 +383,9 @@ func (a *app) backgroundTaskCollapsedPill() {
 		if rep != nil {
 			a.backgroundTaskIcon(rep, 14)
 			line := backgroundTaskStateLabel(rep.state)
+			if rep.upload != nil && rep.state == backgroundTaskFailed {
+				line = T("Needs attention")
+			}
 			if rep.title != "" {
 				line += " · " + rep.title
 			}
@@ -359,14 +398,16 @@ func (a *app) backgroundTaskCollapsedPill() {
 		})
 		ui.Icon(iconDown).Style(s.Width(13), s.Height(13), s.TextColor(a.pal.muted)).Style(s.Rotate(180))
 	})
-	if summary := backgroundTaskCountSummary(counts); summary != "" {
+	summary := backgroundTaskCountSummary(counts)
+	if rep != nil && rep.upload != nil {
+		summary = rep.status
+	}
+	if summary != "" {
 		ui.Text(summary).Style(s.FontSize(11.5), s.TextColor(a.pal.muted), s.SingleLine(true), s.PaddingStart(22), s.MinWidth(0))
 	}
 }
 
-func (a *app) backgroundTaskFooter() {
-	counts := a.backgroundTaskCounts()
-	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
+func (a *app) backgroundTaskFooter(terminal int) {
 	ui.Row().Style(s.Height(40), s.Padding(0, 16, 0, 16), s.Align(s.Center)).Children(func() {
 		if terminal > 0 {
 			ui.ButtonBase().Key("clear-completed").
@@ -390,7 +431,7 @@ func (a *app) backgroundTaskFooter() {
 func (a *app) clearCompletedTasks() {
 	snapshot := append([]*backgroundTask(nil), a.backgroundTasks...)
 	for _, task := range snapshot {
-		if task.state != backgroundTaskRunning {
+		if task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled {
 			a.removeBackgroundTask(task)
 		}
 	}
@@ -405,6 +446,10 @@ func (a *app) backgroundTaskIcon(task *backgroundTask, size float32) {
 	case task.state == backgroundTaskSucceeded:
 		ui.Icon(iconCheck).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.accent))
 	case task.state == backgroundTaskFailed:
+		if task.upload != nil {
+			ui.Icon(iconQueue).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.accent))
+			return
+		}
 		ui.Icon(iconX).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.accent))
 	default:
 		ui.Icon(iconX).Style(s.Width(size), s.Height(size), s.TextColor(a.pal.muted))
@@ -432,6 +477,10 @@ func (a *app) backgroundTaskCard(task *backgroundTask) {
 				})
 			}
 		})
+		if task.upload != nil {
+			a.uploadCard(task.upload)
+			return
+		}
 		ui.Row().Style(s.Height(25), s.Padding(0, 38), s.Align(s.Center), s.Gap(6)).Children(func() {
 			color := a.pal.muted
 			if task.state == backgroundTaskFailed {

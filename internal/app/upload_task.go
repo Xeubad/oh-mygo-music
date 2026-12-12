@@ -1,31 +1,22 @@
 package app
 
 import (
-	"context"
-	"errors"
-	"log"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"time"
-
-	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
-	"mygo-music/internal/upload"
 )
-
-// errUploadFailed 表示所有平台都没传上去，导出文件本身不受影响。
-var errUploadFailed = errors.New("upload: every platform failed")
 
 // uploadAsk 是一次等用户确认公开投稿的上传；确认后才真正开始。
 type uploadAsk struct {
-	track   music.Track
-	targets []string
-	run     func(targets []string)
+	track       music.Track
+	targets     []string
+	canRemember bool
+	remember    bool
+	review      *uploadPlatform
+	upload      *videoUpload
+	run         func(targets []string)
 }
 
 // uploadPreset 是一个平台写死在设置里的投稿预设：标题模板、简介、标签。
@@ -108,12 +99,10 @@ func (a *app) uploadTargets() []string {
 	if stored == "none" {
 		return nil
 	}
-	if stored != "" {
-		return strings.Split(stored, ",")
-	}
+	selected := strings.Split(stored, ",")
 	var ids []string
 	for _, platform := range uploadPlatforms {
-		if a.settings.UploadSignedIn[platform.id] {
+		if stored != "" && slices.Contains(selected, platform.id) || stored == "" && a.settings.UploadSignedIn[platform.id] {
 			ids = append(ids, platform.id)
 		}
 	}
@@ -157,62 +146,6 @@ func (a *app) setUploadTargets(ids []string) {
 	a.changed()
 }
 
-// uploadFileFunc 可被 UI 测试替换，避免无窗口的测试里去开 WebView。
-var uploadFileFunc = uploadExportedVideo
-
-// uploadExportedVideo 用一个隐藏窗口把导出的视频发到各平台。
-// 每个平台独立成败：一个失败不影响另一个，也都不影响已经导出的文件。
-func uploadExportedVideo(video string, cover []byte, targets []string, posts map[string]uploadPostFields) (done, failed []string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
-	defer cancel()
-	coverPath := ""
-	if len(cover) > 0 {
-		path := filepath.Join(os.TempDir(), "mygo-upload-cover.png")
-		if writeErr := os.WriteFile(path, cover, 0o600); writeErr != nil {
-			log.Printf("upload: writing the cover: %v", writeErr)
-		} else {
-			coverPath = path
-			defer os.Remove(path)
-		}
-	}
-	// 投稿窗口平时隐藏；设了 MYGO_UPLOAD_HEADFUL 就显示出来，
-	// 方便盯着自动化走完每一步，卡住时能直接看到停在哪个页面。
-	w := mygo.NewWindow(mygo.WindowOptions{
-		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
-		Page: mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
-	})
-	defer w.Destroy()
-	for _, target := range targets {
-		fields := posts[target]
-		started := time.Now()
-		log.Printf("upload: %s: starting", platformName(target))
-		switch target {
-		case "bilibili":
-			post := upload.BilibiliPost{Video: video, Title: fields.title, Tags: fields.tags, Description: fields.description, Cover: coverPath}
-			if pubErr := upload.PublishBilibili(ctx, w, post); pubErr != nil {
-				log.Printf("upload: bilibili: failed after %s: %v", time.Since(started).Round(time.Second), pubErr)
-				failed = append(failed, platformName(target))
-				continue
-			}
-		case "douyin":
-			post := upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags}
-			if pubErr := upload.PublishDouyin(ctx, w, video, post); pubErr != nil {
-				log.Printf("upload: douyin: failed after %s: %v", time.Since(started).Round(time.Second), pubErr)
-				failed = append(failed, platformName(target))
-				continue
-			}
-		default:
-			continue
-		}
-		log.Printf("upload: %s: done in %s", platformName(target), time.Since(started).Round(time.Second))
-		done = append(done, platformName(target))
-	}
-	if len(done) == 0 && len(failed) > 0 {
-		return nil, failed, errUploadFailed
-	}
-	return done, failed, nil
-}
-
 // uploadHeadful 报告是否显示投稿窗口。调试自动化时设 MYGO_UPLOAD_HEADFUL=1，
 // 正常播放时窗口保持隐藏，不打断听歌。
 func uploadHeadful() bool {
@@ -241,117 +174,21 @@ func platformNames(ids []string) string {
 	return strings.Join(names, ", ")
 }
 
-// uploadResultText 是任务卡结案时的一句话：传到哪了、哪个失败了。
-func uploadResultText(done, failed []string) string {
-	if len(done) == 0 && len(failed) == 0 {
-		return T("Video exported")
-	}
-	if len(failed) == 0 {
-		return Tf("Uploaded to %s", platformNames(done))
-	}
-	if len(done) == 0 {
-		return Tf("Could not upload to %s", platformNames(failed))
-	}
-	return Tf("Uploaded to %s, but not %s", platformNames(done), platformNames(failed))
-}
-
-// requestStageVideoUpload 是完成卡上的「上传」：给本次导出补一次投稿。
-func (a *app) requestStageVideoUpload(job *stageVideoJob) {
-	targets := a.uploadTargets()
-	if len(targets) == 0 {
-		a.toast = T("Choose where to upload in the settings first")
+// 补投和失败重试都明确选择平台。已提交或待核对的目标不能再次提交。
+func (a *app) requestStageVideoUpload(u *videoUpload) {
+	if u.task.removed || u.task.state == backgroundTaskRunning || a.uploadAsk != nil {
 		return
 	}
-	start := func(chosen []string) { a.startUploadTask(job, chosen) }
-	if a.settings.UploadSkipPublicConfirm {
-		start(targets)
-		return
-	}
-	a.uploadAsk = &uploadAsk{track: job.track, targets: targets, run: start}
-}
-
-// beginStageVideoUpload 把已导出的视频交给后台上传，并让同一张任务卡继续显示进度。
-func (a *app) beginStageVideoUpload(job *stageVideoJob, targets []string) {
-	job.uploading = true
-	job.uploadStatus = T("Uploading…")
-	if job.task != nil {
-		job.task.status = job.uploadStatus
-	}
-	video, cover, posts := job.outputPath, job.cover, a.uploadPostsFor(job.track, targets)
-	go func() {
-		done, failed, err := uploadFileFunc(video, cover, targets, posts)
-		if err != nil {
-			log.Printf("upload: %v", err)
+	var targets []string
+	for _, p := range uploadPlatforms {
+		if r := u.results[p.id]; r != nil && r.retryable() {
+			targets = append(targets, p.id)
 		}
-		a.post(func() {
-			job.uploading, job.uploaded = false, true
-			job.uploadStatus = uploadResultText(done, failed)
-			a.updateStageVideoTask(job)
-		})
-	}()
-}
-
-// startUploadTask 为单独补传开一张新任务卡，不依赖导出卡还在不在。
-func (a *app) startUploadTask(job *stageVideoJob, targets []string) {
-	task := a.newBackgroundTask(job.track.Name, T("Upload"))
-	task.status = T("Uploading…")
-	video, cover, posts := job.outputPath, job.cover, a.uploadPostsFor(job.track, targets)
-	go func() {
-		done, failed, err := uploadFileFunc(video, cover, targets, posts)
-		if err != nil {
-			log.Printf("upload: %v", err)
-		}
-		a.post(func() {
-			status := uploadResultText(done, failed)
-			if len(done) == 0 && len(failed) > 0 {
-				task.update(task.generation, backgroundTaskFailed, status)
-				return
-			}
-			task.update(task.generation, backgroundTaskSucceeded, status)
-		})
-	}()
-}
-
-// uploadAskDialog 在公开投稿前问一次，用户可以顺手关掉以后的询问。
-func (a *app) uploadAskDialog() {
-	ask := a.uploadAsk
-	if ask == nil {
-		return
 	}
-	p := a.pal
-	remember := ui.NewSignal(false)
-	names := make([]string, 0, len(ask.targets))
-	for _, id := range ask.targets {
-		names = append(names, T(platformName(id)))
-	}
-	open := ui.NewSignal(true)
-	ui.DialogBase(open, func(backdrop, panel ui.Element) {
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.5)))
-		panel.Style(s.Width(420), s.Padding(18, 20), s.Gap(12), s.Radius(16),
-			s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
-		ui.Text(T("Publish this video?")).Style(s.FontSize(17), s.FontWeight(700))
-		ui.Text(Tf("The video will be public on %s straight away.", strings.Join(names, ", "))).
-			Style(s.FontSize(12.5), s.TextColor(p.muted), s.LineHeight(1.5))
-		ui.Checkbox(remember, T("Don't ask again")).Key("upload-ask-remember").
-			Style(s.FontSize(12.5))
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-			ui.Button(T("Cancel")).Key("upload-ask-cancel").OnClick(func() {
-				open.Set(false)
-			})
-			ui.Button(T("Publish")).Key("upload-ask-go").OnClick(func() {
-				if remember.Peek() {
-					a.settings.UploadSkipPublicConfirm = true
-					a.changed()
-				}
-				ask.run(ask.targets)
-				open.Set(false)
-			})
-		})
-	})
-
-	ui.Watch(open.Get, func(show, _ bool) {
-		if !show && a.uploadAsk == ask {
-			a.uploadAsk = nil
+	defer bump(a.exportRev)
+	a.uploadAsk = &uploadAsk{track: u.track, upload: u, targets: targets, run: func(chosen []string) {
+		if !u.task.removed && u.task.state != backgroundTaskRunning {
+			a.queueUpload(u, chosen, a.uploadPostsFor(u.track, chosen))
 		}
-	})
+	}}
 }

@@ -14,6 +14,51 @@ import (
 	"mygo-music/internal/player"
 )
 
+// 过去节拍收到的音频位置始终为零，且准备耗时会让短片的歌词直接跳到末尾。
+func TestStageVideoClockFollowsOutputFrames(t *testing.T) {
+	job := &stageVideoJob{epoch: 7, levels: make([][player.Bands]float32, 46)}
+	job.levels[45][0] = 0.75
+	first := job.frameClock(0)
+	if first.Pos != 0 || first.Media != 0 || first.Rate != 0 {
+		t.Fatal("the renderer clock can advance during preparation")
+	}
+	mid := job.frameClock(45)
+	if !mid.Playing || mid.Epoch != job.epoch || mid.Media != 1.5 || mid.Pos != mid.Media || len(mid.Levels) == 0 || mid.Levels[0] != 0.75 {
+		t.Fatalf("lyrics, beat position and spectrum disagree: %+v", mid)
+	}
+	if next := job.frameClock(60); next.Media != 2 || next.Pos != 2 || len(next.Levels) != 0 {
+		t.Fatalf("short spectrum stalled the clock or repeated a beat: %+v", next)
+	}
+}
+
+// 没有频谱时不会发起分析，正常发起时要等到舞台明确通知就绪，不能光凭磁盘有缓存就录制。
+func TestStageVideoAnalysisWaitsOnlyWhenRequested(t *testing.T) {
+	a := newTestApp()
+	a.stageWeb.beats.dir = t.TempDir()
+	job := &stageVideoJob{track: song("1", "demo"), options: stageVideoOptions{beats: true}, out: make(chan stageWebUpdate, 2)}
+	job.setAudioPath("tone.wav")
+	a.stageVideo = job
+	defer a.stopStageVideo(job)
+	a.pushStageVideoScene(job)
+	if !job.analysisReady || job.analysisTimer != nil {
+		t.Fatal("waiting for an analysis that was never requested")
+	}
+	key := a.stageSong(&job.track).key
+	if err := os.WriteFile(filepath.Join(a.stageWeb.beats.dir, key+".json"), []byte(`{"beats":[0.5]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job.analysisReady = false
+	job.levels = make([][player.Bands]float32, 1)
+	a.pushStageVideoScene(job)
+	if job.analysisReady || job.analysisTimer == nil {
+		t.Fatal("started before the stage applied its cached beats")
+	}
+	a.stageVideoAction(job, "analysis-ready", job.epoch, nil)
+	if !job.analysisReady || job.analysisTimer != nil {
+		t.Fatal("renderer confirmation left the analysis timer running")
+	}
+}
+
 // 准备阶段要把音源的文件下载到临时目录，再算出整首的离线频谱；这是导出
 // 画面有律动、且不占用播放器的前提。
 func TestPrepareStageVideoAnalyzesAudio(t *testing.T) {
