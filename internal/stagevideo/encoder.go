@@ -36,7 +36,8 @@ func pickStageVideoCodec(list string) string {
 // 画面等比缩到宽度、上下用同一帧放大模糊后的背景填满，不留黑边。
 func stageVideoFilter(width, height int) string {
 	if width >= height {
-		return fmt.Sprintf("scale=%d:%d:flags=lanczos", width, height)
+		// 缩放会用非方形像素保留截图的微小尺寸偏差，输出应严格按所选画幅显示。
+		return fmt.Sprintf("scale=%d:%d:flags=lanczos,setsar=1", width, height)
 	}
 	// 背景先缩成 1/8 再模糊、放回原尺寸：够糊，也省掉全尺寸高斯模糊的开销。
 	smallWidth, smallHeight := width/8, height/8

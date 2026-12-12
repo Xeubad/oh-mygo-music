@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"math"
 	"os"
 	"os/exec"
@@ -27,13 +29,15 @@ func TestPickStageVideoCodec(t *testing.T) {
 	}
 }
 
-// 编码器要把采样器写出的 JPEG 和音频合成一个能解码的 MP4。
-// 需要真实的 ffmpeg 和一组现成帧，只在环境变量指定时运行。
+// 回归：WebView 有时少截一列，横屏视频编码后仍应是方形像素且可以解码。
 func TestEncoderWritesMP4(t *testing.T) {
 	ffmpeg := os.Getenv("MM_FFMPEG")
-	frames := os.Getenv("MM_STAGEVIDEO_FRAMES")
-	if ffmpeg == "" || frames == "" {
-		t.Skip("set MM_FFMPEG and MM_STAGEVIDEO_FRAMES to run the encoder test")
+	if ffmpeg == "" {
+		t.Skip("set MM_FFMPEG to run the encoder test")
+	}
+	var frame bytes.Buffer
+	if err := jpeg.Encode(&frame, image.NewRGBA(image.Rect(0, 0, 639, 360)), nil); err != nil {
+		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	audio := filepath.Join(dir, "tone.wav")
@@ -45,13 +49,8 @@ func TestEncoderWritesMP4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 30; i++ {
-		data, err := os.ReadFile(filepath.Join(frames, fmt.Sprintf("%03d.jpg", i)))
-		if err != nil {
-			encoder.Kill()
-			t.Fatal(err)
-		}
-		if err := encoder.Write(data); err != nil {
+	for range 30 {
+		if err := encoder.Write(frame.Bytes()); err != nil {
 			encoder.Kill()
 			t.Fatal(err)
 		}
@@ -64,9 +63,13 @@ func TestEncoderWritesMP4(t *testing.T) {
 		t.Fatalf("output: %v, size %d", err, info.Size())
 	}
 	// 让 ffmpeg 自己解一遍，确认容器和两条轨道都完整。
-	check := exec.Command(ffmpeg, "-v", "error", "-i", out, "-f", "null", "-")
-	if data, err := check.CombinedOutput(); err != nil {
+	check := exec.Command(ffmpeg, "-hide_banner", "-nostats", "-i", out, "-f", "null", "-")
+	data, err := check.CombinedOutput()
+	if err != nil {
 		t.Fatalf("decoding the output failed: %v: %s", err, data)
+	}
+	if !bytes.Contains(data, []byte("640x360 [SAR 1:1 DAR 16:9]")) {
+		t.Fatalf("landscape output lost its 16:9 aspect ratio: %s", data)
 	}
 	t.Logf("encoded %s (%d bytes)", out, info.Size())
 }
