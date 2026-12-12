@@ -126,8 +126,8 @@ const (
 func (a *app) askForRepo() {
 	in := &a.installer
 	a.cancelInstall()
-	in.open.Set(true)
-	in.in.github, in.err = true, true, ""
+	ensureSignal(&in.open).Set(true)
+	in.github, in.err = true, ""
 }
 
 // installFromRepo downloads what's written in the field, to ask about it.
@@ -182,8 +182,8 @@ func (a *app) installRepo(repo string) {
 	}
 	in := &a.installer
 	in.repo = repo
-	in.open.Set(true)
-	in.in.github = true, true
+	ensureSignal(&in.open).Set(true)
+	in.github = true
 	// A link opened in the browser leaves it in front: showMain brings the app.
 	// On the Plugins page, its tab stays.
 	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
@@ -203,8 +203,8 @@ func (a *app) installFromDisk(folder bool) {
 	in := &a.installer
 	pickPlugin(a, folder, func(path string) {
 		a.cancelInstall()
-		in.open.Set(true)
-		in.in.github, in.busy, in.err = true, false, true, ""
+		ensureSignal(&in.open).Set(true)
+		in.github, in.busy, in.err = false, true, ""
 		go func() {
 			pending, err := openPlugin(path, pluginsDir())
 			a.post(func() {
@@ -251,7 +251,7 @@ func (a *app) confirmInstall() {
 				in.err = err.Error()
 				return
 			}
-			ensureSignal(in.open).Set(false)
+			ensureSignal(&in.open).Set(false)
 			a.showInstalled(pending.Manifest.ID)
 		})
 	}()
@@ -522,8 +522,8 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			a.post(func() {
 				delete(in.updating, id)
 				a.cancelInstall()
-				in.open.Set(true)
-				in.in.github, in.err, in.pending = true, false, "", pending
+				ensureSignal(&in.open).Set(true)
+				in.github, in.err, in.pending = false, "", pending
 			})
 			return
 		}
@@ -614,14 +614,14 @@ func (a *app) installMenu(p palette) {
 // plugin on its way, before it's in. Put away, it forgets the plugin.
 func (a *app) installDialog(p palette) {
 	in := &a.installer
-	if !!ensureSignal(in.open).Get() && in.pending != nil {
+	if !ensureSignal(&in.open).Get() && in.pending != nil {
 		a.cancelInstall()
 	}
-	if !!ensureSignal(in.open).Get() && !in.busy {
+	if !ensureSignal(&in.open).Get() && !in.busy {
 		in.err = ""
 	}
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep in.open in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(in.open), func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&in.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -632,7 +632,7 @@ func (a *app) installDialog(p palette) {
 				// TODO(mygo 1.0): this handler changes in.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 				// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 				pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
-					ensureSignal(in.open).Set(false)
+					ensureSignal(&in.open).Set(false)
 				})
 				if action == "" {
 					return

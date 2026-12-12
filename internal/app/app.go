@@ -31,15 +31,6 @@ func bump(s *ui.Signal[int]) {
 	}
 }
 
-// ensureSignal 惰性补上信号：状态结构按零值创建，第一次用到时才建。
-func ensureSignal[T any](sig *ui.Signal[T]) *ui.Signal[T] {
-	if sig == nil {
-		var zero T
-		sig = ui.NewSignal(zero)
-	}
-	return sig
-}
-
 // watchPlaybackClock 在播放时每秒推进一次 a.ps.pos，视图按秒更新即可。
 func (a *app) watchPlaybackClock() {
 	c := ui.Current()

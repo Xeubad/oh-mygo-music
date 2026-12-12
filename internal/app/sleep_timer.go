@@ -267,15 +267,15 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 		})
 	}
 	button.OnClick(func() {
-		if a.sleep.open.Get() && a.sleep.anchor == kind {
-			ensureSignal(a.sleep.open).Set(false)
+		if ensureSignal(&a.sleep.open).Get() && a.sleep.anchor == kind {
+			ensureSignal(&a.sleep.open).Set(false)
 		} else {
-			ensureSignal(a.sleep.open).Set(true)
+			ensureSignal(&a.sleep.open).Set(true)
 			a.sleep.anchor = kind
 			a.sleep.customError = ""
 		}
 	})
-	open := a.sleep.open.Get() && a.sleep.anchor == kind
+	open := ensureSignal(&a.sleep.open).Get() && a.sleep.anchor == kind
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(button, &open, func(panel ui.Element) {
@@ -283,7 +283,7 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("sleep-timer-popover")
 
 	if wasOpen && !open {
-		ensureSignal(a.sleep.open).Set(false)
+		ensureSignal(&a.sleep.open).Set(false)
 	}
 }
 

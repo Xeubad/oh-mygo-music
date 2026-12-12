@@ -43,7 +43,7 @@ func TestTrackSelectionWithoutDownloads(t *testing.T) {
 				t.Fatal("selection should distinguish source IDs and deduplicate repeated rows")
 			}
 			clickDownloadUI(t, tt, "Download Selected")
-			if a.downloadPrompt.open {
+			if ensureSignal(&a.downloadPrompt.open).Get() {
 				t.Fatal("download opened without downloadable tracks")
 			}
 			clickDownloadUI(t, tt, "Copy Track List")
@@ -302,8 +302,8 @@ func TestSongMenuDownloads(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.downloadPrompt.open || a.downloadPrompt.fileName != "AC_DC - Back in Black" {
-		t.Fatalf("unexpected download prompt state: open=%v fileName=%q", a.downloadPrompt.open, a.downloadPrompt.fileName)
+	if !ensureSignal(&a.downloadPrompt.open).Get() || a.downloadPrompt.fileName != "AC_DC - Back in Black" {
+		t.Fatalf("unexpected download prompt state: open=%v fileName=%q", ensureSignal(&a.downloadPrompt.open).Get(), a.downloadPrompt.fileName)
 	}
 	clickDownloadUI(t, tt, "Browse…")
 	until(t, ch, func() bool { return sameDownloadPath(a.downloadPrompt.folder, dir) })

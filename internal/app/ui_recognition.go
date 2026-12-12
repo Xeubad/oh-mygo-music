@@ -17,24 +17,23 @@ func (a *app) recognitionEntry() {
 		return
 	}
 	p := a.pal
+	open := ensureSignal(&a.recognition.open)
 	b := ui.ButtonBase().Key("recognize-song").Style(style.Height(32), style.Radius(9), style.Padding(0, 10, 0, 10), style.Gap(8), style.Align(style.Center), style.Margin(0, 0, 14, 0)).FocusRing(false).
 		Label(T("Listen for a song")).Tooltip(T("Recognize the song that's playing"))
-	if ensureSignal(a.recognition.open).Get() {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(style.Background(p.accent.Alpha(0.14))).Border(1, p.accent.Alpha(0.5))
-	} else {
-		// TODO(mygo 1.0): .Border is an attribute now: put s.BorderWidth(…), s.BorderColor(…) in the element's Style, given a signal or a function of the state
-		// TODO(mygo 1.0): .Background is an attribute now: put s.Background(…) in the element's Style, given a signal or a function of the state
-		b.Style(style.Background(p.hover)).Border(1, p.hairline)
-	}
-	b.Children(func() {
-		color := p.muted
-		if ensureSignal(a.recognition.open).Get() {
-			color = p.accent
+	// 界面只构建一次，开关高亮必须在样式绑定里读取信号。
+	b.Style(style.BorderWidth(1), style.Dynamic(func() style.Attr {
+		if open.Get() {
+			return style.Of(style.Background(p.accent.Alpha(0.14)), style.BorderColor(p.accent.Alpha(0.5)))
 		}
-		// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Icon(iconMic).Style(style.Width(15), style.Height(15), style.TextColor(color))
+		return style.Of(style.Background(p.hover), style.BorderColor(p.hairline))
+	}))
+	b.Children(func() {
+		ui.Icon(iconMic).Style(style.Width(15), style.Height(15), style.TextColor(func() style.Color {
+			if open.Get() {
+				return p.accent
+			}
+			return p.muted
+		}))
 		// TODO(mygo 1.0): .TextColor(p.text) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Text(T("Listen for a song")).Style(style.FontSize(12.5), style.TextColor(p.text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 	})
@@ -47,24 +46,25 @@ func (a *app) recognitionEntry() {
 // it found, or why it could not. Closing it by Esc, its backdrop or its
 // button stops the round, so no recorder outlives the panel.
 func (a *app) recognitionDialog() {
-	wasOpen := a.recognition.open
 	d := &a.recognition
 	p := a.pal
-	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(&d.open, func(backdrop, panel ui.Element) {
+	open := ensureSignal(&d.open)
+	// 关闭弹窗时停止录音，避免录音任务在面板消失后继续运行。
+	ui.Watch(open.Get, func(open, wasOpen bool) {
+		if wasOpen && !open && a.recognition.phase != recIdle {
+			a.stopRecognition()
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
-		panel.Style(style.Width(440)).Padding(20).Radius(18).Gap(12).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, style.RGBA(0, 0, 0, 0.4)).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
+		panel.Style(style.Width(440), style.Padding(20), style.Radius(18), style.Gap(12), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}), style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			ui.Column().Style(style.Gap(10)).Children(func() { a.recognitionBody(d) })
 		})
 	})
 
-	if wasOpen && !a.recognition.open {
-		a.stopRecognition()
-	}
 }
 
 // recognitionBody is what the panel shows for the round's phase.

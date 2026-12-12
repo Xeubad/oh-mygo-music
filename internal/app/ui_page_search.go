@@ -54,16 +54,17 @@ func (a *app) localSearchFor() *localSearchState {
 // toggleLocalSearch shows or puts away the page's find bar.
 func (a *app) toggleLocalSearch() {
 	s := a.localSearchFor()
-	if ensureSignal(s.open).Get() {
+	if ensureSignal(&s.open).Get() {
 		a.closeLocalSearch()
 		return
 	}
-	ensureSignal(s.open).Set(true)
+	ensureSignal(&s.open).Set(true)
 }
 
 func (a *app) closeLocalSearch() {
 	s := &a.localSearch
-	s.open, s.query, s.applied = false, "", ""
+	ensureSignal(&s.open).Set(false)
+	s.query, s.applied = "", ""
 }
 
 // filterTracks 返回 tracks 里与 query 匹配的歌；空查询返回原列表。

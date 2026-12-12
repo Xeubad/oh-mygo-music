@@ -39,7 +39,7 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 			if err != nil {
 				// 编辑页里发现分享已在服务端消失时直接按当前草稿重新准备；
 				// 任务卡上的快速复制只报告失败，避免用户没看到界面就重新上传。
-				if errors.Is(err, errShareUnavailable) && ensureSignal(draft.open).Get() {
+				if errors.Is(err, errShareUnavailable) && ensureSignal(&draft.open).Get() {
 					a.retryBackgroundShare(draft)
 					return
 				}
@@ -47,7 +47,7 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 				task.state, task.status = backgroundTaskFailed, T("Could not verify share. Retry or open to edit.")
 				task.retry = func() { a.retryBackgroundShare(draft) }
 				// 面板让出位置，失败任务卡和重试入口不被遮住。
-				ensureSignal(draft.open).Set(false)
+				ensureSignal(&draft.open).Set(false)
 				return
 			}
 			task.status = T("Online link ready")

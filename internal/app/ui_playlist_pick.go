@@ -70,7 +70,9 @@ func (a *app) openPlaylistPick(lib *library, pid string, tracks ...music.Track) 
 	if lib == nil || len(tracks) == 0 || !lib.can("addToPlaylist") {
 		return
 	}
-	a.playlistPick = playlistPickState{open: ui.NewSignal(true), lib: lib, pid: pid, tracks: slices.Clone(tracks)}
+	open := ensureSignal(&a.playlistPick.open)
+	a.playlistPick = playlistPickState{open: open, lib: lib, pid: pid, tracks: slices.Clone(tracks)}
+	open.Set(true)
 }
 
 // playlistPickChoices are the playlists the dialog offers for query: the listener's
@@ -108,17 +110,17 @@ func playlistHasTracks(lib *library, pl music.Playlist, tracks []music.Track) bo
 func (a *app) playlistPickView() {
 	c := ui.Current()
 	d := &a.playlistPick
-	if !!ensureSignal(d.open).Get() {
+	if !ensureSignal(&d.open).Get() {
 		return
 	}
 	lib := d.lib
 	if lib == nil || !a.pluginEnabled(lib) {
-		ensureSignal(d.open).Set(false) // 来源被停用或移除后，不再往它写
+		ensureSignal(&d.open).Set(false) // 来源被停用或移除后，不再往它写
 		return
 	}
 	p := a.pal
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 		sz := c.Size().Get()
@@ -133,7 +135,7 @@ func (a *app) playlistPickView() {
 		ui.Row().Key("title").Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text(T("Add to Playlist")).Style(s.FontSize(16), s.FontWeight(700), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
-			iconButton(iconX, 16, p.muted, T("Close")).Key("close").OnClick(func() { d.open = false })
+			iconButton(iconX, 16, p.muted, T("Close")).Key("close").OnClick(func() { ensureSignal(&d.open).Set(false) })
 		})
 		// TODO(mygo 1.0): ui.TextInput takes a signal in 1.0, not a pointer: keep d.query in a *ui.Signal and pass it
 		// TODO(mygo 1.0): Bind is gone: keep the element with .Ref(&el)
@@ -148,7 +150,7 @@ func (a *app) playlistPickView() {
 				shown++
 				if a.playlistPickRow(p, "new", iconPlus, "", T("New Playlist…"), "", false) {
 					tr := d.tracks[0]
-					ensureSignal(d.open).Set(false)
+					ensureSignal(&d.open).Set(false)
 					a.newPlaylist(&tr)
 				}
 			}
@@ -162,7 +164,7 @@ func (a *app) playlistPickView() {
 				if a.playlistPickRow(p, pl.ID, iconPlaylist, pl.ImageURL, pl.Name, note, added) {
 					pid := pl.ID
 					tracks := slices.Clone(d.tracks)
-					ensureSignal(d.open).Set(false)
+					ensureSignal(&d.open).Set(false)
 					if len(tracks) == 1 {
 						a.addTo(lib, pid, &tracks[0])
 					} else {

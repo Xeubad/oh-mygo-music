@@ -1035,7 +1035,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			}
 			ui.Column().Style(mygostyle.Padding(12, 16), mygostyle.Gap(10)).Children(func() {
 				a.mvLoginBody(p, T("Done"), func() {
-					a.mvLogin.open, a.mvLogin.inline = false, false
+					ensureSignal(&a.mvLogin.open).Set(false)
+					a.mvLogin.inline = false
 				})
 			})
 		})

@@ -52,7 +52,7 @@ func (a *app) view() {
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	a.updateStageControls(root)
 	// TODO(mygo 1.0): c.Focused(h) is gone: el.Focused() in a binding, or .OnFocus(fn), on the ui.Element itself
-	if !c.Focused(a.searchBox) && !a.commandPalette.open.Get() && !a.stagePanelOpen.Get() && (a.sharing == nil || !a.sharing.open.Get()) && !a.sleep.open.Get() && !a.recognition.open && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
+	if !c.Focused(a.searchBox) && !ensureSignal(&a.commandPalette.open).Get() && !a.stagePanelOpen.Get() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Get()) && !ensureSignal(&a.sleep.open).Get() && !ensureSignal(&a.recognition.open).Get() && a.playbackSwitch == nil && a.alternatives == nil && a.resourceComments == nil {
 		// Space plays and pauses wherever the focus is, as in Music. On
 		// the container around everything, it comes before a button the
 		// pointer focused, which would take Space as a click; on the
@@ -136,12 +136,12 @@ func (a *app) view() {
 	a.shareDialog()
 	a.downloadPromptDialog()
 	a.recognitionDialog()
-	a.playlistPickView()
+	ui.Show(ensureSignal(&a.playlistPick.open), a.playlistPickView)
 	a.roamConfigView()
 	// 行封面飞向播放栏，画在页面之上、命令面板之下。
 	a.coverFlightView()
 	// 命令面板画在所有页面和弹窗之上。
-	a.commandPaletteView()
+	ui.Show(ensureSignal(&a.commandPalette.open), a.commandPaletteView)
 	if a.wantSearchFocus {
 		a.wantSearchFocus = false
 		a.nowPlaying.Set(false)
@@ -160,7 +160,7 @@ func (a *app) view() {
 }
 
 func (a *app) shortcuts() {
-	if ensureSignal(a.commandPalette.open).Get() {
+	if ensureSignal(&a.commandPalette.open).Get() {
 		// TODO(mygo 1.0): c.OnShortcut is gone: ui.Shortcut(mods, key, fn), for as long as the component is shown; for the keys while the focus is inside an element, el.OnShortcut(mods, key, fn)
 		ui.Shortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
 		ui.Shortcut(0, ui.KeyEscape, a.closeCommandPalette)
@@ -170,7 +170,7 @@ func (a *app) shortcuts() {
 	if a.nowPlaying.Get() && a.npPane == paneStage && a.pl.Current() != nil {
 		ui.Shortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
-	if a.stagePanelOpen.Get() || (a.sharing.Get() != nil && a.sharing.open) || a.downloadPrompt.open || a.recognition.open || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
+	if a.stagePanelOpen.Get() || (a.sharing != nil && ensureSignal(&a.sharing.open).Get()) || ensureSignal(&a.downloadPrompt.open).Get() || ensureSignal(&a.recognition.open).Get() || a.playbackSwitch != nil || a.alternatives != nil || a.resourceComments != nil {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them

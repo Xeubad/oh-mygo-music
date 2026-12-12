@@ -70,7 +70,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		if existing != draft.backgroundTask && existing.key == taskKey &&
 			existing.state == backgroundTaskRunning && !existing.removed && existing.open != nil {
 			existing.open()
-			ensureSignal(a.sharing.open).Set(false)
+			ensureSignal(&a.sharing.open).Set(false)
 			existing.hidden = false
 			return
 		}
@@ -144,7 +144,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			return draft.exporting || len(draft.png) == 0 || draft.pngURL != a.shareCardURL(draft)
 		}},
 	}
-	ensureSignal(draft.open).Set(false)
+	ensureSignal(&draft.open).Set(false)
 	go func() {
 		defer cancel()
 		// 查询放在下载之前，重新打开面板或重启应用也能直接复用服务端的有效快照。
@@ -341,8 +341,8 @@ func (a *app) previewShareClip(draft *shareDraft) {
 		workerErr := ctx.Err()
 		a.post(func() {
 			// 被取消的试听不能改动主播放器，当前请求则使用载入期间调整过的边界。
-			if a.quitting || a.sharing != draft || !!ensureSignal(draft.open).Get() || serial != draft.clipPreviewSerial || err != nil || workerErr != nil {
-				if a.sharing == draft && ensureSignal(draft.open).Get() && serial == draft.clipPreviewSerial {
+			if a.quitting || a.sharing != draft || !ensureSignal(&draft.open).Get() || serial != draft.clipPreviewSerial || err != nil || workerErr != nil {
+				if a.sharing == draft && ensureSignal(&draft.open).Get() && serial == draft.clipPreviewSerial {
 					draft.clipPreviewLoading = false
 					draft.clipPreviewCancel = nil
 					draft.status = T("Could not preview clip")

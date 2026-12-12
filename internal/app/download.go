@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
@@ -213,8 +214,9 @@ func (a *app) openDownloadPrompt(items []downloadPromptItem, skipped int, batch 
 	if !batch && len(items) == 1 {
 		fileName = downloadBaseName(items[0].track.Name, items[0].track.ArtistNames(), naming)
 	}
+	open := ensureSignal(&a.downloadPrompt.open)
 	a.downloadPrompt = downloadPromptState{
-		open:        true,
+		open:        open,
 		generation:  a.downloadPrompt.generation + 1,
 		batch:       batch,
 		items:       items,
@@ -225,10 +227,11 @@ func (a *app) openDownloadPrompt(items []downloadPromptItem, skipped int, batch 
 		naming:      naming,
 		quality:     a.downloadQualitySelection(),
 	}
+	open.Set(true)
 }
 
 func (a *app) browseDownloadPromptFolder() {
-	if !a.downloadPrompt.open || a.quitting {
+	if !ensureSignal(&a.downloadPrompt.open).Get() || a.quitting {
 		return
 	}
 	gen := a.downloadPrompt.generation
@@ -239,7 +242,7 @@ func (a *app) browseDownloadPromptFolder() {
 		}
 		dir, err := downloadDir(picked)
 		a.post(func() {
-			if a.quitting || !a.downloadPrompt.open || a.downloadPrompt.generation != gen {
+			if a.quitting || !ensureSignal(&a.downloadPrompt.open).Get() || a.downloadPrompt.generation != gen {
 				return
 			}
 			if err != nil {
@@ -253,7 +256,7 @@ func (a *app) browseDownloadPromptFolder() {
 }
 
 func (a *app) confirmDownloadPrompt() {
-	if !a.downloadPrompt.open || a.quitting {
+	if !ensureSignal(&a.downloadPrompt.open).Get() || a.quitting {
 		return
 	}
 	p := a.downloadPrompt
@@ -285,7 +288,7 @@ func (a *app) confirmDownloadPrompt() {
 	if !p.batch && p.fileName != p.defaultName {
 		customName = customDownloadName(p.fileName)
 	}
-	a.downloadPrompt.open = false
+	ensureSignal(&a.downloadPrompt.open).Set(false)
 	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, p.naming, customName)
 }
 

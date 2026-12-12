@@ -129,7 +129,7 @@ func (a *app) stageVideoBackgroundButton(d *stageVideoDraft) ui.Element {
 func (a *app) stageVideoDialog() {
 	c := ui.Current()
 	d := &a.stageVideoDraft
-	if !!ensureSignal(d.open).Get() {
+	if !ensureSignal(&d.open).Get() {
 		return
 	}
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
@@ -279,7 +279,7 @@ func (a *app) stageVideoDialog() {
 // beginStageVideoExport 先让听众选保存位置，再把任务挂到后台；导出期间
 // 主播放器完全不被占用。
 func (a *app) beginStageVideoExport(d stageVideoDraft) {
-	ensureSignal(a.stageVideoDraft.open).Set(false)
+	ensureSignal(&a.stageVideoDraft.open).Set(false)
 	// 勾了投稿平台就先确认一次公开投递，用户可以在对话框里关掉以后的询问。
 	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
 		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {

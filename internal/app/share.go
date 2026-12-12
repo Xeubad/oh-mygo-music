@@ -116,7 +116,7 @@ func (a *app) openShare(track music.Track) {
 	// 不必重新点「生成收听链接」，任务列表也不会堆出重复条目。
 	if old := a.sharing; old != nil && old.track.ID == track.ID && old.track.Source == track.Source {
 		a.stopSharePreview(old)
-		ensureSignal(old.open).Set(true)
+		ensureSignal(&old.open).Set(true)
 		if task := old.backgroundTask; task != nil && !task.removed {
 			task.open = func() { a.openBackgroundShare(old) }
 		} else {
@@ -129,7 +129,7 @@ func (a *app) openShare(track music.Track) {
 	}
 	if a.sharing != nil {
 		a.stopSharePreview(a.sharing)
-		ensureSignal(a.sharing.open).Set(false)
+		ensureSignal(&a.sharing.open).Set(false)
 	}
 	draft := &shareDraft{
 		open: ui.NewSignal(true), track: track, selected: make(map[int]bool),
@@ -175,7 +175,7 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 		lines := lyrics.FromSource(answer)
 		a.post(func() {
 			// 同一来源同 ID 的重试也必须匹配代次，关闭的草稿不接收旧结果。
-			if a.sharing != draft || !!ensureSignal(draft.open).Get() || draft.loadSerial != serial {
+			if a.sharing != draft || !ensureSignal(&draft.open).Get() || draft.loadSerial != serial {
 				return
 			}
 			if fromSource && a.libOf(lib.id) == lib {
@@ -260,7 +260,7 @@ func (a *app) loadShareCover(draft *shareDraft) {
 		a.art.load(key, load)
 		a.post(func() {
 			a.art.letGo(key, load)
-			if a.sharing != draft || !!ensureSignal(draft.open).Get() {
+			if a.sharing != draft || !ensureSignal(&draft.open).Get() {
 				return
 			}
 			draft.coverLoading, draft.coverError, draft.cover = false, load.err, load.img
@@ -275,7 +275,7 @@ func (a *app) requestShareRender() {
 }
 
 func (a *app) requestShareRenderFor(draft *shareDraft) {
-	if draft == nil || (!!ensureSignal(draft.open).Get() && draft.backgroundTask == nil) {
+	if draft == nil || (!ensureSignal(&draft.open).Get() && draft.backgroundTask == nil) {
 		return
 	}
 	draft.renderSerial++
@@ -329,7 +329,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 func (a *app) openBackgroundShare(draft *shareDraft) {
 	if a.sharing != nil && a.sharing != draft {
 		a.stopSharePreview(a.sharing)
-		ensureSignal(a.sharing.open).Set(false)
+		ensureSignal(&a.sharing.open).Set(false)
 	}
 	// 已提交任务保留独立快照，重新编辑不能反过来改变它的结果或重试参数。
 	if !draft.onlinePublishing {
@@ -349,7 +349,7 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 		editor.rendering, editor.exporting = false, false
 		draft = &editor
 	}
-	ensureSignal(draft.open).Set(true)
+	ensureSignal(&draft.open).Set(true)
 	a.sharing = draft
 	a.requestShareRenderFor(draft)
 }

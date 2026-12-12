@@ -713,11 +713,11 @@ func TestDownloadTaskSaveDialogCancelCreatesNoRecord(t *testing.T) {
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
 	tt.Frame()
-	if !a.downloadPrompt.open {
+	if !ensureSignal(&a.downloadPrompt.open).Get() {
 		t.Fatal("expected download prompt dialog to open")
 	}
 	clickDownloadUI(t, tt, "Cancel")
-	if a.downloadPrompt.open {
+	if ensureSignal(&a.downloadPrompt.open).Get() {
 		t.Fatal("Cancel did not close download prompt dialog")
 	}
 	if len(a.backgroundTasks) != 0 || calls.Load() != 0 {
@@ -1299,8 +1299,8 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	settled(tt)
 	clickDownloadUI(t, tt, "Batch Download")
 	tt.Frame()
-	if !a.downloadPrompt.open || !a.downloadPrompt.batch {
-		t.Fatalf("expected batch download prompt dialog to open, got open=%v batch=%v", a.downloadPrompt.open, a.downloadPrompt.batch)
+	if !ensureSignal(&a.downloadPrompt.open).Get() || !a.downloadPrompt.batch {
+		t.Fatalf("expected batch download prompt dialog to open, got open=%v batch=%v", ensureSignal(&a.downloadPrompt.open).Get(), a.downloadPrompt.batch)
 	}
 	clickDownloadUI(t, tt, "Download")
 	until(t, ch, func() bool {
@@ -1650,8 +1650,8 @@ func TestDownloadPromptSingleAndBatchDefaultsAndCustomize(t *testing.T) {
 	// 1. 单曲右键打开弹窗：预填设置默认目录、音质与清洗后的基础文件名。
 	chooseDownload(t, tt, "My/Song")
 	tt.Frame()
-	if !a.downloadPrompt.open || a.downloadPrompt.batch {
-		t.Fatalf("expected single download prompt, got open=%v batch=%v", a.downloadPrompt.open, a.downloadPrompt.batch)
+	if !ensureSignal(&a.downloadPrompt.open).Get() || a.downloadPrompt.batch {
+		t.Fatalf("expected single download prompt, got open=%v batch=%v", ensureSignal(&a.downloadPrompt.open).Get(), a.downloadPrompt.batch)
 	}
 	if !sameDownloadPath(a.downloadPrompt.folder, dir1) || a.downloadPrompt.quality != "lossless" || a.downloadPrompt.fileName != "Artist - My_Song" {
 		t.Fatalf("unexpected prompt defaults: %+v", a.downloadPrompt)
@@ -1701,7 +1701,7 @@ func TestDownloadPromptSingleAndBatchDefaultsAndCustomize(t *testing.T) {
 	// 3. 多选批量弹窗：只选 s1/s2 与不可用 s3（跳过 1 首），无文件名输入，勾选“设为默认”和“不再弹窗”。
 	a.downloadBatch([]music.Track{s1, s2, s3})
 	tt.Frame()
-	if !a.downloadPrompt.open || !a.downloadPrompt.batch || a.downloadPrompt.skipped != 1 {
+	if !ensureSignal(&a.downloadPrompt.open).Get() || !a.downloadPrompt.batch || a.downloadPrompt.skipped != 1 {
 		t.Fatalf("unexpected batch prompt state: %+v", a.downloadPrompt)
 	}
 	if _, ok := tt.Find("File Name"); ok {
@@ -1742,7 +1742,7 @@ func TestDownloadPromptSingleAndBatchDefaultsAndCustomize(t *testing.T) {
 	// 4. 下次再点下载时不再弹窗，直接按 dir2 与 standard 静默入队。
 	chooseDownload(t, tt, "Track Four")
 	tt.Frame()
-	if a.downloadPrompt.open {
+	if ensureSignal(&a.downloadPrompt.open).Get() {
 		t.Fatal("download prompt opened even though PromptDownload was disabled")
 	}
 	until(t, ch, func() bool {

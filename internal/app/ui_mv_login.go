@@ -38,7 +38,8 @@ func (a *app) openMVLoginInline() {
 
 func (a *app) beginMVLogin() {
 	d := &a.mvLogin
-	d.open, d.busy, d.err, d.cookie = true, false, "", ""
+	ensureSignal(&d.open).Set(true)
+	d.busy, d.err, d.cookie = false, "", ""
 	if a.mvCredential != "" {
 		d.account = a.mvAccount
 		if d.account == "" {
@@ -92,7 +93,7 @@ func (a *app) startMVQR() {
 		defer cancel()
 		login, err := mvLoginQRCode(ctx)
 		a.post(func() {
-			if epoch != d.epoch || !!ensureSignal(d.open).Get() {
+			if epoch != d.epoch || !ensureSignal(&d.open).Get() {
 				return
 			}
 			d.busy = false
@@ -125,7 +126,7 @@ func (a *app) pollMVQR(epoch uint64, key string) {
 			pollCancel()
 			if err != nil {
 				a.post(func() {
-					if epoch == d.epoch && ensureSignal(d.open).Get() {
+					if epoch == d.epoch && ensureSignal(&d.open).Get() {
 						d.status = T("Couldn't check the QR code.")
 					}
 				})
@@ -133,7 +134,7 @@ func (a *app) pollMVQR(epoch uint64, key string) {
 			}
 			done := result.State == mv.QRExpired || result.State == mv.QRDone
 			a.post(func() {
-				if epoch != d.epoch || !!ensureSignal(d.open).Get() {
+				if epoch != d.epoch || !ensureSignal(&d.open).Get() {
 					return
 				}
 				switch result.State {
@@ -174,7 +175,7 @@ func (a *app) finishMVLogin(cookie string) {
 		client.Cookie = cookie
 		account, err := client.Account(ctx)
 		a.post(func() {
-			if !!ensureSignal(d.open).Get() {
+			if !ensureSignal(&d.open).Get() {
 				return
 			}
 			d.busy = false
@@ -191,7 +192,7 @@ func (a *app) saveMVLogin(cookie string, account mv.Account) {
 	a.mvCredential = cookie
 	a.mvAccount = account.Name
 	a.mvFromPlugin = false
-	ensureSignal(a.mvLogin.open).Set(false)
+	ensureSignal(&a.mvLogin.open).Set(false)
 	// 自己登录过一次，就不再记住「使用插件登录」。
 	if a.settings.MVUsePluginLogin {
 		a.settings.MVUsePluginLogin = false
@@ -238,7 +239,7 @@ func (a *app) mvLoginDialog() {
 	p := a.pal
 	d := &a.mvLogin
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)

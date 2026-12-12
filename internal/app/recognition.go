@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 	"mygo-music/internal/recognition"
@@ -266,7 +268,7 @@ func (a *app) recognitionMatcher() recognitionClient {
 // implicit default unless they picked a source. A round in progress is not
 // restarted; the panel simply stays.
 func (a *app) startRecognition() {
-	if !recognitionAvailable() || a.recognition.open {
+	if !recognitionAvailable() || ensureSignal(&a.recognition.open).Get() {
 		return
 	}
 	a.beginRecognition(a.recognition.source)
@@ -283,12 +285,15 @@ func (a *app) beginRecognition(source recSource) {
 	ctx, cancel := context.WithTimeout(context.Background(), recognitionRoundTimeout)
 	// 采集器在主线程上建好：它要读播放器的状态，而之后只在它自己的 goroutine 里用。
 	capture, active, err := a.newRecognitionCapture(source)
+	open := ensureSignal(&a.recognition.open)
 	if err != nil {
-		a.recognition = recognitionState{open: true, phase: recFailed, failure: recognitionFailureOf(err), gen: gen, source: source, active: active}
+		a.recognition = recognitionState{open: open, phase: recFailed, failure: recognitionFailureOf(err), gen: gen, source: source, active: active}
+		open.Set(true)
 		cancel()
 		return
 	}
-	a.recognition = recognitionState{open: true, phase: recListening, gen: gen, cancel: cancel, internal: active == recSourceApp, source: source, active: active}
+	a.recognition = recognitionState{open: open, phase: recListening, gen: gen, cancel: cancel, internal: active == recSourceApp, source: source, active: active}
+	open.Set(true)
 	// 只有隐式默认从应用内退回环境声时才要停声；用户显式选的一路不替
 	// 用户停歌，结束后也不自动续播。
 	if source == recSourceAuto && active == recSourceAmbient && a.pl != nil && a.pl.Playing() {
@@ -305,7 +310,7 @@ func (a *app) runRecognition(ctx context.Context, gen uint64, capture audioCaptu
 	cctx, cancel := context.WithTimeout(ctx, recognitionCaptureTimeout)
 	pcm, rate, err := capture.Capture(cctx, recognitionSeconds, func(done float32) {
 		a.post(func() {
-			if a.recognition.gen != gen || !a.recognition.open {
+			if a.recognition.gen != gen || !ensureSignal(&a.recognition.open).Get() {
 				return
 			}
 			a.recognition.progress = done
@@ -328,7 +333,7 @@ func (a *app) runRecognition(ctx context.Context, gen uint64, capture audioCaptu
 		return
 	}
 	a.post(func() {
-		if a.recognition.gen != gen || !a.recognition.open {
+		if a.recognition.gen != gen || !ensureSignal(&a.recognition.open).Get() {
 			return
 		}
 		a.recognition.phase = recMatching
@@ -346,7 +351,7 @@ func (a *app) runRecognition(ctx context.Context, gen uint64, capture audioCaptu
 // finishRecognition shows what the service answered, unless that round was
 // stopped meanwhile.
 func (a *app) finishRecognition(gen uint64, candidates []recognition.Candidate, err error) {
-	if a.recognition.gen != gen || !a.recognition.open {
+	if a.recognition.gen != gen || !ensureSignal(&a.recognition.open).Get() {
 		return
 	}
 	switch {
@@ -361,7 +366,7 @@ func (a *app) finishRecognition(gen uint64, candidates []recognition.Candidate, 
 
 // failRecognition ends a round in a failure the panel can explain.
 func (a *app) failRecognition(gen uint64, failure recFailure) {
-	if a.recognition.gen != gen || !a.recognition.open {
+	if a.recognition.gen != gen || !ensureSignal(&a.recognition.open).Get() {
 		return
 	}
 	a.recognition.phase, a.recognition.failure = recFailed, failure
@@ -401,7 +406,9 @@ func (a *app) stopRecognition() {
 	}
 	// gen 单调递增，不随面板清空归零：否则下一轮会重用旧轮的编号，切换
 	// 或重试之后迟到的一轮就能改写新面板。
-	a.recognition = recognitionState{gen: gen}
+	open := ensureSignal(&a.recognition.open)
+	a.recognition = recognitionState{open: open, gen: gen}
+	open.Set(false)
 }
 
 // recognitionPlaybackChanged stops a round listening when the listener starts
@@ -411,7 +418,7 @@ func (a *app) stopRecognition() {
 // A round asking the service is left to finish: the microphone is already
 // released, and its answer does not play anything.
 func (a *app) recognitionPlaybackChanged() {
-	if a.recognition.open && a.recognition.phase == recListening &&
+	if ensureSignal(&a.recognition.open).Get() && a.recognition.phase == recListening &&
 		a.recognition.source == recSourceAuto && a.pl != nil && a.pl.Playing() {
 		a.stopRecognition()
 	}
@@ -422,7 +429,7 @@ func (a *app) recognitionPlaybackChanged() {
 // the old round's late answer cannot change the panel.
 func (a *app) switchRecognitionSource(source recSource) {
 	// 正在听时点同一条不用重开；失败之后点同一条则是重试。
-	if a.recognition.open && a.recognition.phase == recListening && a.recognition.source == source {
+	if ensureSignal(&a.recognition.open).Get() && a.recognition.phase == recListening && a.recognition.source == source {
 		return
 	}
 	a.beginRecognition(source)

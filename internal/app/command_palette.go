@@ -36,16 +36,18 @@ const (
 
 func (a *app) openCommandPalette() {
 	st := &a.commandPalette
-	if ensureSignal(st.open).Get() {
+	if ensureSignal(&st.open).Get() {
 		return
 	}
-	st.open, st.query, st.at, st.lastQuery = true, "", 0, ""
+	ensureSignal(&st.open).Set(true)
+	st.query, st.at, st.lastQuery = "", 0, ""
 	st.focus = true
 }
 
 func (a *app) closeCommandPalette() {
 	st := &a.commandPalette
-	st.open, st.matches, st.focus = false, nil, false
+	ensureSignal(&st.open).Set(false)
+	st.matches, st.focus = nil, false
 }
 
 // paletteCommands 是面板里的命令，随当前状态变化（没有歌就不列播控）。
@@ -168,7 +170,7 @@ func (a *app) runCommandAt(i int) {
 func (a *app) commandPaletteView() {
 	c := ui.Current()
 	st := &a.commandPalette
-	if !!ensureSignal(st.open).Get() {
+	if !ensureSignal(&st.open).Get() {
 		return
 	}
 	p := a.pal

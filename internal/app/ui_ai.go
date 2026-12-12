@@ -146,7 +146,7 @@ func (a *app) openAISuggestion(tr *music.Track) {
 		}
 		a.post(func() {
 			d := &a.aiSuggestion
-			if d.track.ID != tr.ID || (!!ensureSignal(d.open).Get() && d.task == nil) {
+			if d.track.ID != tr.ID || (!ensureSignal(&d.open).Get() && d.task == nil) {
 				return
 			}
 			d.stage, d.sources = aiBarThinking, results
@@ -201,7 +201,7 @@ func (a *app) finishAISuggestion(id string, pick ai.Suggestion, name string, ok 
 		if ok {
 			task.state, task.status = backgroundTaskSucceeded, Tf("Suggests %s", name)
 			task.actions = []backgroundTaskAction{{label: T("Add"), run: func() {
-				ensureSignal(d.open).Set(false)
+				ensureSignal(&d.open).Set(false)
 				a.addTo(d.lib, pick.PlaylistID, &d.track)
 				a.removeBackgroundTask(task)
 				d.task = nil
@@ -221,7 +221,7 @@ func (a *app) foldAISuggestion() {
 	if d.stage == aiBarIdle {
 		return
 	}
-	ensureSignal(d.open).Set(false)
+	ensureSignal(&d.open).Set(false)
 	d.evidenceOpen = false
 	// 已折叠过：再次收起只是关掉重新打开的弹窗，任务卡继续留着。
 	if d.task != nil {
@@ -236,7 +236,7 @@ func (a *app) foldAISuggestion() {
 	task.kind = backgroundTaskAI
 	task.status = aiStageStatus(d.stage)
 	task.open = func() {
-		ensureSignal(d.open).Set(true)
+		ensureSignal(&d.open).Set(true)
 		a.redraw()
 	}
 	task.cancel = func() {
@@ -286,7 +286,7 @@ func (a *app) dropAISuggestion() {
 	a.aiSuggestion = aiSuggestionState{}
 	a.aiBar = aiBarState{}
 	a.aiRefine = aiRefineState{}
-	ensureSignal(a.aiSuggestion.open).Set(false)
+	ensureSignal(&a.aiSuggestion.open).Set(false)
 	a.redraw()
 }
 
@@ -796,7 +796,7 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 					if err != nil {
 						return
 					}
-					ensureSignal(a.aiBar.open).Set(false)
+					ensureSignal(&a.aiBar.open).Set(false)
 					a.aiToast = &ui.Toast{
 						ID:       "ai-added-" + tr.ID,
 						Title:    Tf("Added to %s", name),
@@ -832,9 +832,9 @@ func (a *app) addSuggested(lib *library, tr *music.Track, pick ai.Suggestion) {
 	if task := a.aiSuggestion.task; task != nil {
 		a.dropAIBackgroundTask(task)
 	}
-	ensureSignal(a.aiBar.open).Set(false)
-	ensureSignal(a.aiSuggestion.open).Set(false)
-	ensureSignal(a.aiRefine.open).Set(false)
+	ensureSignal(&a.aiBar.open).Set(false)
+	ensureSignal(&a.aiSuggestion.open).Set(false)
+	ensureSignal(&a.aiRefine.open).Set(false)
 	a.addTo(lib, pick.PlaylistID, tr)
 }
 
@@ -864,7 +864,7 @@ func (a *app) aiSuggestOverlay(onNowPlaying bool) {
 // link the listener can open to check what the model actually read.
 func (a *app) evidencePanel(p palette, left, bottom float32) {
 	b := &a.aiBar
-	if !!ensureSignal(b.open).Get() || !b.evidenceOpen || !b.settled() {
+	if !ensureSignal(&b.open).Get() || !b.evidenceOpen || !b.settled() {
 		return
 	}
 	g := shellGlass(p.dark, 0.48, 0.52)
@@ -907,7 +907,7 @@ func (a *app) evidencePanel(p palette, left, bottom float32) {
 // with adding it, adjusting it, or closing it.
 func (a *app) suggestionBar(p palette, left, bottom float32) {
 	b := &a.aiBar
-	if !!ensureSignal(b.open).Get() {
+	if !ensureSignal(&b.open).Get() {
 		return
 	}
 	// 与底部播放胶囊同款玻璃：推荐条悬浮在内容之上，实心底色会在封面氛围下突兀。
@@ -1017,11 +1017,11 @@ func (a *app) aiSuggestionDialog() {
 	p := a.pal
 	d := &a.aiSuggestion
 	// 背景点击或 Esc 关闭时，进行中的工作折叠进任务中心，而不是白跑一趟。
-	if d.busy && !!ensureSignal(d.open).Get() && d.task == nil && d.stage != aiBarIdle {
+	if d.busy && !ensureSignal(&d.open).Get() && d.task == nil && d.stage != aiBarIdle {
 		a.foldAISuggestion()
 	}
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -1134,7 +1134,7 @@ func (a *app) aiSuggestionEvidence(p palette) {
 
 // openAIRefine starts the conversation about the suggestion on screen.
 func (a *app) openAIRefine() {
-	if ensureSignal(a.aiBar.open).Get() {
+	if ensureSignal(&a.aiBar.open).Get() {
 		a.openAIRefineFrom(a.aiBar.track, a.aiBar.lib, a.aiBar.pick, a.aiBar.name)
 	}
 }
@@ -1143,7 +1143,7 @@ func (a *app) openAIRefine() {
 // dialog: 手动入口和喜欢后的推荐条用同一套调整流程。
 func (a *app) openAIRefineFromSuggestion() {
 	d := a.aiSuggestion
-	if ensureSignal(d.open).Get() {
+	if ensureSignal(&d.open).Get() {
 		a.openAIRefineFrom(d.track, d.lib, d.pick, d.name)
 	}
 }
@@ -1243,9 +1243,9 @@ func (a *app) adoptRefined() {
 		PlaylistID:   pick.PlaylistID,
 		PlaylistName: d.name,
 	}
-	ensureSignal(a.aiBar.open).Set(false)
-	ensureSignal(a.aiSuggestion.open).Set(false)
-	ensureSignal(a.aiRefine.open).Set(false)
+	ensureSignal(&a.aiBar.open).Set(false)
+	ensureSignal(&a.aiSuggestion.open).Set(false)
+	ensureSignal(&a.aiRefine.open).Set(false)
 	a.addToThen(lib, pick.PlaylistID, &tr, func(err error) {
 		if err != nil {
 			return
@@ -1296,7 +1296,7 @@ func (a *app) aiRefineDialog() {
 	p := a.pal
 	d := &a.aiRefine
 	// TODO(mygo 1.0): ui.DialogBase takes a signal in 1.0, not a pointer: keep d.open in a *ui.Signal and pass it
-	ui.DialogBase(ensureSignal(d.open), func(backdrop, panel ui.Element) {
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// TODO(mygo 1.0): an element's transition is the attribute ui.Animate(&ui.Transition{…}), with s.Enter(…) and s.Exit(…) in 1.0: as the old one, name Position, Size, Colors and Shadow where it named nothing, and give it Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut} where it had no Duration (see docs/ui/migration.md#animation)
 		// TODO(mygo 1.0): ui.Motion is gone: an element enters and exits with the attributes s.Enter(…) and s.Exit(…), animated by ui.Animate(…) (see docs/ui/migration.md#animation)
@@ -1332,7 +1332,7 @@ func (a *app) aiRefineDialog() {
 					// TODO(mygo 1.0): this handler changes d.open, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 					// TODO(mygo 1.0): c.Key is gone: give an element its key with .Key(k), and keyed rows with ui.For
 					pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("ai-refine-cancel").OnClick(func() {
-						ensureSignal(d.open).Set(false)
+						ensureSignal(&d.open).Set(false)
 					})
 					action := T("Send")
 					if d.busy {
