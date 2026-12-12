@@ -14,6 +14,23 @@ import (
 	"mygo-music/internal/player"
 )
 
+// 过去节拍收到的音频位置始终为零，且准备耗时会让短片的歌词直接跳到末尾。
+func TestStageVideoClockFollowsOutputFrames(t *testing.T) {
+	job := &stageVideoJob{epoch: 7, levels: make([][player.Bands]float32, 46)}
+	job.levels[45][0] = 0.75
+	first := job.frameClock(0)
+	if first.Pos != 0 || first.Media != 0 || first.Rate != 0 {
+		t.Fatal("the renderer clock can advance during preparation")
+	}
+	mid := job.frameClock(45)
+	if !mid.Playing || mid.Epoch != job.epoch || mid.Media != 1.5 || mid.Pos != mid.Media || len(mid.Levels) == 0 || mid.Levels[0] != 0.75 {
+		t.Fatalf("lyrics, beat position and spectrum disagree: %+v", mid)
+	}
+	if next := job.frameClock(60); next.Media != 2 || next.Pos != 2 || len(next.Levels) != 0 {
+		t.Fatalf("short spectrum stalled the clock or repeated a beat: %+v", next)
+	}
+}
+
 // 准备阶段要把音源的文件下载到临时目录，再算出整首的离线频谱；这是导出
 // 画面有律动、且不占用播放器的前提。
 func TestPrepareStageVideoAnalyzesAudio(t *testing.T) {

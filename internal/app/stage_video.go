@@ -77,7 +77,6 @@ type stageVideoJob struct {
 	cancel     context.CancelFunc
 	firstFrame chan struct{}
 	deadline   *time.Timer
-	started    time.Time
 
 	// 准备工作在后台完成，主线程只读这里的结果；prepared 之后才有值。
 	src         music.Source
@@ -155,7 +154,7 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 	if win == nil {
 		return nil, errors.New("could not create the stage window")
 	}
-	job := &stageVideoJob{token: token, win: win, page: win.Page(), track: tr, epoch: 1, instance: 1, started: time.Now(), outputPath: outputPath, options: options, width: width, height: height, outWidth: outWidth, outHeight: outHeight}
+	job := &stageVideoJob{token: token, win: win, page: win.Page(), track: tr, epoch: 1, instance: 1, outputPath: outputPath, options: options, width: width, height: height, outWidth: outWidth, outHeight: outHeight}
 	// 导出沿用当前舞台的外观，并在启动时固定下来。
 	job.look = a.stageVideoLookFor(tr, options)
 	if outputPath != "" {
@@ -378,37 +377,21 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 			})
 		})
 	}
-	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: stageWebClock{Epoch: job.epoch, Pos: 0, Rate: 1, Playing: true}})
-	a.tickStageVideo(job)
+	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: job.frameClock(0)})
 	a.armStageVideoAnalysis(job)
 	if job.presented {
 		a.startStageVideoRecording(job)
 	}
 }
 
-// tickStageVideo 先用真实时间推时钟，让页面动起来；接上音频后改成按播放
-// 位置推进，那时这里只负责把位置交给采样器。
-func (a *app) tickStageVideo(job *stageVideoJob) {
-	go func() {
-		ticker := time.NewTicker(time.Second / 30)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-job.ctx.Done():
-				return
-			case <-ticker.C:
-				pos := time.Since(job.started)
-				if pos > job.duration {
-					return
-				}
-				clock := stageWebClock{Epoch: job.epoch, Pos: pos.Seconds(), Rate: 1, Playing: true}
-				if index := int(pos.Seconds() * 30); index >= 0 && index < len(job.levels) {
-					clock.Levels = job.levels[index][:]
-				}
-				a.sendStageVideo(job, stageWebUpdate{clock: clock})
-			}
-		}
-	}()
+// 导出页保持动画运行，但令 Rate 为零，只按成片帧号推进。准备、分析和编码等待都不计入歌词与节拍时间。
+func (job *stageVideoJob) frameClock(frame int) stageWebClock {
+	pos := float64(frame) / stageVideoFPS
+	clock := stageWebClock{Epoch: job.epoch, Pos: pos, Media: pos, Playing: true}
+	if frame < len(job.levels) {
+		clock.Levels = job.levels[frame][:]
+	}
+	return clock
 }
 
 // sendStageVideo 非阻塞地送出更新；时钟比场景更旧就没意义，满了丢最旧的。
@@ -491,7 +474,7 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 			candidate := filepath.Join(dir, "audio."+song.Type)
 			if saveErr := song.SaveToContext(ctx, candidate); saveErr == nil {
 				audioPath = candidate
-				if got, levelErr := player.AnalyzeStageLevels(candidate, 30, job.duration); levelErr == nil {
+				if got, levelErr := player.AnalyzeStageLevels(candidate, stageVideoFPS, job.duration); levelErr == nil {
 					levels = got
 				}
 			}
@@ -717,8 +700,6 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 	}
 	sampler := stagevideo.NewSampler(stageVideoFPS, job.duration, encoder.Write)
 	job.recording = true
-	// 时钟重置到录制起点，页面和音频都从 0 开始。
-	job.started = time.Now()
 	if err := job.win.StartScreencast(85, job.width, job.height, func(jpeg []byte) {
 		sampler.Push(jpeg, 0)
 	}); err != nil {
@@ -729,6 +710,10 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 	job.status = T("Recording stage video…")
 	a.updateStageVideoTask(job)
 	sampler.Progress = func(done, total int) {
+		// 当前帧写入后才请求下一帧，任务卡的更新频率不影响舞台时钟。
+		if done < total {
+			a.sendStageVideo(job, stageWebUpdate{clock: job.frameClock(done)})
+		}
 		// 30fps 每帧都发太密，每十帧和最后一帧更新一次任务卡。
 		if done%10 != 0 && done != total {
 			return
