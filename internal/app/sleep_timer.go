@@ -220,27 +220,30 @@ func (a *app) sleepStatusText() string {
 	return formatSleepClock(a.sleepRemaining())
 }
 
-func (a *app) tickSleepTimer() {
-	c := ui.Current()
-	if !a.sleep.active || a.sleep.waitingForEnd {
-		return
-	}
-	rem := a.sleepRemaining()
-	if rem <= 0 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(time.Millisecond)
-		return
-	}
-	step := rem % time.Second
-	if step == 0 {
-		step = time.Second
-	}
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(step + 10*time.Millisecond)
+// sleepTimerTick 让倒计时文本随墙钟推进刷新；到点暂停由后台计划器负责，
+// 界面只需在倒计时结束后继续观察状态何时被清空。
+func (a *app) sleepTimerTick() *ui.Signal[int] {
+	return watchTimer(func() bool {
+		return a.sleep.active && !a.sleep.waitingForEnd
+	}, func(on bool) time.Duration {
+		if !on {
+			return 0
+		}
+		rem := a.sleepRemaining()
+		if rem <= 0 {
+			return 200 * time.Millisecond
+		}
+		// 对齐到下一个整秒，多等 10ms 避免浮点误差导致的重复刷新。
+		step := rem % time.Second
+		if step == 0 {
+			step = time.Second
+		}
+		return step + 10*time.Millisecond
+	})
 }
 
 func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAnchor bool) {
-	a.tickSleepTimer()
+	tick := a.sleepTimerTick()
 	active := a.sleep.active
 	accent := a.pal.accent
 	status := a.sleepStatusText()
@@ -260,7 +263,7 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 		button.Style(style.Pressed(style.Scale(0.94)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 		button.Children(func() {
 			ui.Icon(iconSleep).Style(style.Width(14), style.Height(14))
-			ui.Text(status).Style(style.FontSize(11.5), style.FontWeight(650), style.FontFeatures("tnum"), style.SingleLine(true))
+			ui.Text(func() string { tick.Get(); return a.sleepStatusText() }).Style(style.FontSize(11.5), style.FontWeight(650), style.FontFeatures("tnum"), style.SingleLine(true))
 		})
 	}
 	button.OnClick(func() {
@@ -276,7 +279,7 @@ func (a *app) sleepTimerButton(kind string, color style.Color, dark, centerAncho
 	wasOpen := open
 	// TODO(mygo 1.0): ui.PopoverBase takes a signal in 1.0, not a pointer: keep open in a *ui.Signal and pass it
 	ui.PopoverBase(button, &open, func(panel ui.Element) {
-		a.sleepTimerPopover(panel, dark)
+		a.sleepTimerPopover(panel, tick, dark)
 	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor))).Key("sleep-timer-popover")
 
 	if wasOpen && !open {
@@ -307,7 +310,7 @@ func (a *app) sleepTheme(dark bool) sleepPopoverTheme {
 	return th
 }
 
-func (a *app) sleepTimerPopover(panel ui.Element, dark bool) {
+func (a *app) sleepTimerPopover(panel ui.Element, tick *ui.Signal[int], dark bool) {
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover, press := th.pop, th.ink, th.muted, th.hover, th.press
 	panel.Style(style.Margin(0, 0, 10, 0)).Width(288).Padding(14).Gap(12).Radius(14).
@@ -337,7 +340,7 @@ func (a *app) sleepTimerPopover(panel ui.Element, dark bool) {
 				ui.Text(T("Pausing after current track")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink))
 			} else {
 				// TODO(mygo 1.0): .TextColor(ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text(formatSleepClock(a.sleepRemaining())).Style(style.FontSize(18), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(ink))
+				ui.Text(func() string { tick.Get(); return formatSleepClock(a.sleepRemaining()) }).Style(style.FontSize(18), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(ink))
 				modeLabel := T("Pausing when timer ends")
 				if a.sleep.mode == sleepModeEndOfTrack {
 					modeLabel = T("Waiting for track to finish after timer")
