@@ -298,8 +298,16 @@ func (a *app) nowPlayingView() {
 		a.stagePalette.ink = a.resolveStageInk(tr, accent)
 		// 先更新色板，暂停时换歌或切配色也能在同一帧换底色和原生控件。
 		// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-		if a.webStageVisible() && a.stageWeb.view != nil && !c.WindowHidden() {
-			a.updateWebStage(tr, art)
+		if a.webStageVisible() && a.stageWeb.view != nil && !c.WindowHidden().Get() {
+			// 时钟要按播放状态定期推给网页，用定时信号驱动，不再靠整帧重建。
+			webTick := ui.NewSignal(0)
+			ui.Dynamic(func() {
+				webTick.Get()
+				if !a.webStageVisible() || a.stageWeb.view == nil || ui.Current().WindowHidden().Get() {
+					return
+				}
+				scheduleIn(webTick, a.updateWebStage(tr, art))
+			})
 		}
 		if a.webStageVisible() && a.stageWeb.ink.bg.A != 0 {
 			a.stagePalette.ink = a.stageWeb.ink
@@ -1314,7 +1322,16 @@ func lyricWordProgress(pos, start, end time.Duration) float32 {
 }
 
 func (a *app) lyricsPane(tr *music.Track, h float32) {
-	c := ui.Current()
+	// 歌词逐句推进，靠定时信号让这一块重建，替代旧版每帧重跑视图。
+	tick := ui.NewSignal(0)
+	ui.Dynamic(func() {
+		tick.Get()
+		a.lyricsPaneView(tr, h, tick)
+	})
+}
+
+// lyricsPaneView 画出歌词栏；每次重建都会为下一句或下一条热评预约重建。
+func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 	pl := a.pl
 	lines, loaded := pl.Lyrics()
 	lines = a.displayedLyrics(tr, lines)
@@ -1325,7 +1342,8 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 			// TODO(mygo 1.0): .Center is an attribute now: put s.Align(s.Center), s.Justify(s.Center) in the element's Style, given a signal or a function of the state
 			col.Center()
 		}
-		dim, _ := a.quietShown(col, tr, lines, loaded)
+		dim, _, quietWait := a.quietShown(col, tr, lines, loaded)
+		scheduleIn(tick, quietWait)
 		quietUnder(col, dim)
 		col.Children(func() {
 			if !loaded {
@@ -1340,10 +1358,9 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 	}
 	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
-	// Redraw as the next line begins.
+	// 下一句开始时重建，静止时也不用一直刷帧。
 	if pl.Playing() && cur+1 < len(lines) {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(lines[cur+1].At - pos + 20*time.Millisecond)
+		scheduleIn(tick, lines[cur+1].At-pos+20*time.Millisecond)
 	}
 	if key := tr.Source + "\x00" + tr.ID; a.lyricTrack != key {
 		a.lyricTrack, a.lyricAt = key, -2
@@ -1353,7 +1370,8 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 	lag := a.lyricGlide.step(&a.lyricScroll)
 
 	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.Padding(0, 8, h*0.5, 0)).TrackScroll(a.lyricScroll)
-	dim, quiet := a.quietShown(scroll, tr, lines, loaded)
+	dim, quiet, quietWait := a.quietShown(scroll, tr, lines, loaded)
+	scheduleIn(tick, quietWait)
 	if dim > 0.98 {
 		// Under the hot comment, gone, not drawn faint.
 		// TODO(mygo 1.0): .Invisible is an attribute now: put s.Invisible(…) in the element's Style, given a signal or a function of the state

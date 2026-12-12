@@ -274,12 +274,19 @@ func (a *app) moveShareQR(draft *shareDraft, left, top, baseX, baseY, scale floa
 }
 
 func (a *app) shareClipControls(draft *shareDraft, start, end time.Duration) {
-	c := ui.Current()
+	// 预览播放时头位每 50ms 前进，靠定时信号重建这一段，替代旧版整帧重绘。
+	tick := ui.NewSignal(0)
+	ui.Dynamic(func() {
+		tick.Get()
+		a.shareClipControlsView(draft, start, end, tick)
+	})
+}
+
+func (a *app) shareClipControlsView(draft *shareDraft, start, end time.Duration, tick *ui.Signal[int]) {
 	if draft.clipPreviewActive {
 		if draft.clipPreview.Playing() {
 			draft.clipHead = draft.clipPreview.Position()
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(50 * time.Millisecond)
+			scheduleIn(tick, 50*time.Millisecond)
 		} else {
 			draft.clipPreviewActive, draft.clipHead = false, end
 		}

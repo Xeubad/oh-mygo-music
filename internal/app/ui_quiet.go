@@ -95,25 +95,24 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 
 // quietShown returns how far a hot comment has come in on el, the
 // lyrics, from 0 to 1, keeping it to show as it goes, and whether one
-// shows now.
-func (a *app) quietShown(el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (float32, bool) {
+// shows now. wait is how long until that changes, 0 for never: the caller
+// schedules its own rebuild, so a comment goes on to the next in its quiet.
+func (a *app) quietShown(el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (dim float32, shown bool, wait time.Duration) {
 	c := ui.Current()
 	pl := a.pl
 	cm, next := a.quietComment(tr, lines, loaded, a.lyricPosition())
-	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if pl.Playing() && !c.WindowHidden() && next > 0 {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond)
+	if pl.Playing() && !c.WindowHidden().Get() && next > 0 {
+		wait = time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond
 	}
 	to := float32(0)
 	if cm != nil {
 		to = 1
 	}
-	dim := el.AnimateTo("quiet", to, ui.Animation{Duration: 600 * time.Millisecond})
+	dim = el.AnimateTo("quiet", to, ui.Animation{Duration: 600 * time.Millisecond})
 	if cm != nil {
 		a.quiet.cm = cm
 	}
-	return dim, cm != nil
+	return dim, cm != nil, wait
 }
 
 // quietFaded is how much of the lyrics shows under a hot comment.

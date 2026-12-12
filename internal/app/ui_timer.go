@@ -23,3 +23,11 @@ func watchTimer[K comparable](read func() K, run func(K) time.Duration) *ui.Sign
 	})
 	return tick
 }
+
+// scheduleIn 在所属组件里预约下一次重算：到期后 tick 变化，读它的绑定和 Dynamic 跟着重建。
+func scheduleIn(tick *ui.Signal[int], wait time.Duration) {
+	if wait <= 0 {
+		return
+	}
+	ui.OnCleanup(ui.Current().After(wait, func() { tick.Update(func(v int) int { return v + 1 }) }))
+}

@@ -438,7 +438,9 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 		return false
 	}
 	lines, loaded := a.pl.Lyrics()
-	dim, _ := a.quietShown(web, tr, lines, loaded)
+	// TODO(mygo 1.0): 网页舞台的逐帧外壳还未改成 Dynamic，先取色板用到的 dim；
+	// 等这一块接上定时信号后再按 quietWait 预约下一条热评。
+	dim, _, _ := a.quietShown(web, tr, lines, loaded)
 	quietUnder(web, dim)
 	// TODO(mygo 1.0): c.Size() returns a ui.Reader[ui.Size] (.Get().Width, .Get().Height) in 1.0: read it with Get in a binding to follow it
 	sz := c.Size().Get()
@@ -447,7 +449,8 @@ func (a *app) mountWebStage(tr *music.Track) bool {
 	return true
 }
 
-func (a *app) updateWebStage(tr *music.Track, art *artwork) {
+// updateWebStage 把舞台时钟推给网页，返回下一次推送前要等的时长（0 表示不需要）。
+func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 	c := ui.Current()
 	s := &a.stageWeb
 	song := a.stageSong(tr)
@@ -487,12 +490,12 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) {
 	pos, rate, playing := a.lyricPosition(), a.pl.Speed(), a.pl.Playing()
 	now := time.Now()
 	changed := newSong || s.force || key != s.last || first != s.lines || len(lines) != s.count
+	next := time.Duration(0)
 	if playing {
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(100 * time.Millisecond)
+		next = 100 * time.Millisecond // 播放时每秒十次把时钟推给网页
 	}
 	if !changed && s.playing == playing && s.rate == rate && (pos == s.pos || playing && now.Sub(s.lastTick) < 75*time.Millisecond && math.Abs(float64(pos-s.pos)) < float64(160*time.Millisecond)) {
-		return
+		return next
 	}
 	update := stageWebUpdate{clock: stageWebClock{Epoch: s.epoch, Pos: pos.Seconds(), Rate: rate, Playing: playing}}
 	update.clock.Media = a.pl.Position().Seconds()
@@ -547,9 +550,9 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) {
 	default:
 		// 合并拥塞期间的时钟，下一次发送完整快照，暂停时也要补上最后一帧。
 		s.force = true
-		// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-		c.After(32 * time.Millisecond)
+		return 32 * time.Millisecond
 	}
+	return next
 }
 
 var stageBackgrounds = []struct{ id, label string }{

@@ -99,3 +99,28 @@ func TestWatchTimerStopsOnUnmount(t *testing.T) {
 		t.Fatalf("重新挂载后触发 %d 次，期望 1 次", runs-before)
 	}
 }
+
+// 到期才重建读它的区域，未到期限不重算。
+func TestScheduleInRebuildsWhenDue(t *testing.T) {
+	tick := ui.NewSignal(0)
+	builds := 0
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			builds++
+			tick.Get()
+			scheduleIn(tick, 200*time.Millisecond)
+		})
+	}, 200, 80)
+	tt.Frame()
+	if builds != 1 {
+		t.Fatalf("首帧构建 %d 次，期望 1 次", builds)
+	}
+	tt.Advance(150 * time.Millisecond)
+	if builds != 1 {
+		t.Fatalf("未到期限就重建：%d 次", builds)
+	}
+	tt.Advance(60 * time.Millisecond)
+	if builds != 2 {
+		t.Fatalf("到期后构建 %d 次，期望 2 次", builds)
+	}
+}

@@ -96,6 +96,16 @@ func spaceWords(shapes []wordShape, widths []float32, gap float32) {
 
 // stage shows the lyrics of tr on the whole stage.
 func (a *app) stage(tr *music.Track, accent mygostyle.Color) {
+	// 歌词按时间推进，靠一条定时信号让下面的 Dynamic 重建，替代 0.9 的隐式重绘。
+	tick := ui.NewSignal(0)
+	ui.Dynamic(func() {
+		tick.Get()
+		a.stageView(tr, accent, tick)
+	})
+}
+
+// stageView 画出舞台；每次重建都会为下一次换句/换字预约一次重建。
+func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal[int]) {
 	c := ui.Current()
 	pl := a.pl
 	lines, loaded := pl.Lyrics()
@@ -113,7 +123,8 @@ func (a *app) stage(tr *music.Track, accent mygostyle.Color) {
 	a.npRise(box, 1)
 	// In a quiet part a hot comment takes the middle, the lyrics nearly
 	// gone under it (ui_quiet.go).
-	dim, quiet := a.quietShown(box, tr, lines, loaded)
+	dim, quiet, quietWait := a.quietShown(box, tr, lines, loaded)
+	scheduleIn(tick, quietWait)
 	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(lines) == 0 {
 		box.Children(func() {
@@ -140,17 +151,18 @@ func (a *app) stage(tr *music.Track, accent mygostyle.Color) {
 	// Under a hot comment there is nothing to move: the quiet asks for
 	// the frame where it ends.
 	// TODO(mygo 1.0): c.WindowHidden() returns a ui.Reader[bool] in 1.0: read it with Get in a binding to follow it
-	if pl.Playing() && !c.WindowHidden() && !(quiet && dim > 0.98) {
+	if pl.Playing() && !c.WindowHidden().Get() && !(quiet && dim > 0.98) {
 		lead := 80 * time.Millisecond
-		if c.Preferences().ReduceMotion {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed())))
-		} else if (style == "fume" || style == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(time.Second / 30)
-		} else {
-			stageNextFrame(lines, cur, pos, lead, pl.Speed())
+		wait := 0 * time.Second
+		switch {
+		case c.Preferences().ReduceMotion:
+			wait = time.Duration(float64(stageBoundaryWait(lines, cur, pos)) / max(0.5, pl.Speed()))
+		case (style == "fume" || style == "cadenza") && cur >= 0 && pos < lines[cur].End+900*time.Millisecond:
+			wait = time.Second / 30 // 逐字发光要跟上，按 30 帧预约
+		default:
+			wait = stageNextFrame(lines, cur, pos, lead, pl.Speed())
 		}
+		scheduleIn(tick, wait)
 	}
 
 	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
@@ -236,18 +248,14 @@ func stageBoundaryWait(lines []lyrics.Line, current int, position time.Duration)
 	return max(20*time.Millisecond, wait+20*time.Millisecond)
 }
 
-// stageNextFrame asks for the next frame of the stage as soon as it
-// changes: at once while a word springs in or its glow changes, a few
-// times a second while words only drift, and else when the next word is
-// due, lead before it. Most of a song is the slow kind.
-func stageNextFrame(lines []lyrics.Line, cur int, pos, lead time.Duration, speed float64) {
-	c := ui.Current()
+// stageNextFrame 算出舞台下一次重算该等多长：词在弹入或发光时尽快，
+// 只在漂移时一秒几次，其余等下一个词到来（提前 lead）。整首歌大部分是慢的那种。
+func stageNextFrame(lines []lyrics.Line, cur int, pos, lead time.Duration, speed float64) time.Duration {
 	if cur < 0 {
 		if len(lines) > 0 {
-			// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-			c.After(min(100*time.Millisecond, time.Duration(float64(lines[0].At-pos)/max(0.5, speed))))
+			return min(100*time.Millisecond, time.Duration(float64(lines[0].At-pos)/max(0.5, speed)))
 		}
-		return
+		return 0
 	}
 	next, drifting := time.Duration(-1), false
 	for i := max(cur-1, 0); i <= min(cur+1, len(lines)-1); i++ {
@@ -255,10 +263,8 @@ func stageNextFrame(lines []lyrics.Line, cur int, pos, lead time.Duration, speed
 			start, end := w.Start-lead, max(w.End, w.Start+150*time.Millisecond)
 			switch {
 			case pos >= start && pos < max(start+700*time.Millisecond, end+900*time.Millisecond):
-				// Springing in, filling, or its glow fading.
-				// TODO(mygo 1.0): c.AnimationFrame is gone: an animated value (ui.NewAnimated, ui.Spring) or ui.OnFrame asks for frames while it moves; in a Draw, p.RepaintNext()
-				c.AnimationFrame()
-				return
+				// 弹入、填充或余晖期间按帧重算，等价于 0.9 的 AnimationFrame。
+				return time.Second / 60
 			case pos >= end && pos < end+5*time.Second:
 				drifting = true
 			case pos < start && (next < 0 || start-pos < next):
@@ -271,10 +277,9 @@ func stageNextFrame(lines []lyrics.Line, cur int, pos, lead time.Duration, speed
 		wait = min(time.Duration(float64(next)/max(0.5, speed)), 250*time.Millisecond)
 	}
 	if !drifting && next < 0 && cur == len(lines)-1 {
-		return
+		return 0 // 最后一句之后不再预约
 	}
-	// TODO(mygo 1.0): c.After(d) asked for a frame later; c.After(d, fn) runs fn then (returning a cancel func): change state in fn
-	c.After(wait)
+	return wait
 }
 
 // stageLine shows the words of l as they are at pos, the whole line at
