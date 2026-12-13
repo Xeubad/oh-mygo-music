@@ -360,9 +360,12 @@ func TestMySharesPageLoadsAndRevokesFromConfiguredService(t *testing.T) {
 	posted := posts(a)
 	tester := ui.NewTester(a.settingsView, 780, 800)
 	tester.Frame()
-	if err := tester.Click("Online Sharing"); err != nil {
+	if err := tester.Click("AI and Online Sharing"); err != nil {
 		t.Fatal(err)
 	}
+	settled(tester)
+	tester.Key(ui.Cmd, ui.KeyF)
+	tester.Type("My Shares")
 	settled(tester)
 	if err := tester.Click("Refresh"); err != nil {
 		t.Fatal(err)

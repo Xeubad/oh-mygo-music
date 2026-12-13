@@ -114,7 +114,7 @@ func TestShortcutUICancelAndFocusLoss(t *testing.T) {
 				tester.SetWindowActive(false)
 				tester.Frame()
 			case "page":
-				clickShortcut(t, tester, "General")
+				clickShortcut(t, tester, "General and Appearance")
 			}
 			if a.shortcutEdit.recording != "" || len(registrar.keys) != 8 || a.globalShortcuts.config.Bindings[shortcutPlay].Key != "Ctrl+Alt+P" {
 				t.Fatal("cancel did not preserve and restore original keys")
@@ -192,7 +192,7 @@ func TestShortcutUIRestoreConfirmation(t *testing.T) {
 	a.applyShortcutConfig(cfg, true, "")
 	tester.Frame()
 	// 恢复按钮在长列表末尾，和真实操作一样先滚到可见区域。
-	a.settingsScroll.ScrollTo(0, a.settingsScroll.MaxY())
+	a.pageScroll.ScrollTo(0, a.pageScroll.MaxY())
 	settled(tester)
 	clickShortcut(t, tester, "Restore All Default Keys")
 	if a.globalShortcuts.config.Bindings[shortcutPlay].Key != "Alt+Q" {

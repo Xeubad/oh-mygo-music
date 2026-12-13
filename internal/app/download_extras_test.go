@@ -82,7 +82,7 @@ func TestDownloadExtrasFromSettings(t *testing.T) {
 		t.Fatalf("lyrics written with switch off: %v", err)
 	}
 
-	a.settingsPage = "playback"
+	a.settingsPage = "downloads"
 	tt := ui.NewTester(a.settingsView, 850, 850)
 	settled(tt)
 	clickSettingRole(t, tt, ui.RoleSwitch, "Save Lyrics With Downloads")

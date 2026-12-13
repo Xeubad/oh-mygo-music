@@ -77,6 +77,10 @@ func TestAccountCheckRetry(t *testing.T) {
 				saveFrame(t, dir, "account-retry.png", tt.Image())
 			}
 			f.account = func() (*music.Account, error) { return &music.Account{ID: "1", Name: "小明"}, nil }
+			if button == "Recheck account" {
+				a.open(route{page: pageHome})
+				settled(tt)
+			}
 			if err := tt.Click(button); err != nil {
 				t.Fatal(err)
 			}
@@ -120,6 +124,7 @@ func TestAccountCheckManualSignIn(t *testing.T) {
 	tt.Frame()
 	runPost(t, ch)
 	settled(tt)
+	clickShortcut(t, tt, "Manage fake")
 	if err := tt.Click("Sign in manually"); err != nil {
 		t.Fatal(err)
 	}

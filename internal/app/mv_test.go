@@ -1031,9 +1031,14 @@ export function mvResolve() { return {}; }
 	if slices.ContainsFunc(a.libs, func(l *library) bool { return l.id == "netease-mv" }) {
 		t.Fatal("MV-only plugin shows in the sidebar")
 	}
-	if !slices.ContainsFunc(a.allLibs, func(l *library) bool { return l.id == "netease-mv" }) {
-		t.Fatal("MV-only plugin missing from the Plugins page")
+	tt := pluginsView(a, 780)
+	settled(tt)
+	clickShortcut(t, tt, "Manage NetEase")
+	clickShortcut(t, tt, "Enable NetEase")
+	if len(a.mvSources()) != 0 {
+		t.Fatal("MV-only plugin was treated as already disabled")
 	}
+	clickShortcut(t, tt, "Enable NetEase")
 	sources := a.mvSources()
 	if len(sources) != 1 || sources[0].ID() != mv.SourceNetease {
 		t.Fatalf("mv sources %+v", sources)

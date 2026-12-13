@@ -10,6 +10,7 @@ import (
 // in it, and choosing Cover goes back to the cover.
 func TestChoosePlayerStyle(t *testing.T) {
 	a := newTestApp()
+	a.settingsPage = "lyrics"
 	const width, height = 780, 800
 	tt := ui.NewTester(a.settingsView, width, height)
 	settled(tt)

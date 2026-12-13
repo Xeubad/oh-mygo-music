@@ -2,38 +2,162 @@ package app
 
 import (
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
+	"mygo-music/internal/music"
+	"mygo-music/internal/plugin"
 )
 
-// 设置页侧栏目录列出页内章节；点一节后滚到它，并把它标为当前章节。
-func TestSettingsTableOfContentsJumps(t *testing.T) {
+// 设置分类走主窗口历史，详情返回时恢复搜索与滚动位置，继续输入不会失焦。
+func TestSettingsRoutesRestoreSearchAndPosition(t *testing.T) {
 	a := newTestApp()
-	a.settingsPage = "playback"
-	tester := ui.NewTester(a.settingsView, 900, 700)
-	settled(tester)
-	if a.settingsTOCAt.Peek() != "" {
-		t.Fatalf("页顶不该标出别的章节: %q", a.settingsTOCAt.Peek())
+	a.openSettings()
+	tt := ui.NewTester(a.view, 1100, 760)
+	settled(tt)
+	clickShortcut(t, tt, T("Playback"))
+	settled(tt)
+	if a.route.page != pageSettings || a.route.id != "playback" {
+		t.Fatalf("category route = %+v", a.route)
 	}
-	entry, ok := tester.AccessByRole(ui.RoleButton, "MV")
-	if !ok {
-		t.Fatal("页内目录没有 MV")
+	a.pageScroll.ScrollTo(0, 60)
+	settled(tt)
+	position := a.pageScroll
+	clickShortcut(t, tt, T("Back"))
+	settled(tt)
+	tt.Key(ui.Cmd, ui.KeyBracketRight)
+	settled(tt)
+	if a.route.id != "playback" || a.pageScroll != position {
+		t.Fatal("forward lost the category or its scroll state")
 	}
-	tester.ClickAt(ui.Point{X: entry.Bounds.X + entry.Bounds.W/2, Y: entry.Bounds.Y + entry.Bounds.H/2})
-	settled(tester)
-	settled(tester)
-	if a.settingsTOCAt.Peek() != "MV" {
-		t.Fatalf("点击目录没有滚到 MV: %q", a.settingsTOCAt.Peek())
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("fa")
+	tt.Type("ke")
+	settled(tt)
+	if a.settingsQuery != "fake" || !tt.Focused(T("Search Settings")) {
+		t.Fatal("search rebuild interrupted typing")
+	}
+	clickShortcut(t, tt, Tf("Manage %s", a.library.name()))
+	settled(tt)
+	if a.route.id != "source:fake" {
+		t.Fatalf("source details = %+v", a.route)
+	}
+	clickShortcut(t, tt, T("Back"))
+	settled(tt)
+	if a.route.page != pageSettings || a.settingsQuery != "fake" {
+		t.Fatal("source details lost the settings search on return")
 	}
 }
 
-// 章节不多的页面不列目录：一屏就能看全，列出来只会挤占侧栏导航。
-func TestSettingsTableOfContentsSkipsShortPages(t *testing.T) {
+// 切换主题和语言会重建主视图，返回时应保留歌单位置、播放进度和队列。
+func TestSettingsReturnToPlayingPlaylist(t *testing.T) {
+	defer i18n.SetLanguage(i18n.Language())
+	a, tracks := navigationApp()
+	a.pl.Cue(tracks[:3])
+	a.pl.Hold(37 * time.Second)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	before := scrollNavigation(t, tt, tracks)
+	a.openSettings()
+	settled(tt)
+	theme := mygo.Theme.Source()
+	defer onMainThread(func() { mygo.Theme.SetSource(theme) })
+	var err error
+	onMainThread(func() { err = tt.Click(T("Dark")) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.SetDark(true)
+	settled(tt)
+	if a.settings.Appearance != "dark" || !a.pal.dark {
+		t.Fatal("theme change did not reach the main window")
+	}
+	onMainThread(func() { a.setLanguage(i18n.Chinese) })
+	settled(tt)
+	clickShortcut(t, tt, T("Sources and Plugins"))
+	clickShortcut(t, tt, Tf("Manage %s", a.library.name()))
+	for range 3 {
+		clickShortcut(t, tt, T("Back"))
+	}
+	settled(tt)
+	after, ok := tt.Find(tracks[20].Name)
+	if !ok || after.Y < before.Y-2 || after.Y > before.Y+2 {
+		t.Fatalf("playlist moved from %+v to %+v", before, after)
+	}
+	if !a.pl.Playing() || a.pl.Position() != 37*time.Second || len(a.pl.Queue()) != 3 || a.pl.Current().ID != tracks[0].ID {
+		t.Fatal("settings interrupted playback")
+	}
+}
+
+// 音源筛选只保留匹配项，搜索账号后仍能连续输入并管理对应音源。
+func TestSettingsFiltersAndAccountSearch(t *testing.T) {
 	a := newTestApp()
-	a.settingsPage = "general"
-	tester := ui.NewTester(a.settingsView, 900, 700)
-	settled(tester)
-	if _, ok := tester.AccessByRole(ui.RoleButton, "语言与外观"); ok {
-		t.Fatal("三节页面不该显示侧栏目录")
+	_, other := addOther(a)
+	other.account = &music.Account{ID: "two", Name: "Listener"}
+	a.settings.PluginUpdates = map[string]string{other.id: "2.0"}
+	a.openPlugins()
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickShortcut(t, tt, Tf("Needs Attention %d", 1))
+	if _, visible := tt.Find(Tf("Manage %s", other.name())); visible {
+		t.Fatal("healthy source matched the attention filter")
+	}
+	clickShortcut(t, tt, Tf("Updates %d", 1))
+	clickShortcut(t, tt, Tf("Manage %s", other.name()))
+	if a.route.id != sourcePrefix+other.id || a.library == other {
+		t.Fatal("managing a source changed playback source")
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("li")
+	tt.Type("stener")
+	settled(tt)
+	if a.settingsQuery != "listener" || !tt.Focused(T("Search Settings")) {
+		t.Fatalf("source search interrupted: %q", a.settingsQuery)
+	}
+	clickShortcut(t, tt, Tf("Manage %s", other.name()))
+	if a.route.id != sourcePrefix+other.id {
+		t.Fatal("account search managed the wrong source")
+	}
+}
+
+// 内嵌设置与添加音源在桌面和紧凑宽度留出整窗底栏。
+func TestSettingsV2Frames(t *testing.T) {
+	dir := framesDir(t)
+	defer i18n.SetLanguage(i18n.Language())
+	i18n.SetLanguage(i18n.Chinese)
+	for _, size := range []struct {
+		name string
+		w, h float32
+	}{{"desktop", 1180, 780}, {"compact", 880, 580}} {
+		a := newTestApp()
+		a.globalShortcuts = newShortcutManager(completeShortcuts(nil), newFakeShortcutRegistrar(), a.globalShortcutAction)
+		a.account = &music.Account{ID: "one", Name: "Listener"}
+		a.accountFailed = true
+		a.settings.PluginUpdates = map[string]string{"fake": "1.2.0"}
+		src := &guardedSource{fakeSource: newFakeSource("Radio")}
+		src.perms.Process = plugin.Programs{"helper"}
+		src.perms.Network = []string{"music.example.test"}
+		lib := addFake(a, src)
+		a.openSettings()
+		tt := ui.NewTester(a.view, size.w, size.h)
+		tt.SetDark(size.w == 1180)
+		settled(tt)
+		saveFrame(t, dir, "settings-v2-"+size.name+".png", tt.Image())
+		clickShortcut(t, tt, T("Downloads and Storage"))
+		settled(tt)
+		saveFrame(t, dir, "download-settings-v2-"+size.name+".png", tt.Image())
+		clickShortcut(t, tt, T("Sources and Plugins"))
+		settled(tt)
+		saveFrame(t, dir, "sources-v2-"+size.name+".png", tt.Image())
+		clickShortcut(t, tt, Tf("Manage %s", lib.name()))
+		settled(tt)
+		saveFrame(t, dir, "source-details-v2-"+size.name+".png", tt.Image())
+		clickShortcut(t, tt, T("Back"))
+		clickShortcut(t, tt, T("Add Source"))
+		settled(tt)
+		saveFrame(t, dir, "add-source-v2-"+size.name+".png", tt.Image())
 	}
 }

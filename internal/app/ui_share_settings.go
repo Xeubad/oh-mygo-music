@@ -113,6 +113,7 @@ func (a *app) saveShareServiceToken() {
 	go func() {
 		err := saveShareServiceToken(serverURL, token)
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if err == nil {
 				a.shareTokenTemp, a.shareTokenTempKey = "", ""
@@ -141,6 +142,7 @@ func (a *app) removeShareServiceToken() {
 	go func() {
 		err := deleteShareServiceSecret(key)
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if err != nil {
 				a.shareSettingsStatus = Tf("Could not remove token: %s", err)
@@ -159,6 +161,7 @@ func (a *app) loadShareList() {
 		return
 	}
 	a.shareListLoading, a.shareListError = true, ""
+	bump(a.settingsRev)
 	serverURL := a.settings.ShareServerURL
 	client, clientErr := a.shareClientForSettings()
 	go func() {
@@ -170,6 +173,7 @@ func (a *app) loadShareList() {
 			shares, err = client.list(ctx)
 		}
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareListLoading = false
 			if a.settings.ShareServerURL != serverURL {
 				return
@@ -200,6 +204,7 @@ func (a *app) revokeShare(id string) {
 			err = client.revoke(ctx, id)
 		}
 		a.post(func() {
+			defer bump(a.settingsRev)
 			if a.settings.ShareServerURL != serverURL {
 				return
 			}

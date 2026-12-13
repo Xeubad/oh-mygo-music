@@ -142,7 +142,7 @@ func TestShortcutLikeUnavailable(t *testing.T) {
 			}
 			a.pl.Cue([]music.Track{*track})
 			a.likeCurrentQuietly()
-			if a.liked[track.ID] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.settingsWin != nil {
+			if a.liked[track.ID] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.route.page != pageHome {
 				t.Fatal("unavailable background action changed state or opened UI")
 			}
 		})

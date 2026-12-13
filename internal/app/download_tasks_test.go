@@ -308,6 +308,7 @@ func TestDownloadTaskStopsWhenSourceDisabled(t *testing.T) {
 	wait(t, started, "download transfer")
 	defer a.stopBackgroundTasks()
 	settings := pluginsView(a, 1400)
+	clickDownloadUI(t, settings, "Manage fake")
 	clickDownloadUI(t, settings, "Enable fake")
 	until(t, ch, func() bool { return a.downloads.active == nil })
 	wait(t, canceled, "disabled source request cancellation")
@@ -911,12 +912,14 @@ func TestDownloadTaskStopsOnPermissionRevokeAndRetriesAfterRegrant(t *testing.T)
 
 	clickDownloadUI(t, tt, "Plugins")
 	settled(tt)
+	clickDownloadUI(t, tt, "Manage "+lib.name())
 	clickDownloadUI(t, tt, "Stop Allowing")
 	until(t, ch, func() bool {
 		return a.downloads.active == nil && a.backgroundTasks[0].state == backgroundTaskCanceled
 	})
 	wait(t, canceled, "revoked permission cancellation")
 
+	clickDownloadUI(t, tt, "Home")
 	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Retry download: Guarded song")
 	tt.Frame()
@@ -927,12 +930,14 @@ func TestDownloadTaskStopsOnPermissionRevokeAndRetriesAfterRegrant(t *testing.T)
 	epoch := a.downloads.epochs[lib.id]
 	clickDownloadUI(t, tt, "Open Plugins")
 	settled(tt)
+	clickDownloadUI(t, tt, "Manage "+lib.name())
 	clickDownloadUI(t, tt, "Allow Programs")
 	// 授权回调处理完才能重试，否则可能被回调取消，或仍因权限检查被拒绝。
 	until(t, ch, func() bool { return a.downloads.epochs[lib.id] != epoch })
 	if a.downloads.active != nil {
 		t.Fatal("regranting permission auto-restarted download without manual retry")
 	}
+	clickDownloadUI(t, tt, "Home")
 	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Retry download: Guarded song")
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskSucceeded })
@@ -1534,7 +1539,7 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 	i18n.SetLanguage(i18n.Chinese)
 	defer i18n.SetLanguage(previousLanguage)
 	settingsApp := newTestApp()
-	settingsApp.settingsPage = "playback"
+	settingsApp.settingsPage = "downloads"
 	settingsTester := ui.NewTester(settingsApp.settingsView, 850, 820)
 	settled(settingsTester)
 	saveFrame(t, dir, "download-settings-zh.png", settingsTester.Image())
@@ -1561,7 +1566,7 @@ func TestSettingsDefaultDownloadQuality(t *testing.T) {
 
 	settingsTT := ui.NewTester(a.settingsView, 780, 700)
 	settingsTT.Frame()
-	if err := settingsTT.Click("Playback"); err != nil {
+	if err := settingsTT.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(settingsTT)
@@ -1821,7 +1826,7 @@ func TestSettingsDownloadFolderAndPromptToggle(t *testing.T) {
 
 	settingsTT := ui.NewTester(a.settingsView, 780, 720)
 	settingsTT.Frame()
-	if err := settingsTT.Click("Playback"); err != nil {
+	if err := settingsTT.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(settingsTT)

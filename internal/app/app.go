@@ -164,7 +164,7 @@ func newPlayerState() playerState {
 func (a *app) initViewState() {
 	a.ps = newPlayerState()
 	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
-	a.settingsScroll, a.lyricScroll = ui.NewScrollState(), ui.NewScrollState()
+	a.lyricScroll = ui.NewScrollState()
 	a.pageRev = ui.NewSignal(0)
 	a.likesRev = ui.NewSignal(0)
 	a.shareRev, a.candidatesRev, a.tasksRev = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
@@ -177,7 +177,6 @@ func (a *app) initViewState() {
 	a.stagePanelOpen = ui.NewSignal(false)
 	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
-	a.settingsTOCAt = ui.NewSignal("")
 	a.settingEditsRev = ui.NewSignal(0)
 	a.updaterRev = ui.NewSignal(0)
 	a.sleep.rev = ui.NewSignal(0)
@@ -277,7 +276,8 @@ const (
 	pageRecent
 	pagePlaylists
 	pageDownloads
-	pagePlugins    // the plugins others made, of no source
+	pageSettings
+	pagePlugins    // 音源列表、详情与添加页
 	pagePlayStats  // 本机听歌统计，与来源无关
 	pageStatsRecap // 年度/周期回顾，独立深色故事页
 )
@@ -345,9 +345,7 @@ type app struct {
 	// signInPages are the windows of plugins' sign-in pages showing, by
 	// plugin. Main thread only.
 	signInPages map[string]*mygo.Window
-	// signInOver is the window the sign-in dialog is in, for a sign-in page
-	// to open over: the settings window's, if asked there. Set on the main
-	// thread, read on the plugin's.
+	// 在主线程记录登录弹窗的父窗口，供插件线程读取。
 	signInOver     *atomic.Pointer[mygo.Window]
 	naming         nameDialog // the name of a playlist asked for
 	aiRev          *ui.Signal[int]
@@ -385,11 +383,11 @@ type app struct {
 	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
 	localSearch localSearchState
 
+	pluginFilter          int
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
+	settingsSearchFocus   bool
 	settingsSearchBox     ui.Element
-	settingsTOCAt         *ui.Signal[string]
-	settingsScroll        *ui.ScrollState
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
 	betterLyricsOverrides *betterlyrics.OverrideStore
@@ -541,7 +539,6 @@ type app struct {
 	quitting              bool
 
 	settings        settings
-	settingsWin     *mygo.Window
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
 	updates         bool  // the update plugin is used (useUpdater)
 	shareTokenDraft string
@@ -597,9 +594,6 @@ func (a *app) redraw() {
 	}
 	if a.notch != nil && a.notch.win != nil {
 		a.notch.win.Invalidate()
-	}
-	if a.settingsWin != nil {
-		a.settingsWin.Invalidate()
 	}
 }
 

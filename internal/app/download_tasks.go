@@ -551,7 +551,7 @@ func (a *app) downloadStartFailed(lib *library, err error) {
 		a.promptSignIn(lib)
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
-		a.openPlugins()
+		a.openPluginDetails(lib)
 	case errors.Is(err, music.ErrUnavailable):
 		a.toast = T("Song unavailable from this source")
 	case errors.Is(err, context.DeadlineExceeded):

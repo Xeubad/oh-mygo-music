@@ -16,14 +16,12 @@ import (
 	"mygo-music/internal/plugin"
 )
 
-// The Plugins page has two tabs, and a + to install a plugin by hand: the plugins
-// installed, each with what it asks of the listener; and those others made, as
-// the website's plugins page lists them: public repositories on GitHub with the
-// plugins' topic. Install on one asks about it, as a link to install it does.
-
-// communityTab is the id of the Plugins page's route on its Community tab; on
-// Installed, it has none. In the route, back goes to the tab it was on.
-const communityTab = "community"
+// 音源列表、添加入口、社区和详情都复用主窗口历史，详情只记录目标插件。
+const (
+	communityTab = "community"
+	addSourceTab = "add-source"
+	sourcePrefix = "source:"
+)
 
 // fetchCommunity lists a page of the plugins on GitHub; tests replace it.
 var fetchCommunity = plugin.Community
@@ -35,6 +33,7 @@ const communityFresh = time.Hour
 // communityState is what the Plugins page has of the plugins on GitHub: those a
 // search found, or all of them, a page at a time.
 type communityState struct {
+	rev      *ui.Signal[int]
 	query    string    // what's written in the search field
 	searched string    // what the list is of: "" for all
 	at       time.Time // when its first page came, zero until it has
@@ -71,6 +70,7 @@ func (a *app) moreCommunity() {
 		return
 	}
 	d.paged.loading, d.paged.err = true, ""
+	bump(d.rev)
 	query, gen := d.searched, d.gen
 	page := d.pages + 1
 	fetch := fetchCommunity // here, for a test may change it as one before it waits
@@ -80,6 +80,7 @@ func (a *app) moreCommunity() {
 			if d.gen != gen {
 				return // the list asked for since takes its place
 			}
+			defer bump(d.rev)
 			d.paged.loading = false
 			if err != nil {
 				log.Printf("listing plugins: %v", err)
@@ -116,43 +117,87 @@ func (a *app) installedRepos() map[string]bool {
 	return repos
 }
 
-// pluginsPage is the plugins installed, or those on GitHub, by its tab.
+// 音源管理和设置共用分类栏与搜索框。
 func (a *app) pluginsPage() {
 	p := a.pal
-	top, bottom := a.insets()
-	// Keyed by the page, not its tab, for the tabs' capsule to slide over.
-	ui.ScrollView().Key("plugins").TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
-		ui.Row().Style(style.Align(style.Center), style.Gap(12), style.Margin(0, 0, 18, 0)).Children(func() {
-			ui.Text(T("Plugins")).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
-			tab := 0
-			if a.route.id == communityTab {
-				tab = 1
-			}
-			segmented(&tab, func(i int) {
-				tab = i
-				a.choosePluginsTab(tab == 1)
-			}, T("Installed"), T("Community")).Key("tab")
-			ui.Box().Style(style.Margin(0, -8, 0, 0)).Children(func() { a.installMenu(p) })
+	ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight)).Children(func() {
+		a.settingsLayout(p, func() {
+			ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.MinHeight(0), style.Padding(20, 24, 32, 24)).Children(func() {
+				var detail *library
+				if id, ok := strings.CutPrefix(a.route.id, sourcePrefix); ok {
+					for _, lib := range a.allLibs {
+						if lib.id == id {
+							detail = lib
+							break
+						}
+					}
+				}
+				adding := a.route.id == communityTab || a.route.id == addSourceTab
+				title := T("Sources and Plugins")
+				if adding {
+					title = T("Add Source")
+				}
+				if detail != nil {
+					title = detail.name()
+				}
+				ui.Row().Style(style.Align(style.Center), style.Wrap(true), style.Gap(12), style.MarginBottom(12)).Children(func() {
+					ui.Text(title).Style(style.FontSize(27), style.FontWeight(700), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+					if adding {
+						ui.Button(T("Installed")).OnClick(a.openPlugins)
+					} else if detail == nil {
+						ui.PrimaryButton(T("Add Source")).OnClick(func() { a.open(route{page: pagePlugins, id: addSourceTab}) })
+					}
+				})
+				switch {
+				case detail != nil:
+					if detail.id == local.ID && a.local != nil {
+						a.localCard(detail, p)
+					} else {
+						a.pluginCard(detail, p)
+					}
+				case a.route.id == communityTab:
+					a.communityPlugins(p)
+				case a.route.id == addSourceTab:
+					a.sourcePicker(p)
+				default:
+					a.installedPlugins(p)
+				}
+			})
 		})
-		if a.route.id == communityTab {
-			a.communityPlugins(p)
-		} else {
-			a.installedPlugins(p)
-		}
 	})
 }
 
-// choosePluginsTab shows the Plugins page's Community tab, or else Installed, in
-// place of the one showing: back goes to the page before, not the other tab.
-func (a *app) choosePluginsTab(community bool) {
-	r := a.route
-	r.id = ""
-	if community {
-		r.id = communityTab
+func (a *app) sourcePicker(p palette) {
+	settingsHeading(func(_ string, draw func()) { draw() }, T("Local Files"), iconFolder)
+	settingsRowView(p, T("Music Folders"), T("Add the folders where your music lives"), func() {
+		ui.Button(T("Add Folder…")).Disabled(a.local == nil).OnClick(a.addMusicFolder)
+	})
+	ui.Row().Style(style.Margin(12, 0, 4, 0), style.Align(style.Center)).Children(func() {
+		ui.Text(T("Online Platforms")).Style(style.FontSize(12), style.TextColor(p.accent))
+		ui.Spacer()
+		ui.Button(T("Community")).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
+	})
+	for _, platform := range []struct{ name, query string }{
+		{"NetEase Cloud Music", "netease"}, {"QQ Music", "qq"}, {"Bilibili", "bilibili"}, {"Soda Music", "soda"},
+	} {
+		settingsRowView(p, T(platform.name), "", func() {
+			ui.Button(T("Find Plugins")).Label(Tf("Find %s plugins", T(platform.name))).OnClick(func() {
+				a.community.query = platform.query
+				a.searchCommunity(platform.query)
+				a.open(route{page: pagePlugins, id: communityTab})
+			})
+		})
 	}
-	a.route = r
-	a.installer.marked = ""
-	a.load(r)
+	ui.Row().Style(style.Gap(8), style.MarginTop(4), style.Align(style.Center)).Children(func() {
+		ui.Text(T("Other Ways to Add")).Style(style.FontSize(12), style.TextColor(p.muted))
+		a.installMenu(p)
+	})
+}
+
+// 仅打开目标音源的管理页，保留正在浏览和播放的音源。
+func (a *app) openPluginDetails(lib *library) {
+	a.showMain()
+	a.open(route{page: pagePlugins, id: sourcePrefix + lib.id})
 }
 
 // communityPlugins is the plugins on GitHub, or those a search found, as cards
@@ -164,6 +209,12 @@ func (a *app) communityPlugins(p palette) {
 			Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		a.communitySearch(p)
 	})
+	// 加载和翻页只替换结果，避免中断正在输入的关键词。
+	ui.DynamicOn(ensureSignal(&d.rev).Get, func(int) { a.communityResults(p) })
+}
+
+func (a *app) communityResults(p palette) {
+	d := &a.community
 	cols := a.columns(260)
 	switch {
 	case !d.paged.loaded && d.paged.loading:
@@ -208,14 +259,10 @@ func (a *app) communitySearch(p palette) {
 	field.Style(style.Background(p.hover), style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.Hover(style.BorderColor(p.muted.Alpha(0.45))),
 		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.2)})))
-	clearable := d.query != ""
-	end := float32(10)
-	if clearable {
-		end = 28
-	}
 
 	field.Children(func() {
-		in := draftInputBase(&d.query)
+		query := ui.NewSignal(d.query)
+		in := ui.TextInputBase(query)
 		in.Key("search-plugins").Ref(&d.box)
 		in.OnSubmit(func() {
 			if q := strings.TrimSpace(d.query); q != d.searched {
@@ -223,42 +270,137 @@ func (a *app) communitySearch(p palette) {
 			}
 		})
 		in.OnChange(func() {
+			d.query = query.Peek()
 			if strings.TrimSpace(d.query) == "" && d.searched != "" {
 				a.searchCommunity("")
 			}
 		})
-		in.Placeholder(T("Search Plugins")).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(end), style.FontSize(13)).Label(T("Search Plugins"))
+		in.Placeholder(T("Search Plugins")).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(28), style.FontSize(13)).Label(T("Search Plugins"))
 		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(8.5)).IgnoreInput(true)
-		if !clearable {
-			return
-		}
-		x := ui.ButtonBase().Key("clear").Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Position(style.Absolute), style.Right(4), style.Top(4)).
-			KeepFocus().FocusRing(false).Label(T("Clear Search"))
+		ui.Show(func() bool { return query.Get() != "" }, func() {
+			x := ui.ButtonBase().Key("clear").Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Position(style.Absolute), style.Right(4), style.Top(4)).
+				KeepFocus().FocusRing(false).Label(T("Clear Search"))
 
-		x.Children(func() {
-			ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
-				ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
+			x.Children(func() {
+				ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
+					ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
+				})
 			})
-		})
-		x.OnClick(func() {
-			d.query = ""
-			a.searchCommunity("")
+			x.OnClick(func() {
+				d.query = ""
+				query.Set("")
+				a.searchCommunity("")
+			})
 		})
 	})
 }
 
-// installedPlugins are the plugins installed, a card each, in the order the
-// source switcher has them: the built-in source's first.
+// 账号、授权和版本变化同时刷新筛选计数和音源列表。
 func (a *app) installedPlugins(p palette) {
-	ui.Column().Key("installed").Style(style.Gap(12)).Children(func() {
+	ui.Dynamic(func() {
+		a.settingsRev.Get()
+		ensureSignal(&a.installer.updateRev).Get()
 		for _, lib := range a.allLibs {
-			if lib.id == local.ID {
-				if a.local != nil {
-					a.localCard(lib, p)
+			ensureSignal(&lib.cardRev).Get()
+		}
+		a.installedSourceRows(p)
+	})
+}
+
+func (a *app) installedSourceRows(p palette) {
+	counts := [3]int{len(a.allLibs)}
+	for _, lib := range a.allLibs {
+		if a.sourceNeedsAttention(lib) {
+			counts[1]++
+		}
+		if a.settings.PluginUpdates[lib.id] != "" {
+			counts[2]++
+		}
+	}
+	ui.Row().Style(style.Wrap(true), style.Gap(12), style.MarginBottom(16), style.Align(style.Center)).Children(func() {
+		filter := a.pluginFilter
+		segmented(&filter, func(i int) { a.pluginFilter = i; bump(a.pageRev) }, Tf("All %d", counts[0]), Tf("Needs Attention %d", counts[1]), Tf("Updates %d", counts[2])).Key("source-filter")
+		ui.Box().Style(style.Grow(1))
+		a.installMenu(p)
+	})
+	ui.Column().Key("installed").Children(func() {
+		for group, title := range []string{T("My Sources"), T("Other Plugins"), T("Disabled")} {
+			shown := false
+			for _, lib := range a.allLibs {
+				if a.pluginFilter == 1 && !a.sourceNeedsAttention(lib) || a.pluginFilter == 2 && a.settings.PluginUpdates[lib.id] == "" {
+					continue
 				}
-				continue
+				at := 0
+				if !a.pluginEnabled(lib) {
+					at = 2
+				} else if lib.id != local.ID && !lib.can("stream") && lib.src.Info().Playback != music.PlaybackRemote {
+					at = 1
+				}
+				if at != group {
+					continue
+				}
+				if !shown {
+					ui.Text(title).Style(style.FontSize(12), style.TextColor(p.accent), style.Margin(16, 0, 8, 0))
+					shown = true
+				}
+				ui.Box().Key(lib.id).Children(func() {
+					a.sourceRow(lib, p)
+				})
 			}
-			a.pluginCard(lib, p)
+		}
+	})
+}
+
+func (a *app) sourceNeedsAttention(lib *library) bool {
+	if !a.pluginEnabled(lib) {
+		return false
+	}
+	if g, ok := lib.src.(guarded); ok && len(g.Permissions().Process) > 0 && !g.Granted() {
+		return true
+	}
+	return lib.accountFailed || lib.signedOut() || lib.needsSignIn || lib.needsSetup || !lib.health.failure.at.IsZero()
+}
+
+func (a *app) sourceRow(lib *library, p palette) {
+	enabled := a.pluginEnabled(lib)
+	row := ui.Column()
+	if a.installer.marked == lib.id {
+		row.Style(style.Background(p.accent.Alpha(0.08)))
+		if a.installer.reveal {
+			a.installer.reveal = false
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
+		}
+	}
+	row.Children(func() {
+		ui.Row().Style(style.Padding(14, 0), style.Gap(14), style.Align(style.Center), style.Wrap(true), style.BorderWidth(0, 0, 1, 0), style.BorderColor(p.hairline)).Children(func() {
+			a.pluginTile(lib)
+			ui.Column().Style(style.Grow(1), style.Basis(180), style.MinWidth(0), style.Gap(4)).Children(func() {
+				ui.Text(lib.name()).Style(style.FontSize(14), style.FontWeight(600))
+				if enabled && lib.account != nil {
+					ui.Text(lib.account.Name).Style(style.FontSize(12), style.TextColor(p.muted))
+				}
+				a.sourceStatusSummary(lib, enabled, p)
+				a.sourceHealthSummary(lib, p)
+			})
+			if version := a.settings.PluginUpdates[lib.id]; version != "" {
+				ui.Text(Tf("New version %s", version)).Style(style.FontSize(12), style.TextColor(p.accent))
+			}
+			if enabled && lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
+				ui.PrimaryButton(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() { a.loadAccount(lib) })
+			} else if !enabled {
+				ui.Button(T("Enable")).Label(Tf("Enable %s", lib.name())).OnClick(func() { a.setPluginEnabled(lib, true) })
+			}
+			label := T("Manage")
+			if lib.needsSetup {
+				label = T("Configure")
+			}
+			ui.Button(label).Label(Tf("Manage %s", lib.name())).OnClick(func() { a.openPluginDetails(lib) })
+		})
+		if enabled && lib.needsSetup {
+			notice(p, setupNotice(lib, lib.src.Info()))
+		}
+		if enabled && lib.accountUnknown() && !lib.accountAsked {
+			a.loadAccount(lib)
 		}
 	})
 }
@@ -298,7 +440,7 @@ func (a *app) pluginCardContent(lib *library, p palette) {
 			}
 		}
 	}
-	a.pluginFrame(p, lib, enabled, func() {
+	a.pluginFrame(p, enabled, func() {
 		a.pluginTile(lib)
 	}, func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Baseline), style.MinWidth(0)).Children(func() {
@@ -403,7 +545,7 @@ func (a *app) localCard(lib *library, p palette) {
 			})
 		}
 	}
-	a.pluginFrame(p, lib, enabled, func() {
+	a.pluginFrame(p, enabled, func() {
 		ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.Background(p.accent), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 			ui.Icon(iconNote).Style(style.Width(20), style.Height(20), style.TextColor(p.onAccent))
 		})
@@ -425,25 +567,13 @@ func (a *app) localCard(lib *library, p palette) {
 	}, body)
 }
 
-// pluginFrame is a plugin's card: in its head, its tile, what's said of it, and
-// its controls at the end; and under a hairline, body, if there's one, lined up
-// with what's said. One that's off fades, but for its controls. One just
-// installed is ringed in the accent, and scrolled to as it first shows.
-func (a *app) pluginFrame(p palette, lib *library, enabled bool, tile, about, controls, body func()) {
+// 音源详情保留所有操作，停用时仅淡化图标和简介。
+func (a *app) pluginFrame(p palette, enabled bool, tile, about, controls, body func()) {
 	fade := float32(1)
 	if !enabled {
 		fade = 0.5
 	}
-	in := &a.installer
-	card := ui.Column().Style(style.Radius(14), style.Background(p.bg))
-	marked := boolTo(in.marked == lib.id)
-	card.Style(style.BorderWidth(1), style.BorderColor(p.hairline.Mix(p.accent, marked)),
-		style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: style.RGBA(0, 0, 0, 0.03)}, style.BoxShadow{Spread: 3 * marked, Color: p.accent.Alpha(0.18 * marked)}),
-		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: 240 * time.Millisecond}}))
-	if in.marked == lib.id && in.reveal {
-		in.reveal = false
-		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
-	}
+	card := ui.Column().Style(style.Radius(14), style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline))
 	card.Children(func() {
 		// 为插件名和账号状态留出可读宽度，更新、重试等操作放不下时整组换行。
 		ui.Row().Style(style.Padding(14, 16), style.Gap(12), style.Align(style.Center), style.Wrap(true), style.MinHeight(pluginTileSize+28)).Children(func() {

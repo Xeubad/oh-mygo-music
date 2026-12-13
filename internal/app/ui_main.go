@@ -63,7 +63,7 @@ func (a *app) mainView() {
 	a.updateStageControls(root)
 	// 输入框与弹窗优先处理空格，关闭后再恢复全局播放快捷键。
 	canToggle := func() bool {
-		return !a.searchBox.Focused() && !ensureSignal(&a.commandPalette.open).Peek() && !a.stagePanelOpen.Peek() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Peek()) && !ensureSignal(&a.sleep.open).Peek() && !ensureSignal(&a.recognition.open).Peek() && a.playbackSwitch == nil && a.alternatives == nil && !a.resourceCommentsOpen.Peek()
+		return !a.searchBox.Focused() && !a.settingsSearchBox.Focused() && !a.community.box.Focused() && !ensureSignal(&a.commandPalette.open).Peek() && !a.stagePanelOpen.Peek() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Peek()) && !ensureSignal(&a.sleep.open).Peek() && !ensureSignal(&a.recognition.open).Peek() && a.playbackSwitch == nil && a.alternatives == nil && !a.resourceCommentsOpen.Peek()
 	}
 	root.OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Mods == 0 && ev.Key == ui.KeySpace && canToggle() {
@@ -92,13 +92,18 @@ func (a *app) mainView() {
 					}
 					// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
 					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
-						side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
-						if !mode.vibrancy {
-							side.Style(s.Background(p.sidebar))
-						}
-						side.Children(func() {
-							ui.Dynamic(func() { a.pageRev.Get(); a.sidebar() })
-							ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(1), s.Background(p.hairline)).PassThrough(true)
+						ui.Show(func() bool {
+							a.pageRev.Get()
+							return !a.inSettings()
+						}, func() {
+							side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
+							if !mode.vibrancy {
+								side.Style(s.Background(p.sidebar))
+							}
+							side.Children(func() {
+								ui.Dynamic(func() { a.pageRev.Get(); a.sidebar() })
+								ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(1), s.Background(p.hairline)).PassThrough(true)
+							})
 						})
 						// Keyed, so that a popover of the sidebar opening or closing
 						// keeps what the page and its bars hold, their edges' fades.
@@ -107,7 +112,7 @@ func (a *app) mainView() {
 							ui.DynamicOn(a.pageRev.Get, func(int) {
 								a.content()
 							})
-							a.pageTop()
+							ui.Show(func() bool { a.pageRev.Get(); return !a.inSettings() }, a.pageTop)
 						})
 					})
 				})
@@ -161,6 +166,11 @@ func (a *app) mainView() {
 }
 
 func (a *app) shortcuts() {
+	a.pageRev.Get()
+	a.settingsRev.Get()
+	if a.shortcutEdit.recording != "" {
+		return
+	}
 	a.candidatesRev.Get()
 	a.shareRev.Get()
 	if ensureSignal(&a.commandPalette.open).Get() {
@@ -177,7 +187,9 @@ func (a *app) shortcuts() {
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
 	// and swipes between pages, and the keys of Music.
-	ui.Show(func() bool { return !a.searchBox.Focused() && !ensureSignal(&a.sleep.open).Get() }, func() {
+	ui.Show(func() bool {
+		return !a.searchBox.Focused() && !a.settingsSearchBox.Focused() && !a.community.box.Focused() && !ensureSignal(&a.sleep.open).Get()
+	}, func() {
 		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 	})
 	ui.Shortcut(0, ui.KeyBack, a.back)
@@ -186,7 +198,11 @@ func (a *app) shortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		a.nowPlaying.Set(false)
-		a.searchBox.Focus()
+		if a.inSettings() {
+			a.settingsSearchBox.Focus()
+		} else {
+			a.searchBox.Focus()
+		}
 	})
 	if a.nowPlaying.Get() {
 		// 墙上的方向键走卡片，Enter 展开选中的卡；设置抽屉有自己的控件。
@@ -276,6 +292,8 @@ func (a *app) show(r route) {
 		a.alternatives = nil
 		bump(a.candidatesRev)
 		a.exitTrackSelect()
+		a.endShortcutRecording()
+		a.shortcutEdit.confirm = false
 	}
 	if r.page == pageDownloads && r != a.route {
 		a.enterDownloads()
@@ -285,6 +303,11 @@ func (a *app) show(r route) {
 		a.statsPage.loaded = false
 	}
 	a.route = r
+	if r.page == pageSettings {
+		a.settingsPage, a.settingsQuery = r.id, r.query
+	} else if r.page == pagePlugins {
+		a.settingsQuery = ""
+	}
 	if r.page == pageSearch {
 		a.query, a.searched = r.query, r
 	}
@@ -597,6 +620,8 @@ func (a *app) content() {
 		a.sectionPage()
 	case pageDownloads:
 		a.downloadPage()
+	case pageSettings:
+		a.settingsPageView()
 	case pagePlugins:
 		a.pluginsPage()
 	case pagePlayStats:
@@ -642,7 +667,7 @@ func (a *app) remedy() {
 		})
 	case lib.needsSetup:
 		ui.PrimaryButton(T("Open Plugins")).Key("setup").OnClick(func() {
-			a.openPlugins()
+			a.openPluginDetails(lib)
 		})
 	}
 }

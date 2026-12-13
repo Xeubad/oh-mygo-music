@@ -148,6 +148,7 @@ func TestCoverBackdropSwitchUpdatesViewsAndSurvivesRestart(t *testing.T) {
 		t.Fatal("an older settings file lost the full cover background")
 	}
 
+	a.settingsPage = "general"
 	prefs := ui.NewTester(a.settingsView, 900, 900)
 	settled(prefs)
 	clickSettingRole(t, prefs, ui.RoleSwitch, T("Cover Backdrop"))
@@ -196,6 +197,7 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 
 	main := ui.NewTester(a.view, 900, 620)
 	main.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	a.settingsPage = "general"
 	prefs := ui.NewTester(a.settingsView, 780, 800)
 	settled(prefs)
 	sample := func() color.RGBA {

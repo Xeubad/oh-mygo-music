@@ -94,7 +94,7 @@ func TestMVLoginInlineFromSettings(t *testing.T) {
 
 	a := newTestApp()
 	ch := posts(a)
-	a.settingsPage = "playback"
+	a.settingsPage = "mv"
 	a.settingsQuery = strings.ToLower(T("Bilibili Account"))
 	tester := ui.NewTester(a.settingsView, 900, 800)
 	settled(tester)
@@ -127,7 +127,7 @@ func TestMVAccountRowInSettings(t *testing.T) {
 	a := newTestApp()
 	a.saveMVLogin("SESSDATA=synthetic", mv.Account{Name: "Listener"})
 	a.toast = ""
-	a.settingsPage = "playback"
+	a.settingsPage = "mv"
 	a.settingsQuery = strings.ToLower(T("Bilibili Account"))
 	tester := ui.NewTester(a.settingsView, 900, 800)
 	settled(tester)

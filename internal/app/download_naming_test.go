@@ -170,7 +170,7 @@ func TestDownloadNamingSettingsApplyToSingleAndBatch(t *testing.T) {
 	fake(a).stream = func(id, _ string) (*music.Stream, error) {
 		return &music.Stream{URL: srv.URL + "/" + id, Type: "M4A"}, nil
 	}
-	a.settingsPage = "playback"
+	a.settingsPage = "downloads"
 	settingsView := ui.NewTester(a.settingsView, 850, 800)
 	settled(settingsView)
 	clickSettingRole(t, settingsView, ui.RolePopUpButton, "Download File Name")

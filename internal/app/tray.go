@@ -49,12 +49,8 @@ func activationPolicy(s settings, windowOpen bool) mygo.ActivationPolicy {
 	return mygo.ActivationPolicyRegular
 }
 
-// windowOpen tells whether the main window or the settings window is
-// open: shown or minimized, as the notch player doesn't count.
+// 主窗口最小化时也算打开，刘海播放器不计入。
 func (a *app) windowOpen() bool {
-	if a.settingsWin != nil {
-		return true
-	}
 	return a.win != nil && (a.win.IsVisible() || a.win.IsMinimized())
 }
 

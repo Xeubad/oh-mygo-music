@@ -733,6 +733,7 @@ func TestPluginsAskAnUnusedSourceItsAccount(t *testing.T) {
 	settings.Frame()
 	until(t, ch, func() bool { return lib.account != nil })
 	settled(settings)
+	clickShortcut(t, settings, "Manage other")
 	if _, ok := settings.Find("Sign Out"); !ok {
 		t.Errorf("doesn't offer to sign out: %q", settings.Texts())
 	}
@@ -966,8 +967,6 @@ func TestSetLanguage(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	settings := ui.NewTester(a.settingsView, 780, 800)
-	settings.Frame()
 
 	onMainThread(func() { a.setLanguage(i18n.Chinese) })
 	if i18n.Language() != i18n.Chinese || a.settings.Language != i18n.Chinese {
@@ -977,18 +976,21 @@ func TestSetLanguage(t *testing.T) {
 	if _, ok := tt.Find(T("Liked Songs")); !ok {
 		t.Errorf("no %q in %q", T("Liked Songs"), tt.Texts())
 	}
-	// 设置窗口已在切换前打开，切换后要能从新语言的入口连续输入。
-	settings.Frame()
-	if err := settings.Click(T("Search Settings")); err != nil {
+	// 进入设置后继续使用刚切换的语言，搜索过程中不会失去焦点。
+	a.openSettings()
+	settled(tt)
+	if err := tt.Click(T("Search Settings")); err != nil {
 		t.Fatal(err)
 	}
-	settings.Type("m")
-	settings.Type("v")
-	if a.settingsQuery != "mv" || !settings.Focused(T("Search Settings")) {
+	tt.Type("m")
+	tt.Type("v")
+	if a.settingsQuery != "mv" || !tt.Focused(T("Search Settings")) {
 		t.Fatal("editing settings interrupted after switching languages")
 	}
 
 	onMainThread(func() { a.setLanguage(i18n.English) })
+	settled(tt)
+	clickShortcut(t, tt, "Back")
 	tt.Frame()
 	if _, ok := tt.Find("Liked Songs"); !ok {
 		t.Errorf("English didn't come back: %q", tt.Texts())
@@ -1007,6 +1009,7 @@ func TestAllowPrograms(t *testing.T) {
 
 	settings := pluginsView(a, 1400)
 	settings.Frame()
+	clickShortcut(t, settings, "Manage guarded")
 	if err := settings.Click("Allow Programs"); err != nil {
 		t.Fatal(err)
 	}
@@ -1138,6 +1141,7 @@ func TestFollowSystemLanguage(t *testing.T) {
 // The settings' sidebar opens its pages, one at a time.
 func TestSettingsSidebarOpensPages(t *testing.T) {
 	a := newTestApp()
+	a.settingsPage = "general"
 	tt := ui.NewTester(a.settingsView, 780, 800)
 	tt.Frame()
 	if _, ok := tt.Find("Language"); !ok {
@@ -1191,11 +1195,11 @@ func TestSettingsSearch(t *testing.T) {
 		t.Errorf("the page's rows aren't there: %q", tt.Texts())
 	}
 
-	if err := tt.Click("Cache"); err != nil {
+	if err := tt.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.settingsQuery != "" || a.settingsPage != "cache" {
+	if a.settingsQuery != "" || a.settingsPage != "downloads" {
 		t.Errorf("query %q on page %q", a.settingsQuery, a.settingsPage)
 	}
 }
@@ -1234,13 +1238,14 @@ func TestTurnPluginOff(t *testing.T) {
 		return tt
 	}
 	tt := settings()
+	clickShortcut(t, tt, "Manage "+other.name())
 	if err := tt.Click("Enable " + other.name()); err != nil {
 		t.Fatal(err)
 	}
 	if a.library != first {
 		t.Fatalf("still on %s", a.library.id)
 	}
-	if a.route != (route{page: pagePlugins, src: first.id}) {
+	if a.route != (route{page: pagePlugins, src: first.id, id: "source:" + other.id}) {
 		t.Errorf("went to %+v", a.route)
 	}
 	if a.sourceByID(other.id) != nil {
@@ -1284,7 +1289,7 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 	}
 	tt.Frame()
 
-	a.installer.repo = "not a repo"
+	tt.Type("not a repo")
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1293,7 +1298,8 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 		t.Fatalf("asked %d, says %q", len(asked), a.installer.err)
 	}
 
-	a.installer.repo = "https://github.com/owner/repo"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("https://github.com/owner/repo")
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1427,6 +1433,7 @@ func TestRemovePlugin(t *testing.T) {
 	a.plugins = append(a.plugins, p)
 	tt := pluginsView(a, 1400)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage Disk")
 
 	remove := func() {
 		t.Helper()
@@ -1444,6 +1451,9 @@ func TestRemovePlugin(t *testing.T) {
 	}
 	answer = true
 	remove()
+	if a.route.page != pagePlugins || a.route.id != "" {
+		t.Fatalf("removed source left its management page open: %+v", a.route)
+	}
 	if slices.Contains(a.allLibs, lib) || slices.Contains(a.libs, lib) || slices.Contains(a.plugins, p) {
 		t.Error("still a source")
 	}
@@ -1499,6 +1509,7 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 	a.settings.PluginsChecked = time.Now()
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 
 	check := func() {
 		t.Helper()
@@ -1509,6 +1520,8 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
 		// 更新结果可能在填写另一个插件的设置时返回，不应重建输入框。
+		a.openPluginDetails(a.library)
+		settled(tt)
 		if err := tt.Click("Region"); err != nil {
 			t.Fatal(err)
 		}
@@ -1517,6 +1530,8 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 		if !tt.Focused("Region") {
 			t.Fatal("checking for updates interrupted editing another plugin")
 		}
+		a.back()
+		settled(tt)
 	}
 	check()
 	if a.installer.checked["gh"] != upToDate || len(a.settings.PluginUpdates) != 0 {
@@ -1555,6 +1570,7 @@ func TestUpdatePluginReusesCheck(t *testing.T) {
 	addFake(a, githubPlugin(t))
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 	if err := tt.Click("More for GH"); err != nil {
 		t.Fatal(err)
 	}
@@ -1606,6 +1622,7 @@ func TestPluginRepoOpensGitHub(t *testing.T) {
 	addFake(a, githubPlugin(t))
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 	if err := tt.Click("o/gh"); err != nil {
 		t.Fatal(err)
 	}

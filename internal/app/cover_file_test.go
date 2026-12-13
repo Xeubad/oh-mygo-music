@@ -157,7 +157,7 @@ func TestSettingsDownloadCoverToggle(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 780, 720)
 	tt.Frame()
-	if err := tt.Click("Playback"); err != nil {
+	if err := tt.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)

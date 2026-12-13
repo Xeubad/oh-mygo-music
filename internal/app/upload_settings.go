@@ -134,17 +134,13 @@ func (a *app) setUploadSignedIn(platform string, signedIn bool) {
 // 所以扫码完成后隐藏窗口也能直接用这份登录态。
 func (a *app) openUploadSignIn(p uploadPlatform) {
 	defer bump(a.settingsRev)
-	over := a.win
-	if a.settingsWin != nil {
-		over = a.settingsWin
-	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:  Tf("Sign in to %s", T(p.name)),
 		Page:   mygo.PageOptions{Untrusted: true},
 		URL:    p.loginURL,
 		Width:  480,
 		Height: 680,
-		Parent: over,
+		Parent: a.win,
 	})
 	if win == nil {
 		a.uploadAccount(p.id).message = T("Could not open the sign-in page")
@@ -161,9 +157,6 @@ func (a *app) openUploadSettings() {
 	a.endShortcutRecording()
 	a.shortcutEdit.confirm = false
 	a.settingsPage, a.settingsQuery = "upload", ""
-	a.settingsTOCAt.Set("")
-	bump(a.settingsRev)
-	a.settingsScroll.ScrollTo(0, 0)
 	a.openSettings()
 }
 

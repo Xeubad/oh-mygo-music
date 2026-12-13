@@ -119,7 +119,7 @@ func TestMVAccountSettingsFrame(t *testing.T) {
 	defer i18n.SetLanguage(i18n.English)
 	i18n.SetLanguage(i18n.Chinese)
 	a := newTestApp()
-	a.settingsPage = "playback"
+	a.settingsPage = "mv"
 	a.settingsQuery = strings.ToLower(T("Bilibili Account"))
 	code, err := qr.Encode("https://example.test/bilibili-login", qr.M)
 	if err != nil {
@@ -139,7 +139,7 @@ func TestMVPluginAccountSettingsFrame(t *testing.T) {
 	i18n.SetLanguage(i18n.Chinese)
 	a := newTestApp()
 	a.mvPluginAvailable = true
-	a.settingsPage = "playback"
+	a.settingsPage = "mv"
 	a.settingsQuery = strings.ToLower(T("Bilibili Account"))
 	tester := ui.NewTester(a.settingsView, 900, 850)
 	tester.SetDark(true)

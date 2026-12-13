@@ -90,6 +90,7 @@ type pluginInstaller struct {
 	// open is whether the dialog shows: asking for a repository, with github,
 	// or about a plugin on its way, or what went wrong with one.
 	open      *ui.Signal[bool]
+	dialogRev *ui.Signal[int]
 	github    bool
 	repo      string          // what's written in the field
 	busy      bool            // one's downloading
@@ -127,13 +128,17 @@ const (
 func (a *app) askForRepo() {
 	in := &a.installer
 	a.cancelInstall()
-	ensureSignal(&in.open).Set(true)
 	in.github, in.err = true, ""
+	ensureSignal(&in.open).Set(true)
 }
 
 // installFromRepo downloads what's written in the field, to ask about it.
 func (a *app) installFromRepo() {
 	in := &a.installer
+	if in.busy {
+		return
+	}
+	defer bump(in.dialogRev)
 	repo, err := plugin.ParseRepo(in.repo)
 	if err != nil {
 		in.err = T("Write a repository as owner/repo, or its address on GitHub")
@@ -143,14 +148,7 @@ func (a *app) installFromRepo() {
 	a.cancelInstall()
 	go func() {
 		pending, err := fetchPlugin(repo, pluginsDir())
-		a.post(func() {
-			in.busy = false
-			if err != nil {
-				in.err = installError(err)
-				return
-			}
-			in.pending = pending
-		})
+		a.post(func() { in.finishOpening(pending, err) })
 	}()
 }
 
@@ -183,8 +181,8 @@ func (a *app) installRepo(repo string) {
 	}
 	in := &a.installer
 	in.repo = repo
-	ensureSignal(&in.open).Set(true)
 	in.github = true
+	ensureSignal(&in.open).Set(true)
 	// A link opened in the browser leaves it in front: showMain brings the app.
 	// On the Plugins page, its tab stays.
 	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
@@ -204,20 +202,30 @@ func (a *app) installFromDisk(folder bool) {
 	in := &a.installer
 	pickPlugin(a, folder, func(path string) {
 		a.cancelInstall()
-		ensureSignal(&in.open).Set(true)
 		in.github, in.busy, in.err = false, true, ""
+		ensureSignal(&in.open).Set(true)
 		go func() {
 			pending, err := openPlugin(path, pluginsDir())
-			a.post(func() {
-				in.busy = false
-				if err != nil {
-					in.err = installError(err)
-					return
-				}
-				in.pending = pending
-			})
+			a.post(func() { in.finishOpening(pending, err) })
 		}()
 	})
+}
+
+// 关闭弹窗后才返回的下载只能丢弃，不能留到下一次打开时确认。
+func (in *pluginInstaller) finishOpening(pending *plugin.Pending, err error) {
+	defer bump(in.dialogRev)
+	in.busy = false
+	if !in.open.Peek() {
+		if pending != nil {
+			go pending.Discard()
+		}
+		return
+	}
+	if err != nil {
+		in.err = installError(err)
+		return
+	}
+	in.pending = pending
 }
 
 // installError says what went wrong, in the listener's language if it can.
@@ -239,9 +247,11 @@ func (a *app) confirmInstall() {
 		return
 	}
 	in.pending, in.busy = nil, true
+	bump(in.dialogRev)
 	go func() {
 		err := pending.Install(pluginsDir())
 		a.post(func() {
+			defer bump(in.dialogRev)
 			in.busy = false
 			if err != nil {
 				in.err = installError(err)
@@ -261,12 +271,14 @@ func (a *app) confirmInstall() {
 // showInstalled shows a plugin just installed on the Plugins page's Installed
 // tab, from wherever it was installed, its card scrolled to and marked.
 func (a *app) showInstalled(id string) {
+	a.pluginFilter = 0
 	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
-		a.choosePluginsTab(false)
+		a.show(route{page: pagePlugins})
 	} else {
 		a.open(route{page: pagePlugins})
 	}
 	a.installer.marked, a.installer.reveal = id, true
+	bump(a.installer.updateRev)
 }
 
 // cancelInstall forgets the plugin the listener didn't want.
@@ -339,6 +351,9 @@ func (a *app) removePlugin(lib *library) {
 	delete(a.settings.PluginUpdates, lib.id)
 	delete(a.installer.found, lib.id)
 	a.settings.save()
+	if a.route.page == pagePlugins && a.route.id == sourcePrefix+lib.id {
+		a.show(route{page: pagePlugins})
+	}
 	go func() {
 		if err := p.Remove(trashItem); err != nil {
 			log.Printf("removing plugin %s: %v", lib.id, err)
@@ -529,8 +544,9 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			a.post(func() {
 				finish()
 				a.cancelInstall()
-				ensureSignal(&in.open).Set(true)
 				in.github, in.err, in.pending = false, "", pending
+				ensureSignal(&in.open).Set(true)
+				bump(in.dialogRev)
 			})
 			return
 		}
@@ -657,56 +673,60 @@ func (a *app) installDialog(p palette) {
 				ui.Text(in.err).Style(s.FontSize(12.5), s.TextColor(p.accent), s.LineHeight(1.4))
 			}
 		}
-		switch pending := in.pending; {
-		case pending != nil:
-			ui.Text(Tf("Install %s?", strings.TrimSpace(pending.Manifest.Name+" "+pending.Version))).Style(s.FontSize(17), s.FontWeight(700))
-			from := pending.Repo
-			if from == "" {
-				from = pending.Path
-			}
-			ui.Text(Tf("From %s", from)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
-			perms := pending.Manifest.Permissions
-			switch {
-			case slices.Contains(perms.Network, "*"):
-				ui.Text(T("Can reach any website")).Style(s.FontSize(13), s.TextColor(p.muted))
-			case len(perms.Network) > 0:
-				ui.Text(Tf("Can reach %s", strings.Join(perms.Network, ", "))).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
-			default:
-				ui.Text(T("Asks for no network")).Style(s.FontSize(13), s.TextColor(p.muted))
-			}
-			if len(perms.Process) > 0 {
-				ui.Text(programsWarning(perms.Process)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
-			}
-			problem()
-			buttons(T("Install"), in.busy, Tf("Install %s", pending.Manifest.Name), a.confirmInstall)
-		case in.github:
-			ui.Text(T("Install from GitHub")).Style(s.FontSize(17), s.FontWeight(700))
-			ui.Text(T("A repository with a plugin, as owner/repo or its address on GitHub")).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
-			field := draftInput(&in.repo)
-			field.Placeholder(T("owner/repo or URL")).Key("repo").Label(T("Install from GitHub")).Style(s.FontSize(14)).AutoFocus()
-			problem()
-			action := T("Install")
-			if in.busy {
-				action = T("Downloading…")
-			}
-			empty := strings.TrimSpace(in.repo) == ""
-			field.OnSubmit(func() {
-				if !in.busy && !empty {
-					a.installFromRepo()
+		ui.DynamicOn(ensureSignal(&in.dialogRev).Get, func(int) {
+			switch pending := in.pending; {
+			case pending != nil:
+				ui.Text(Tf("Install %s?", strings.TrimSpace(pending.Manifest.Name+" "+pending.Version))).Style(s.FontSize(17), s.FontWeight(700))
+				from := pending.Repo
+				if from == "" {
+					from = pending.Path
 				}
-			})
-			buttons(action, in.busy || empty, action, a.installFromRepo)
-		default:
-			// One from this computer on its way in, or what went wrong with it.
-			ui.Text(T("Install a Plugin")).Style(s.FontSize(17), s.FontWeight(700))
-			if in.busy {
-				ui.Text(T("Opening the plugin…")).Style(s.FontSize(13), s.TextColor(p.muted))
+				ui.Text(Tf("From %s", from)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				perms := pending.Manifest.Permissions
+				switch {
+				case slices.Contains(perms.Network, "*"):
+					ui.Text(T("Can reach any website")).Style(s.FontSize(13), s.TextColor(p.muted))
+				case len(perms.Network) > 0:
+					ui.Text(Tf("Can reach %s", strings.Join(perms.Network, ", "))).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				default:
+					ui.Text(T("Asks for no network")).Style(s.FontSize(13), s.TextColor(p.muted))
+				}
+				if len(perms.Process) > 0 {
+					ui.Text(programsWarning(perms.Process)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				}
+				problem()
+				buttons(T("Install"), in.busy, Tf("Install %s", pending.Manifest.Name), a.confirmInstall)
+			case in.github:
+				ui.Text(T("Install from GitHub")).Style(s.FontSize(17), s.FontWeight(700))
+				ui.Text(T("A repository with a plugin, as owner/repo or its address on GitHub")).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				repo := ui.NewSignal(in.repo)
+				field := ui.TextInput(repo).OnChange(func() { in.repo = repo.Peek() })
+				field.Placeholder(T("owner/repo or URL")).Key("repo").Label(T("Install from GitHub")).Style(s.FontSize(14)).AutoFocus()
+				problem()
+				action := T("Install")
+				if in.busy {
+					action = T("Downloading…")
+				}
+				field.Disabled(in.busy)
+				field.OnSubmit(func() {
+					if strings.TrimSpace(in.repo) != "" {
+						a.installFromRepo()
+					}
+				})
+				ui.DynamicOn(func() bool { return strings.TrimSpace(repo.Get()) == "" }, func(empty bool) {
+					buttons(action, in.busy || empty, action, a.installFromRepo)
+				})
+			default:
+				// One from this computer on its way in, or what went wrong with it.
+				ui.Text(T("Install a Plugin")).Style(s.FontSize(17), s.FontWeight(700))
+				if in.busy {
+					ui.Text(T("Opening the plugin…")).Style(s.FontSize(13), s.TextColor(p.muted))
+				}
+				problem()
+				buttons("", false, "", nil)
 			}
-			problem()
-			buttons("", false, "", nil)
-		}
+		})
 	})
-
 }
 
 // pluginFrom says where a plugin came from: its repository, with its address

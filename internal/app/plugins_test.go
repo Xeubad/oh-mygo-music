@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mygo-music/internal/music"
 	"mygo-music/internal/plugin"
 )
 
@@ -46,10 +45,10 @@ func listings(list ...plugin.Listing) func(string, int) (*plugin.CommunityPage, 
 	return func(string, int) (*plugin.CommunityPage, error) { return &plugin.CommunityPage{Listings: list}, nil }
 }
 
-// openCommunity clicks Plugins in the sidebar and then the Community tab.
+// 从音源管理的添加页进入社区。
 func openCommunity(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	for _, label := range []string{"Plugins", "Community"} {
+	for _, label := range []string{"Plugins", "Add Source", "Community"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -87,6 +86,7 @@ func TestCommunityInstallsAPlugin(t *testing.T) {
 	if len(*asked) != 0 {
 		t.Error("asked GitHub before the Community tab showed")
 	}
+	clickShortcut(t, tt, "Add Source")
 	if err := tt.Click("Community"); err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +162,7 @@ func TestCommunityRetries(t *testing.T) {
 	settled(tt)
 }
 
-// Installing a plugin from the Community tab shows it on the Installed tab,
-// marked, until the listener leaves the tab.
+// 社区安装成功后进入音源列表并标记新插件，打开详情后清除标记。
 func TestInstallShowsThePlugin(t *testing.T) {
 	fakeCommunity(t, listings(plugin.Listing{Repo: "x/radio", Name: "radio"}))
 	src := t.TempDir()
@@ -192,28 +191,26 @@ func TestInstallShowsThePlugin(t *testing.T) {
 	if a.route != (route{page: pagePlugins, src: "fake"}) {
 		t.Errorf("shows %+v, not the Installed tab", a.route)
 	}
-	if _, ok := tt.Find("Enable Shown"); !ok {
+	if _, ok := tt.Find("Manage Shown"); !ok {
 		t.Errorf("the plugin isn't on the tab: %q", tt.Texts())
 	}
 
-	if err := tt.Click("Community"); err != nil {
-		t.Fatal(err)
+	clickShortcut(t, tt, "Manage Shown")
+	if a.route.id != "source:shown" {
+		t.Fatalf("新安装的插件未进入详情页: %+v", a.route)
 	}
-	tt.Frame()
 	if a.installer.marked != "" {
 		t.Error("still marked after leaving the tab")
 	}
 	settled(tt)
 }
 
-// A plugin installed below the fold scrolls into view, clear of the player bar.
-// Scrolled as little as showed it, it ended at the window's foot, under the bar.
+// 新装插件曾被底部播放栏挡住，安装后应清除筛选并滚到可见位置。
 func TestInstalledScrollsIntoView(t *testing.T) {
 	a := newTestApp()
 	for i := range 10 {
 		s := newFakeSource(fmt.Sprintf("p%d", i))
 		s.info.Name = fmt.Sprintf("P%d", i)
-		s.info.Settings = []music.Setting{{Key: "k", Label: "Key"}, {Key: "r", Label: "Region", Help: fmt.Sprintf("Help %d", i)}}
 		addFake(a, s)
 	}
 	a.enabledChanged()
@@ -222,16 +219,17 @@ func TestInstalledScrollsIntoView(t *testing.T) {
 	const h = 800
 	tt := ui.NewTester(a.view, 1200, h)
 	settled(tt)
+	a.pluginFilter = 2
 	a.showInstalled(last.id)
 	settled(tt)
-	head, ok1 := tt.Find("Enable " + last.name())
-	foot, ok2 := tt.Find("Help 9")
+	head, ok1 := tt.Find(last.name())
+	foot, ok2 := tt.Find("Manage " + last.name())
 	if !ok1 || !ok2 {
 		t.Fatalf("the card isn't there: %q", tt.Texts())
 	}
-	top := float32(topBarHeight)
+	top := float32(buttonsHeight + 10)
 	if head.Y < top || foot.Y+foot.H > h-playerBarHeight {
-		t.Errorf("the card runs from %v to %v, outside %v to %v", head.Y, foot.Y+foot.H, top, h-playerBarHeight)
+		t.Errorf("the row runs from %v to %v, outside %v to %v", head.Y, foot.Y+foot.H, top, h-playerBarHeight)
 	}
 }
 

@@ -12,7 +12,7 @@ func TestPlayReportSwitchOff(t *testing.T) {
 	a := newTestApp()
 	fake(a).caps["played"] = true
 	a.setupPlayReport()
-	a.settingsPage = "playreport"
+	a.settingsPage = "playstats"
 	tt := ui.NewTester(a.settingsView, 780, 700)
 	settled(tt)
 	clickSettingRole(t, tt, ui.RoleSwitch, T("Report Plays to the Source"))
@@ -39,7 +39,7 @@ func TestPlayReportSettingsFrame(t *testing.T) {
 	}
 	a := newTestApp()
 	fake(a).caps["played"] = true
-	a.settingsPage = "playreport"
+	a.settingsPage = "playstats"
 	tt := ui.NewTester(a.settingsView, 780, 700)
 	settled(tt)
 	saveFrame(t, dir, "play-report.png", tt.Image())

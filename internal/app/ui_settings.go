@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -21,50 +20,17 @@ import (
 	"mygo-music/internal/plugin"
 )
 
-// openSettings shows the settings window, opening it the first time.
-func (a *app) openSettings() {
-	if a.win == nil {
-		return // no app to show a window in, as in tests
-	}
-	if a.settingsWin != nil {
-		a.settingsWin.Show()
-		a.settingsWin.Focus()
-		a.measureCache()
-		return
-	}
-	a.measureCache()
-	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
-		Title:     T("Settings"),
-		Width:     780,
-		Height:    640,
-		MinWidth:  640,
-		MinHeight: 420,
-		// Its sidebar reaches up under the window buttons, as the main window's does.
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TitleBarHeight:       buttonsHeight,
-		TrafficLightPosition: &mygo.Point{X: 20, Y: 20},
-		// A new key: the size kept for the old, narrower window doesn't fit this.
-		StateKey:        "settings-pages",
-		DisableMaximize: true,
-		DisableMinimize: true,
-		// The app's menu has nothing for this window: on Linux and
-		// Windows it stays out of sight until Alt shows it.
-		AutoHideMenuBar: true,
-		BackgroundColor: "light-dark(#f4f4f6, #1c1c1f)",
-		Content:         ui.View(a.settingsView),
-	})
-	a.settingsWin.OnClosed(func() {
-		a.endShortcutRecording()
-		a.shortcutEdit.confirm = false
-		a.settingsWin = nil
-		a.syncDock()
-	})
-	a.settingsWin.OnBlur(a.endShortcutRecording)
-	a.syncDock()
+func (a *app) inSettings() bool {
+	return a.route.page == pageSettings || a.route.page == pagePlugins
 }
 
-// openPlugins shows the Plugins page in the main window, on its Installed tab,
-// where plugins are set up.
+// 设置与音源管理都进入主窗口的导航历史。
+func (a *app) openSettings() {
+	a.showMain()
+	a.measureCache()
+	a.open(route{page: pageSettings, id: a.settingsPage, query: a.settingsQuery})
+}
+
 func (a *app) openPlugins() {
 	a.showMain()
 	a.open(route{page: pagePlugins})
@@ -157,9 +123,6 @@ func (a *app) setLanguage(code string) {
 		a.setMenu()
 		a.refreshTray()
 	}
-	if a.settingsWin != nil {
-		a.settingsWin.SetTitle(T("Settings"))
-	}
 	if lib := a.libOf(local.ID); lib != nil {
 		a.libraryChanged(lib)
 	}
@@ -169,7 +132,7 @@ func (a *app) setLanguage(code string) {
 	}
 }
 
-// 两个窗口都按实际显示语言刷新，跟随系统时设置值本身不能代表语言。
+// 跟随系统时设置值本身不能代表实际显示语言。
 func (a *app) viewLanguage() string {
 	a.settingsRev.Get()
 	return i18n.Language()
@@ -193,13 +156,12 @@ func choice(key, label string, labels []string, at int, apply func(int)) {
 	})
 }
 
-// settingsRow is a setting of the settings window: what it is, what it means,
+// settingsRow is a setting: what it is, what it means,
 // and its control. It shows if a search finds it.
 type settingsRow func(label, desc string, control func())
 
 // settingsBlock is anything else in the settings, which a search finds by text.
-// A heading says so with the flag, for the page's table of contents.
-type settingsBlock func(text string, draw func(), heading ...bool)
+type settingsBlock func(text string, draw func())
 
 // settingsSection is a page of the settings. Its build only says what it has
 // through row and block, for a search to go through them without drawing.
@@ -222,289 +184,237 @@ func settingsMatch(query string, texts ...string) bool {
 
 func (a *app) settingsView() {
 	c := ui.Current()
-	c.SetThemes(appThemes())
 	p := appPalette
-	c.Root().Style(mygostyle.Background(p.bg))
 	ui.Watch(c.WindowActive().Get, func(active, _ bool) {
 		if !active {
 			a.endShortcutRecording()
+		} else if a.settingsPage == "general" || a.settingsQuery != "" {
+			bump(a.settingsRev)
 		}
 	})
+	ui.OnCleanup(a.endShortcutRecording)
 	ui.DynamicOn(a.settingsRev.Get, func(int) {
-		if a.shortcutEdit.recording == "" {
-			ui.Shortcut(ui.Cmd, ui.KeyW, func() {
-				if a.settingsWin != nil {
-					a.settingsWin.Close()
-				}
-			})
+		if a.route.page != pageSettings && a.shortcutEdit.recording == "" {
 			ui.Shortcut(ui.Cmd, ui.KeyF, func() { a.settingsSearchBox.Focus() })
 		}
-
 	})
 	ui.DynamicOn(a.viewLanguage, func(string) { a.settingsContent(p) })
 }
 
-func (a *app) settingsContent(p palette) {
+func (a *app) settingsPageView() {
+	ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(playerBarHeight)).Children(a.settingsView)
+}
+
+// 分类栏和搜索框在设置与音源管理间共用。
+func (a *app) settingsLayout(p palette, body func()) {
 	c := ui.Current()
 	sections := a.settingsSections(p)
-	pad := max(24, topBar()+6)
-	headings := make(map[string]ui.Element)
-	selection := func() (settingsSection, string) {
-		current := sections[0]
-		for _, sec := range sections {
-			if sec.id == a.settingsPage {
-				current = sec
-			}
-		}
-		return current, strings.ToLower(strings.TrimSpace(a.settingsQuery))
-	}
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		// Under the window buttons where they sit over the sidebar. Where nothing
-		// takes the press, it moves the window, as the title bar it reaches into would.
-		top := func() float32 {
-			if c.TitleBar().Get().Left > 0 {
-				return topBar() + 4
-			}
-			return 14
+		width := float32(188)
+		if i18n.Language() == i18n.English {
+			width = 218
+		} else if c.Size().Get().Width < 1000 {
+			width = 180
 		}
-		ui.Column().Style(mygostyle.Width(settingsSidebarWidth), mygostyle.NoShrink(true), mygostyle.Padding(0, 12, 14, 12), mygostyle.PaddingTop(top), mygostyle.Gap(2), mygostyle.Background(p.sidebar)).DragWindow().Children(func() {
-			a.settingsSearch(p)
+		ui.Column().Style(mygostyle.Width(width), mygostyle.NoShrink(true), mygostyle.Padding(12, 10), mygostyle.Background(p.sidebar)).Children(func() {
+			ui.Box().Style(mygostyle.Height(topBar()-12), mygostyle.PaddingLeft(c.TitleBar().Get().Left)).DragWindow().Children(func() {
+				ui.ButtonBase().Label(T("Home")).Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8), mygostyle.PaddingLeft(8)).OnClick(func() { a.open(route{page: pageHome}) }).Children(func() {
+					ui.Image(brandMark).Style(mygostyle.Width(24), mygostyle.Height(24))
+					ui.Text(productName).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.35), mygostyle.SingleLine(true))
+				})
+			})
 			ui.ScrollView().Key("settings-navigation").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Gap(2)).Children(func() {
-				ui.DynamicOn(a.settingsRev.Get, func(int) {
-					current, query := selection()
+				ui.Dynamic(func() {
+					a.settingsRev.Get()
+					height, margin := float32(35), float32(12)
+					if c.Size().Get().Height <= 705 {
+						height, margin = 28, 5
+					}
 					groups := []string{T("Listening Experience"), T("Sources and Sharing"), T("Application")}
+					selected := a.settingsPage
+					if selected == "" {
+						selected = "common"
+					}
+					if a.route.page == pagePlugins {
+						selected = "plugins"
+					}
 					previous := -1
 					for _, sec := range sections {
-						if sec.group != previous {
-							spacing := float32(14)
-							if previous < 0 {
-								spacing = 0
-							}
-							ui.Text(groups[sec.group]).Style(mygostyle.FontSize(11), mygostyle.FontWeight(600), mygostyle.TextColor(p.muted), mygostyle.Margin(spacing, 9, 6, 9))
+						if sec.id != "common" && sec.group != previous {
+							ui.Text(groups[sec.group]).Style(mygostyle.FontSize(11), mygostyle.TextColor(p.muted), mygostyle.Margin(margin, 9, 3, 9))
 							previous = sec.group
 						}
-						a.settingsNavItem(p, sec, query == "" && sec.id == current.id)
-						if query == "" && sec.id == current.id {
-							if toc := a.settingsHeadings(current); len(toc) >= 4 {
-								a.settingsTOC(p, toc, headings, pad)
-							}
-						}
+						a.settingsNavItem(p, sec, a.settingsQuery == "" && selected == sec.id, height)
 					}
 				})
 			})
 		})
-		ui.Box().Style(mygostyle.Width(1), mygostyle.NoShrink(true), mygostyle.Background(p.hairline))
-		// The page's title is in the header, the strip the window buttons leave. What
-		// scrolls goes under a hard edge there, showing only once there's something under it.
-		ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
-			// 切换分组或筛选时保留左侧输入框的焦点。
-			ui.DynamicOn(a.settingsRev.Get, func(int) {
-				current, query := selection()
-				// 目录跳转直接写滚动位置，比 ScrollIntoView 的 ScrollStart 精确：
-				// 后者会把标题顶到窗口最上沿，被悬浮标题栏盖住。
-				ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.settingsScroll).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Padding(pad, 28, 32, 28), mygostyle.Gap(8)).Children(func() {
-					clear(headings)
-					if query == "" {
-						a.settingsGroup(p, current, "", "", headings)
-						return
-					}
-					found := false
-					for _, sec := range sections {
-						if a.settingsFinds(sec, query) {
-							found = true
-							a.settingsGroup(p, sec, sec.title, query, nil)
-						}
-					}
-					if !found {
-						ui.Text(T("No settings found")).Style(mygostyle.FontSize(13.5), mygostyle.TextColor(p.muted), mygostyle.Margin(8, 4, 0, 4))
-					}
-				})
-				edge := ui.Box().Key("top-edge").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar())).DragWindow().
-					Material(glass.ScrollEdge{Hard: true, Background: p.bg})
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Background(p.bg)).Children(func() {
+			ui.Row().Style(mygostyle.Height(topBar()+10), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(max(20, c.TitleBar().Get().Right)), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
+				iconButton(iconBack, 16, p.muted, T("Back")).Key("settings-back").Disabled(len(a.history) == 0).OnClick(a.back)
+				iconButton(iconForward, 16, p.muted, T("Forward")).Key("settings-forward").Disabled(len(a.forward) == 0).OnClick(a.goForward)
+				ui.Box().Style(mygostyle.Width(354), mygostyle.MaxWidth(mygostyle.Percent(75))).Children(func() { a.settingsSearch(p) })
+			})
+			body()
+		})
+	})
+}
+
+func (a *app) settingsContent(p palette) {
+	a.settingsLayout(p, func() {
+		ui.Dynamic(func() {
+			a.settingsRev.Get()
+			a.updaterRev.Get()
+			sections := a.settingsSections(p)
+			current := sections[0]
+			for _, sec := range sections {
+				if sec.id == a.settingsPage {
+					current = sec
+				}
+			}
+			query := strings.ToLower(strings.TrimSpace(a.settingsQuery))
+			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(20, 24, 32, 24)).Children(func() {
 				title := current.title
 				if query != "" {
 					title = T("Search Results")
 				}
-				// The + keeps clear of the window buttons where they sit at the
-				// right (Linux, Windows).
-				right := func() float32 { return max(32, c.TitleBar().Get().Right+12) }
-				header := ui.Row().Key("header").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar()), mygostyle.PaddingLeft(32), mygostyle.PaddingRight(right), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).DragWindow()
-				header.Children(func() {
-					glyph := current.icon
-					if query != "" {
-						glyph = iconSearch
+				ui.Text(title).Style(mygostyle.FontSize(27), mygostyle.FontWeight(700), mygostyle.MarginBottom(12))
+				if query == "" {
+					a.settingsGroup(p, current, "", "")
+					return
+				}
+				found := false
+				for _, sec := range sections {
+					if sec.id != "common" && a.settingsFinds(sec, query) {
+						found = true
+						a.settingsGroup(p, sec, sec.title, query)
 					}
-					ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(p.accent)).IgnoreInput(true)
-					ui.Text(title).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
-				})
-				// The pointer over it brings the edge up too, as AppKit's does.
-				hover := ui.NewSignal(false)
-				header.OnHover(hover.Set)
-				edge.Style(mygostyle.Opacity(func() float32 { return b2f(a.settingsScroll.Y() > 0.5 || hover.Get()) }), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
+				}
+				for _, lib := range a.allLibs {
+					account := ""
+					if lib.account != nil {
+						account = lib.account.Name
+					}
+					if !settingsMatch(query, lib.name(), account) {
+						continue
+					}
+					found = true
+					settingsRowView(p, lib.name(), T("Sources and Plugins"), func() {
+						ui.Button(T("Manage")).Label(Tf("Manage %s", lib.name())).OnClick(func() { a.openPluginDetails(lib) })
+					})
+				}
+				if !found {
+					ui.Text(T("No settings found")).Style(mygostyle.FontSize(13), mygostyle.TextColor(p.muted))
+				}
 			})
 		})
 	})
 }
 
-// settingsSidebarWidth is the width of the list of the settings' pages.
-const settingsSidebarWidth = 200
-
-// settingsSearch is the field that finds settings across all the pages.
 func (a *app) settingsSearch(p palette) {
-	field := ui.Row().Style(mygostyle.Height(30), mygostyle.Radius(8), mygostyle.Align(mygostyle.Stretch), mygostyle.Margin(0, 0, 10, 0))
-	field.Style(mygostyle.Background(p.hover), mygostyle.BorderWidth(1), mygostyle.BorderColor(p.hairline),
-		mygostyle.Hover(mygostyle.BorderColor(p.muted.Alpha(0.45))),
-		mygostyle.FocusWithin(mygostyle.Background(p.bg), mygostyle.BorderColor(p.accent), mygostyle.Shadow(mygostyle.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.2)})))
+	field := ui.Row().Style(mygostyle.Height(32), mygostyle.Radius(8), mygostyle.Align(mygostyle.Stretch), mygostyle.Background(p.hover))
 	field.Children(func() {
-		// The input fills the field, under its icon, so a click anywhere on
-		// the field focuses it.
-		query := ui.NewSignal(a.settingsQuery)
-		ui.Watch(a.settingsRev.Get, func(_, _ int) { query.Set(a.settingsQuery) })
-		input := ui.TextInputBase(query)
-		input.
-			Placeholder(T("Search")).Key("search").Ref(&a.settingsSearchBox).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.PaddingStart(29), mygostyle.PaddingEnd(9), mygostyle.FontSize(13)).Label(T("Search Settings"))
-		input.OnChange(func() { a.settingsQuery = query.Peek(); a.settingsScroll.ScrollTo(0, 0); bump(a.settingsRev) })
-		ui.Icon(iconSearch).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(p.muted), mygostyle.Position(mygostyle.Absolute), mygostyle.Left(9), mygostyle.Top(7.5)).IgnoreInput(true)
+		input := draftInputBase(&a.settingsQuery)
+		input.Key("settings-search").Ref(&a.settingsSearchBox)
+		if a.settingsSearchFocus {
+			input.Focus()
+			a.settingsSearchFocus = false
+		}
+		input.Placeholder(T("Search settings, sources and accounts")).Label(T("Search Settings")).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.PaddingStart(29), mygostyle.FontSize(13))
+		input.OnChange(func() {
+			if a.route.page == pagePlugins {
+				a.settingsSearchFocus = true
+				a.open(route{page: pageSettings, id: a.settingsPage, query: a.settingsQuery})
+			} else if a.route.page == pageSettings {
+				if a.scrolled.route == a.route {
+					a.scrolled.query = a.settingsQuery
+				}
+				a.route.query = a.settingsQuery
+			}
+			a.pageScroll.ScrollTo(0, 0)
+			bump(a.settingsRev)
+		})
+		ui.Icon(iconSearch).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(p.muted), mygostyle.Position(mygostyle.Absolute), mygostyle.Left(9), mygostyle.Top(9)).IgnoreInput(true)
 	})
 }
 
-// settingsNavItem opens a page of the settings, leaving a search.
-func (a *app) settingsNavItem(p palette, sec settingsSection, selected bool) {
-	b := ui.ButtonBase().Key(sec.id).Style(mygostyle.Height(32), mygostyle.Padding(0, 9, 0, 9), mygostyle.Gap(9), mygostyle.Radius(8), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).
-		FocusRing(false).Label(sec.title)
+func (a *app) settingsNavItem(p palette, sec settingsSection, selected bool, height float32) {
+	b := ui.ButtonBase().Key(sec.id).Style(mygostyle.Height(height), mygostyle.Padding(0, 9), mygostyle.Gap(9), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).Label(sec.title)
+	color := p.muted
 	if selected {
 		b.Style(mygostyle.Background(p.press))
+		color = p.accent
 	} else {
 		b.Style(mygostyle.Hover(mygostyle.Background(p.hover)))
 	}
-	color := p.muted
-	if selected {
-		color = p.accent
-	}
 	b.Children(func() {
 		ui.Icon(sec.icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(color))
-		ui.Text(sec.title).Style(mygostyle.FontSize(13), mygostyle.FontWeight(500), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
+		ui.Text(sec.title).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
 	})
 	b.OnClick(func() {
 		a.endShortcutRecording()
 		a.shortcutEdit.confirm = false
-		a.settingsPage, a.settingsQuery = sec.id, ""
+		a.settingsQuery = ""
+		if sec.id == "plugins" {
+			a.openPlugins()
+			return
+		}
+		if a.inSettings() {
+			a.open(route{page: pageSettings, id: sec.id})
+			return
+		}
+		a.settingsPage = sec.id
+		a.pageScroll.ScrollTo(0, 0)
 		bump(a.settingsRev)
-		a.settingsScroll.ScrollTo(0, 0)
 	})
 }
 
-// settingsFinds reports whether a search finds anything in a section: all of it,
-// if it's what the section is called.
 func (a *app) settingsFinds(sec settingsSection, query string) bool {
 	if settingsMatch(query, sec.title) {
 		return true
 	}
 	found := false
-	sec.build(func(label, desc string, _ func()) {
-		found = found || settingsMatch(query, label, desc)
-	}, func(text string, _ func(), _ ...bool) {
-		found = found || settingsMatch(query, text)
-	})
+	sec.build(func(label, desc string, _ func()) { found = found || settingsMatch(query, label, desc) }, func(text string, _ func()) { found = found || settingsMatch(query, text) })
 	return found
 }
 
-// settingsGroup draws a section's rows, those a search finds if there is one,
-// under its title if it has one.
-func (a *app) settingsGroup(p palette, sec settingsSection, title, query string, headings map[string]ui.Element) {
+func (a *app) settingsGroup(p palette, sec settingsSection, title, query string) {
 	if title != "" {
-		ui.Row().Style(mygostyle.Gap(7), mygostyle.Align(mygostyle.Center), mygostyle.Margin(14, 4, 4, 4)).Children(func() {
-			ui.Icon(sec.icon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(p.muted)).IgnoreInput(true)
-			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(p.muted))
-		})
+		ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(p.accent), mygostyle.Margin(20, 0, 8, 0))
 	}
 	all := query == "" || settingsMatch(query, sec.title)
-	ui.Column().Key(sec.id).Style(mygostyle.Radius(12), mygostyle.Background(p.bg), mygostyle.BorderWidth(1), mygostyle.BorderColor(p.hairline)).Dividers(mygostyle.Rule{Width: 1, Color: p.hairline}).Children(func() {
+	ui.Column().Key(sec.id).Dividers(mygostyle.Rule{Width: 1, Color: p.hairline}).Children(func() {
 		sec.build(func(label, desc string, control func()) {
 			if all || settingsMatch(query, label, desc) {
 				settingsRowView(p, label, desc, control)
 			}
-		}, func(text string, draw func(), heading ...bool) {
-			if !(all || settingsMatch(query, text)) {
-				return
-			}
-			if len(heading) == 0 || !heading[0] || query != "" {
+		}, func(text string, draw func()) {
+			if all || settingsMatch(query, text) {
 				draw()
-				return
-			}
-			// 构建阶段还没有布局结果，点击和滚动时再读取标题坐标。
-			headings[text] = ui.Column().Children(draw)
-		})
-	})
-}
-
-// settingsHeadings are the sections a page is split into, without drawing them:
-// the page's table of contents. The build is the one a search goes through.
-func (a *app) settingsHeadings(sec settingsSection) []string {
-	var titles []string
-	sec.build(func(string, string, func()) {}, func(text string, _ func(), heading ...bool) {
-		if len(heading) > 0 && heading[0] {
-			titles = append(titles, text)
-		}
-	})
-	return titles
-}
-
-// settingsTOC lists the sections of the page under it in the sidebar, marking
-// the one showing.
-func (a *app) settingsTOC(p palette, titles []string, headings map[string]ui.Element, pad float32) {
-	scroll := a.settingsScroll
-	ui.Watch(scroll.Y, func(y, _ float32) {
-		current := ""
-		if y > 0 {
-			for _, title := range titles {
-				if r := headings[title].Bounds(); r.W > 0 && r.Y <= pad+0.5 {
-					current = title
-				}
-			}
-		}
-		a.settingsTOCAt.Set(current)
-	})
-	for _, title := range titles {
-		active := func() bool { at := a.settingsTOCAt.Get(); return title == at || at == "" && title == titles[0] }
-		b := ui.ButtonBase().Key("toc-"+title).Style(mygostyle.Height(26), mygostyle.PaddingStart(30), mygostyle.PaddingEnd(9), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).FocusRing(false).Label(title)
-		b.Style(mygostyle.Hover(mygostyle.Background(p.hover)), mygostyle.Background(func() mygostyle.Color {
-			if active() {
-				return p.press
-			}
-			return mygostyle.Color{}
-		}))
-		b.Children(func() {
-			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.TextColor(func() mygostyle.Color {
-				if active() {
-					return p.accent
-				}
-				return p.muted
-			}), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
-		})
-		b.OnClick(func() {
-			if r := headings[title].Bounds(); r.W > 0 {
-				scroll.ScrollTo(0, max(0, scroll.Y()+r.Y-pad))
 			}
 		})
-	}
+	})
 }
 
 func settingsHeading(block settingsBlock, title string, glyph *ui.SVG) {
 	block(title, func() {
 		// 切换明暗模式时设置页仍在原位，标题和行内容要在绘制时一起取色。
 		colors := appPalette
-		ui.Row().Style(mygostyle.Padding(10, 16), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Background(colors.hover)).Children(func() {
-			ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(colors.muted)).IgnoreInput(true)
-			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(colors.muted))
+		ui.Row().Style(mygostyle.Padding(16, 0, 8, 0), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(colors.accent)).IgnoreInput(true)
+			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(colors.accent))
 		})
-	}, true)
+	})
 }
 
 // settingsRowView is a row of the settings: what it is, said under it, and its
 // control at the end.
 func settingsRowView(p palette, label, desc string, control func()) {
-	ui.Row().Style(mygostyle.Padding(12, 16), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(48)).Children(func() {
+	padding := float32(12)
+	if ui.Current().Size().Get().Height <= 705 {
+		padding = 6
+	}
+	ui.Row().Style(mygostyle.Padding(padding, 0), mygostyle.Gap(16), mygostyle.Align(mygostyle.Center), mygostyle.MinHeight(48)).Children(func() {
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(3)).Children(func() {
 			ui.Text(label).Style(mygostyle.FontSize(13.5), mygostyle.FontWeight(500))
 			if desc != "" {
@@ -519,39 +429,11 @@ func settingsRowView(p palette, label, desc string, control func()) {
 func (a *app) settingsSections(p palette) []settingsSection {
 	s := &a.settings
 	var sections []settingsSection
-	add := func(id, title string, icon *ui.SVG, build func(row settingsRow, block settingsBlock)) {
-		group := 0
-		switch id {
-		case "plugins", "shares", "podcasts":
-			group = 1
-		case "cache", "experiments", "updates":
-			group = 2
-		}
+	add := func(id, title string, icon *ui.SVG, group int, build func(settingsRow, settingsBlock)) {
 		sections = append(sections, settingsSection{id: id, title: title, icon: icon, group: group, build: build})
 	}
-
-	add("general", T("General"), iconSettings, func(row settingsRow, block settingsBlock) {
-		settingsHeading(block, T("Language and Appearance"), iconSettings)
-		row(T("Language"), "", func() {
-			follow := T("Follow System")
-			names := []string{follow}
-			chosen := ui.NewSignal(follow)
-			for _, l := range i18n.Languages {
-				names = append(names, l.Name)
-				if l.Code == s.Language {
-					chosen.Set(l.Name)
-				}
-			}
-			ui.Select(chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).OnChange(func() {
-				code := i18n.System
-				for _, l := range i18n.Languages {
-					if l.Name == chosen.Peek() {
-						code = l.Code
-					}
-				}
-				a.setLanguage(code)
-			})
-		})
+	// 常用设置与各分类共用控件和保存逻辑，搜索只遍历原分类。
+	appearance := func(row settingsRow) {
 		row(T("Appearance"), "", func() {
 			modes := []string{"system", "light", "dark"}
 			i := 0
@@ -566,177 +448,8 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				a.changed()
 			}, T("System"), T("Light"), T("Dark")).Key("appearance")
 		})
-		row(T("Cover Backdrop"), T("Add a cover glow to browsing and show the full cover behind Now Playing"), func() {
-			switchSetting(&s.CoverBackdrop, "", func() {
-				a.changed()
-			}).Label(T("Cover Backdrop")).Key("cover-backdrop")
-		})
-		coverStyleDisabled := !s.CoverBackdrop || s.Fog
-		presetHint := T("For Now Playing")
-		if s.Fog && s.CoverBackdrop {
-			presetHint = T("Turn off Fog Backdrop to adjust the cover")
-		}
-		row(T("Backdrop Presets"), presetHint, func() {
-			ui.Row().Key("backdrop-presets").Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
-				for _, preset := range []struct {
-					key, label string
-					style      coverBackdropStyle
-				}{
-					{"crisp", T("Crisp"), coverBackdropStyle{Blur: 10, Shade: 30}},
-					{"soft", T("Soft"), coverBackdropStyle{Blur: 85, Shade: 50}},
-					{"dark", T("Dark"), coverBackdropStyle{Blur: 70, Shade: 80}},
-					{"reset", T("Reset"), defaultCoverBackdropStyle()},
-				} {
-					button := ui.Button(preset.label).Key(preset.key).Style(mygostyle.Height(28), mygostyle.Padding(0, 8, 0, 8)).Disabled(coverStyleDisabled)
-					if preset.key != "reset" && s.CoverBackdropStyle == preset.style {
-						button.Style(mygostyle.Background(p.press))
-					}
-					button.OnClick(func() {
-						s.CoverBackdropStyle = preset.style
-						a.changed()
-					})
-				}
-			})
-		})
-		row(T("Backdrop Blur"), "", func() {
-			a.coverBackdropSlider("backdrop-blur", T("Backdrop Blur"), &s.CoverBackdropStyle.Blur, coverStyleDisabled)
-		})
-		row(T("Backdrop Shade"), "", func() {
-			a.coverBackdropSlider("backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade, coverStyleDisabled)
-		})
-		settingsHeading(block, T("Playback Display"), iconLyrics)
-		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {
-			ui.Column().Style(mygostyle.Gap(6)).Children(func() {
-				ui.Text(func() string { a.ps.lyricsRev.Get(); return lyricOffsetLabel(s.LyricsOffsetMs) }).Style(mygostyle.FontSize(12))
-				a.lyricTimingControls(nil, true)
-			})
-		})
-		row(T("Chinese Lyrics"), T("Use the same text in lyrics, visualizers and share cards"), func() {
-			labels, selected := make([]string, len(lyricScripts)), 0
-			for index, option := range lyricScripts {
-				labels[index] = option.label
-				if s.LyricsScript == option.id {
-					selected = index
-				}
-			}
-			choice("lyrics-script", T("Chinese Lyrics"), labels, selected, func(index int) {
-				s.LyricsScript = lyricScripts[index].id
-				a.saveLyricChoices()
-			})
-		})
-		row(T("Now Playing Style"), T("Show the song playing as its cover, or as a record or a cassette turning as it plays"), func() {
-			labels := make([]string, len(playerStyles))
-			at := 0
-			for i, ps := range playerStyles {
-				labels[i] = ps.label
-				if ps.id == s.PlayerStyle {
-					at = i
-				}
-			}
-			choice("player-style", T("Now Playing Style"), labels, at, func(i int) {
-				s.PlayerStyle = playerStyles[i].id
-				a.changed()
-			})
-		})
-		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-			settingsHeading(block, T("Desktop"), iconLaptop)
-			label := T("Launch at login")
-			startupEnabled := openAtLogin()
-			row(label, "", func() {
-				enabled := startupEnabled
-				switchSetting(&enabled, "", func() {
-					err := setOpenAtLogin(enabled)
-					a.startupFailed = err != nil
-					if err != nil {
-						log.Printf("launch at login: %v", err)
-					}
-					a.redraw()
-				}).Key("open-at-login")
-			})
-			if a.startupFailed {
-				// 搜索结果按开关名称保留提示，且不会依赖系统错误的语言。
-				block(label, func() {
-					message := T("Could not change launch at login. Check Settings > Apps > Startup.")
-					if runtime.GOOS == "darwin" {
-						message = T("Could not change launch at login. Check System Settings > General > Login Items.")
-					}
-					ui.Text(message).Key("startup-error").Role(ui.RoleAlert).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.RGB(184, 54, 54)), mygostyle.Margin(8, 16, 8, 16))
-				})
-			}
-			row(T("Start in background at login"), T("Do not open the main window when the app starts at login"), func() {
-				switchSetting(&s.LaunchAtLoginBackground, "", func() {
-					err := s.save()
-					a.startupBackgroundFailed = err != nil
-					if err != nil {
-						s.LaunchAtLoginBackground = !s.LaunchAtLoginBackground
-						log.Printf("save background startup setting: %v", err)
-					}
-					a.redraw()
-				}).Label(T("Start in background at login")).Key("open-at-login-background").Disabled(!startupEnabled)
-			})
-			if a.startupBackgroundFailed {
-				block(T("Start in background at login"), func() {
-					ui.Text(T("Could not save background startup setting. Try again.")).Key("startup-background-error").
-						Role(ui.RoleAlert).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.RGB(184, 54, 54)), mygostyle.Margin(8, 16, 8, 16))
-				})
-			}
-		}
-		// Only on macOS: elsewhere the icon is always in the notification
-		// area.
-		if runtime.GOOS == "darwin" {
-			row(T("App Icon"), T("Shown in the menu bar, it opens the window again after you close it"), func() {
-				labels := make([]string, len(appIcons))
-				at := 0
-				for i, ic := range appIcons {
-					labels[i] = ic.label
-					if ic.id == s.AppIcon {
-						at = i
-					}
-				}
-				choice("app-icon", T("App Icon"), labels, at, func(i int) {
-					s.AppIcon = appIcons[i].id
-					a.changed()
-					a.changeAppIcon()
-				})
-			})
-		}
-	})
-
-	if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && a.globalShortcuts != nil {
-		add("shortcuts", T("Shortcuts"), iconKeyboard, func(row settingsRow, block settingsBlock) {
-			a.shortcutSettings(p, row, block)
-		})
 	}
-
-	add("shares", T("Online Sharing"), iconLink, func(row settingsRow, block settingsBlock) {
-		a.onlineShareSettings(p, row, block)
-	})
-	add("upload", T("Accounts & Upload"), iconVideo, func(row settingsRow, block settingsBlock) {
-		a.uploadSettings(p, row, block)
-	})
-	// Only on macOS, the one with a notch player.
-	if a.notch != nil {
-		add("notch", T("Notch Player"), iconLaptop, func(row settingsRow, block settingsBlock) {
-			row(T("Show the Notch Player"), T("A small player at the notch on top of the screen, which opens as the pointer rests on it"), func() {
-				switchSetting(&s.Notch, "", func() {
-					a.changed()
-				}).Label(T("Show the Notch Player")).Key("notch")
-			})
-			row(T("Show Activity While Playing"), T("The cover and levels beside the notch, which can cover menu bar icons there"), func() {
-				switchSetting(&s.NotchActivity, "", func() {
-					a.changed()
-				}).Label(T("Show Activity While Playing")).Key("activity").Disabled(!s.Notch)
-			})
-			row(T("Keep It Showing Without a Notch"), T("When off, move the pointer to the top center of the screen to bring it up, without covering the menu bar"), func() {
-				switchSetting(&s.NotchVirtual, "", func() {
-					a.changed()
-				}).Label(T("Keep It Showing Without a Notch")).Key("virtual").Disabled(!s.Notch)
-			})
-		})
-	}
-
-	add("playback", T("Playback"), iconVolume, func(row settingsRow, block settingsBlock) {
-		settingsHeading(block, T("Sound and Quality"), iconVolume)
+	playback := func(row settingsRow) {
 		row(T("Quality"), T("What's asked of plugins that have a choice, from the next song on"), func() {
 			labels := make([]string, len(qualityLevels))
 			at := 1
@@ -751,6 +464,29 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				a.changed()
 			})
 		})
+		row(T("Even Out Loudness"), T("Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other"), func() {
+			switchSetting(&s.Normalize, "", func() {
+				a.setPlayerVolume(a.volume)
+				a.changed()
+			}).Label(T("Even Out Loudness")).Key("normalize")
+		})
+	}
+	lyricScript := func(row settingsRow) {
+		row(T("Chinese Lyrics"), T("Use the same text in lyrics, visualizers and share cards"), func() {
+			labels, selected := make([]string, len(lyricScripts)), 0
+			for index, option := range lyricScripts {
+				labels[index] = option.label
+				if s.LyricsScript == option.id {
+					selected = index
+				}
+			}
+			choice("lyrics-script", T("Chinese Lyrics"), labels, selected, func(index int) {
+				s.LyricsScript = lyricScripts[index].id
+				a.saveLyricChoices()
+			})
+		})
+	}
+	downloads := func(row settingsRow) {
 		row(T("Download Quality"), T("Default quality requested from plugins when downloading songs"), func() {
 			labels := make([]string, len(downloadQualityLevels))
 			at := 0
@@ -803,45 +539,194 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				})
 			})
 		})
-		row(T("Ask Before Downloading"), T("Choose a folder and quality for single songs. Always review batches."), func() {
-			switchSetting(&s.PromptDownload, "", func() {
-				a.changed()
-			}).Label(T("Ask Before Downloading")).Key("prompt-download")
+	}
+	sources := func(row settingsRow, _ settingsBlock) {
+		row(T("Source accounts and permissions"), T("Manage music sources, sign-in and plugin permissions"), func() {
+			ui.Button(T("Manage")).OnClick(a.openPlugins)
 		})
-		row(T("Download File Name"), T("Naming used for new single and batch downloads"), func() {
-			labels := []string{"Artist - Title", "Title - Artist", "Title Only"}
-			values := []string{"", downloadNameTitleArtist, downloadNameTitleOnly}
+	}
+	add("common", T("Common Settings"), iconSettings, 0, func(row settingsRow, block settingsBlock) {
+		settingsHeading(block, T("General and Appearance"), iconLaptop)
+		appearance(row)
+		settingsHeading(block, T("Playback"), iconVolume)
+		playback(row)
+		settingsHeading(block, T("Lyrics and Visualizers"), iconLyrics)
+		lyricScript(row)
+		settingsHeading(block, T("Downloads and Storage"), iconDownload)
+		downloads(row)
+		settingsHeading(block, T("Sources and Plugins"), iconPlug)
+		sources(row, block)
+	})
+	add("general", T("General and Appearance"), iconLaptop, 0, func(row settingsRow, block settingsBlock) {
+		settingsHeading(block, T("Language and Appearance"), iconSettings)
+		row(T("Language"), "", func() {
+			follow := T("Follow System")
+			names := []string{follow}
+			chosen := ui.NewSignal(follow)
+			for _, l := range i18n.Languages {
+				names = append(names, l.Name)
+				if l.Code == s.Language {
+					chosen.Set(l.Name)
+				}
+			}
+			ui.Select(chosen, names).Key("language").Label(T("Language")).Style(mygostyle.Width(170)).OnChange(func() {
+				code := i18n.System
+				for _, l := range i18n.Languages {
+					if l.Name == chosen.Peek() {
+						code = l.Code
+					}
+				}
+				a.setLanguage(code)
+			})
+		})
+		appearance(row)
+		row(T("Cover Backdrop"), T("Add a cover glow to browsing and show the full cover behind Now Playing"), func() {
+			switchSetting(&s.CoverBackdrop, "", func() {
+				a.changed()
+			}).Label(T("Cover Backdrop")).Key("cover-backdrop")
+		})
+		coverStyleDisabled := !s.CoverBackdrop || s.Fog
+		presetHint := T("For Now Playing")
+		if s.Fog && s.CoverBackdrop {
+			presetHint = T("Turn off Fog Backdrop to adjust the cover")
+		}
+		row(T("Backdrop Presets"), presetHint, func() {
+			ui.Row().Key("backdrop-presets").Style(mygostyle.Gap(5), mygostyle.Align(mygostyle.Center)).Children(func() {
+				for _, preset := range []struct {
+					key, label string
+					style      coverBackdropStyle
+				}{
+					{"crisp", T("Crisp"), coverBackdropStyle{Blur: 10, Shade: 30}},
+					{"soft", T("Soft"), coverBackdropStyle{Blur: 85, Shade: 50}},
+					{"dark", T("Dark"), coverBackdropStyle{Blur: 70, Shade: 80}},
+					{"reset", T("Reset"), defaultCoverBackdropStyle()},
+				} {
+					button := ui.Button(preset.label).Key(preset.key).Style(mygostyle.Height(28), mygostyle.Padding(0, 8, 0, 8)).Disabled(coverStyleDisabled)
+					if preset.key != "reset" && s.CoverBackdropStyle == preset.style {
+						button.Style(mygostyle.Background(p.press))
+					}
+					button.OnClick(func() {
+						s.CoverBackdropStyle = preset.style
+						a.changed()
+					})
+				}
+			})
+		})
+		row(T("Backdrop Blur"), "", func() {
+			a.coverBackdropSlider("backdrop-blur", T("Backdrop Blur"), &s.CoverBackdropStyle.Blur, coverStyleDisabled)
+		})
+		row(T("Backdrop Shade"), "", func() {
+			a.coverBackdropSlider("backdrop-shade", T("Backdrop Shade"), &s.CoverBackdropStyle.Shade, coverStyleDisabled)
+		})
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			settingsHeading(block, T("Desktop"), iconLaptop)
+			label := T("Launch at login")
+			startupEnabled := openAtLogin()
+			row(label, "", func() {
+				enabled := startupEnabled
+				switchSetting(&enabled, "", func() {
+					err := setOpenAtLogin(enabled)
+					a.startupFailed = err != nil
+					if err != nil {
+						log.Printf("launch at login: %v", err)
+					}
+					bump(a.settingsRev)
+				}).Label(label).Key("open-at-login")
+			})
+			if a.startupFailed {
+				// 搜索结果按开关名称保留提示，且不会依赖系统错误的语言。
+				block(label, func() {
+					message := T("Could not change launch at login. Check Settings > Apps > Startup.")
+					if runtime.GOOS == "darwin" {
+						message = T("Could not change launch at login. Check System Settings > General > Login Items.")
+					}
+					ui.Text(message).Key("startup-error").Role(ui.RoleAlert).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.RGB(184, 54, 54)), mygostyle.Margin(8, 16, 8, 16))
+				})
+			}
+			row(T("Start in background at login"), T("Do not open the main window when the app starts at login"), func() {
+				switchSetting(&s.LaunchAtLoginBackground, "", func() {
+					err := s.save()
+					a.startupBackgroundFailed = err != nil
+					if err != nil {
+						s.LaunchAtLoginBackground = !s.LaunchAtLoginBackground
+						log.Printf("save background startup setting: %v", err)
+					}
+					bump(a.settingsRev)
+				}).Label(T("Start in background at login")).Key("open-at-login-background").Disabled(!startupEnabled)
+			})
+			if a.startupBackgroundFailed {
+				block(T("Start in background at login"), func() {
+					ui.Text(T("Could not save background startup setting. Try again.")).Key("startup-background-error").
+						Role(ui.RoleAlert).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.RGB(184, 54, 54)), mygostyle.Margin(8, 16, 8, 16))
+				})
+			}
+		}
+		// Only on macOS: elsewhere the icon is always in the notification
+		// area.
+		if runtime.GOOS == "darwin" {
+			row(T("App Icon"), T("Shown in the menu bar, it opens the window again after you close it"), func() {
+				labels := make([]string, len(appIcons))
+				at := 0
+				for i, ic := range appIcons {
+					labels[i] = ic.label
+					if ic.id == s.AppIcon {
+						at = i
+					}
+				}
+				choice("app-icon", T("App Icon"), labels, at, func(i int) {
+					s.AppIcon = appIcons[i].id
+					a.changed()
+					a.changeAppIcon()
+				})
+			})
+		}
+		if a.notch != nil {
+			settingsHeading(block, T("Notch Player"), iconLaptop)
+			row(T("Show the Notch Player"), T("A small player at the notch on top of the screen, which opens as the pointer rests on it"), func() {
+				switchSetting(&s.Notch, "", func() {
+					a.changed()
+				}).Label(T("Show the Notch Player")).Key("notch")
+			})
+			row(T("Show Activity While Playing"), T("The cover and levels beside the notch, which can cover menu bar icons there"), func() {
+				switchSetting(&s.NotchActivity, "", func() {
+					a.changed()
+				}).Label(T("Show Activity While Playing")).Key("activity").Disabled(!s.Notch)
+			})
+			row(T("Keep It Showing Without a Notch"), T("When off, move the pointer to the top center of the screen to bring it up, without covering the menu bar"), func() {
+				switchSetting(&s.NotchVirtual, "", func() {
+					a.changed()
+				}).Label(T("Keep It Showing Without a Notch")).Key("virtual").Disabled(!s.Notch)
+			})
+		}
+	})
+	add("playback", T("Playback"), iconVolume, 0, func(row settingsRow, block settingsBlock) {
+		settingsHeading(block, T("Sound and Quality"), iconVolume)
+		playback(row)
+		a.playbackTransitionSettings(row, block)
+	})
+	add("lyrics", T("Lyrics and Visualizers"), iconLyrics, 0, func(row settingsRow, block settingsBlock) {
+		settingsHeading(block, T("Playback Display"), iconLyrics)
+		row(T("Default Lyric Timing"), T("Used unless this song version has its own timing. Audio and MV stay unchanged."), func() {
+			ui.Column().Style(mygostyle.Gap(6)).Children(func() {
+				ui.Text(func() string { a.ps.lyricsRev.Get(); return lyricOffsetLabel(s.LyricsOffsetMs) }).Style(mygostyle.FontSize(12))
+				a.lyricTimingControls(nil, true)
+			})
+		})
+		lyricScript(row)
+		row(T("Now Playing Style"), T("Show the song playing as its cover, or as a record or a cassette turning as it plays"), func() {
+			labels := make([]string, len(playerStyles))
 			at := 0
-			for i, value := range values {
-				if s.DownloadName == value {
+			for i, ps := range playerStyles {
+				labels[i] = ps.label
+				if ps.id == s.PlayerStyle {
 					at = i
 				}
 			}
-			choice("download-name", T("Download File Name"), labels, at, func(i int) {
-				s.DownloadName = values[i]
+			choice("player-style", T("Now Playing Style"), labels, at, func(i int) {
+				s.PlayerStyle = playerStyles[i].id
 				a.changed()
 			})
 		})
-		row(T("Save Lyrics With Downloads"), T("Save a matching LRC when available, using the source's timestamps"), func() {
-			switchSetting(&s.DownloadLyrics, "", func() {
-				a.changed()
-			}).Label(T("Save Lyrics With Downloads")).Key("download-lyrics")
-		})
-		row(T("Save Cover With Downloads"), T("Write the cover beside each download, named after the song and keeping the source's format"), func() {
-			on := ui.NewSignal(!s.DownloadCoverOff)
-			ui.Switch(on, "").Label(T("Save Cover With Downloads")).Key("download-cover").OnChange(func() {
-				s.DownloadCoverOff = !on.Peek()
-				a.changed()
-			})
-		})
-		row(T("Download Tags"), T("MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags."), func() {})
-		row(T("Even Out Loudness"), T("Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other"), func() {
-			switchSetting(&s.Normalize, "", func() {
-				a.setPlayerVolume(a.volume)
-				a.changed()
-			}).Label(T("Even Out Loudness")).Key("normalize")
-		})
-		a.playbackTransitionSettings(row, block)
 		betterLyricsDescription := T("Share the current track, position and source lyrics on this computer")
 		if a.betterLyricsStatus != "" {
 			betterLyricsDescription = a.betterLyricsStatus
@@ -873,6 +758,24 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				}).Label(T("Top Comments in Quiet Parts")).Key("hot-comments")
 			})
 		}
+		settingsHeading(block, T("Experiments"), iconFlask)
+		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
+			switchSetting(&s.Smoke, "", func() {
+				a.changed()
+			}).Label(T("Smoke on the Progress Bar")).Key("smoke")
+		})
+		row(T("Fog Backdrop"), T("Now Playing's backdrop turns into fog in the cover's colors, rising with the bass. Still being polished; uses a little more power."), func() {
+			switchSetting(&s.Fog, "", func() {
+				a.changed()
+			}).Label(T("Fog Backdrop")).Key("fog")
+		})
+		row(T("Grow From the Cover"), T("Now Playing opens out of the cover in the player bar and shrinks back into it, rather than sliding up from the bottom"), func() {
+			switchSetting(&s.GrowFromCover, "", func() {
+				a.changed()
+			}).Label(T("Grow From the Cover")).Key("grow-from-cover")
+		})
+	})
+	add("mv", T("MV and Podcasts"), iconVideo, 0, func(row settingsRow, block settingsBlock) {
 		settingsHeading(block, T("MV"), iconVideo)
 		row(T("MV Background"), T("Show video in the MV tab. Reduce Motion keeps the lyrics and stops video loading."), func() {
 			switchSetting(&s.MVBackground, "", func() {
@@ -931,7 +834,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				})
 			})
 		})
-		// 设置是独立窗口，登录内容在分组里展开，主窗口的弹窗看不到这里。
+		// 登录在当前分类内展开，保留 Cookie 输入与取消状态。
 		block(T("Bilibili Account"), func() {
 			ui.Show(ensureSignal(&a.mvLogin.open), func() {
 				if !a.mvLogin.inline {
@@ -986,13 +889,46 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				a.changed()
 			})
 		})
+		if a.captionsShown() && a.anyCan("shows") {
+			settingsHeading(block, T("Podcasts"), iconPodcast)
+			a.captionSettings(row)
+		}
 	})
-
-	add("ai", T("AI"), iconSparkles, func(row settingsRow, block settingsBlock) {
-		a.aiSettings(p, s, row, block)
-	})
-
-	add("cache", T("Cache"), iconDatabase, func(row settingsRow, block settingsBlock) {
+	add("downloads", T("Downloads and Storage"), iconDownload, 0, func(row settingsRow, block settingsBlock) {
+		downloads(row)
+		row(T("Ask Before Downloading"), T("Choose a folder and quality for single songs. Always review batches."), func() {
+			switchSetting(&s.PromptDownload, "", func() {
+				a.changed()
+			}).Label(T("Ask Before Downloading")).Key("prompt-download")
+		})
+		row(T("Download File Name"), T("Naming used for new single and batch downloads"), func() {
+			labels := []string{"Artist - Title", "Title - Artist", "Title Only"}
+			values := []string{"", downloadNameTitleArtist, downloadNameTitleOnly}
+			at := 0
+			for i, value := range values {
+				if s.DownloadName == value {
+					at = i
+				}
+			}
+			choice("download-name", T("Download File Name"), labels, at, func(i int) {
+				s.DownloadName = values[i]
+				a.changed()
+			})
+		})
+		row(T("Save Lyrics With Downloads"), T("Save a matching LRC when available, using the source's timestamps"), func() {
+			switchSetting(&s.DownloadLyrics, "", func() {
+				a.changed()
+			}).Label(T("Save Lyrics With Downloads")).Key("download-lyrics")
+		})
+		row(T("Save Cover With Downloads"), T("Write the cover beside each download, named after the song and keeping the source's format"), func() {
+			on := ui.NewSignal(!s.DownloadCoverOff)
+			ui.Switch(on, "").Label(T("Save Cover With Downloads")).Key("download-cover").OnChange(func() {
+				s.DownloadCoverOff = !on.Peek()
+				a.changed()
+			})
+		})
+		row(T("Download Tags"), T("MP3 and FLAC support song, artist, album and cover tags. Other formats keep their original tags."), func() {})
+		settingsHeading(block, T("Cache"), iconDatabase)
 		row(T("Song Cache"), Tf("Songs from elsewhere are kept here to play again at once, without the network. %s", a.cacheUsage()), func() {
 			labels := make([]string, len(cacheLimits))
 			at := 2
@@ -1014,41 +950,21 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			})
 		})
 	})
-
-	if a.captionsShown() && a.anyCan("shows") {
-		add("podcasts", T("Podcasts"), iconPodcast, func(row settingsRow, block settingsBlock) { a.captionSettings(row) })
-	}
-
-	if a.canReportPlay() {
-		add("playreport", T("Playback Reporting"), iconGlobe, func(row settingsRow, block settingsBlock) {
-			row(T("Report Plays to the Source"), T("Let a plugin tell its service how much of a song you heard, so it shows in your listening history there. What's sent is the track and how long it played."), func() {
-				on := ui.NewSignal(!s.PlayReportOff)
-				ui.Switch(on, "").Label(T("Report Plays to the Source")).Key("play-report").OnChange(func() {
-					s.PlayReportOff = !on.Peek()
-					a.changed()
-				})
-			})
-			for _, lib := range a.libs {
-				if !lib.src.Can("played") && !lib.src.Can("stopped") {
-					continue
-				}
-				name := lib.src.Info().Name
-				row(name, T("Report plays from this source"), func() {
-					on := ui.NewSignal(!slices.Contains(s.PlayReportOffSources, lib.id))
-					ui.Switch(on, "").Label(name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).OnChange(func() {
-						if on.Peek() {
-							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
-						} else {
-							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
-						}
-						a.changed()
-					})
-				})
-			}
+	add("plugins", T("Sources and Plugins"), iconPlug, 1, sources)
+	add("ai", T("AI and Online Sharing"), iconSparkles, 1, func(row settingsRow, block settingsBlock) {
+		a.aiSettings(p, s, row, block)
+		settingsHeading(block, T("Online Sharing"), iconLink)
+		a.onlineShareSettings(p, row, block)
+	})
+	add("upload", T("Accounts & Upload"), iconVideo, 1, func(row settingsRow, block settingsBlock) {
+		a.uploadSettings(p, row, block)
+	})
+	if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && a.globalShortcuts != nil {
+		add("shortcuts", T("Shortcuts"), iconKeyboard, 2, func(row settingsRow, block settingsBlock) {
+			a.shortcutSettings(p, row, block)
 		})
 	}
-
-	add("playstats", T("Listening Stats"), iconCharts, func(row settingsRow, block settingsBlock) {
+	add("playstats", T("History and Privacy"), iconCharts, 2, func(row settingsRow, block settingsBlock) {
 		row(T("Record Listening on This Device"), T("Keep a local record of what you play, for stats and export. It stays on this device and is never uploaded."), func() {
 			on := ui.NewSignal(!s.PlayStatsOff)
 			ui.Switch(on, "").Label(T("Record Listening on This Device")).Key("play-stats").OnChange(func() {
@@ -1075,41 +991,50 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					ui.Text(T("Clear all listening history?")).Style(mygostyle.FontSize(12), mygostyle.TextColor(p.muted))
 					ui.Button(T("Cancel")).Key("clear-stats-cancel").OnClick(func() {
 						a.clearStatsConfirm = false
-						a.redraw()
+						bump(a.settingsRev)
 					})
 					ui.Button(T("Clear")).Key("clear-stats-confirm").OnClick(func() {
 						a.clearPlayStats()
+						bump(a.settingsRev)
 					})
 				})
 				return
 			}
 			ui.Button(T("Clear")).Key("clear-play-stats").OnClick(func() {
 				a.clearStatsConfirm = true
-				a.redraw()
+				bump(a.settingsRev)
 			})
 		})
+		if a.canReportPlay() {
+			settingsHeading(block, T("Playback Reporting"), iconGlobe)
+			row(T("Report Plays to the Source"), T("Let a plugin tell its service how much of a song you heard, so it shows in your listening history there. What's sent is the track and how long it played."), func() {
+				on := ui.NewSignal(!s.PlayReportOff)
+				ui.Switch(on, "").Label(T("Report Plays to the Source")).Key("play-report").OnChange(func() {
+					s.PlayReportOff = !on.Peek()
+					a.changed()
+				})
+			})
+			for _, lib := range a.libs {
+				if !lib.src.Can("played") && !lib.src.Can("stopped") {
+					continue
+				}
+				name := lib.src.Info().Name
+				row(name, T("Report plays from this source"), func() {
+					on := ui.NewSignal(!slices.Contains(s.PlayReportOffSources, lib.id))
+					ui.Switch(on, "").Label(name).Key("play-report-" + lib.id).Disabled(s.PlayReportOff).OnChange(func() {
+						if on.Peek() {
+							s.PlayReportOffSources = slices.DeleteFunc(s.PlayReportOffSources, func(id string) bool { return id == lib.id })
+						} else {
+							s.PlayReportOffSources = append(s.PlayReportOffSources, lib.id)
+						}
+						a.changed()
+					})
+				})
+			}
+		}
 	})
-
-	add("experiments", T("Experiments"), iconFlask, func(row settingsRow, block settingsBlock) {
-		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
-			switchSetting(&s.Smoke, "", func() {
-				a.changed()
-			}).Label(T("Smoke on the Progress Bar")).Key("smoke")
-		})
-		row(T("Fog Backdrop"), T("Now Playing's backdrop turns into fog in the cover's colors, rising with the bass. Still being polished; uses a little more power."), func() {
-			switchSetting(&s.Fog, "", func() {
-				a.changed()
-			}).Label(T("Fog Backdrop")).Key("fog")
-		})
-		row(T("Grow From the Cover"), T("Now Playing opens out of the cover in the player bar and shrinks back into it, rather than sliding up from the bottom"), func() {
-			switchSetting(&s.GrowFromCover, "", func() {
-				a.changed()
-			}).Label(T("Grow From the Cover")).Key("grow-from-cover")
-		})
-	})
-
-	if a.updates {
-		add("updates", T("Updates"), iconRefresh, func(row settingsRow, block settingsBlock) {
+	add("updates", T("Updates and About"), iconRefresh, 2, func(row settingsRow, block settingsBlock) {
+		if a.updates {
 			desc := T("Check for a new version once a day")
 			if t := lastUpdateCheck(); !t.IsZero() {
 				desc = Tf("Check for a new version once a day. Last checked: %s", i18n.Ago(t, time.Now()))
@@ -1139,10 +1064,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					checkForUpdates()
 				})
 			})
-		})
-	}
-	// 分类只重排导航，页面和控件的稳定键保持不变，搜索结果也沿用同一顺序。
-	slices.SortStableFunc(sections, func(first, second settingsSection) int { return first.group - second.group })
+		}
+		row(productName, mygo.App.Version(), func() { ui.Link(T("Website"), "https://github.com/zxbdzh/oh-mygo-music") })
+	})
 	return sections
 }
 
@@ -1184,13 +1108,16 @@ func setupNotice(lib *library, info music.Info) string {
 }
 
 // pluginEnabled reports whether a plugin is on.
-func (a *app) pluginEnabled(lib *library) bool { return slices.Contains(a.libs, lib) }
+func (a *app) pluginEnabled(lib *library) bool {
+	// 仅提供 MV 的插件不进音乐侧栏，启停状态仍以插件设置为准。
+	return slices.Contains(a.libs, lib) || slices.Contains(a.allLibs, lib) && !slices.Contains(a.settings.DisabledPlugins, lib.id)
+}
 
 // pluginSwitch turns a plugin on or off; the last one on stays.
 func (a *app) pluginSwitch(lib *library) {
 	enabled := a.pluginEnabled(lib)
 	on := ui.NewSignal(enabled)
-	last := enabled && len(a.libs) == 1
+	last := len(a.libs) == 1 && a.libs[0] == lib
 	ui.Switch(on, "").Label(Tf("Enable %s", lib.name())).Key("enabled").Disabled(last).OnChange(func() {
 		a.setPluginEnabled(lib, on.Peek())
 	})

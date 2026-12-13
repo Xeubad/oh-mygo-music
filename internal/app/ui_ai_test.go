@@ -163,7 +163,7 @@ func TestAISettingsPageExists(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.settingsView, 780, 900)
 	tt.Frame()
-	if err := tt.Click(T("AI")); err != nil {
+	if err := tt.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
@@ -200,7 +200,7 @@ func TestAISettingsSavesKeyOutsideSettings(t *testing.T) {
 
 	tt := ui.NewTester(a.settingsView, 780, 1000)
 	tt.Frame()
-	if err := tt.Click(T("AI")); err != nil {
+	if err := tt.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
@@ -407,7 +407,7 @@ func TestAIFrames(t *testing.T) {
 	a.settings.AIModel = "example-model"
 	prefs := ui.NewTester(a.settingsView, 780, 900)
 	prefs.Frame()
-	if err := prefs.Click(T("AI")); err != nil {
+	if err := prefs.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(prefs)
