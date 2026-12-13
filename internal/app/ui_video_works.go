@@ -86,8 +86,8 @@ func (a *app) videoWorksPage() {
 	filter, expanded := ui.NewSignal(0), ui.NewSignal(uint64(0))
 	a.scrollPage(func() {
 		ui.Row().Style(s.Align(s.Center), s.Margin(0, 0, 18, 0)).Children(func() {
-			ui.Text(T("Video Projects")).Style(s.FontSize(30), s.FontWeight(750), s.Grow(1))
-			pillButton(iconPlus, T("Create Video"), p.accent, p.onAccent).Key("video-new").OnClick(func() {
+			pageTitle(T("Video Projects")).Style(s.Grow(1))
+			pillButton(iconPlus, T("Create Video"), p.text, p.bg).Key("video-new").OnClick(func() {
 				tr := a.pl.Current()
 				if tr == nil || tr.ShowID != "" {
 					a.toast = T("No song to export")
@@ -143,14 +143,14 @@ func (a *app) videoWorksPage() {
 								}
 							}
 						})
-						ui.Button(T("Continue Editing")).Key("edit").OnClick(func() { a.editVideoWork(w, false) })
+						pillButton(nil, T("Continue Editing"), s.Transparent, p.muted).Style(s.Padding(0, 6)).Key("edit").OnClick(func() { a.editVideoWork(w, false) })
 						label := T("Post Preview")
 						for _, r := range w.Results {
 							if r.State == uploadUncertain {
 								label = T("Check submission")
 							}
 						}
-						ui.Button(label).Key("publish").OnClick(func() { a.openVideoPublish(w) })
+						pillButton(nil, label, s.Transparent, p.text).Style(s.Padding(0, 6)).Key("publish").OnClick(func() { a.openVideoPublish(w) })
 					})
 					if open == w.ID {
 						for i, v := range w.Versions {
@@ -194,9 +194,9 @@ func (a *app) videoWorkspace(w *videoWork, title string, choices *ui.Signal[int]
 	c := ui.Current()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top+pageGap, 18, bottom+16, 18), s.Gap(16)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Text(title).Style(s.FontSize(24), s.FontWeight(730))
+			ui.Text(title).Style(s.Font(titleFont), s.FontSize(26), s.FontWeight(600))
 			ui.Text(w.Track.Name+" · "+w.Track.ArtistNames()).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0), s.TextColor(a.pal.muted), s.SingleLine(true))
-			ui.Button(T("View Projects")).Key("works").OnClick(func() { a.open(route{page: pageVideoWorks}) })
+			pillButton(iconVideo, T("View Projects"), s.Transparent, a.pal.muted).Key("works").OnClick(func() { a.open(route{page: pageVideoWorks}) })
 		})
 		ui.Dynamic(func() {
 			choices.Get()
@@ -320,7 +320,7 @@ func (a *app) videoEditorPage() {
 					ui.Button(T("Background Tasks")).OnClick(func() { a.backgroundTasksOpen = true; bump(a.tasksRev) })
 					return
 				}
-				ui.ScrollView().Key("video-controls").TrackScroll(scroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(10), s.Padding(0, 8, 6, 0)).Children(func() {
+				ui.ScrollView().Key("video-controls").TrackScroll(scroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 12, 6, 0)).Children(func() {
 					ui.Text(T("Video")).Style(s.FontSize(16), s.FontWeight(700))
 					videoField(T("Format"), func() {
 						segmented(&i, func(n int) { *d = w.draft(n == 1); bump(choices) }, T("Wide 16:9"), T("Tall 9:16"))
@@ -409,7 +409,7 @@ func (a *app) videoEditorPage() {
 				})
 				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 					ui.Button(T("Export Both")).Key("video-both").OnClick(func() { a.exportVideoWork(d, -1) })
-					pillButton(iconDownload, Tf("Export %s", videoShape(d.portrait)), p.accent, p.onAccent).Key("video-one").OnClick(func() { a.exportVideoWork(d, videoVersionIndex(d.portrait)) })
+					pillButton(iconDownload, Tf("Export %s", videoShape(d.portrait)), p.text, p.bg).Key("video-one").OnClick(func() { a.exportVideoWork(d, videoVersionIndex(d.portrait)) })
 				})
 			})
 		})
@@ -587,7 +587,7 @@ func (a *app) videoPublishPage() {
 				if !ready {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
-				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.accent, p.onAccent).Key("confirm").Disabled(w.busy() || !ready).OnClick(func() {
+				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.text, p.bg).Key("confirm").Disabled(w.busy() || !ready).OnClick(func() {
 					if strings.TrimSpace(post.Title) == "" || platform.id == "bilibili" && len(uploadPresetTags(post.Tags)) == 0 {
 						a.toast = T("Check the title, description and tags")
 						return

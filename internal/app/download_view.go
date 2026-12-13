@@ -321,8 +321,8 @@ func (a *app) downloadedPage() {
 			return
 		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Margin(2, 0, 6, 0)).Children(func() {
-			pillButton(iconPlay, T("Play downloaded songs"), p.accent, p.onAccent).OnClick(func() { a.playQueueFrom(T("Downloaded"), tracks, 0) })
-			pillButton(iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).OnClick(func() {
+			a.playAction(T("Play downloaded songs")).OnClick(func() { a.playQueueFrom(T("Downloaded"), tracks, 0) })
+			pillButton(iconShuffle, T("Shuffle"), s.Transparent, p.muted).Style(s.Padding(0, 10)).OnClick(func() {
 				a.playSource = &playSource{title: T("Downloaded"), r: a.route}
 				a.pl.PlayShuffled(tracks)
 			})

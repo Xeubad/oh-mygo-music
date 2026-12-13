@@ -211,28 +211,30 @@ func (a *app) settingsLayout(p palette, body func()) {
 	c := ui.Current()
 	sections := a.settingsSections(p)
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		width := func() float32 {
-			if i18n.Language() == i18n.English {
-				return 218
-			}
-			if c.Size().Get().Width < 1000 {
-				return 180
-			}
-			return 188
+		width := float32(sidebarWidth)
+		if i18n.Language() == i18n.English {
+			width = 218
 		}
-		ui.Column().Style(mygostyle.Width(width), mygostyle.NoShrink(true), mygostyle.Padding(12, 10), mygostyle.Background(p.sidebar)).Children(func() {
-			ui.Box().Style(mygostyle.Height(topBar()-12), mygostyle.PaddingLeft(func() float32 { return c.TitleBar().Get().Left })).DragWindow().Children(func() {
-				ui.ButtonBase().Label(T("Home")).Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8), mygostyle.PaddingLeft(8)).OnClick(func() { a.open(route{page: pageHome}) }).Children(func() {
-					ui.Image(brandMark).Style(mygostyle.Width(24), mygostyle.Height(24))
-					ui.Text(productName).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.35), mygostyle.SingleLine(true))
-				})
+		ui.Column().Style(mygostyle.Width(width), mygostyle.NoShrink(true), mygostyle.Padding(10, 12), mygostyle.Gap(8), mygostyle.Background(p.sidebar)).Children(func() {
+			ui.Box().Style(mygostyle.PaddingTop(func() float32 {
+				if c.TitleBar().Get().Left > 0 {
+					return topBar() - 10
+				}
+				return 0
+			})).DragWindow().Children(func() {
+				ui.ButtonBase().Label(T("Home")).OnClick(func() { a.open(route{page: pageHome}) }).Children(a.sidebarBrand)
 			})
-			ui.ScrollView().Key("settings-navigation").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Gap(2)).Children(func() {
+			ui.ScrollView().Key("settings-navigation").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Gap(func() float32 {
+				if c.Size().Get().Height < 620 {
+					return 0
+				}
+				return 2
+			})).Children(func() {
 				ui.Dynamic(func() {
 					a.settingsRev.Get()
-					height, margin := float32(35), float32(12)
+					margin := float32(12)
 					if c.Size().Get().Height <= 705 {
-						height, margin = 28, 5
+						margin = 5
 					}
 					groups := []string{T("Listening Experience"), T("Sources and Sharing"), T("Application")}
 					selected := a.settingsPage
@@ -245,16 +247,16 @@ func (a *app) settingsLayout(p palette, body func()) {
 					previous := -1
 					for _, sec := range sections {
 						if sec.id != "common" && sec.group != previous {
-							ui.Text(groups[sec.group]).Style(mygostyle.FontSize(11), mygostyle.TextColor(p.muted), mygostyle.Margin(margin, 9, 3, 9))
+							ui.Text(groups[sec.group]).Style(mygostyle.FontSize(11), mygostyle.TextColor(p.faint), mygostyle.Margin(margin, 9, 3, 9))
 							previous = sec.group
 						}
-						a.settingsNavItem(p, sec, a.settingsQuery == "" && selected == sec.id, height)
+						a.settingsNavItem(sec, a.settingsQuery == "" && selected == sec.id)
 					}
 				})
 			})
 		})
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Background(p.bg)).Children(func() {
-			ui.Row().Style(mygostyle.Height(topBar()+10), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(func() float32 { return max(20, c.TitleBar().Get().Right) }), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
+			ui.Row().Style(mygostyle.Height(topBar()), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(func() float32 { return max(20, c.TitleBar().Get().Right) }), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
 				iconButton(iconBack, 16, p.muted, T("Back")).Key("settings-back").Disabled(len(a.history) == 0).OnClick(a.back)
 				iconButton(iconForward, 16, p.muted, T("Forward")).Key("settings-forward").Disabled(len(a.forward) == 0).OnClick(a.goForward)
 				ui.Box().Style(mygostyle.Width(354), mygostyle.MaxWidth(mygostyle.Percent(75))).Children(func() { a.settingsSearch(p) })
@@ -280,12 +282,12 @@ func (a *app) settingsContent(p palette) {
 			if query == "bilibili" {
 				query = strings.ToLower(T("Bilibili"))
 			}
-			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(20, 24, 32, 24)).Children(func() {
+			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(pageGap, 24, 32, 24)).Children(func() {
 				title := current.title
 				if query != "" {
 					title = T("Search Results")
 				}
-				ui.Text(title).Style(mygostyle.FontSize(27), mygostyle.FontWeight(700), mygostyle.MarginBottom(12))
+				pageTitle(title).Style(mygostyle.MarginBottom(12))
 				if query == "" {
 					a.settingsGroup(p, current, "", "")
 					return
@@ -353,20 +355,8 @@ func (a *app) settingsSearch(p palette) {
 	})
 }
 
-func (a *app) settingsNavItem(p palette, sec settingsSection, selected bool, height float32) {
-	b := ui.ButtonBase().Key(sec.id).Style(mygostyle.Height(height), mygostyle.Padding(0, 9), mygostyle.Gap(9), mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Start)).Label(sec.title)
-	color := p.muted
-	if selected {
-		b.Style(mygostyle.Background(p.press))
-		color = p.accent
-	} else {
-		b.Style(mygostyle.Hover(mygostyle.Background(p.hover)))
-	}
-	b.Children(func() {
-		ui.Icon(sec.icon).Style(mygostyle.Width(15), mygostyle.Height(15), mygostyle.TextColor(color))
-		ui.Text(sec.title).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.Shrink(1), mygostyle.MinWidth(0))
-	})
-	b.OnClick(func() {
+func (a *app) settingsNavItem(sec settingsSection, selected bool) {
+	a.navButton(sec.icon, sec.title, selected).Key(sec.id).OnClick(func() {
 		a.endShortcutRecording()
 		a.shortcutEdit.confirm = false
 		a.settingsQuery = ""
@@ -395,7 +385,7 @@ func (a *app) settingsFinds(sec settingsSection, query string) bool {
 
 func (a *app) settingsGroup(p palette, sec settingsSection, title, query string) {
 	if title != "" {
-		ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(p.accent), mygostyle.Margin(20, 0, 8, 0))
+		ui.Text(title).Style(mygostyle.FontSize(15), mygostyle.FontWeight(600), mygostyle.TextColor(p.text), mygostyle.Margin(20, 0, 8, 0))
 	}
 	all := query == "" || settingsMatch(query, sec.title)
 	ui.Column().Key(sec.id).Dividers(mygostyle.Rule{Width: 1, Color: p.hairline}).Children(func() {
@@ -416,8 +406,8 @@ func settingsHeading(block settingsBlock, title string, glyph *ui.SVG) {
 		// 切换明暗模式时设置页仍在原位，标题和行内容要在绘制时一起取色。
 		colors := appPalette
 		ui.Row().Style(mygostyle.Padding(16, 0, 8, 0), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
-			ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(colors.accent)).IgnoreInput(true)
-			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(600), mygostyle.TextColor(colors.accent))
+			ui.Icon(glyph).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(colors.muted)).IgnoreInput(true)
+			ui.Text(title).Style(mygostyle.FontSize(15), mygostyle.FontWeight(600), mygostyle.TextColor(colors.text))
 		})
 	})
 }

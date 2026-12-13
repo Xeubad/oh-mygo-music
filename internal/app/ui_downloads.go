@@ -30,8 +30,8 @@ func (a *app) downloadPageContent() {
 	p := a.pal
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.heading(T("Downloads"), "")
-		ui.Row().Style(s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(22), s.MarginBottom(6)).Children(func() {
+			pageTitle(T("Downloads"))
 			segmented(&a.downloads.tab, func(i int) {
 				a.downloads.tab = i
 				bump(a.tasksRev)
@@ -81,7 +81,7 @@ func (a *app) downloadPageContent() {
 			a.empty(T("No matching download tasks"))
 			return
 		}
-		ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
 			for _, group := range groups {
 				a.downloadGroupCard(group, p)
 			}
@@ -103,7 +103,7 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 				case task.state == backgroundTaskRunning:
 					ui.Spinner().Style(s.FontSize(16), s.TextColor(p.accent)).Label(task.status)
 				case task.state == backgroundTaskSucceeded:
-					ui.Icon(iconCheck).Style(s.Width(17), s.Height(17), s.TextColor(p.accent))
+					ui.Icon(iconCheck).Style(s.Width(17), s.Height(17), s.TextColor(p.muted))
 				case task.state == backgroundTaskFailed:
 					ui.Icon(iconX).Style(s.Width(16), s.Height(16), s.TextColor(p.accent))
 				default:
@@ -138,17 +138,16 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 				}
 			})
 
-			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(180), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 				if task.state == backgroundTaskRunning && task.cancel != nil {
-					ui.Button(T("Pause transfer")).Key("pause").Label(Tf("Pause download: %s", d.track.Name)).OnClick(func() { a.pauseDownloads([]*downloadTask{d}) })
-					ui.Button(T("Cancel")).Key("cancel").
-						Label(Tf("Cancel download: %s", d.track.Name)).
-						Style(s.FontSize(12), s.Padding(5, 10)).OnClick(task.cancel)
+					iconButton(iconPause, 15, p.text, Tf("Pause download: %s", d.track.Name)).Key("pause").
+						Tooltip(T("Pause transfer")).OnClick(func() { a.pauseDownloads([]*downloadTask{d}) })
+					iconButton(iconX, 15, p.muted, Tf("Cancel download: %s", d.track.Name)).Key("cancel").
+						Tooltip(T("Cancel")).OnClick(task.cancel)
 				}
 				if task.state == backgroundTaskSucceeded {
-					ui.Button(T("Show in Folder")).Key("show").
-						Label(Tf("Show in Folder: %s", d.track.Name)).
-						Style(s.FontSize(12), s.Padding(5, 10)).OnClick(task.actions[0].run)
+					iconButton(iconFolder, 16, p.muted, Tf("Show in Folder: %s", d.track.Name)).Key("show").
+						Tooltip(T("Show in Folder")).OnClick(task.actions[0].run)
 					iconButton(iconTrash, 15, p.muted, Tf("Remove download: %s", d.track.Name)).Key("remove").
 						Tooltip(T("Remove")).OnClick(func() { a.removeBackgroundTask(task) })
 				}
@@ -159,11 +158,11 @@ func (a *app) downloadDetailCard(d *downloadTask, p palette) {
 							Style(s.FontSize(12), s.Padding(5, 10)).Disabled(disabled).OnClick(task.failureAction.run)
 					}
 					if d.paused {
-						ui.Button(T("Resume transfer")).Label(Tf("Resume download: %s", d.track.Name)).OnClick(func() { a.resumeDownloads([]*downloadTask{d}) })
+						iconButton(iconPlay, 15, p.text, Tf("Resume download: %s", d.track.Name)).
+							Tooltip(T("Resume transfer")).OnClick(func() { a.resumeDownloads([]*downloadTask{d}) })
 					} else if task.retry != nil {
-						ui.Button(T("Retry")).Key("retry").
-							Label(Tf("Retry download: %s", d.track.Name)).
-							Style(s.FontSize(12), s.Padding(5, 10)).OnClick(task.retry)
+						iconButton(iconRefresh, 15, p.text, Tf("Retry download: %s", d.track.Name)).Key("retry").
+							Tooltip(T("Retry")).OnClick(task.retry)
 					}
 					iconButton(iconTrash, 15, p.muted, Tf("Remove download: %s", d.track.Name)).Key("remove").
 						Tooltip(T("Remove")).OnClick(func() { a.removeBackgroundTask(task) })

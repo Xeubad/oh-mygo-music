@@ -34,12 +34,15 @@ func (a *app) columns(min float32) int {
 	return max(2, int((inner+20)/(min+20)))
 }
 
+func pageTitle(title string) ui.Element {
+	return ui.Text(title).Style(style.Font(titleFont), style.FontSize(30), style.FontWeight(600), style.LetterSpacing(-0.4))
+}
 func (a *app) heading(title, sub string) {
 	ui.Column().Style(style.Gap(4), style.Margin(0, 0, 18, 0)).Children(func() {
 		if sub != "" {
 			ui.Text(sub).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(a.pal.muted), style.LetterSpacing(0.4))
 		}
-		ui.Text(title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6))
+		pageTitle(title)
 	})
 }
 
@@ -282,6 +285,9 @@ func (a *app) collectionAction(icon *ui.SVG, label string) ui.Element {
 	return pillButton(icon, label, style.Transparent, p.muted).Style(style.Padding(0, 10))
 }
 
+func (a *app) playAction(label string) ui.Element {
+	return pillButton(iconPlay, label, a.pal.text, a.pal.bg).Style(style.Radius(18), style.Padding(0, 20))
+}
 // playButtons are the buttons of a page that play what it lists, in order or
 // shuffled.
 func (a *app) playButtons(tracks []music.Track) {
@@ -300,7 +306,7 @@ func (a *app) playButtons(tracks []music.Track) {
 	} else if a.route.page == pagePlaylist {
 		label = T("Play All")
 	}
-	pillButton(iconPlay, label, p.text, p.bg).Style(style.Radius(18), style.Padding(0, 20)).Key("play").Disabled(len(tracks) == 0).OnClick(func() {
+	a.playAction(label).Key("play").Disabled(len(tracks) == 0).OnClick(func() {
 		if a.pl.Shuffle() && !a.route.orderedCollection() {
 			a.pl.ToggleShuffle()
 		}

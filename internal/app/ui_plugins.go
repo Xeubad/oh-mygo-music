@@ -122,7 +122,7 @@ func (a *app) pluginsPage() {
 	p := a.pal
 	ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight)).Children(func() {
 		a.settingsLayout(p, func() {
-			ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.MinHeight(0), style.Padding(20, 24, 32, 24)).Children(func() {
+			ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.MinHeight(0), style.Padding(pageGap, 24, 32, 24)).Children(func() {
 				var detail *library
 				if id, ok := strings.CutPrefix(a.route.id, sourcePrefix); ok {
 					for _, lib := range a.allLibs {
@@ -141,11 +141,11 @@ func (a *app) pluginsPage() {
 					title = detail.name()
 				}
 				ui.Row().Style(style.Align(style.Center), style.Wrap(true), style.Gap(12), style.MarginBottom(12)).Children(func() {
-					ui.Text(title).Style(style.FontSize(27), style.FontWeight(700), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+					pageTitle(title).Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
 					if adding {
 						ui.Button(T("Installed")).OnClick(a.openPlugins)
 					} else if detail == nil {
-						ui.PrimaryButton(T("Add Source")).OnClick(func() { a.open(route{page: pagePlugins, id: addSourceTab}) })
+						pillButton(iconPlus, T("Add Source"), p.text, p.bg).OnClick(func() { a.open(route{page: pagePlugins, id: addSourceTab}) })
 					}
 				})
 				switch {
@@ -173,7 +173,7 @@ func (a *app) sourcePicker(p palette) {
 		ui.Button(T("Add Folder…")).Disabled(a.local == nil).OnClick(a.addMusicFolder)
 	})
 	ui.Row().Style(style.Margin(12, 0, 4, 0), style.Align(style.Center)).Children(func() {
-		ui.Text(T("Online Platforms")).Style(style.FontSize(12), style.TextColor(p.accent))
+		ui.Text(T("Online Platforms")).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(p.text))
 		ui.Spacer()
 		ui.Button(T("Community")).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
 	})
@@ -317,7 +317,7 @@ func (a *app) installedSourceRows(p palette) {
 			counts[2]++
 		}
 	}
-	ui.Row().Style(style.Wrap(true), style.Gap(12), style.MarginBottom(16), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Wrap(true), style.Gap(12), style.MarginBottom(4), style.Align(style.Center)).Children(func() {
 		filter := a.pluginFilter
 		segmented(&filter, func(i int) { a.pluginFilter = i; bump(a.pageRev) }, Tf("All %d", counts[0]), Tf("Needs Attention %d", counts[1]), Tf("Updates %d", counts[2])).Key("source-filter")
 		ui.Box().Style(style.Grow(1))
@@ -340,7 +340,7 @@ func (a *app) installedSourceRows(p palette) {
 					continue
 				}
 				if !shown {
-					ui.Text(title).Style(style.FontSize(12), style.TextColor(p.accent), style.Margin(16, 0, 8, 0))
+					ui.Text(title).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(p.text), style.Margin(16, 0, 8, 0))
 					shown = true
 				}
 				ui.Box().Key(lib.id).Children(func() {
@@ -383,10 +383,10 @@ func (a *app) sourceRow(lib *library, p palette) {
 				a.sourceHealthSummary(lib, p)
 			})
 			if version := a.settings.PluginUpdates[lib.id]; version != "" {
-				ui.Text(Tf("New version %s", version)).Style(style.FontSize(12), style.TextColor(p.accent))
+				ui.Text(Tf("New version %s", version)).Style(style.FontSize(12), style.TextColor(p.muted))
 			}
 			if enabled && lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
-				ui.PrimaryButton(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() { a.loadAccount(lib) })
+				ui.Button(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() { a.loadAccount(lib) })
 			} else if !enabled {
 				ui.Button(T("Enable")).Label(Tf("Enable %s", lib.name())).OnClick(func() { a.setPluginEnabled(lib, true) })
 			}

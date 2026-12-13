@@ -243,7 +243,7 @@ func (a *app) showPage() {
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 				ui.Text(T("Podcast")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-				ui.Text(show.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+				pageTitle(show.Name).Style(style.MaxLines(2), style.LineHeight(1.2))
 				// Who publishes it opens their page, if the source has one.
 				ui.RichText(func() {
 					if show.Publisher != "" {
@@ -270,7 +270,7 @@ func (a *app) showPage() {
 					if i := resumeIndex(d.episodes); i >= 0 {
 						playLabel = d.episodes[i].Name
 					}
-					pillButton(iconPlay, playLabel, p.accent, p.onAccent).Key("play").OnClick(func() {
+					a.playAction(playLabel).Key("play").OnClick(func() {
 						a.playEpisodes(d)
 					})
 					if a.can("subscribeShow") {
