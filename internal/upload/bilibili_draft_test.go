@@ -272,6 +272,34 @@ func TestSubmissionReceipt(t *testing.T) {
 			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
 		}
 	}
+
+	// 平台成功提示只是离开原页的信号，重新打开管理页后仍须匹配同一张卡片。
+	const bili = `<div class="article-card"><div class="meta-title"><a class="name">Live</a></div><div class="pubdate is-success"><span class="date">` + fresh + `</span></div></div>`
+	const douyin = `<article class="creator-work-card-abc"><button class="creator-work-card__title-def">Live</button><div class="creator-work-card__publish-ghi">2025年03月04日 18:02</div></article>`
+	for _, tc := range []struct {
+		name, page, body string
+		ready, matched   bool
+	}{
+		{"bili success page", BilibiliUploadURL, "稿件投递成功", true, false},
+		{"bili card", BilibiliManageURL, bili, true, true},
+		{"bili rejected", BilibiliManageURL, strings.Replace(bili, "is-success", "is-error", 1), false, false},
+		{"bili adjacent", BilibiliManageURL, strings.Replace(bili, fresh, old, 1) + strings.Replace(bili, "Live", "Other", 1), false, false},
+		{"douyin stale list", DouyinManageURL, "<div>发布成功</div>" + strings.Replace(douyin, "18:02", "18:01", 1), true, false},
+		{"douyin background transfer", DouyinManageURL, "<div>发布成功</div><div>作品上传中</div>" + douyin, false, false},
+		{"douyin card", DouyinManageURL, douyin, true, true},
+	} {
+		url := BilibiliManageURL
+		if tc.page == DouyinManageURL {
+			url = DouyinManageURL
+		}
+		record := recordJS(url, []string{"Live"}, false, since)
+		for script, want := range map[string]bool{publicationReadyJS(url, record): tc.ready, record: tc.matched} {
+			got, err := w.Page().EvalContext(ctx, "document.body.innerHTML = "+jsString(tc.body)+"; return "+localCreatorPage(tc.page, script))
+			if err != nil || got != want {
+				t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, want)
+			}
+		}
+	}
 }
 
 // 抖音重绘时可能把描述重置为标题，点击前要确保署名和话题仍在。

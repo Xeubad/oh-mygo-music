@@ -86,8 +86,7 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, douyinButtonJS(post, true))
 	}, func() error {
-		// 作品管理页也可能在后台传输，不能提前销毁窗口。
-		return waitJS(ctx, w, recordJS(DouyinManageURL, []string{post.Title}, false, since), 15*time.Minute)
+		return waitPublished(ctx, w, DouyinManageURL, post.Title, since, 15*time.Minute)
 	})
 }
 

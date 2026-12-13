@@ -330,12 +330,13 @@ func waitBilibiliNotChallenged(ctx context.Context, w *mygo.Window) error {
 }
 
 func waitBilibiliRecord(ctx context.Context, w *mygo.Window, post BilibiliPost, draft bool, since time.Time) error {
-	titles := []string{post.Title}
-	if draft {
-		// 草稿有时只显示去掉扩展名的文件名，公开投稿只能按标题核验。
-		titles = append(titles, strings.TrimSuffix(filepath.Base(post.Video), filepath.Ext(post.Video)))
+	if !draft {
+		return waitPublished(ctx, w, BilibiliManageURL, post.Title, since, 3*time.Minute)
 	}
-	return waitJS(ctx, w, recordJS(BilibiliManageURL, titles, draft, since), 3*time.Minute)
+	// 草稿有时只显示去掉扩展名的文件名，公开投稿只能按标题核验。
+	name := filepath.Base(post.Video)
+	titles := []string{post.Title, strings.TrimSuffix(name, filepath.Ext(name))}
+	return waitJS(ctx, w, recordJS(BilibiliManageURL, titles, true, since), 3*time.Minute)
 }
 
 func bilibiliSnapshot(w *mygo.Window) string {
