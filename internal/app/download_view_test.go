@@ -144,6 +144,25 @@ func TestDownloadOfflinePlaylistOrder(t *testing.T) {
 	}
 }
 
+// 分享和下载同时存在时，浮窗清理不能误删已下载的歌曲和暂停的任务。
+func TestDownloadAndShareCleanupAreIndependent(t *testing.T) {
+	a := newTestApp()
+	saved := &downloadTask{track: song("one", "Saved"), path: "one.mp3"}
+	a.attachDownload(saved)
+	saved.card.state = backgroundTaskSucceeded
+	paused := &downloadTask{track: song("two", "Paused"), paused: true}
+	a.attachDownload(paused)
+	paused.card.state = backgroundTaskCanceled
+	share := a.newBackgroundTask("Sharing", "")
+	share.state = backgroundTaskSucceeded
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickDownloadUI(t, tt, "Clear completed (1)")
+	if !share.removed || saved.card.removed || paused.card.removed || len(a.downloads.tasks) != 2 {
+		t.Fatal("clearing the floating tasks affected downloads")
+	}
+}
+
 // 检查离线歌曲行、歌单展开及长歌名在小窗内是否完整可操作。
 func TestDownloadedLibraryFrames(t *testing.T) {
 	dir := framesDir(t)

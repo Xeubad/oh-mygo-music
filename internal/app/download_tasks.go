@@ -502,27 +502,20 @@ func (a *app) attachDownload(d *downloadTask) {
 	if d.artists != "" {
 		summary += " · " + d.artists
 	}
-	if d.batchID != "" {
-		d.card = a.newQuietBackgroundTask(d.track.Name, summary)
-	} else {
-		d.card = a.newBackgroundTask(d.track.Name, summary)
-	}
+	d.card = a.newQuietBackgroundTask(d.track.Name, summary)
 	d.card.kind = backgroundTaskDownload
 	d.card.retryLabel = Tf("Retry download: %s", d.track.Name)
-	d.card.open = func() { a.open(route{page: pageDownloads}) }
-	// 从后台任务层新建的下载若正在详情页展示，不展开右下角重复浮窗。
-	if a.route.page == pageDownloads && !a.nowPlaying.Get() {
-		a.backgroundTasksOpen = false
-	}
 	a.downloads.tasks = append(a.downloads.tasks, d)
 	d.card.retry = func() { a.enqueueDownload(d) }
 	d.card.actions = []backgroundTaskAction{{label: T("Show in Folder"), run: func() {
 		if d.path == "" {
 			d.card.status = T("Downloaded file is missing")
+			bump(a.tasksRev)
 			return
 		}
 		if _, err := os.Stat(d.path); err != nil {
 			d.card.status = T("Downloaded file is missing")
+			bump(a.tasksRev)
 			return
 		}
 		showDownloadedFile(d.path)
@@ -612,7 +605,7 @@ func (a *app) enqueueDownload(d *downloadTask) {
 		return
 	}
 	d.paused = false
-	bump(a.tasksRev)
+	defer bump(a.tasksRev)
 	card.generation++
 	card.state, card.status, card.waiting, card.failureAction = backgroundTaskRunning, T("Queued"), true, nil
 	card.cancelLabel = Tf("Cancel download: %s", d.track.Name)
@@ -669,19 +662,19 @@ func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uin
 			return
 		}
 		last = time.Now()
-		if total <= 0 {
-			a.post(func() {
-				if d.card.update(generation, backgroundTaskRunning, T("Downloading (size unknown)…")) {
-					d.card.progress = nil
-				}
-			})
-			return
-		}
-		progress := min(0.99, float64(written)/float64(total))
 		a.post(func() {
-			if d.card.update(generation, backgroundTaskRunning, T("Downloading…")+fmt.Sprintf(" %d%%", int(progress*100))) {
-				d.card.progress = &progress
+			if a.downloads.attempt != at {
+				return
 			}
+			// update 会立即通知侧栏和列表，先写入这一帧对应的进度。
+			d.card.progress = nil
+			status := T("Downloading (size unknown)…")
+			if total > 0 {
+				progress := min(0.99, float64(written)/float64(total))
+				d.card.progress = &progress
+				status = T("Downloading…") + fmt.Sprintf(" %d%%", int(progress*100))
+			}
+			d.card.update(generation, backgroundTaskRunning, status)
 		})
 	})
 	if closeErr := part.Close(); err == nil && closeErr != nil {
@@ -904,12 +897,13 @@ func (a *app) startNextDownload() {
 		card.cancel = func() {
 			if attempt.stop() {
 				d.tempPart = ""
-				card.update(deleteGeneration, backgroundTaskCanceled, T("Canceled"))
 				a.downloads.active, a.downloads.attempt = nil, nil
+				card.update(deleteGeneration, backgroundTaskCanceled, T("Canceled"))
 				a.saveDownloads()
 				a.startNextDownload()
 			}
 		}
+		bump(a.tasksRev)
 		targetPath, expectedType, targetDir, baseName := d.path, d.fileType, d.dir, d.targetBaseName()
 		// 仅目录下载可避让；没有命名字段的旧记录仍保留原有固定路径语义。
 		numbered := targetPath == "" && targetDir != "" && (d.customName != "" || d.baseName != "")
@@ -955,9 +949,9 @@ func (a *app) startNextDownload() {
 				}
 				switch {
 				case err == nil:
+					d.lyricsNotSaved = lyricsNotSaved
+					d.actualQuality = actualQuality
 					if card.update(deleteGeneration, backgroundTaskSucceeded, downloadCompletedStatus(lyricsNotSaved)) {
-						d.lyricsNotSaved = lyricsNotSaved
-						d.actualQuality = actualQuality
 						if d.batchID == "" {
 							a.toast = Tf("Downloaded %s", d.track.Name)
 							if lyricsNotSaved {

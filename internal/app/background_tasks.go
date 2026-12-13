@@ -59,7 +59,7 @@ type backgroundTaskAction struct {
 
 // 任务数据只在主线程更新，工作协程通过 app.post 发布，组件不持有业务草稿或 UI Context。
 func (a *app) newBackgroundTask(title, summary string) *backgroundTask {
-	// 下载、分享这类用户主动发起的传输才自动展开；手动收起后不再抢回视线。
+	// 用户主动发起的分享等操作可以展开任务面板，手动收起后不再抢回视线。
 	if !a.backgroundTasksPinned {
 		a.backgroundTasksOpen = true
 	}
@@ -182,7 +182,7 @@ func (a *app) backgroundTaskGroups() []backgroundTaskGroup {
 	for _, state := range backgroundTaskGroupOrder {
 		var tasks []*backgroundTask
 		for _, task := range a.backgroundTasks {
-			if task.state == state {
+			if task.kind != backgroundTaskDownload && task.state == state {
 				tasks = append(tasks, task)
 			}
 		}
@@ -209,6 +209,9 @@ func backgroundTaskStateLabel(state backgroundTaskState) string {
 func (a *app) backgroundTaskCounts() [4]int {
 	var counts [4]int
 	for _, task := range a.backgroundTasks {
+		if task.kind == backgroundTaskDownload {
+			continue
+		}
 		counts[task.state]++
 	}
 	return counts
@@ -237,6 +240,9 @@ func (a *app) backgroundTaskRep() *backgroundTask {
 	for _, state := range backgroundTaskGroupOrder {
 		var waiting *backgroundTask
 		for _, task := range a.backgroundTasks {
+			if task.kind == backgroundTaskDownload {
+				continue
+			}
 			if task.state != state {
 				continue
 			}
@@ -261,21 +267,14 @@ func (a *app) backgroundTasksLayer() {
 
 func (a *app) backgroundTasksView() {
 	c := ui.Current()
-	if len(a.backgroundTasks) == 0 {
-		return
+	// 下载由侧栏和下载页承载，混合任务时也不能把它算进浮窗或随其他任务清掉。
+	counts := a.backgroundTaskCounts()
+	total := 0
+	for _, count := range counts {
+		total += count
 	}
-	// 在下载详情页中隐藏仅含下载任务的浮窗，避免与详情列表重复或遮挡页面底部操作。
-	if a.route.page == pageDownloads && !a.nowPlaying.Get() {
-		hasOther := false
-		for _, task := range a.backgroundTasks {
-			if task.kind != backgroundTaskDownload {
-				hasOther = true
-				break
-			}
-		}
-		if !hasOther {
-			return
-		}
+	if total <= 0 {
+		return
 	}
 	sz := c.Size().Get()
 	width, height := sz.Width, sz.Height
@@ -289,7 +288,7 @@ func (a *app) backgroundTasksView() {
 		bottom += 36
 	}
 	available := max(float32(44), height-bottom-topBar()-14)
-	label := fmt.Sprintf("%s (%d)", T("Background Tasks"), len(a.backgroundTasks))
+	label := fmt.Sprintf("%s (%d)", T("Background Tasks"), total)
 	if !a.backgroundTasksOpen {
 		panelHeight := min(float32(60), available)
 		ui.ButtonBase().Key("background-task-toggle").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Padding(9, 14), s.Direction(s.Vertical), s.Justify(s.Center), s.Gap(4), s.Align(s.Stretch), s.Radius(20), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline)).Label(label).
@@ -298,7 +297,7 @@ func (a *app) backgroundTasksView() {
 				a.backgroundTasksPinned = false
 				bump(a.tasksRev)
 			}).Children(func() {
-			a.backgroundTaskCollapsedPill()
+			a.backgroundTaskCollapsedPill(counts, total)
 		})
 		return
 	}
@@ -319,9 +318,8 @@ func (a *app) backgroundTasksView() {
 		}
 	}
 	// 没有可清理的记录或下载入口时，任务列表用满底部空间。
-	counts := a.backgroundTaskCounts()
 	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
-	showFooter := terminal > 0 || len(a.downloads.tasks) > 0
+	showFooter := terminal > 0
 	fixedHeight := float32(47) // 标题和分隔线
 	if showFooter {
 		fixedHeight += 41
@@ -337,7 +335,7 @@ func (a *app) backgroundTasksView() {
 			ui.Icon(iconQueue).Style(s.Width(15), s.Height(15), s.TextColor(a.pal.muted))
 			ui.Text(T("Background Tasks")).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(a.pal.text))
 			ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(fmt.Sprint(len(a.backgroundTasks))).Style(s.FontSize(11), s.TextColor(a.pal.muted))
+				ui.Text(fmt.Sprint(total)).Style(s.FontSize(11), s.TextColor(a.pal.muted))
 			})
 			ui.Box().Style(s.Grow(1))
 			ui.Icon(iconDown).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.muted))
@@ -380,8 +378,7 @@ func (a *app) backgroundTasksView() {
 }
 
 // 收起时用两行说明"哪件事最要紧 + 还剩多少"，点整块区域展开。
-func (a *app) backgroundTaskCollapsedPill() {
-	counts := a.backgroundTaskCounts()
+func (a *app) backgroundTaskCollapsedPill(counts [4]int, total int) {
 	rep := a.backgroundTaskRep()
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 		if rep != nil {
@@ -398,7 +395,7 @@ func (a *app) backgroundTaskCollapsedPill() {
 			ui.Box().Style(s.Grow(1))
 		}
 		ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(fmt.Sprint(len(a.backgroundTasks))).Style(s.FontSize(11), s.TextColor(a.pal.muted))
+			ui.Text(fmt.Sprint(total)).Style(s.FontSize(11), s.TextColor(a.pal.muted))
 		})
 		ui.Icon(iconDown).Style(s.Width(13), s.Height(13), s.TextColor(a.pal.muted)).Style(s.Rotate(180))
 	})
@@ -421,28 +418,14 @@ func (a *app) backgroundTaskFooter(terminal int) {
 				ui.Text(Tf("Clear completed (%d)", terminal)).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(a.pal.text))
 			})
 		}
-		ui.Box().Style(s.Grow(1))
-		if len(a.downloads.tasks) > 0 {
-			iconButton(iconDownload, 15, a.pal.muted, T("Open Downloads")).Key("open-downloads").
-				Tooltip(T("Open Downloads")).OnClick(func() {
-				a.open(route{page: pageDownloads})
-			})
-		}
 	})
 }
 
 // 清除已完成/已取消只删任务记录，运行中的工作保持不动。
 func (a *app) clearCompletedTasks() {
-	defer a.groupDownloadChanges()()
-	paused := make(map[*backgroundTask]bool)
-	for _, d := range a.downloads.tasks {
-		if d.paused {
-			paused[d.card] = true
-		}
-	}
 	snapshot := append([]*backgroundTask(nil), a.backgroundTasks...)
 	for _, task := range snapshot {
-		if task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled && !paused[task] {
+		if task.kind != backgroundTaskDownload && (task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled) {
 			a.removeBackgroundTask(task)
 		}
 	}

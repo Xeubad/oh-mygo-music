@@ -23,7 +23,7 @@ import (
 )
 
 func downloadTestView(a *app, tracks ...music.Track) *ui.Tester {
-	a.playlists["42"] = &music.Playlist{ID: "42", Name: "Downloads", Tracks: tracks}
+	a.playlists["42"] = &music.Playlist{ID: "42", Name: "Playlist", Tracks: tracks}
 	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -38,6 +38,13 @@ func clickDownloadUI(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
+func openDownloadTasks(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	clickDownloadUI(t, tt, "Downloads")
+	settled(tt)
+	clickDownloadUI(t, tt, "Download Tasks")
+	settled(tt)
+}
 func useDirectDownloadDir(a *app, dir string) {
 	a.settings.PromptDownload = false
 	a.settings.DownloadDirectory = dir
@@ -70,9 +77,9 @@ func TestDownloadTaskCompletesFromSongMenu(t *testing.T) {
 	tt := downloadTestView(a, song("one", "First song", "Artist"))
 	chooseDownload(t, tt, "First song")
 	until(t, ch, func() bool { return a.toast == "Downloaded First song" })
-	tt.Frame()
-	if _, ok := tt.Find("Open task: First song"); !ok {
-		t.Fatal("completed download is missing from the task panel")
+	openDownloadTasks(t, tt)
+	if _, ok := tt.Find("Show in Folder: First song"); !ok {
+		t.Fatal("completed download cannot be opened from the downloads page")
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "complete audio" {
 		t.Fatalf("saved %q, %v", data, err)
@@ -106,11 +113,11 @@ func TestDownloadTaskRestoresInterrupted(t *testing.T) {
 	b := newTestApp()
 	b.restoreDownloads()
 	view := downloadTestView(b, song("one", "First song"))
-	clickDownloadUI(t, view, "Background Tasks (1)")
+	openDownloadTasks(t, view)
 	if _, ok := view.Find("Interrupted"); !ok {
 		t.Fatal("interrupted download was not restored")
 	}
-	if _, ok := view.Find("Retry"); !ok {
+	if _, ok := view.Find("Retry download: First song"); !ok {
 		t.Fatal("restored download cannot be retried")
 	}
 }
@@ -171,7 +178,8 @@ func TestDownloadTaskRemoveHistoryKeepsFile(t *testing.T) {
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
 	until(t, ch, func() bool { return a.toast == "Downloaded First song" })
-	clickDownloadUI(t, tt, "Remove")
+	openDownloadTasks(t, tt)
+	clickDownloadUI(t, tt, "Remove download: First song")
 	b := newTestApp()
 	b.restoreDownloads()
 	if len(b.backgroundTasks) != 0 {
@@ -204,7 +212,8 @@ func TestDownloadTaskRetriesFailure(t *testing.T) {
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 && a.backgroundTasks[0].state == backgroundTaskFailed })
-	clickDownloadUI(t, tt, "Retry")
+	openDownloadTasks(t, tt)
+	clickDownloadUI(t, tt, "Retry download: First song")
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskSucceeded })
 	if data, err := os.ReadFile(path); err != nil || string(data) != "audio" {
 		t.Fatalf("retry saved %q, %v", data, err)
@@ -259,6 +268,7 @@ func TestDownloadTaskStopsOnSignOut(t *testing.T) {
 	})
 	wait(t, canceled, "the canceled download request")
 	settled(tt)
+	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Retry download: First song")
 	tt.Frame()
 	if a.backgroundTasks[0].status != "Sign in to the original account to retry" {
@@ -390,14 +400,15 @@ func TestDownloadTaskOpensSavedFile(t *testing.T) {
 	tt := downloadTestView(a, song("one", "First song"))
 	chooseDownload(t, tt, "First song")
 	until(t, ch, func() bool { return a.toast == "Downloaded First song" })
-	clickDownloadUI(t, tt, "Show in Folder")
+	openDownloadTasks(t, tt)
+	clickDownloadUI(t, tt, "Show in Folder: First song")
 	if !sameDownloadPath(opened, path) {
 		t.Fatalf("opened %q, want %q", opened, path)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	clickDownloadUI(t, tt, "Show in Folder")
+	clickDownloadUI(t, tt, "Show in Folder: First song")
 	if a.backgroundTasks[0].status != "Downloaded file is missing" {
 		t.Fatalf("missing file feedback: %q", a.backgroundTasks[0].status)
 	}
@@ -509,7 +520,11 @@ func TestDownloadTaskShowsTransferProgress(t *testing.T) {
 				want = "Downloading… 50%"
 				until(t, ch, func() bool { return a.backgroundTasks[0].status == want })
 			}
-			tt.Frame()
+			settled(tt)
+			if known && !tt.HasText("50%") {
+				t.Fatalf("missing half-transfer update in sidebar: %v", tt.Texts())
+			}
+			openDownloadTasks(t, tt)
 			if _, ok := tt.Find(want); !ok {
 				t.Fatalf("the active download did not show %q", want)
 			}
@@ -644,11 +659,12 @@ func TestDownloadTaskCancelsWaitingSong(t *testing.T) {
 	tt.Frame()
 	chooseDownload(t, tt, "Second song")
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 2 })
+	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Cancel download: Second song")
 	close(release)
 	until(t, ch, func() bool { return a.toast == "Downloaded First song" })
 	tt.Frame()
-	if _, ok := tt.Find("Retry"); !ok {
+	if _, ok := tt.Find("Retry download: Second song"); !ok {
 		t.Fatal("the canceled download cannot be retried")
 	}
 	select {
@@ -725,8 +741,8 @@ func TestDownloadTaskSaveDialogCancelCreatesNoRecord(t *testing.T) {
 	}
 }
 
-// 未知总长度的分块下载先显示不定传输状态，收起面板并切歌后仍能完成下载。
-func TestDownloadTaskUnknownLengthCompletesAcrossCollapseAndTrackSwitch(t *testing.T) {
+// 未知总长度的分块下载不占据浮窗，切歌后仍能从下载页找到完成的文件。
+func TestDownloadTaskUnknownLengthCompletesAcrossTrackSwitch(t *testing.T) {
 	started := make(chan struct{})
 	finish := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -761,19 +777,18 @@ func TestDownloadTaskUnknownLengthCompletesAcrossCollapseAndTrackSwitch(t *testi
 		t.Fatal("unknown-length transfer should use indeterminate progress")
 	}
 
-	// 收起任务面板并切换到别的播放曲目，不应打断进行中的下载。
-	clickDownloadUI(t, tt, "Background Tasks (1)")
-	if a.backgroundTasksOpen {
-		t.Fatal("background tasks panel did not collapse")
+	tt.Frame()
+	if _, ok := tt.Find("Background Tasks (1)"); ok {
+		t.Fatal("a standalone download covered the playlist")
 	}
 	a.pl.PlayQueue([]music.Track{song("two", "Other song")}, 0)
 	tt.Frame()
 
 	close(finish)
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskSucceeded })
-	clickDownloadUI(t, tt, "Background Tasks (1)")
-	if _, ok := tt.Find("Completed"); !ok {
-		t.Fatal("completed status missing after reopening panel")
+	openDownloadTasks(t, tt)
+	if _, ok := tt.Find("Show in Folder: First song"); !ok {
+		t.Fatal("completed song missing after a track switch")
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "chunk-1-chunk-2" {
 		t.Fatalf("downloaded %q, %v", data, err)
@@ -836,7 +851,7 @@ func TestDownloadTaskFailureCategoriesAndRecoveryActions(t *testing.T) {
 			until(t, ch, func() bool {
 				return len(a.backgroundTasks) == 1 && a.backgroundTasks[0].state == backgroundTaskFailed
 			})
-			tt.Frame()
+			openDownloadTasks(t, tt)
 			if _, ok := tt.Find(secret); ok {
 				t.Fatal("raw secret leaked into download task panel")
 			}
@@ -894,13 +909,15 @@ func TestDownloadTaskStopsOnPermissionRevokeAndRetriesAfterRegrant(t *testing.T)
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
 	wait(t, started, "guarded transfer")
 
-	settings := pluginsView(a, 1400)
-	clickDownloadUI(t, settings, "Stop Allowing")
+	clickDownloadUI(t, tt, "Plugins")
+	settled(tt)
+	clickDownloadUI(t, tt, "Stop Allowing")
 	until(t, ch, func() bool {
 		return a.downloads.active == nil && a.backgroundTasks[0].state == backgroundTaskCanceled
 	})
 	wait(t, canceled, "revoked permission cancellation")
 
+	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Retry download: Guarded song")
 	tt.Frame()
 	if a.backgroundTasks[0].status != "Source needs setup or permission" {
@@ -908,16 +925,16 @@ func TestDownloadTaskStopsOnPermissionRevokeAndRetriesAfterRegrant(t *testing.T)
 	}
 
 	epoch := a.downloads.epochs[lib.id]
-	clickDownloadUI(t, settings, "Allow Programs")
+	clickDownloadUI(t, tt, "Open Plugins")
+	settled(tt)
+	clickDownloadUI(t, tt, "Allow Programs")
 	// 授权回调处理完才能重试，否则可能被回调取消，或仍因权限检查被拒绝。
 	until(t, ch, func() bool { return a.downloads.epochs[lib.id] != epoch })
 	if a.downloads.active != nil {
 		t.Fatal("regranting permission auto-restarted download without manual retry")
 	}
-	clickDownloadUI(t, tt, "More actions: Guarded song")
-	if err := tt.ChooseMenuItem("Retry"); err != nil {
-		t.Fatal(err)
-	}
+	openDownloadTasks(t, tt)
+	clickDownloadUI(t, tt, "Retry download: Guarded song")
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskSucceeded })
 	if data, err := os.ReadFile(path); err != nil || string(data) != "granted-audio" {
 		t.Fatalf("regrant retry saved %q, %v", data, err)
@@ -970,6 +987,7 @@ func TestDownloadTaskHistorySanitizedAndCleansOnlyOwnedTempPart(t *testing.T) {
 	chooseDownload(t, tt, "Clean Song")
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
 	wait(t, started, "transfer before cancel")
+	openDownloadTasks(t, tt)
 	clickDownloadUI(t, tt, "Cancel download: Clean Song")
 	until(t, ch, func() bool { return a.backgroundTasks[0].state == backgroundTaskCanceled })
 	rawHistory, err := os.ReadFile(historyFile)
@@ -1049,6 +1067,7 @@ func TestDownloadTaskKeyboardControls(t *testing.T) {
 	chooseDownload(t, tt, "Key Song")
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
 	wait(t, started, "first download")
+	openDownloadTasks(t, tt)
 	settled(tt)
 
 	canceledByKeyboard := false
@@ -1103,6 +1122,7 @@ func TestDownloadTasksFrames(t *testing.T) {
 		running.card.status = "Downloading… 42%"
 		running.card.progress = &prog
 		running.card.cancel = func() {}
+		a.downloads.active = running
 		running.card.cancelLabel = "Cancel download: Aurora Drift"
 
 		failed := &downloadTask{track: song("2", "Starlight Echo"), path: filepath.Join(dir, "2.mp3")}
@@ -1194,8 +1214,8 @@ func TestDownloadsPageNavigationFiltersAndBatchControls(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	// 从悬浮窗按钮直接跳转到下载详情页，浮窗随即隐藏不再遮挡。
-	clickDownloadUI(t, tt, "Open Downloads")
+	// 侧栏入口按当前任务状态打开下载页。
+	clickDownloadUI(t, tt, "Downloads")
 	settled(tt)
 	if a.route.page != pageDownloads {
 		t.Fatalf("expected pageDownloads, got %+v", a.route)
@@ -1464,6 +1484,7 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 		a.attachDownload(active)
 		active.card.state, active.card.status, active.card.progress = backgroundTaskRunning, "Downloading… 64%", &prog
 		active.card.cancel = func() {}
+		a.downloads.active = active
 
 		a.route = route{page: pageDownloads, src: "fake"}
 		tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))

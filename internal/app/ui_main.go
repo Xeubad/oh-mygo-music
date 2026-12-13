@@ -386,7 +386,9 @@ func (a *app) sidebar() {
 		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
 			a.navItem(iconHome, T("Home"), route{page: pageHome})
 			a.navItem(iconHistory, T("Recently Played"), route{page: pageRecent})
-			a.navItem(iconDownload, T("Downloads"), route{page: pageDownloads})
+			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
+				OnClick(func() { a.open(route{page: pageDownloads}) }).
+				Children(func() { ui.Dynamic(a.downloadIndicator) })
 			if len(a.roamSources()) > 0 {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}

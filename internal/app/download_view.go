@@ -19,6 +19,33 @@ type downloadGroup struct {
 	tasks    []*downloadTask
 }
 
+// 只刷新进度这一小块，避免传输时重建整个侧栏、打断焦点。
+func (a *app) downloadIndicator() {
+	a.tasksRev.Get()
+	value := ""
+	if d := a.downloads.active; d != nil {
+		if d.card.progress != nil {
+			value = fmt.Sprintf("%d%%", int(*d.card.progress*100))
+		} else {
+			value = T("Downloading…")
+		}
+	} else {
+		for _, d := range a.downloads.tasks {
+			if d.card.state == backgroundTaskFailed {
+				value = T("Needs attention")
+				break
+			}
+			if d.paused {
+				value = T("Paused")
+			}
+		}
+	}
+	if value != "" {
+		ui.Spacer()
+		ui.Text(value).Style(s.FontSize(11), s.TextColor(a.pal.accent), s.MinWidth(0), s.SingleLine(true))
+	}
+}
+
 func (a *app) downloadBatchName() string {
 	if a.route.page == pagePlaylist {
 		if lib := a.libOf(a.route.src); lib != nil && lib.playlists[a.route.id] != nil {
