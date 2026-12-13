@@ -915,6 +915,7 @@ var zhCN = map[string]string{
 	"No episodes yet":             "暂无节目",
 	"Lyrics symbol":               "词",
 	"No lyrics":                   "暂无歌词",
+	"This source doesn't provide lyrics": "该音源不提供歌词",
 	"Couldn't load lyrics":        "歌词加载失败",
 	"You can keep listening and try again.": "可以继续听歌，稍后再试。",
 	"Back to Current Line":        "回到当前句",

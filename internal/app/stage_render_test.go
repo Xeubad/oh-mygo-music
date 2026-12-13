@@ -257,7 +257,7 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	a.pl.Cue([]music.Track{next})
 	a.pl.SetLyrics(nil)
 	tt.Frame()
-	if !tt.HasText("No lyrics. Enjoy the music.") || strings.Contains(strings.Join(tt.Texts(), ""), lines[2].Translation) {
+	if !tt.HasText(next.Name) || strings.Contains(strings.Join(tt.Texts(), ""), lines[2].Translation) {
 		t.Fatal("previous lyrics remained on empty track")
 	}
 	a.pl.SetLyrics(lyrics.Build("[00:00]Fresh paper", ""))

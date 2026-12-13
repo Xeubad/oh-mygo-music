@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -19,6 +20,53 @@ func stageTestPresented(a *app) {
 	s.last.style = "classic"
 	a.stageWebAction("presented", s.epoch, []byte(`"classic"`))
 	s.view = nil
+}
+
+// 过滤来自旧歌曲和双击的重复请求，收到不支持歌词的结果后移除入口。
+func TestWebStageRetryLyrics(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	usePostedPlayer(a)
+	tr := song("1", "歌曲")
+	tr.Source = "fake"
+	a.pl.Cue([]music.Track{tr})
+	attempt := 0
+	fake(a).lyrics = func(string) (*music.Lyrics, error) {
+		attempt++
+		if attempt == 1 {
+			return nil, errors.New("network")
+		}
+		return nil, music.ErrUnsupported
+	}
+	a.pl.ReloadLyrics()
+	until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+
+	web := &a.stageWeb
+	web.open, web.ready, web.view = true, true, &mygo.WebView{}
+	web.out = make(chan stageWebUpdate, 1)
+	scene := func() map[string]any {
+		ui.NewTester(func() { a.updateWebStage(a.pl.Current(), nil) }, 880, 580).Frame()
+		select {
+		case update := <-web.out:
+			return update.scene
+		default:
+			t.Fatal("web stage missed the change in lyric availability")
+			return nil
+		}
+	}
+	if scene()["retryLyrics"] == nil {
+		t.Fatal("web stage received no retry action")
+	}
+	a.stageWebAction("retry-lyrics", web.epoch-1, nil)
+	if !a.pl.LyricsFailed() {
+		t.Fatal("stale retry reset the current lyrics")
+	}
+	a.stageWebAction("retry-lyrics", web.epoch, nil)
+	a.stageWebAction("retry-lyrics", web.epoch, nil)
+	until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+	if !a.pl.LyricsUnsupported() || a.pl.LyricsFailed() || scene()["retryLyrics"] != nil || attempt != 2 {
+		t.Fatal("unsupported lyrics should end the retry flow")
+	}
 }
 
 // 网页舞台首帧前用整窗加载页盖住旧页面，首帧完成后同一次切歌不再重新出现。

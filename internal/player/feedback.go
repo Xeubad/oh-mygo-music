@@ -119,6 +119,6 @@ func (p *Player) InvalidateSource(id string) {
 	p.pending = from
 	p.loading, p.playing, p.err = false, false, ""
 	p.feedback = PlaybackFeedback{}
-	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
+	p.clearLyrics()
 	p.sync()
 }

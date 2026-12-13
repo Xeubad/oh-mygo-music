@@ -91,6 +91,10 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 func (a *app) quietShown(tr *music.Track, lines []lyrics.Line, loaded bool) (dim float32, shown bool, wait time.Duration) {
 	c := ui.Current()
 	pl := a.pl
+	// 失败后必须能原位重试，主动选择空白样式时也不叠加文字。
+	if pl.LyricsFailed() || a.npPane.Get() == paneStage && a.stageStyleFor(tr) == "mod:blank:blank" {
+		return 0, false, 0
+	}
 	if a.npPane.Get() == paneStage && (a.stagePanelOpen.Get() || a.npDrawer.Get() != 0) {
 		return 0, false, 0
 	}

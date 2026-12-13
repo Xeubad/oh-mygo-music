@@ -129,7 +129,7 @@ type Player struct {
 	lyrics           []lyrics.Line
 	lyricsSource     *music.Lyrics
 	lyricsLoaded     bool
-	lyricsFailed     bool
+	lyricsErr        error
 	lyricsGeneration uint64
 
 	// pending holds a seek asked for while the track loads.
@@ -663,7 +663,13 @@ func (p *Player) Repeat() RepeatMode { return p.repeat }
 func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lyrics, p.lyricsLoaded }
 
 // LyricsFailed 区分请求失败与已加载但没有歌词的曲目。
-func (p *Player) LyricsFailed() bool { return p.lyricsFailed }
+func (p *Player) LyricsFailed() bool { return p.lyricsErr != nil && !p.LyricsUnsupported() }
+
+func (p *Player) LyricsUnsupported() bool { return errors.Is(p.lyricsErr, music.ErrUnsupported) }
+
+func (p *Player) clearLyrics() {
+	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsErr = nil, nil, false, nil
+}
 
 // LyricsSource 返回当前有效歌词，不暴露解析器内部的可变切片。
 func (p *Player) LyricsSource() (*music.Lyrics, bool) {
@@ -683,7 +689,7 @@ func (p *Player) ReloadLyrics() {
 	if p.track == nil {
 		return
 	}
-	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
+	p.clearLyrics()
 	p.loadLyrics(p.gen, p.sourceOf(p.track), *p.track)
 	p.sync()
 }
@@ -1240,7 +1246,7 @@ func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *
 	}
 	p.setLiveFeedback(gen, p.feedback.Stage, 0)
 	p.awaiting = false
-	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
+	p.clearLyrics()
 	p.pending = from
 	// 起播瞬间输出还没定位，结算要用请求的位置兜底，别把续播点写成 0。
 	p.playFrom = from
@@ -1483,25 +1489,23 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 		override = p.LyricsOverride(t)
 	}
 	go func() {
-		var lines []lyrics.Line
-		var source *music.Lyrics
-		if override != nil {
-			source = override
-			lines = lyrics.FromSource(source)
-		}
-		var failed bool
-		if source == nil && src != nil && src.Can("lyrics") {
-			l, err := src.Lyrics(t.ID)
-			failed = err != nil && !errors.Is(err, music.ErrUnsupported)
-			if err == nil && l != nil {
-				source = l
-				lines = lyrics.FromSource(l)
+		source := override
+		var err error
+		if source == nil {
+			if src == nil || !src.Can("lyrics") {
+				err = music.ErrUnsupported
+			} else if source, err = src.Lyrics(t.ID); err != nil {
+				source = nil
 			}
+		}
+		var lines []lyrics.Line
+		if source != nil {
+			lines = lyrics.FromSource(source)
 		}
 		p.post(func() {
 			if gen == p.gen && p.playback == expected && revision == p.lyricsGeneration {
 				p.lyrics, p.lyricsSource = lines, source
-				p.lyricsLoaded, p.lyricsFailed = true, failed
+				p.lyricsLoaded, p.lyricsErr = true, err
 				if p.Changed != nil {
 					p.Changed()
 				}

@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -1390,6 +1391,32 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 	})
 }
 
+// 只有明确标出的版本才当作纯音乐，不能从空结果或「钢琴版」推断。
+func (a *app) emptyLyricsLabel(tr *music.Track) string {
+	if a.pl.LyricsFailed() {
+		return T("Couldn't load lyrics")
+	}
+	_, version := playbackTitle(tr.Name)
+	switch strings.ToLower(version) {
+	case "instrumental", "\u4f34\u594f", "\u4f34\u594f\u7248", "\u7eaf\u97f3\u4e50", "\u7eaf\u97f3\u4e50\u7248":
+		return T("No lyrics. Enjoy the music.")
+	}
+	if a.pl.LyricsUnsupported() {
+		return T("This source doesn't provide lyrics")
+	}
+	return T("No lyrics")
+}
+
+func (a *app) emptyLyricsView(tr *music.Track, ink mygostyle.Color) {
+	ui.Text(a.emptyLyricsLabel(tr)).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700), mygostyle.TextColor(ink))
+	if a.pl.LyricsFailed() {
+		ui.Text(T("You can keep listening and try again.")).Style(mygostyle.FontSize(13), mygostyle.TextColor(ink.Alpha(0.72)))
+		pillButton(nil, T("Retry"), ink.Alpha(0.14), ink).Key("retry-lyrics").Label(T("Retry")).Style(mygostyle.Margin(12, 0, 0, 0)).OnClick(a.pl.ReloadLyrics)
+		return
+	}
+	ui.Text(tr.Name).Tooltip(tr.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(ink.Alpha(0.65)), mygostyle.SingleLine(true))
+}
+
 // lyricsPaneView 画出歌词栏；每次重建都会为下一句或下一条热评预约重建。
 func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 	pl := a.pl
@@ -1400,7 +1427,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 		if loaded {
 			col.Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
-		dim, _, quietWait := a.quietShown(tr, lines, loaded && !pl.LyricsFailed())
+		dim, _, quietWait := a.quietShown(tr, lines, loaded)
 		scheduleIn(tick, quietWait)
 		quietUnder(col, dim)
 		col.Children(func() {
@@ -1408,18 +1435,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 				lyricsSkeleton(npShimmer())
 				return
 			}
-			if pl.LyricsFailed() {
-				ui.Text(T("Couldn't load lyrics")).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700))
-				ui.Text(T("You can keep listening and try again.")).Style(mygostyle.FontSize(13), mygostyle.TextColor(white.Alpha(0.72)))
-				pillButton(nil, T("Retry"), white.Alpha(0.14), white).Key("retry-lyrics").Label(T("Retry")).Style(mygostyle.Margin(12, 0, 0, 0)).OnClick(pl.ReloadLyrics)
-				return
-			}
-			label := T("No lyrics")
-			if _, version := playbackTitle(tr.Name); version == "Instrumental" || version == "\u4f34\u594f" || version == "\u94a2\u7434\u7248" {
-				label = T("No lyrics. Enjoy the music.")
-			}
-			ui.Text(label).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700), mygostyle.TextColor(white.Alpha(0.65)))
-			ui.Text(tr.Name).Tooltip(tr.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(white.Alpha(0.65)), mygostyle.SingleLine(true))
+			a.emptyLyricsView(tr, white)
 		})
 		a.quietCard(dim, h*0.18)
 		return

@@ -63,6 +63,7 @@ type Scene = {
   title: string; artist: string; album: string; cover: string; lines?: (Line & {sourceWordTiming?:boolean})[]; duration: number;
   theme: Theme; light: boolean; reduced: boolean; lang: string; subtitle: boolean;
   tuning?: Record<string, unknown>; bgTuning?: Record<string, unknown>; fontScale: number; loading: boolean;
+  lyricsMessage?: string; retryLyrics?: string;
   settings?: boolean; controls?: boolean; awaitingFirstFrame?: boolean; settingsAccent?: string;
   beatMode?:string; analysisKey?:string; audio?:string; modelsReady?:boolean;
 };
@@ -181,7 +182,10 @@ function paint() {
     monetPortraitImage={assets.monetPortraitImage} cappellaCustomEmojiImages={assets.cappellaCustomEmojiImages}
     cappellaCustomAvatarImages={assets.cappellaCustomAvatarImages}
     onLyricLineSeek={seconds => { void tell('seek', seconds); }} /></StagePresentationContext.Provider>
-    {!lines.length && <div className="empty">{scene.loading ? (cn?'正在载入歌词…':'Loading lyrics…') : (cn?'暂无歌词，欣赏音乐吧':'No lyrics. Enjoy the music.')}</div>}
+    {!lines.length && scene.mode !== 'mod:blank:blank' && <div className="empty">
+      {scene.loading ? (cn?'正在载入歌词…':'Loading lyrics…') : scene.lyricsMessage || (cn?'暂无歌词':'No lyrics')}
+      {scene.retryLyrics && <button type="button" onClick={() => void tell('retry-lyrics')}>{scene.retryLyrics}</button>}
+    </div>}
     {scene.settings && <aside className="options" data-light={scene.light} style={{'--st-accent':scene.settingsAccent} as React.CSSProperties} aria-label={cn?'样式设置':'Style settings'}>
       <nav>
         <button aria-pressed={workspace === 'style'} onClick={()=>{workspace='style';paint();}}>{cn?'歌词样式':'Lyrics'}</button>
@@ -308,7 +312,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
-  if (e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('.options')) return;
+  if (e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('.options, .empty button')) return;
   if (e.code === 'Space' || e.key === 'Escape') {
     e.preventDefault(); e.stopPropagation(); void tell(e.code === 'Space' ? 'toggle' : 'back');
   }

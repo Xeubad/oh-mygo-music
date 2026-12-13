@@ -34,7 +34,7 @@ func (p *Player) Cue(tracks []music.Track) {
 
 // SetLyrics gives the current track lines, as loaded.
 func (p *Player) SetLyrics(lines []lyrics.Line) {
-	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = lines, nil, true, false
+	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsErr = lines, nil, true, nil
 	p.fixtureChanged()
 }
 

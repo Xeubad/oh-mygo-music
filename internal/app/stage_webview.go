@@ -75,6 +75,8 @@ type stageWebKey struct {
 	colors                                              ai.StagePalette
 	art                                                 *artwork
 	reduced, light, loaded, controls                    bool
+	lyricsMessage                                       string
+	retryLyrics                                         bool
 	duration                                            time.Duration
 	title, artist, album                                string
 }
@@ -232,6 +234,11 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		if s.deadline != nil {
 			s.deadline.Stop()
 			s.deadline = nil
+		}
+	case "retry-lyrics":
+		// 只允许当前曲目失败后重试，连续点击不会并发重载。
+		if a.pl.LyricsFailed() && s.last.retryLyrics {
+			a.pl.ReloadLyrics()
 		}
 	case "seek":
 		var seconds float64
@@ -505,6 +512,10 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 		intensity: look.Intensity, tuning: string(a.stageTuning(look, style)), locale: i18n.Language(),
 		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: stageWebLight(style, c.Theme().Dark), loaded: loaded, controls: a.stageControls.shown,
 		duration: a.pl.Duration(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name}
+	if len(lines) == 0 && loaded && style != "mod:blank:blank" {
+		key.lyricsMessage = a.emptyLyricsLabel(tr)
+		key.retryLyrics = a.pl.LyricsFailed()
+	}
 	if key.bg == "" {
 		key.bg = "latent"
 	}
@@ -559,6 +570,12 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 			"title": key.title, "artist": key.artist, "album": key.album, "duration": key.duration.Seconds(), "reduced": key.reduced, "theme": theme, "light": key.light,
 			"subtitle": key.language == "", "fontScale": key.fontScale, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
 			"settingsAccent": stageCSSColor(a.pal.accent)}
+		if key.lyricsMessage != "" {
+			update.scene["lyricsMessage"] = key.lyricsMessage
+			if key.retryLyrics {
+				update.scene["retryLyrics"] = T("Retry")
+			}
+		}
 		if key.tuning != "" {
 			update.scene["tuning"] = json.RawMessage(key.tuning)
 		}

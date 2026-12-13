@@ -77,8 +77,13 @@ func TestLyricsReadingEndsOnSourceChange(t *testing.T) {
 	}
 }
 
-// 歌词请求失败后重试成功，页面恢复显示歌词。
+// 歌词请求失败后，普通播放与律动都能在原进度重试，热评不能挡住恢复操作。
 func TestLyricsRetryAfterFailure(t *testing.T) {
+	t.Run("lyrics", func(t *testing.T) { retryLyricsAfterFailure(t, paneLyrics, "playing-v2-lyrics-error") })
+	t.Run("stage", func(t *testing.T) { retryLyricsAfterFailure(t, paneStage, "stage-lyrics-error") })
+}
+
+func retryLyricsAfterFailure(t *testing.T, pane int, frame string) {
 	a := newTestApp()
 	ch := posts(a)
 	usePostedPlayer(a)
@@ -97,6 +102,7 @@ func TestLyricsRetryAfterFailure(t *testing.T) {
 	a.settings.HotComments = true
 	a.comments = commentState{track: "fake\x001", id: track.ID, lib: a.library, rev: a.comments.rev, loaded: true, list: []music.Comment{{ID: "1", Text: "播放中", Likes: 20}}}
 	a.nowPlaying.Set(true)
+	a.npPane.Set(pane)
 	tester := ui.NewTester(a.view, 880, 580)
 	tester.Frame()
 	a.pl.ReloadLyrics()
@@ -106,7 +112,7 @@ func TestLyricsRetryAfterFailure(t *testing.T) {
 		t.Fatal("lyrics failure was not recorded")
 	}
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
-		saveFrame(t, dir, "playing-v2-lyrics-error.png", tester.Image())
+		saveFrame(t, dir, frame+".png", tester.Image())
 	}
 	if err := tester.Click("Retry"); err != nil {
 		t.Fatal(err)
@@ -115,7 +121,7 @@ func TestLyricsRetryAfterFailure(t *testing.T) {
 	until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
 	tester.Frame()
 	lines, loaded := a.pl.Lyrics()
-	if !a.pl.Playing() || a.pl.Position() != 10*time.Second || !tester.HasText("恢复的歌词") {
+	if !a.pl.Playing() || a.pl.Position() != 10*time.Second || a.npPane.Peek() != pane || pane == paneLyrics && !tester.HasText("恢复的歌词") {
 		t.Fatal("retry did not restore the lyrics in place during playback")
 	}
 	if !loaded || a.pl.LyricsFailed() || len(lines) != 1 || lines[0].Text != "恢复的歌词" {

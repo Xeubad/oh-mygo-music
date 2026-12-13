@@ -647,7 +647,7 @@ func playbackTitle(name string) (string, string) {
 		return name, ""
 	}
 	// 录音室和「版」是音源标题数据，不随界面语言翻译。
-	if performanceVariant(lower) || strings.Contains(lower, "remaster") || strings.Contains(lower, "version") || strings.Contains(lower, "\u5f55\u97f3\u5ba4") || strings.HasSuffix(lower, "\u7248") {
+	if performanceVariant(lower) || lower == "\u7eaf\u97f3\u4e50" || strings.Contains(lower, "remaster") || strings.Contains(lower, "version") || strings.Contains(lower, "\u5f55\u97f3\u5ba4") || strings.HasSuffix(lower, "\u7248") {
 		return stem, suffix
 	}
 	return name, ""

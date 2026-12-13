@@ -126,6 +126,9 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 		h = max(1, h-160)
 	}
 	a.npRise(box, 1)
+	if look.Style == "mod:blank:blank" {
+		return
+	}
 	// 间奏短评单独绘制，避免与译文叠在一起。
 	dim, quiet, quietWait := a.quietShown(tr, lines, loaded)
 	scheduleIn(tick, quietWait)
@@ -140,7 +143,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 					stageSkeleton(npShimmer(), f, w)
 					return
 				}
-				ui.Text(T("No lyrics. Enjoy the music.")).Style(mygostyle.FontSize(28), mygostyle.FontWeight(800), mygostyle.TextColor(a.stagePalette.ink.secondary))
+				a.emptyLyricsView(tr, a.stagePalette.ink.primary)
 			})
 		})
 		return

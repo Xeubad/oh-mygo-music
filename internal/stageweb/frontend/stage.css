@@ -9,6 +9,9 @@ body { font-family: system-ui, sans-serif; }
 html[data-software] [data-visualizer-style=cadenza] [style*="filter: blur"] { filter:none !important; }
 html[data-held] #stage * { animation-play-state: paused !important; }
 .empty {position:absolute;inset:38% 12% auto;text-align:center;color:var(--stage-fg,#fff);font-size:1.4rem;text-shadow:0 1px 6px #0008;pointer-events:none}
+.empty button {display:block;margin:12px auto 0;padding:7px 18px;border-radius:20px;font:600 14px system-ui,sans-serif;color:white;background:#1b202add;pointer-events:auto;cursor:pointer}
+.empty button:hover {background:#303845}
+.empty button:focus-visible {outline:2px solid currentColor;outline-offset:2px}
 .options {
   --st-card:#1d1d20; --st-fill:#26262a; --st-fill2:#313136;
   --st-t1:#f5f5f7; --st-t2:#b4b4bd; --st-t3:#9c9ca7;
