@@ -31,6 +31,9 @@ type pagerState struct {
 	err      string   // why the next batch didn't come
 	off      ui.Point // where the cards rest, dragged sideways
 	by       float32  // how far a swipe across them has gone
+	// offSig is the row's place as the view sees it: the arrows and swipes
+	// move it too, or nothing redraws and the page label stays behind.
+	offSig *ui.Signal[ui.Point]
 }
 
 // seed takes the cards the section came with, once.
@@ -71,8 +74,16 @@ func (ps *pagerState) page(width float32, pages int) int {
 // turn goes dir pages on, or back, as far as the pages reach.
 func (ps *pagerState) turn(dir int, width float32, pages int) {
 	at := min(max(ps.page(width, pages)+dir, 0), pages-1)
-	ps.off = ui.Point{X: -float32(at) * width}
-	ps.by = 0
+	ps.rest(ui.Point{X: -float32(at) * width})
+}
+
+// rest puts the cards down at p, which the view hears of: a place written
+// behind its back leaves the page label and the arrows as they were.
+func (ps *pagerState) rest(p ui.Point) {
+	ps.off, ps.by = p, 0
+	if ps.offSig != nil {
+		ps.offSig.Set(p)
+	}
 }
 
 // 缩放后按原页首卡重新对齐；旧像素偏移不能直接当作新宽度的整页。
@@ -82,8 +93,7 @@ func (ps *pagerState) reflow(width float32, capacity int) {
 	}
 	if ps.capacity > 0 {
 		first := ps.page(ps.width, ps.pages(ps.capacity)) * ps.capacity
-		ps.off = ui.Point{X: -float32(first/capacity) * width}
-		ps.by = 0
+		ps.rest(ui.Point{X: -float32(first/capacity) * width})
 	}
 	ps.width, ps.capacity = width, capacity
 }
@@ -157,6 +167,7 @@ func (a *app) pagerOf(lib *library, pageID string, section int, sec *music.Secti
 	if ps == nil {
 		ps = &pagerState{}
 		ps.seed(sec)
+		ps.offSig = ui.NewSignal(ps.off)
 		store[section] = ps
 	}
 	return ps
@@ -178,6 +189,7 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 			if !a.libraryCurrent(lib, epoch) || a.pagerStores(lib, pageID)[section] != ps {
 				return
 			}
+			defer bump(a.pageRev)
 			ps.loading = false
 			if err != nil {
 				ps.err = a.problem(lib, err, T("Couldn't load more of these cards"), "Browse")
@@ -197,7 +209,8 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 					// pages over rather than showing them after the new first
 					// batch.
 					if sec.ResetPager {
-						ps.cards, ps.off, ps.by = nil, ui.Point{}, 0
+						ps.cards = nil
+						ps.rest(ui.Point{})
 					}
 					ps.seed(&sec)
 					return
@@ -206,6 +219,16 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 			ps.next = ""
 		})
 	}()
+}
+
+// askPager asks for the batch after the last page once that page shows, once.
+// A batch that failed waits for the arrow to ask for it again rather than
+// asking every frame.
+func (a *app) askPager(lib *library, pageID string, section int, ps *pagerState, width float32, pages int) {
+	if ps.next == "" || ps.loading || ps.err != "" || ps.page(width, pages) < pages-1 {
+		return
+	}
+	a.loadPager(lib, pageID, section, ps.next)
 }
 
 // cardPager shows a section's cards a page at a time.
@@ -217,26 +240,28 @@ func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.S
 	}
 	n, width := ps.count(), a.pageWidth()
 	pages := ps.pages(capacity)
-	at := ps.page(width, pages)
 	// What comes after the last page is asked for as it shows, so turning to
-	// it finds the cards there. A batch that failed waits for the arrow to ask
-	// for it again rather than asking every frame.
-	if ps.next != "" && !ps.loading && ps.err == "" && at >= pages-1 {
-		a.loadPager(lib, pageID, section, ps.next)
-	}
+	// it finds the cards there.
+	a.askPager(lib, pageID, section, ps, width, pages)
 	// No room under it: the list keeps its own, and the page's rows fit a
 	// window with the one the row above takes already.
 	box := ui.Box().Key(pagerKey{pageID, section}).Style(s.Width(width), s.NoShrink(true), s.Overflow(s.Clip), s.Margin(0, 12, 0, 12))
 	// The keys turn the pages of the pager a page shows, whatever the focus is
 	// on, as the app's own keys do. A field taking them still comes first.
-	ui.Shortcut(0, ui.KeyLeft, func() { ps.turn(-1, width, pages) })
-	ui.Shortcut(0, ui.KeyRight, func() { ps.turn(1, width, pages) })
+	ui.Shortcut(0, ui.KeyLeft, func() {
+		ps.turn(-1, width, pages)
+		a.askPager(lib, pageID, section, ps, width, pages)
+	})
+	ui.Shortcut(0, ui.KeyRight, func() {
+		ps.turn(1, width, pages)
+		a.askPager(lib, pageID, section, ps, width, pages)
+	})
 	box.Children(func() {
 		row := ui.Row().Key(pagerRowKey{pageID, section}).Style(s.Width(float32(pages)*width), s.NoShrink(true))
 		if ps.capacity > 0 {
 			row.Style(s.Align(s.Start)) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
 		}
-		offset := ui.NewSignal(ps.off)
+		offset := ps.offSig
 		ui.Watch(offset.Get, func(at, _ ui.Point) { ps.off = at })
 		row.Draggable(offset, ui.DraggableOptions{
 			Axis:      s.Horizontal,
@@ -314,18 +339,25 @@ func (a *app) pagerControls(pageID string, section, capacity int, sec *music.Sec
 	}
 	width := a.pageWidth()
 	pages := ps.pages(capacity)
-	at := ps.page(width, pages)
 	// More cards may come, so the last page is still a page to turn to.
 	more := ps.next != "" || ps.loading || ps.err != ""
 	if pages < 2 && !more {
 		return
 	}
-	a.pageArrows("", at, pages, ps.err, at < pages-1 || (more && !ps.loading), func(dir int) {
-		if dir > 0 && ps.err != "" {
-			a.loadPager(lib, pageID, section, ps.next)
-			return
+	// 箭头和页码跟着卡片的位移走：翻页只写信号，行自己滑过去，页面不必重建。
+	ui.Dynamic(func() {
+		if ps.offSig != nil {
+			ps.offSig.Get()
 		}
-		ps.turn(dir, width, pages)
+		at := ps.page(width, pages)
+		a.pageArrows("", at, pages, ps.err, at < pages-1 || (more && !ps.loading), func(dir int) {
+			if dir > 0 && ps.err != "" {
+				a.loadPager(lib, pageID, section, ps.next)
+				return
+			}
+			ps.turn(dir, width, pages)
+			a.askPager(lib, pageID, section, ps, width, pages)
+		})
 	})
 }
 

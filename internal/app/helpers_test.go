@@ -520,6 +520,9 @@ func without(a *app, names ...string) {
 		delete(f.caps, name)
 	}
 	a.libs[0].caps = probeCaps(f)
+	// The sidebar and page read a source's capabilities again as the app learns
+	// they changed, as a plugin reloading them does.
+	bump(a.pageRev)
 }
 
 // song is a track of a source's, as its answers have them.

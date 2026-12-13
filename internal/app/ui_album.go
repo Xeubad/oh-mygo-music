@@ -163,6 +163,7 @@ func (a *app) loadSavedAlbums(lib *library) {
 			if !a.libraryCurrent(lib, epoch) {
 				return
 			}
+			defer bump(a.pageRev)
 			lib.savedAlbumsPaged.loading = false
 			if err != nil {
 				lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"), "Saved Albums")

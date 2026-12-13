@@ -424,6 +424,7 @@ func (a *app) loadSubscribed(lib *library) {
 			if !a.libraryCurrent(lib, epoch) {
 				return
 			}
+			defer bump(a.pageRev)
 			lib.subscribedBusy = false
 			if err != nil {
 				lib.subscribedErr = a.problem(lib, err, T("Couldn't load your podcasts"), "Podcasts")

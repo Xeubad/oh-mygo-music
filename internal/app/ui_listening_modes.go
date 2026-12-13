@@ -43,8 +43,13 @@ func (a *app) listeningModes(d *browseData) bool {
 			rows = max(1, int((room+modeRowGap)/(cardHeight+modeRowGap)))
 		}
 		capacity := cols * rows
+		// 窗口只放得下一行时先让出上下的留白，末排不落到播放栏下面。
+		topGap, bottomGap := float32(pageGap), float32(pageGap)
+		if room < cardHeight {
+			topGap, bottomGap = 0, 0
+		}
 		// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
-		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
+		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(topGap, pagePad-12, bottomGap, pagePad-12)).Children(func() {
 			heading := ui.Column().Style(s.NoShrink(true))
 			if explore >= 0 {
 				ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])
@@ -110,6 +115,7 @@ func (a *app) commonModes(d *browseData, sec *music.Section, cols int) {
 		if pages > 1 || full != nil {
 			a.pageArrows(sec.Title+" · ", at, pages, "", at+1 < pages, func(dir int) {
 				d.commonFirst = (at + dir) * cols
+				bump(a.pageRev)
 			})
 		}
 	})

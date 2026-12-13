@@ -125,6 +125,7 @@ func (a *app) mainView() {
 		ui.Show(a.usesPlayerBar, func() {
 			ui.Dynamic(func() {
 				a.ps.rev.Get()
+				a.pageRev.Get() // 音源能力变了，底栏的心形也跟着来去
 				a.playerBar()
 			})
 		})
@@ -598,7 +599,7 @@ func (a *app) pageTop() {
 		})
 		// 加载歌单、账号和推荐时不销毁输入框，避免中文输入被后台结果打断。
 		ui.DynamicOn(func() route { a.pageRev.Get(); return a.route }, func(route) {
-			a.searchField()
+			ui.Show(func() bool { a.pageRev.Get(); return a.can("search") }, a.searchField)
 		})
 		ui.Spacer()
 		a.recognitionEntry()
