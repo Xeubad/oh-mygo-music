@@ -14,9 +14,23 @@ const productName = "Oh MyGo Music"
 // 只为大标题注册一次，系统不支持这个字体时仍能正常显示歌名。
 const titleFont = "Source Han Serif CN SemiBold"
 
+// 随播放器分发的图标只解码一次，侧栏和插件管理页共用。
+var sourceMarks = make(map[string]*ui.Bitmap)
+
 func init() {
 	if err := ui.RegisterFont(resources.TitleFont, titleFont); err != nil {
 		log.Printf("register title font: %v", err)
+	}
+	for id, data := range map[string][]byte{
+		"apple-music":  resources.AppleMusicIcon,
+		"fanqie-novel": resources.FanqieNovelIcon,
+	} {
+		mark, err := ui.DecodeBitmap(data)
+		if err != nil {
+			log.Printf("decode %s icon: %v", id, err)
+			continue
+		}
+		sourceMarks[id] = mark
 	}
 }
 

@@ -410,7 +410,7 @@ func (a *app) goForward() {
 
 func (a *app) sourceIcon(lib *library, color s.Color) {
 	if plug := pluginOf(lib); plug != nil {
-		// 常驻侧栏只用随包图标，不为缺图的插件联网取作者头像。
+		// 侧栏只显示本地图标，不联网取作者头像。
 		a.pluginBadge(lib, plug.Icon(), sidebarIconSize)
 		return
 	}

@@ -777,14 +777,13 @@ var ownerAvatar = func(owner string) string {
 	return "https://github.com/" + url.PathEscape(owner) + ".png?size=120"
 }
 
-// pluginIcon is the picture on a plugin's tile: the icon it names, or else, for
-// one installed from GitHub, its owner's picture; or "" for none.
+// 插件自带图标优先。已有内置图标时留空交给 pluginBadge，避免请求作者头像。
 func pluginIcon(lib *library) string {
 	plug := pluginOf(lib)
 	if plug == nil {
 		return ""
 	}
-	if icon := plug.Icon(); icon != "" {
+	if icon := plug.Icon(); icon != "" || sourceMarks[lib.id] != nil {
 		return icon
 	}
 	if o := plug.Origin(); o != nil {
@@ -794,15 +793,21 @@ func pluginIcon(lib *library) string {
 	return ""
 }
 
-// pluginTile is the square at the start of a plugin's card: its icon, fading in
-// over its monogram, which stays where there's none, or it doesn't load.
+// pluginTile draws the icon at the start of a plugin's card.
 func (a *app) pluginTile(lib *library) {
 	a.pluginBadge(lib, pluginIcon(lib), pluginTileSize)
 }
 
 func (a *app) pluginBadge(lib *library, icon string, size float32) {
-	if icon == "" {
+	fallback := func() {
+		if mark := sourceMarks[lib.id]; mark != nil {
+			ui.Image(mark).Style(style.Width(size), style.Height(size), style.Radius(size/4), style.NoShrink(true))
+			return
+		}
 		monogram(lib.name(), lib.id, size)
+	}
+	if icon == "" {
+		fallback()
 		return
 	}
 	// 侧栏和插件页共用同一份缩略图，避免切页时重复解码。
@@ -810,7 +815,7 @@ func (a *app) pluginBadge(lib *library, icon string, size float32) {
 	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/4), style.NoShrink(true))
 	in := artIn(bmp.Get)
 	box.Children(func() {
-		ui.Show(func() bool { return in.Get() < 1 }, func() { monogram(lib.name(), lib.id, size) })
+		ui.Show(func() bool { return in.Get() < 1 }, fallback)
 		artImage(bmp.Get, size/4, in)
 	})
 }

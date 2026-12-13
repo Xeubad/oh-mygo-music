@@ -1604,9 +1604,14 @@ func TestUpdatePluginReusesCheck(t *testing.T) {
 // githubPlugin is a plugin installed from o/gh at v0.1.0.
 func githubPlugin(t *testing.T) *plugin.Plugin {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "gh")
+	return githubPluginWithID(t, "gh")
+}
+
+func githubPluginWithID(t *testing.T, id string) *plugin.Plugin {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), id)
 	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"gh","name":"GH"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(fmt.Sprintf(`{"id":%q,"name":"GH"}`, id)), 0o644)
 	os.WriteFile(filepath.Join(dir, "index.js"), []byte(""), 0o644)
 	os.WriteFile(filepath.Join(dir, ".origin.json"), []byte(`{"repo":"o/gh","version":"v0.1.0"}`), 0o644)
 	p, err := plugin.Load(dir, t.TempDir())
@@ -1616,7 +1621,21 @@ func githubPlugin(t *testing.T) *plugin.Plugin {
 	return p
 }
 
-// 侧栏加载随包图标，不为缺图的插件联网查头像，图标区也能切换音源。
+// 插件没有声明图标时，管理页按音源 ID 使用内置图标，不请求仓库作者头像。
+func TestPluginIconBeforeAvatar(t *testing.T) {
+	old := ownerAvatar
+	defer func() { ownerAvatar = old }()
+	ownerAvatar = func(owner string) string { return "avatar:" + owner }
+	for id, want := range map[string]string{"apple-music": "", "fanqie-novel": "", "gh": "avatar:o"} {
+		p := githubPluginWithID(t, id)
+		t.Cleanup(p.Close)
+		if got := pluginIcon(newLibrary(p)); got != want {
+			t.Errorf("%s icon URL = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// 侧栏优先用插件自带图标，不联网查头像，点击图标也能切换音源。
 func TestSidebarPluginIcons(t *testing.T) {
 	old := ownerAvatar
 	defer func() { ownerAvatar = old }()
@@ -1629,7 +1648,7 @@ func TestSidebarPluginIcons(t *testing.T) {
 	a.art = newArtCache(a.post)
 	addFake(a, githubPlugin(t))
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"radio","name":"Radio One","icon":"icon.png"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"apple-music","name":"Apple Music","icon":"icon.png"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "index.js"), nil, 0o644); err != nil {
