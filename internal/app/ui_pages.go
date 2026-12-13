@@ -177,113 +177,100 @@ func (a *app) playlistPage() {
 		a.trackSkeleton(s, true, func() { a.playlistHeaderSkeleton(s) })
 		return
 	}
-	// 查找栏从页头的放大镜展开，默认不占页面顶部；展开后列表是这一帧
-	// 过滤后的结果，页头的播放按钮也作用于它。
+	// 查找栏独立于虚拟列表，输入、清空和翻页都只更新结果。
 	s := a.localSearchFor()
-	var tracks []music.Track
-	header := func() { a.playlistHeader(pl, tracks, a.toggleLocalSearch) }
-	if !ensureSignal(&s.open).Get() {
-		tracks = pl.Tracks
-		// 推荐只追加到普通列表；搜索结果与继续搜索操作保留自己的页尾。
-		a.trackRows(tracks, true, header, a.resourceSectionRows(pl.Sections)...)
-		return
-	}
+	open := ensureSignal(&s.open).Get()
 	ui.Column().Style(style.Grow(1)).Children(func() {
-		top, _ := a.insets()
-		ui.Row().Style(style.Padding(top+pageGap, pagePad-12, pageGap, pagePad-12)).Children(func() {
-			a.pageSearchRow(false, T("Search in This Playlist"))
-		})
+		if open {
+			top, _ := a.insets()
+			ui.Row().Style(style.Padding(top+pageGap, pagePad, 0, pagePad)).Children(func() {
+				a.pageSearchRow(false, T("Search in This Playlist"))
+			})
+		}
 		ui.DynamicOn(s.results.Get, func(int) {
-			tracks = filterTracks(s.query, pl.Tracks)
+			tracks := filterTracks(s.query, pl.Tracks)
+			header := func() {
+				a.playlistHeader(pl, tracks)
+				a.playlistTools(pl, s, len(tracks))
+			}
+			if !open {
+				a.trackRows(tracks, true, header, a.resourceSectionRows(pl.Sections)...)
+				return
+			}
 			a.trackRowsFixed(tracks, true, header, func() {
-				a.playlistSearchFoot(pl, s, tracks)
+				if len(tracks) == 0 && strings.TrimSpace(s.query) != "" {
+					a.noMatchNote()
+				}
 			})
 		})
 	})
 }
 
-func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track, onSearch func()) {
+func compactCollection() bool {
+	size := ui.Current().Size().Get()
+	return size.Width-sidebarWidth <= 820 || size.Height < 680
+}
+
+func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track) {
 	p := a.pal
-	ui.Row().Style(style.Gap(30), style.Align(style.Center), style.Padding(0, 12, 28, 12)).Children(func() {
-		// 只在跨过断点时更换封套，保留搜索和操作区的焦点。
-		ui.DynamicOn(wideTrackLayout, func(wide bool) {
-			size, out := float32(156), float32(0)
-			if wide {
-				size, out = 192, 46
+	count := max(pl.TrackCount, len(pl.Tracks))
+	meta := []string{a.library.name(), T("Playlist")}
+	if pl.Owner != "" {
+		meta = append(meta, pl.Owner)
+	}
+	meta = append(meta, i18n.Songs(count))
+	// 缺页或缺少单曲时长时，不把部分时长当作歌单总时长。
+	if count == len(pl.Tracks) {
+		var total time.Duration
+		for _, tr := range pl.Tracks {
+			if tr.Length() <= 0 {
+				total = 0
+				break
 			}
-			ui.Box().Style(style.Width(size+out), style.Height(size), style.NoShrink(true)).Children(func() {
-				if out > 0 {
-					sleeveRecord(size, out)
+			total += tr.Length()
+		}
+		if total > 0 {
+			meta = append(meta, formatListenDuration(total.Milliseconds()))
+		}
+	}
+	ui.DynamicOn(compactCollection, func(compact bool) {
+		size, title, gap := float32(136), float32(30), float32(22)
+		if compact {
+			size, title, gap = 92, 22, 14
+		}
+		ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(0, 12, gap, 12)).Children(func() {
+			a.cover(pl.ImageURL, 600, size, 10).Style(style.NoShrink(true), style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: p.cardShade}))
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(5)).Children(func() {
+				ui.Text(pl.Name).Style(style.FontSize(title), style.FontWeight(750), style.LetterSpacing(-0.5), style.SingleLine(true)).Tooltip(pl.Name)
+				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
+				if d := strings.TrimSpace(pl.Description); d != "" && !compact {
+					ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(d)
 				}
-				sleeve := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(8), style.Background(p.subtle), style.Shadow(style.BoxShadow{Y: 10, Blur: 24, Spread: -6, Color: p.cardShade}))
-				sleeve.Children(func() {
-					a.coverFill(pl.ImageURL, 600, 8)
-					if pl.ImageURL == "" {
-						sleeve.Style(style.Align(style.Center), style.Justify(style.Center))
-						ui.Icon(iconNote).Style(style.Width(42), style.Height(42), style.TextColor(p.muted))
+				ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(6), style.Margin(4, 0, 0, 0)).Children(func() {
+					a.playButtons(tracks)
+					a.resourceCommentsButton("playlist", pl.ID, pl.Name)
+					if a.savable(pl) {
+						icon, label := iconPlus, TC("Save", "library")
+						if a.isSaved(pl) {
+							icon, label = iconCheck, T("Saved")
+						}
+						a.collectionAction(icon, label).Key("save").OnClick(func() { a.toggleSaved(*pl) })
+					}
+					if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
+						iconButton(iconMore, 18, p.muted, T("More")).Key("more").Menu(func(m *ui.Menu) { a.playlistMenu(m, mine) })
 					}
 				})
 			})
 		})
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			ui.Text(T("Playlist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(pl.Name).Style(style.FontSize(34), style.FontWeight(750), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
-			var meta []string
-			if pl.Owner != "" {
-				meta = append(meta, pl.Owner)
-			}
-			// 长歌单首屏只载入一部分，头部仍报歌单的真实总数。
-			count := len(pl.Tracks)
-			if pl.TrackCount > count {
-				count = pl.TrackCount
-			}
-			meta = append(meta, i18n.Songs(count))
-			// 分页未加载完，或音源没有提供时长时，不把部分时长当作总时长。
-			if count == len(pl.Tracks) {
-				var total time.Duration
-				for _, tr := range pl.Tracks {
-					if tr.Length() <= 0 {
-						total = 0
-						break
-					}
-					total += tr.Length()
-				}
-				if total > 0 {
-					meta = append(meta, formatListenDuration(total.Milliseconds()))
-				}
-			}
-			ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
-			if d := strings.TrimSpace(pl.Description); d != "" {
-				ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45), style.Margin(2, 0, 0, 0))
-			}
-			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
-				a.playButtons(tracks)
-				a.resourceCommentsButton("playlist", pl.ID, pl.Name)
-				if a.savable(pl) {
-					icon, label := iconPlus, TC("Save", "library")
-					if a.isSaved(pl) {
-						icon, label = iconCheck, T("Saved")
-					}
-					pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("save").OnClick(func() {
-						a.toggleSaved(*pl)
-					})
-				}
-				if len(tracks) > 0 {
-					color := p.muted
-					if ensureSignal(&a.localSearch.open).Peek() {
-						color = p.accent
-					}
-					iconButton(iconSearch, 16, color, T("Search Songs")).Key("search-songs").OnClick(func() {
-						onSearch()
-					})
-				}
-				if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
-					more := iconButton(iconMore, 18, p.muted, T("More")).Key("more")
-					more.Menu(func(m *ui.Menu) { a.playlistMenu(m, mine) })
-				}
-			})
-		})
 	})
+}
+
+func (a *app) collectionAction(icon *ui.SVG, label string) ui.Element {
+	p := a.pal
+	if a.route.orderedCollection() && compactCollection() {
+		return iconButton(icon, 16, p.text, label).Tooltip(label)
+	}
+	return pillButton(icon, label, p.hover.Over(p.bg), p.text)
 }
 
 // playButtons are the buttons of a page that play what it lists, in order or
@@ -294,13 +281,21 @@ func (a *app) playButtons(tracks []music.Track) {
 		return
 	}
 	p := a.pal
-	pillButton(iconPlay, T("Play"), p.accent, p.onAccent).Key("play").OnClick(func() {
-		if a.pl.Shuffle() {
+	label := T("Play")
+	selecting := a.trackSelectActive() && a.route.orderedCollection()
+	if selecting {
+		tracks = a.selectedTracks(tracks)
+	}
+	if selecting || a.insertOnPick() || a.route.page == pagePlaylist && a.playlists[a.route.id].TrackCount > len(tracks) {
+		label = Tf("Play %s", i18n.Songs(len(tracks)))
+	}
+	pillButton(iconPlay, label, p.accent, p.onAccent).Key("play").Disabled(len(tracks) == 0).OnClick(func() {
+		if a.pl.Shuffle() && !a.route.orderedCollection() {
 			a.pl.ToggleShuffle()
 		}
 		a.playQueueFrom(a.playSourceName(), tracks, firstPlayable(tracks))
 	})
-	pillButton(iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Key("shuffle").OnClick(func() {
+	pillButton(iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Key("shuffle").Disabled(len(tracks) == 0).OnClick(func() {
 		a.playSource = &playSource{title: a.playSourceName(), r: a.route}
 		a.pl.PlayShuffled(tracks)
 	})
@@ -308,16 +303,14 @@ func (a *app) playButtons(tracks []music.Track) {
 }
 
 func (a *app) batchDownloadButtons(tracks []music.Track) {
-	if len(tracks) == 0 {
-		return
-	}
-	p := a.pal
-	if a.countDownloadable(tracks) > 0 {
-		pillButton(iconDownload, T("Batch Download"), p.hover.Over(p.bg), p.text).Key("batch-download").OnClick(func() {
+	if !a.trackSelectActive() && a.countDownloadable(tracks) > 0 {
+		a.collectionAction(iconDownload, T("Batch Download")).Key("batch-download").OnClick(func() {
 			a.downloadBatch(tracks)
 		})
 	}
-	a.trackSelectButton()
+	if a.route.page != pagePlaylist {
+		a.trackSelectButton()
+	}
 }
 
 // 没有播放工具栏的曲目列表也需要同一套选择入口和操作栏。
@@ -332,12 +325,11 @@ func (a *app) trackListSelection(tracks []music.Track) {
 }
 
 func (a *app) trackSelectButton() {
-	p := a.pal
 	label, icon := T("Select"), iconCheck
 	if a.trackSelectActive() {
 		label, icon = T("Done"), iconX
 	}
-	pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("select-tracks").OnClick(func() {
+	pillButton(icon, label, a.pal.hover.Over(a.pal.bg), a.pal.text).Key("select-tracks").OnClick(func() {
 		if a.trackSelectActive() {
 			a.exitTrackSelect()
 		} else {
@@ -349,7 +341,6 @@ func (a *app) trackSelectButton() {
 func (a *app) trackSelectionBar(tracks []music.Track) {
 	p := a.pal
 	selected := a.selectedTracks(tracks)
-	downloadable := a.selectedDownloadableTracks(tracks)
 	allSelected := true
 	for i := range tracks {
 		allSelected = allSelected && a.isTrackSelected(&tracks[i])
@@ -367,7 +358,7 @@ func (a *app) trackSelectionBar(tracks []music.Track) {
 		ui.Button(T("Play Next")).Key("play-next-selected").Style(style.FontSize(12), style.Padding(5, 10)).
 			Disabled(len(selected) == 0).OnClick(func() { a.pl.PlayNextAll(selected) })
 		ui.PrimaryButton(T("Download Selected")).Key("download-selected").
-			Style(style.FontSize(12), style.Padding(5, 12)).Disabled(len(downloadable) == 0).OnClick(func() {
+			Style(style.FontSize(12), style.Padding(5, 12)).Disabled(len(selected) == 0).OnClick(func() {
 			a.downloadBatch(selected)
 		})
 		a.batchAddButton(selected)
@@ -590,6 +581,9 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 							}
 							ui.Text(T("Songs")).Style(style.Grow(3), style.Basis(0), style.MinWidth(0))
 							ui.Text(T("Album")).Style(style.Grow(2), style.Basis(0), style.MinWidth(0))
+							if a.route.page == pageSearch {
+								ui.Text(T("Source")).Style(style.Width(86))
+							}
 							ui.Box().Style(style.Width(32))
 							if plays {
 								ui.Text(T("Plays")).Style(style.Width(76), style.TextAlign(style.End), style.SingleLine(true))
@@ -623,8 +617,25 @@ func sameTrack(x, y *music.Track) bool {
 // trackKey 区分不同来源的同号歌曲，列表与行键不会互相顶掉。
 type trackKey struct{ source, id string }
 
-// trackRow is a row of the list tracks, its track i, which plays the list from
-// there as it's clicked.
+// 只拆音源标题中明确标注的版本，不凭专辑名或单词中的 live 猜测。
+func trackTitleVersion(title string) (string, string) {
+	left, version, ok := strings.Cut(title, " - ")
+	if i := strings.LastIndexAny(title, "(（[【"); i >= 0 {
+		left = title[:i]
+		tail := strings.TrimLeft(title[i:], "(（[【")
+		version = strings.TrimRight(tail, ")）]】")
+		ok = version != tail
+	}
+	if ok && strings.TrimSpace(left) != "" {
+		version = strings.TrimSpace(version)
+		switch strings.ToLower(version) {
+		case "live", "acoustic", "instrumental", "remix", "demo", "\u73b0\u573a", "\u73b0\u573a\u7248", "\u4f34\u594f", "\u4e0d\u63d2\u7535", "\u6df7\u97f3":
+			return strings.TrimSpace(left), version
+		}
+	}
+	return title, ""
+}
+
 func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
 	a.trackRowPlay(tracks, i, covers, pid, false, func() { a.playTrackFrom(a.playSourceName(), tracks, i) })
 }
@@ -639,6 +650,13 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	// 歌曲行内有独立入口，以组合控件暴露子项，避免专辑和收藏被父按钮折叠。
 	row := ui.ButtonBase().Key(trackKey{tr.Source, tr.ID}).Role(ui.RoleGroup).Style(style.Height(54), style.Padding(0, 12, 0, 12), style.Gap(14), style.Radius(10), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 		ContextMenu(a.songItems(tr, pid))
+	if !selecting && !tr.Unavailable {
+		if a.insertOnPick() {
+			row.Tooltip(T("Play one song, then resume the queue"))
+		} else if a.route.orderedCollection() {
+			row.Tooltip(T("Play from here in order"))
+		}
+	}
 	a.trackFocus(row, tracks, i)
 	hovered, focused := ui.NewSignal(false), ui.NewSignal(false)
 	row.OnHover(hovered.Set).OnFocus(focused.Set)
@@ -684,8 +702,17 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 				}
 				return p.text
 			}
-			title := ui.Text(tr.Name).Style(style.FontSize(14), style.FontWeight(500), style.SingleLine(true))
-			title.Style(style.TextColor(name), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
+			title, version := tr.Name, ""
+			if a.route.page == pageSearch || a.route.orderedCollection() {
+				title, version = trackTitleVersion(tr.Name)
+			}
+			ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+				ui.Text(title).Style(style.FontSize(14), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
+					style.TextColor(name), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
+				if version != "" {
+					ui.Text(version).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(p.accent), style.Padding(1, 5), style.Radius(4), style.Background(p.accent.Alpha(0.11)), style.NoShrink(true))
+				}
+			})
 			// 音源给的副标题优先，比如续播卡的「上次听到 3:52」。
 			if tr.Description != "" {
 				ui.Text(tr.Description).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.TextColor(p.muted))
@@ -708,6 +735,10 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 				})
 			}
 		})
+		if a.route.page == pageSearch {
+			source := a.trackLib(tr).name()
+			ui.Text(source).Style(style.Width(86), style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(source)
+		}
 		// A liked song's heart shows; the others' as the pointer is on them.
 		ui.Box().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Show(func() bool { return a.isLiked(tr) || hovered.Get() }, func() {

@@ -158,77 +158,55 @@ func (a *app) pageSearchRow(loading bool, placeholder string) {
 	})
 }
 
-// noMatchState 是搜索没有结果时居中的空状态；副标题和按钮由调用者补。
-func (a *app) noMatchState(more func()) {
-	p := a.pal
-	ui.Column().Style(style.Padding(56, 24, 40, 24), style.Gap(10), style.Align(style.Center)).Children(func() {
-		ui.Box().Style(style.Width(44), style.Height(44), style.Radius(22), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Icon(iconSearch).Style(style.Width(17), style.Height(17), style.TextColor(p.muted))
-		})
-		ui.Text(T("No songs match")).Style(style.FontSize(15), style.FontWeight(600))
-		if more != nil {
-			more()
-		}
-	})
-}
-
-// noMatchNote 是过滤后没有结果时的提示。
 func (a *app) noMatchNote() {
-	a.noMatchState(nil)
-}
-
-// searchMoreButton 是继续往后加载歌单的按钮；primary 用于空状态里的主行动。
-func (a *app) searchMoreButton(pl *music.Playlist, s *localSearchState, primary bool) {
-	if s.noMore || !a.library.can("playlistTracks") {
-		return
-	}
 	p := a.pal
-	label := T("Search More")
-	if s.loadingMore {
-		label = T("Searching…")
-	}
-	bg, fg := p.hover.Over(p.bg), p.text
-	if primary {
-		bg, fg = p.accent, p.onAccent
-	}
-	pillButton(iconSearch, label, bg, fg).Key("search-more").OnClick(func() {
-		if !s.loadingMore {
-			a.loadMorePlaylistTracks(pl, s)
-		}
+	ui.Column().Style(style.Padding(32, 24), style.Gap(10), style.Align(style.Center)).Children(func() {
+		ui.Icon(iconSearch).Style(style.Width(20), style.Height(20), style.TextColor(p.muted))
+		ui.Text(T("No songs match")).Style(style.FontSize(15), style.FontWeight(600))
 	})
 }
 
-// playlistNoMatch 是歌单过滤后没有结果时的空状态：说明还有没载入的歌，
-// 音源支持分页时再给一个主按钮，让用户主动拉一页继续搜。
-func (a *app) playlistNoMatch(pl *music.Playlist, s *localSearchState) {
-	p := a.pal
-	rest := pl.TrackCount - len(pl.Tracks)
-	a.noMatchState(func() {
-		if rest <= 0 {
-			return
-		}
-		ui.Text(Tf("%d more songs are not loaded", rest)).Style(style.FontSize(12.5), style.TextColor(p.muted))
-		a.searchMoreButton(pl, s, true)
-	})
-}
-
-// playlistSearchFoot 是歌单搜索结果的页脚：没有结果时给居中的空状态，
-// 有结果时在列表末尾也留一个继续往后搜的入口。
-func (a *app) playlistSearchFoot(pl *music.Playlist, s *localSearchState, tracks []music.Track) {
-	if strings.TrimSpace(s.query) == "" {
+// 进度和续查入口紧邻播放操作，已有很多匹配时也不用滚到底部。
+func (a *app) playlistTools(pl *music.Playlist, s *localSearchState, matches int) {
+	checked := len(pl.Tracks)
+	filtered := strings.TrimSpace(s.query) != ""
+	if checked == 0 && pl.TrackCount == 0 {
 		return
 	}
-	if len(tracks) == 0 {
-		a.playlistNoMatch(pl, s)
-	} else if rest := pl.TrackCount - len(pl.Tracks); rest > 0 && !s.noMore {
-		p := a.pal
-		ui.Row().Style(style.Padding(16, 12, 20, 12), style.Gap(10), style.Align(style.Center)).Children(func() {
-			ui.Text(Tf("%d more songs are not loaded", rest)).Style(style.FontSize(12), style.TextColor(p.muted))
-			a.searchMoreButton(pl, s, false)
-		})
-	}
+	p := a.pal
+	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(10), style.Margin(0, 12, 10, 12)).Children(func() {
+		if !filtered && checked >= pl.TrackCount {
+			ui.Text(T("Songs")).Style(style.FontSize(16), style.FontWeight(700))
+		} else {
+			ui.Text(Tf("Checked %d / %d · %d matches", checked, max(checked, pl.TrackCount), matches)).Style(style.FontSize(12.5), style.FontWeight(600))
+		}
+		if filtered && matches > 0 {
+			ui.Text(T("Play one song, then resume the queue")).Style(style.FontSize(12), style.TextColor(p.muted))
+		}
+		if rest := pl.TrackCount - checked; rest > 0 {
+			_, paged := a.library.src.(music.PlaylistPager)
+			if s.noMore || !paged || !a.library.can("playlistTracks") {
+				ui.Text(Tf("%d more songs are not loaded", rest)).Style(style.FontSize(12), style.TextColor(p.muted))
+			} else {
+				label := T("Search More")
+				if s.loadingMore {
+					label = T("Searching…")
+				} else if s.moreErr != "" {
+					label = T("Retry")
+				}
+				ui.Button(label).Key("search-more").Style(style.Height(26), style.Padding(0, 10), style.FontSize(12)).KeepFocus().Disabled(s.loadingMore).OnClick(func() {
+					a.loadMorePlaylistTracks(pl, s)
+				})
+			}
+		}
+		ui.Spacer()
+		if !s.open.Peek() {
+			pillButton(iconSearch, T("Search Songs"), p.hover.Over(p.bg), p.muted).Key("search-songs").OnClick(a.toggleLocalSearch)
+		}
+		a.trackSelectButton()
+	})
 	if s.moreErr != "" {
-		ui.Text(s.moreErr).Style(style.FontSize(12), style.TextColor(a.pal.muted), style.AlignSelf(style.Center), style.Padding(0, 24, 12, 24))
+		ui.Text(s.moreErr).Style(style.FontSize(12), style.TextColor(p.muted), style.Padding(0, 12, 10, 12))
 	}
 }
 
@@ -243,7 +221,7 @@ func (a *app) loadMorePlaylistTracks(pl *music.Playlist, s *localSearchState) {
 	if !ok || !lib.can("playlistTracks") {
 		return
 	}
-	key := s.key
+	results := s.results
 	offset := len(pl.Tracks)
 	s.loadingMore, s.moreErr = true, ""
 	bump(s.results)
@@ -252,31 +230,32 @@ func (a *app) loadMorePlaylistTracks(pl *music.Playlist, s *localSearchState) {
 		page, err := answered(pager.PlaylistTracks(pl.ID, offset))
 		a.post(func() {
 			// 换了页面或账号后，旧的一页不能写进新的歌单缓存。
-			if !a.libraryCurrent(lib, epoch) || a.localSearch.key != key {
+			if a.localSearch.results != results {
 				return
 			}
 			s.loadingMore = false
 			defer bump(s.results)
+			// 翻页期间若刷新或编辑了列表，原偏移量不再适用。
+			if !a.libraryCurrent(lib, epoch) || lib.playlists[pl.ID] != pl || len(pl.Tracks) != offset {
+				return
+			}
 			if err != nil {
 				s.moreErr = a.problem(lib, err, T("Couldn't load more songs"), "Playlist")
 				return
 			}
 			a.sourceResult(lib, "Playlist", nil)
-			// 歌单可能刚被刷新换了指针，追加到当前缓存里的那一份。
-			if cur := lib.playlists[pl.ID]; cur != nil {
-				pl = cur
-			}
-			seen := make(map[string]bool, len(pl.Tracks)+len(page.Tracks))
+			seen := make(map[trackKey]bool, len(pl.Tracks)+len(page.Tracks))
 			for _, tr := range pl.Tracks {
-				seen[tr.ID] = true
+				seen[trackKey{tr.Source, tr.ID}] = true
 			}
 			for _, tr := range page.Tracks {
-				if !seen[tr.ID] {
-					seen[tr.ID] = true
+				key := trackKey{tr.Source, tr.ID}
+				if !seen[key] {
+					seen[key] = true
 					pl.Tracks = append(pl.Tracks, tr)
 				}
 			}
-			s.noMore = !page.More || len(page.Tracks) == 0
+			s.noMore = !page.More || len(pl.Tracks) == offset
 		})
 	}()
 }

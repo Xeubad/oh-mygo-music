@@ -19,6 +19,9 @@ func TestReopenedPlaylistLoadsAnew(t *testing.T) {
 	asked := make(chan string, 4)
 	fake(a).playlist = func(id string) (*music.Playlist, error) {
 		asked <- id
+		if id == "11" {
+			return &music.Playlist{ID: id, Name: "睡前", Mine: true}, nil
+		}
 		return &music.Playlist{ID: id, Name: "通勤", Mine: true, Tracks: []music.Track{
 			song("1", "一张相片", "林宥嘉"),
 			song("2", "宝船", "DOUDOU"),
@@ -54,6 +57,7 @@ func TestReopenedPlaylistLoadsAnew(t *testing.T) {
 	tt.Frame()
 	<-asked
 	until(t, ch, func() bool { return a.playlists["11"] != nil })
+	tt.Frame()
 	if err := tt.Click("通勤"); err != nil {
 		t.Fatal(err)
 	}

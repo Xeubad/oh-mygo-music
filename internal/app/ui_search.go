@@ -94,7 +94,12 @@ func (a *app) moreResults(lib *library, r route, d *searchData) {
 				return
 			}
 			a.sourceResult(lib, "Search", nil)
-			d.res.Tracks = append(d.res.Tracks, res.Tracks...)
+			for _, tr := range res.Tracks {
+				if tr.Source == "" {
+					tr.Source = lib.id
+				}
+				d.res.Tracks = append(d.res.Tracks, tr)
+			}
 			d.res.Albums = append(d.res.Albums, res.Albums...)
 			d.res.Artists = append(d.res.Artists, res.Artists...)
 			d.res.Playlists = append(d.res.Playlists, res.Playlists...)
@@ -189,23 +194,33 @@ func (a *app) searchEmpty(d *searchData) {
 	}
 }
 
-// searchHeader is what was searched for, and the tabs of what it may look for
-// instead, as far as the source has their pages.
+func (a *app) searchHeading(sub string) {
+	ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Margin(0, 12, 14, 12)).Children(func() {
+		ui.Text(a.route.query).Style(style.FontSize(26), style.FontWeight(750), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
+		ui.Text(sub).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.SingleLine(true))
+		ui.Spacer()
+		a.searchScopeControl()
+	})
+}
+
+func (a *app) searchActions(tracks []music.Track) {
+	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8), style.Margin(0, 12, 10, 12)).Children(func() {
+		a.batchDownloadButtons(tracks)
+		a.wallBrowseButton(T("Search Results"), tracks).OnClick(func() {
+			a.browseWall(T("Search Results"), tracks)
+		})
+		ui.Spacer()
+		ui.Text(T("Play one song, then resume the queue")).Style(style.FontSize(12), style.TextColor(a.pal.muted))
+	})
+}
+
 func (a *app) searchHeader(d *searchData) {
 	r := a.route
-	sub := T("Search")
+	sub := a.library.name()
 	if d.page.loaded && r.kind == music.SearchTracks {
-		sub = Tf("Search · %s", i18n.Songs(len(d.res.Tracks)))
+		sub += " · " + i18n.Songs(len(d.res.Tracks))
 	}
-	a.heading("“"+r.query+"”", sub)
-	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
-		ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
-			b := a.wallBrowseButton(T("Search Results"), d.res.Tracks)
-			b.OnClick(func() {
-				a.browseWall(T("Search Results"), d.res.Tracks)
-			})
-		})
-	}
+	a.searchHeading(sub)
 	var kinds []music.SearchKind
 	var labels []string
 	at := 0
@@ -219,7 +234,7 @@ func (a *app) searchHeader(d *searchData) {
 		}
 	}
 	if len(kinds) >= 2 {
-		ui.Row().Style(style.Margin(0, 0, 18, 0)).Children(func() {
+		ui.Row().Style(style.Margin(0, 12, 12, 12)).Children(func() {
 			segmented(&at, func(i int) {
 				at = i
 				r.kind = kinds[at]
@@ -228,11 +243,8 @@ func (a *app) searchHeader(d *searchData) {
 			}, labels...).Key("kind")
 		})
 	}
-	a.searchScopeControl()
-	if r.kind == music.SearchTracks && a.countDownloadable(d.res.Tracks) > 0 {
-		ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(0, 0, 14, 0)).Children(func() {
-			a.batchDownloadButtons(d.res.Tracks)
-		})
+	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
+		a.searchActions(d.res.Tracks)
 	}
 }
 

@@ -84,7 +84,7 @@ func TestCrossSearchFrame(t *testing.T) {
 	}, false)
 	alpha := newFakeSource("plugin-a")
 	answer(alpha, "Plugin A", []music.Track{
-		song("a1", "碧天伴走", "MyGO!!!!!"), song("a2", "音一会", "MyGO!!!!!"), song("a3", "栞", "MyGO!!!!!"),
+		song("a1", "詩超絆 (Live)", "MyGO!!!!!"), song("a2", "音一会", "MyGO!!!!!"), song("a3", "栞", "MyGO!!!!!"),
 	}, true)
 	addFake(a, alpha)
 	broken := newFakeSource("Plugin B")
@@ -101,6 +101,9 @@ func TestCrossSearchFrame(t *testing.T) {
 	until(t, ch, func() bool { return a.cross != nil && a.cross.settled() })
 	settled(tt)
 	saveFrame(t, dir, "search-all-sources.png", tt.Image())
+	tt.Resize(880, 580)
+	settled(tt)
+	saveFrame(t, dir, "search-all-sources-compact.png", tt.Image())
 }
 
 // With MM_FRAMES set, saves Home showing cached playlists while account lookup waits.
@@ -179,6 +182,10 @@ func TestPlaylistFrame(t *testing.T) {
 	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	settled(tt)
 	saveFrame(t, dir, "playlist-dark.png", tt.Image())
+	tt.Resize(880, 580)
+	tt.SetDark(false)
+	settled(tt)
+	saveFrame(t, dir, "playlist-compact.png", tt.Image())
 }
 
 // With MM_FRAMES set, saves Now Playing with lyrics following a song.

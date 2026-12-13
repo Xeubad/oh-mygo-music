@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestTrackSearchMatchesPinyinFields(t *testing.T) {
 	}
 }
 
-// 歌单里输入关键词只留下匹配的歌，点歌播放的也是过滤后的列表。
+// 筛选后单击播放按钮只能播眼前匹配的歌，不能带上原列表的其它歌曲。
 func TestPlaylistSearchFiltersAndPlaysFiltered(t *testing.T) {
 	a := editTestApp()
 	a.playlists["10"].Tracks = []music.Track{
@@ -51,7 +52,7 @@ func TestPlaylistSearchFiltersAndPlaysFiltered(t *testing.T) {
 	if tt.HasText("雨天") {
 		t.Error("an unmatched song still shows")
 	}
-	if err := tt.Click("晴天"); err != nil {
+	if err := tt.Click(Tf("Play %s", i18n.Songs(2))); err != nil {
 		t.Fatal(err)
 	}
 	if q := a.pl.Queue(); len(q) != 2 || q[0].ID != "1" || q[1].ID != "3" {
@@ -252,7 +253,7 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	i18n.SetLanguage(i18n.Chinese)
 	t.Cleanup(func() { i18n.SetLanguage(language) })
 	a := editTestApp()
-	a.playlists["10"].TrackCount = 5 // 还有两首没载入，搜索无结果时才有继续按钮
+	a.playlists["10"].TrackCount = 5 // 还有两首没载入
 	a.playlists["10"].Tracks = []music.Track{
 		song("1", "晴天", "周杰伦"),
 		song("2", "雨天", "孙燕姿"),
@@ -271,7 +272,7 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "playlist-search-dark.png", tt.Image())
-	// 没搜到且歌单还有未载入的歌：底部给出继续搜索的按钮。
+	// 没搜到且歌单还有未载入的歌时，可以继续搜索。
 	tt.SetDark(false)
 	tt.Key(0, ui.KeyEscape)
 	settled(tt)
@@ -281,6 +282,13 @@ func TestPlaylistSearchFrame(t *testing.T) {
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "playlist-search-more-dark.png", tt.Image())
+	tt.SetDark(false)
+	tt.Resize(880, 580)
+	settled(tt)
+	tt.Key(0, ui.KeyEscape)
+	tt.Type("qing")
+	settled(tt)
+	saveFrame(t, dir, "playlist-search-compact.png", tt.Image())
 }
 
 // 喜欢页搜索时把剩下的页也加载完，未加载页里的歌也能搜到。
@@ -317,5 +325,85 @@ func TestLikedSearchLoadsRemainingPages(t *testing.T) {
 	}
 	if len(offsets) < 2 || offsets[len(offsets)-1] != 2 {
 		t.Errorf("asked for offsets %v, want the page after 0", offsets)
+	}
+}
+
+// 续查失败、重试和清空都保留输入焦点，来源重复返回同一页时停止继续请求。
+func TestPlaylistSearchRetryKeepsFocus(t *testing.T) {
+	a := editTestApp()
+	pl := a.playlists["10"]
+	pl.TrackCount = 10
+	pl.Tracks = []music.Track{song("one", "Blue")}
+	attempts := 0
+	fake(a).playlistTracks = func(id string, offset int) (*music.Page, error) {
+		attempts++
+		if offset != 1 {
+			t.Errorf("重试偏移量为 %d", offset)
+		}
+		if attempts == 1 {
+			return nil, errors.New("offline")
+		}
+		return &music.Page{Tracks: []music.Track{song("one", "Blue")}, More: true}, nil
+	}
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	if err := tt.Click(T("Search Songs")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	tt.Type("Bl")
+	settled(tt)
+	if err := tt.Click(T("Search More")); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.localSearch.moreErr != "" })
+	settled(tt)
+	tt.Type("u")
+	settled(tt)
+	if err := tt.Click(T("Retry")); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return !a.localSearch.loadingMore })
+	settled(tt)
+	tt.Type("e")
+	settled(tt)
+	if a.localSearch.query != "Blue" || a.localSearch.moreErr != "" || !a.localSearch.noMore || len(pl.Tracks) != 1 {
+		t.Fatalf("续查后状态错误：%+v", a.localSearch)
+	}
+	if err := tt.Click(T("Clear Search")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	tt.Type("Red")
+	if a.localSearch.query != "Red" {
+		t.Fatal("清空后输入失焦")
+	}
+}
+
+// 多选下载把不能下载的歌曲也交给确认页统计，旧实现会提前过滤掉这些歌曲。
+func TestTrackSelectionPassesUnavailableToDownloadPrompt(t *testing.T) {
+	a := editTestApp()
+	a.settings.PromptDownload = true
+	a.playlists["10"].Tracks[1].Unavailable = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	clickDownloadUI(t, tt, T("Select"))
+	clickDownloadUI(t, tt, T("Select All"))
+	clickDownloadUI(t, tt, T("Download Selected"))
+	if !a.downloadPrompt.batch || len(a.downloadPrompt.items) != 1 || a.downloadPrompt.skipped != 1 {
+		t.Fatalf("下载确认收到 %d 首，跳过 %d 首", len(a.downloadPrompt.items), a.downloadPrompt.skipped)
+	}
+}
+
+// 只把标题末尾明确给出的版本拆成标记，避免把普通歌名或地点误认成现场版。
+func TestTrackTitleVersion(t *testing.T) {
+	for _, tc := range []struct{ raw, title, version string }{
+		{"Blue (Live)", "Blue", "Live"}, {"晴天（现场版）", "晴天", "现场版"}, {"Blue - Remix", "Blue", "Remix"},
+		{"Alive", "Alive", ""}, {"Live Forever", "Live Forever", ""}, {"Blue (London)", "Blue (London)", ""},
+	} {
+		if title, version := trackTitleVersion(tc.raw); title != tc.title || version != tc.version {
+			t.Errorf("%q 拆成了 %q 和 %q", tc.raw, title, version)
+		}
 	}
 }
