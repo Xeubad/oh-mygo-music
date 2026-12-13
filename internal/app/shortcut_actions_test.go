@@ -106,6 +106,19 @@ func TestShortcutLikeAsksUnknownAccount(t *testing.T) {
 	runPost(t, post)
 }
 
+// 查询账号失败后，下一次手动重查不能自动执行之前未能确认归属的收藏按键。
+func TestShortcutLikeDropsFailedAccountCheck(t *testing.T) {
+	a, _ := quietLikeApp()
+	a.accountAsked, a.account = false, nil
+	ch := posts(a)
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	a.likeCurrentQuietly()
+	runPost(t, ch)
+	if a.shortcutLikePending != nil || !a.accountUnknown() {
+		t.Fatal("unconfirmed shortcut outlived the failed lookup")
+	}
+}
+
 // Background likes silently ignore unavailable sources, accounts and episode capabilities.
 func TestShortcutLikeUnavailable(t *testing.T) {
 	for _, reason := range []string{"source", "signedOut", "unknownAccount", "episode", "setup", "capability"} {

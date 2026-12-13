@@ -333,12 +333,22 @@ func (a *app) pluginCard(lib *library, p palette) {
 	}, func() {
 		a.pluginUpdateButton(lib)
 		a.sourceDiagnosisButton(lib, p)
+		if enabled && lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
+			ui.Button(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() {
+				a.loadAccount(lib)
+			})
+		}
 		switch {
 		case !enabled:
 		case lib.account == nil && lib.accountUnknown():
-			// A source not yet used hasn't said who's signed in: asked now, its
-			// card offers no sign-in to someone who already is.
-			a.loadAccount(lib)
+			// 只在首次展示时自动查询，避免每次刷新失败卡片都再次请求。
+			if !lib.accountAsked {
+				a.loadAccount(lib)
+			} else if lib.can("signIn") && !lib.needsSetup {
+				ui.Button(T("Sign in manually")).Key("sign-in").Disabled(lib.accountBusy).OnClick(func() {
+					a.promptSignIn(lib)
+				})
+			}
 		case lib.account != nil && lib.can("signOut"):
 			ui.Button(T("Sign Out")).Key("sign-out").OnClick(func() {
 				a.signOut(lib)
@@ -430,10 +440,11 @@ func (a *app) pluginFrame(p palette, lib *library, enabled bool, tile, about, co
 		card.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center, Animation: &ui.Smooth})
 	}
 	card.Children(func() {
-		ui.Row().Style(style.Padding(14, 16), style.Gap(12), style.Align(style.Center), style.MinHeight(pluginTileSize+28)).Children(func() {
+		// 为插件名和账号状态留出可读宽度，更新、重试等操作放不下时整组换行。
+		ui.Row().Style(style.Padding(14, 16), style.Gap(12), style.Align(style.Center), style.Wrap(true), style.MinHeight(pluginTileSize+28)).Children(func() {
 			ui.Box().Style(style.NoShrink(true), style.Opacity(fade)).Children(tile)
-			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3), style.Opacity(fade)).Children(about)
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(controls)
+			ui.Column().Style(style.Grow(1), style.Basis(200), style.MinWidth(0), style.Gap(3), style.Opacity(fade)).Children(about)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true), style.MinWidth(0), style.Shrink(1)).Children(controls)
 		})
 		if body == nil {
 			return
@@ -513,6 +524,13 @@ func (a *app) sourceStatusSummary(lib *library, enabled bool, p palette) {
 			// 具体配置原因已在上方提示。
 		case lib.needsSignIn || lib.signedOut():
 			ui.Text(T("Sign in required")).Style(style.FontSize(11.5), style.TextColor(p.accent))
+		case lib.accountBusy:
+			ui.Text(T("Checking account…")).Style(style.FontSize(11.5), style.TextColor(p.muted))
+		case lib.accountFailed:
+			// 诊断行已有这次失败和时间时，只显示一次。其他操作报错不应覆盖账号状态。
+			if lib.health.failure.operation != "Account" {
+				ui.Text(T("Account check failed")).Style(style.FontSize(11.5), style.TextColor(p.accent))
+			}
 		case lib.accountUnknown():
 			ui.Text(T("Account status not checked")).Style(style.FontSize(11.5), style.TextColor(p.muted))
 		case lib.homeErr != "":

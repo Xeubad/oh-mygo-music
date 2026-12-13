@@ -59,9 +59,10 @@ type library struct {
 	caps    map[string]bool // what it can do
 	started bool            // what it lists was asked for
 
-	account      *music.Account
-	accountBusy  bool // it's being asked who's signed in
-	accountAsked bool // it has said who's signed in, or failed to
+	account       *music.Account
+	accountBusy   bool // it's being asked who's signed in
+	accountAsked  bool // it has said who's signed in, or failed to
+	accountFailed bool // 查询出错时保留原账号，不能靠其他请求覆盖的诊断记录推断登录状态。
 	// needsSignIn and needsSetup say the source answered ErrSignIn or
 	// ErrSetup, and asked says the listener was already taken there once.
 	needsSignIn, needsSetup bool
@@ -164,7 +165,9 @@ func (l *library) forgetPages() {
 func (l *library) can(what string) bool { return l != nil && l.caps[what] }
 
 // accountUnknown reports whether the source is yet to say who's signed in.
-func (l *library) accountUnknown() bool { return l.can("account") && !l.accountAsked }
+func (l *library) accountUnknown() bool {
+	return l.can("account") && !l.needsSignIn && (!l.accountAsked || l.accountFailed && l.account == nil)
+}
 
 // signedOut reports whether the source wants a listener and has none, which it
 // isn't known to until it said so.

@@ -50,6 +50,89 @@ func TestAccountMenu(t *testing.T) {
 	}
 }
 
+// 启动时账号请求失败、歌单却能加载时，不能误报退出；两处重试入口都应重新查询并恢复账号。
+func TestAccountCheckRetry(t *testing.T) {
+	for _, button := range []string{"Retry", "Recheck account"} {
+		t.Run(button, func(t *testing.T) {
+			a := newTestApp()
+			ch := posts(a)
+			a.accountAsked = false
+			f := fake(a)
+			f.account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+			f.playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "saved", Name: "通勤"}}, nil }
+			tt := pluginsView(a, 760)
+			tt.Frame()
+			runPost(t, ch)
+			settled(tt)
+			if a.signedOut() || !a.accountUnknown() || a.signIn.open.Peek() || a.accountBusy {
+				t.Fatal("failed account lookup was treated as sign-out or retried during rendering")
+			}
+			a.loadMine(a.library)
+			until(t, ch, func() bool { return len(a.saved) == 1 })
+			settled(tt)
+			if a.signedOut() || a.health.failure.operation != "Account" {
+				t.Fatal("playlist success changed the unresolved account state")
+			}
+			if dir := os.Getenv("MM_FRAMES"); dir != "" && button == "Retry" {
+				saveFrame(t, dir, "account-retry.png", tt.Image())
+			}
+			f.account = func() (*music.Account, error) { return &music.Account{ID: "1", Name: "小明"}, nil }
+			if err := tt.Click(button); err != nil {
+				t.Fatal(err)
+			}
+			until(t, ch, func() bool { return a.account != nil })
+			settled(tt)
+			if a.account.ID != "1" || a.accountUnknown() || !a.health.failure.at.IsZero() || !tt.HasText("小明") {
+				t.Fatal("retry did not restore the account and clear its failure")
+			}
+		})
+	}
+}
+
+// 暂时查不到账号要保留已知身份；插件明确返回空账号后才切换到未登录。
+func TestAccountCheckKeepsKnownListener(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	known := &music.Account{ID: "known"}
+	a.account = known
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	a.loadAccount(a.library)
+	runPost(t, ch)
+	if a.account != known || a.signedOut() || a.signIn.open.Peek() {
+		t.Fatal("lookup failure discarded the known account")
+	}
+	fake(a).account = func() (*music.Account, error) { return nil, nil }
+	a.loadAccount(a.library)
+	runPost(t, ch)
+	if !a.signedOut() || a.account != nil || !a.health.failure.at.IsZero() {
+		t.Fatal("confirmed sign-out was ignored")
+	}
+}
+
+// 插件可能把登录过期报为普通错误，手动登录仍应可用，并清除上次账号查询失败的提示。
+func TestAccountCheckManualSignIn(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.accountAsked = false
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	fake(a).signIn = func() (*music.Account, error) { return &music.Account{ID: "new", Name: "小明"}, nil }
+	tt := pluginsView(a, 760)
+	tt.Frame()
+	runPost(t, ch)
+	settled(tt)
+	if err := tt.Click("Sign in manually"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click("Sign In"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.account != nil })
+	if a.account.ID != "new" || a.accountUnknown() || !a.health.failure.at.IsZero() {
+		t.Fatal("manual sign-in left a stale failure")
+	}
+}
+
 // My Page in the account menu opens the listener's own page at the source,
 // and loads it anew each time, as what they follow changes on other pages.
 func TestAccountMyPage(t *testing.T) {

@@ -23,6 +23,9 @@ var diagnosticProgram = regexp.MustCompile(`^(?:\*|[\pL\pN_][\pL\pN_. -]{0,79})$
 
 func (a *app) sourceHealthSummary(lib *library, p palette) {
 	if failure := lib.health.failure; !failure.at.IsZero() {
+		if failure.operation == "Account" && (lib.accountBusy || lib.needsSignIn || lib.needsSetup) {
+			return
+		}
 		ui.Text(sourceFailureSummary(failure, a.currentTime())).Style(s.FontSize(11.5), s.TextColor(p.accent), s.SingleLine(true), s.MinWidth(0))
 	}
 }
@@ -69,6 +72,8 @@ func (a *app) sourceDiagnosticSteps(lib *library) []sourceDiagnosticStep {
 			status = T("Sign in required")
 		} else if lib.account != nil {
 			status = T("Signed in")
+		} else if lib.accountFailed {
+			status, failed = T("Account check failed"), true
 		} else if lib.accountAsked {
 			status, failed = T("Sign in required"), true
 		}

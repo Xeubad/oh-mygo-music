@@ -70,7 +70,7 @@ func (a *app) homePage() {
 		return
 	}
 	cached := len(lib.recent) > 0 || len(lib.mine) > 0 || len(lib.saved) > 0
-	loading := lib.homeLoading || !lib.started || (lib.accountUnknown() && !cached)
+	loading := lib.homeLoading || !lib.started || (lib.accountUnknown() && !lib.accountFailed && !cached)
 	// 账号查询只影响个人操作；已有缓存先展示，空白首屏仍等待账号结果再决定空状态。
 	nothing := !cached || lib.can("home") && loading
 	if nothing && !loading {

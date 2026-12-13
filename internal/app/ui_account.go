@@ -53,6 +53,9 @@ func (a *app) loadAccount(lib *library) {
 		return
 	}
 	lib.accountBusy = true
+	if lib.accountFailed {
+		bump(a.pageRev)
+	}
 	epoch := lib.pageEpoch
 	go func() {
 		acc, err := lib.src.Account()
@@ -64,9 +67,14 @@ func (a *app) loadAccount(lib *library) {
 				return
 			}
 			first := !lib.accountAsked
-			lib.accountAsked = true
+			lib.accountAsked, lib.accountFailed = true, err != nil
+			// 身份没确认时，后续手动重试不能代为执行之前的收藏按键。
+			if pending := a.shortcutLikePending; pending != nil && pending.lib == lib && (err != nil || acc == nil) {
+				a.shortcutLikePending = nil
+			}
 			if err != nil {
 				a.problem(lib, err, T("Couldn't reach this plugin"), "Account")
+				bump(a.pageRev)
 				return
 			}
 			a.sourceResult(lib, "Account", err)
@@ -102,7 +110,7 @@ func (a *app) afterAccount(lib *library) {
 	}
 	a.invalidateDownloads(lib.id)
 	a.discardPagePositions(lib)
-	lib.accountAsked = true
+	lib.accountAsked, lib.accountFailed = true, false
 	lib.forget()
 	lib.mine, lib.saved, lib.home, lib.recent = nil, nil, nil, nil
 	lib.needsSignIn, lib.askedSignIn = false, false
@@ -316,7 +324,7 @@ func (a *app) accountRow() {
 	p := a.pal
 	lib := a.library
 	// As tall as what takes its place, and no way to sign in to whoever may be.
-	if lib.account == nil && lib.accountUnknown() {
+	if lib.account == nil && lib.accountUnknown() && (!lib.accountFailed || lib.accountBusy) {
 		s := a.pageShimmer()
 		ui.Row().Key("account-unknown").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Align(style.Center)).Children(func() {
 			s.bone(13).Style(style.Width(26), style.Height(26))
@@ -332,6 +340,14 @@ func (a *app) accountRow() {
 		return style.Transparent
 	}), style.Hover(style.Background(p.hover)))
 	if lib.account == nil {
+		if lib.accountUnknown() {
+			label := T("Recheck account")
+			b.Label(label).OnClick(func() { a.loadAccount(lib) }).Children(func() {
+				ui.Icon(iconRefresh).Style(style.Width(16), style.Height(16), style.TextColor(p.muted))
+				ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.text))
+			})
+			return
+		}
 		if lib.can("signIn") {
 			label := Tf("Sign in to %s", lib.name())
 			b.Label(label).Children(func() {
