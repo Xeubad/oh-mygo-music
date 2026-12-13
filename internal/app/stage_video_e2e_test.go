@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/local"
 	"mygo-music/internal/lyrics"
@@ -23,6 +24,40 @@ import (
 	"mygo-music/internal/player"
 	"mygo-music/internal/upload"
 )
+
+// 播放页收起后，透明的手势层曾挡住制作页的歌词点击。用真实网页检查指针会落在哪一层。
+func TestVideoPreviewHitTarget(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to test the embedded preview")
+	}
+	mygo.RunOnMain(func() {
+		a := newTestApp()
+		tr := stageVideoTestTrack()
+		a.pl.Cue([]music.Track{tr})
+		a.pl.SetLyrics(nil)
+		a.openStageVideoExport(tr)
+		tt := ui.NewTester(a.view, 1180, 780)
+		settled(tt)
+		a.win = mygo.NewWindow(mygo.WindowOptions{Hidden: true, SkipTaskbar: true, Content: ui.View(func() {})})
+		if a.win == nil {
+			t.Error("无法创建隐藏的制作页窗口")
+			return
+		}
+		defer a.win.Destroy()
+		view, err := a.newStageView()
+		if err != nil || view == nil {
+			t.Errorf("无法挂载预览网页 %v", err)
+			return
+		}
+		p := a.videoPreview
+		defer p.close(a)
+		p.view.Set(view)
+		settled(tt)
+		if tt.WebViewAt(ui.Point{X: 400, Y: 300}) != view {
+			t.Error("预览中央的点击没有到达舞台")
+		}
+	})
+}
 
 // 导出实例要在自己的隐藏窗口里画出当前歌曲的舞台和歌词，这是后续截帧
 // 和编码的基础。需要真实 WebView，只在 MYGO_E2E=1 时运行。

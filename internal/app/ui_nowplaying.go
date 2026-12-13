@@ -170,7 +170,14 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 	}
 
 	layer := ui.Box().Key("now-playing-layer").Style(
-		mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0),
+		mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0),
+		// 隐藏的手势层仍会占住原生网页的点击区域，收起后把它的高度也归零。
+		mygostyle.Height(func() float32 {
+			if !visible.Get() {
+				return 0
+			}
+			return size.Get().Height
+		}),
 		mygostyle.Invisible(func() bool { return !visible.Get() }),
 		mygostyle.ClipInset(func() mygostyle.Inset {
 			if stillMemo.Get() {
