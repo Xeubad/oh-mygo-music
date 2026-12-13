@@ -126,6 +126,8 @@ func (a *app) view(c *ui.Context) {
 	a.aggregateWriteDialog(c)
 	a.stagePanel(c)
 	a.stageVideoDialog(c)
+	a.stageVideoDownloadDialog(c)
+	a.uploadAskDialog(c)
 	a.shareDialog(c)
 	a.downloadPromptDialog(c)
 	a.recognitionDialog(c)
@@ -270,6 +272,10 @@ func (a *app) show(r route) {
 		}
 		a.exitTrackSelect()
 	}
+	if r.page == pagePlayStats && r != a.route {
+		// 每次进统计页重新读一次记录，播放中新写的条目也能看到。
+		a.statsPage.loaded = false
+	}
 	a.activate(lib)
 	a.route = r
 	if r.page == pageSearch {
@@ -387,6 +393,7 @@ func (a *app) sidebar(c *ui.Context) {
 				a.navItem(c, iconSearch, T("Search Results"), a.searched)
 			}
 			a.navItem(c, iconDownload, T("Downloads"), route{page: pageDownloads})
+			a.navItem(c, iconCharts, T("Listening Stats"), route{page: pagePlayStats})
 			if a.can("playlists") {
 				a.myPlaylists(c, T("My Playlists"), a.mine, true, &a.mineCollapsed)
 				a.myPlaylists(c, T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
@@ -597,6 +604,10 @@ func (a *app) content(c *ui.Context) {
 		a.downloadPage(c)
 	case pagePlugins:
 		a.pluginsPage(c)
+	case pagePlayStats:
+		a.playStatsPage(c)
+	case pageStatsRecap:
+		a.statsRecapPage(c)
 	case pageSettings:
 		top, bottom := a.insets(c)
 		ui.Box(c.Key("settings-page")).Absolute().Top(top + pageGap).Left(0).Right(0).Bottom(bottom).Children(func() {

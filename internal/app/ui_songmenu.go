@@ -101,6 +101,10 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 		if tr.ShowID == "" && m.Item(T("Export Stage Video…")).Icon(menuIcon(iconDownload)).Chosen() {
 			a.openStageVideoExport(*tr)
 		}
+		// 直接导出只对正在播放的歌出现：它导出的是当前舞台的画面。
+		if tr.ShowID == "" && sameTrack(a.pl.Current(), tr) && m.Item(T("Export Stage Video Now")).Icon(menuIcon(iconDownload)).Chosen() {
+			a.exportStageVideoNow()
+		}
 		if m.Item(T("Copy Title")).Icon(menuIcon(iconCopy)).Chosen() {
 			copyText(tr.Name)
 		}
@@ -115,12 +119,12 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 				copyText(tr.URL)
 			}
 		}
-		if a.canDownload(tr) {
-			m.Separator()
-			if m.Item(T("Download…")).Icon(menuIcon(iconDownload)).Chosen() {
-				a.download(*tr)
-			}
+		// 下载与保存封面都是存到本机，排在一起；封面不依赖能不能取流。
+		m.Separator()
+		if a.canDownload(tr) && m.Item(T("Download…")).Icon(menuIcon(iconDownload)).Chosen() {
+			a.download(*tr)
 		}
+		a.saveCoverItem(m, tr)
 		// Its artists', album's and show's pages, those the source has.
 		linked := tr.Album.ID != "" && lib.can("album") || tr.ShowID != "" && lib.can("show")
 		for _, ar := range tr.Artists {

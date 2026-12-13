@@ -7,7 +7,17 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/stagevideo"
 )
+
+// stageVideoPending 是一次等用户确认下载编码器的导出。
+type stageVideoPending struct {
+	draft  stageVideoDraft
+	output string
+}
+
+// findStageVideoFFmpeg 可被 UI 测试替换，避免测试环境真的查系统 ffmpeg。
+var findStageVideoFFmpeg = stagevideo.FindFFmpeg
 
 // stageVideoDraft 是导出面板里正在选的值；开始导出前不写回任何全局设置。
 type stageVideoDraft struct {
@@ -20,6 +30,10 @@ type stageVideoDraft struct {
 	beats     bool
 	lyrics    bool
 	height    int
+	// portrait 为真时输出竖屏 9:16；舞台仍按横屏渲染，编码时上下补虚化背景。
+	portrait bool
+	// targets 是这次导出后要投稿的平台；空表示只导出不上传。
+	targets []string
 }
 
 func (a *app) openStageVideoExport(tr music.Track) {
@@ -27,17 +41,24 @@ func (a *app) openStageVideoExport(tr music.Track) {
 		a.toast = T("A stage video is already exporting")
 		return
 	}
+	a.stageVideoDraft = a.stageVideoDraftFor(tr, false)
+}
+
+// stageVideoDraftFor 取当前舞台的设置做导出草稿。直接导出（followStage）
+// 的语言和强度都跟随舞台，不沿用上次导出面板里的选择。
+func (a *app) stageVideoDraftFor(tr music.Track, followStage bool) stageVideoDraft {
 	intensity := a.settings.StageIntensity
-	if intensity == "" || intensity == "standard" {
+	if !followStage && (intensity == "" || intensity == "standard") {
 		intensity = "lively"
 	}
-	// 上次导出选的语言优先；没有记录时跟随当前律动设置。
 	language := a.settings.StageLanguage
-	if stored := a.settings.StageVideoLanguage; stored != "" {
-		language = stageVideoLanguage(stored)
+	if !followStage {
+		if stored := a.settings.StageVideoLanguage; stored != "" {
+			language = stageVideoLanguage(stored)
+		}
 	}
-	a.stageVideoDraft = stageVideoDraft{
-		open: true, track: tr,
+	return stageVideoDraft{
+		open: !followStage, track: tr,
 		style:     stageStyleID(a.stageStyleFor(&tr)),
 		bg:        a.stageBackgroundFor(&tr),
 		intensity: intensity,
@@ -45,7 +66,22 @@ func (a *app) openStageVideoExport(tr music.Track) {
 		beats:     a.settings.StageBeatMode == "on",
 		lyrics:    true,
 		height:    1080,
+		targets:   a.uploadTargets(),
 	}
+}
+
+// exportStageVideoNow 按当前舞台直接导出当前歌，不打开选项面板。
+func (a *app) exportStageVideoNow() {
+	tr := a.pl.Current()
+	if tr == nil || tr.ShowID != "" {
+		a.toast = T("No song to export")
+		return
+	}
+	if a.stageVideo != nil {
+		a.toast = T("A stage video is already exporting")
+		return
+	}
+	a.beginStageVideoExport(a.stageVideoDraftFor(*tr, true))
 }
 
 func stageVideoLanguage(id string) string {
@@ -157,6 +193,21 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 				}
 			})
 			ui.Box(c).Grow(1)
+			// 画幅先选：竖屏仍按横屏渲染，编码时再补成 9:16。
+			for _, option := range []struct {
+				portrait bool
+				label    string
+			}{{false, "Landscape"}, {true, "Portrait"}} {
+				label := T(option.label)
+				button := pillButton(c.Key("video-frame-"+option.label), nil, label, p.sidebar, p.text).
+					Label(label)
+				if d.portrait == option.portrait {
+					button.Border(1, p.accent)
+				}
+				if button.Clicked() {
+					d.portrait = option.portrait
+				}
+			}
 			for _, option := range []struct {
 				height int
 				label  string
@@ -168,6 +219,16 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 				}
 				if button.Clicked() {
 					d.height = option.height
+				}
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
+			ui.Text(c, T("Upload to")).FontSize(12.5).TextColor(p.muted)
+			for _, platform := range uploadPlatforms {
+				id := platform.id
+				checked := uploadTargetChosen(d.targets, id)
+				if ui.Checkbox(c.Key("video-upload-"+id), &checked, platform.name).Clicked() {
+					d.targets = toggleUploadTarget(d.targets, id)
 				}
 			}
 		})
@@ -189,6 +250,22 @@ func (a *app) stageVideoDialog(c *ui.Context) {
 // 主播放器完全不被占用。
 func (a *app) beginStageVideoExport(d stageVideoDraft) {
 	a.stageVideoDraft.open = false
+	// 勾了投稿平台就先确认一次公开投递，用户可以在对话框里关掉以后的询问。
+	if len(d.targets) > 0 && !a.settings.UploadSkipPublicConfirm {
+		a.uploadAsk = &uploadAsk{track: d.track, targets: d.targets, run: func(targets []string) {
+			d.targets = targets
+			a.exportStageVideoDraft(d)
+		}}
+		return
+	}
+	a.exportStageVideoDraft(d)
+}
+
+// exportStageVideoDraft 让听众选保存位置，再把任务挂到后台；导出期间
+// 主播放器完全不被占用。确认过公开投稿的调用也走到这里。
+func (a *app) exportStageVideoDraft(d stageVideoDraft) {
+	// 记住这次勾的平台，下次导出面板默认沿用。
+	a.setUploadTargets(d.targets)
 	output, err := a.pickStageVideoOutput(d.track)
 	if err != nil {
 		a.toast = T("Could not choose where to save")
@@ -208,6 +285,7 @@ func stageVideoOptionsOf(d stageVideoDraft) stageVideoOptions {
 	return stageVideoOptions{
 		style: d.style, bg: d.bg, intensity: d.intensity,
 		language: d.language, beats: d.beats, lyrics: d.lyrics, height: d.height,
+		targets: d.targets, portrait: d.portrait,
 	}
 }
 
@@ -221,6 +299,25 @@ func init() {
 }
 
 func (a *app) startStageVideoTask(d stageVideoDraft, output string) {
+	// 编码器要下载时先问用户，不在后台悄悄拉 80MB。
+	if output != "" && !a.stageVideoFFmpegReady() {
+		a.stageVideoDownload = &stageVideoPending{draft: d, output: output}
+		return
+	}
+	a.beginStageVideoTask(d, output)
+}
+
+// stageVideoFFmpegReady 报告系统或已下载的位置有没有可用的 ffmpeg。
+func (a *app) stageVideoFFmpegReady() bool {
+	base, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return false
+	}
+	_, ok := findStageVideoFFmpeg(base)
+	return ok
+}
+
+func (a *app) beginStageVideoTask(d stageVideoDraft, output string) {
 	task := a.newBackgroundTask(d.track.Name, T("Stage video"))
 	task.status = T("Preparing…")
 	job, err := startStageVideoFunc(a, d.track, output, stageVideoOptionsOf(d))
@@ -240,6 +337,8 @@ func (a *app) startStageVideoTask(d stageVideoDraft, output string) {
 	task.actions = []backgroundTaskAction{
 		{label: T("Open"), run: func() { _ = mygo.Shell.OpenPath(output) }},
 		{label: T("Show in Folder"), run: func() { showDownloadedFile(output) }},
+		// 导出时没勾投稿，也能在这里补传本次结果。
+		{label: T("Upload"), run: func() { a.requestStageVideoUpload(job) }},
 	}
 }
 
@@ -252,11 +351,24 @@ func (a *app) updateStageVideoTask(job *stageVideoJob) {
 		job.task.retry = func() { a.restartStageVideo(job) }
 		return
 	}
-	if job.recordDone == nil {
-		job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
+	if job.recordDone != nil {
+		job.task.status = job.status
 		return
 	}
-	job.task.status = job.status
+	// 导出成功后如果勾了投稿平台，同一张卡接着传；传完才结案。
+	if job.uploading {
+		job.task.status = job.uploadStatus
+		return
+	}
+	if !job.uploaded && len(job.options.targets) > 0 {
+		a.beginStageVideoUpload(job, job.options.targets)
+		return
+	}
+	if job.uploaded {
+		job.task.update(job.task.generation, backgroundTaskSucceeded, job.uploadStatus)
+		return
+	}
+	job.task.update(job.task.generation, backgroundTaskSucceeded, T("Video exported"))
 }
 
 func (a *app) restartStageVideo(job *stageVideoJob) {
@@ -264,6 +376,39 @@ func (a *app) restartStageVideo(job *stageVideoJob) {
 		track: job.track, style: job.options.style, bg: job.options.bg,
 		intensity: job.options.intensity, language: job.options.language,
 		beats: job.options.beats, lyrics: job.options.lyrics, height: job.options.height,
+		targets: job.options.targets, portrait: job.options.portrait,
 	}
 	a.startStageVideoTask(d, job.outputPath)
+}
+
+// stageVideoDownloadDialog 在下载编码器前问用户一次，说明大小和来源。
+func (a *app) stageVideoDownloadDialog(c *ui.Context) {
+	pending := a.stageVideoDownload
+	if pending == nil {
+		return
+	}
+	p := a.pal
+	open := true
+	ui.DialogBase(c.Key("stagevideo-ffmpeg-dialog"), &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
+		panel.Width(400).Padding(24).Radius(18).Gap(12).
+			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
+			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+		ui.Text(c, T("Download the video encoder?")).FontSize(17).FontWeight(700)
+		ui.Text(c, T("Exporting a stage video needs ffmpeg (about 80 MB). It is downloaded once and stays on this computer.")).FontSize(13).TextColor(p.muted).LineHeight(1.45)
+		ui.Text(c, T("Downloads from a mirror when one answers, and checks the file with SHA-256.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
+			if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
+				a.stageVideoDownload = nil
+			}
+			if pillButton(c.Key("download"), nil, T("Download and Export"), p.accent, p.onAccent).Clicked() {
+				d, out := pending.draft, pending.output
+				a.stageVideoDownload = nil
+				a.beginStageVideoTask(d, out)
+			}
+		})
+	})
+	if !open {
+		a.stageVideoDownload = nil
+	}
 }

@@ -49,7 +49,9 @@ const (
 	pageBrowse
 	pageSection
 	pageDownloads
-	pagePlugins // the plugins others made, of no source
+	pagePlugins    // the plugins others made, of no source
+	pagePlayStats  // 本机听歌统计，与来源无关
+	pageStatsRecap // 年度/周期回顾，独立深色故事页
 	pageSettings
 )
 
@@ -237,9 +239,14 @@ type app struct {
 	backgroundTasksPinned bool
 	downloads             downloadCenter
 	downloadPrompt        downloadPromptState
-	trackSelect           trackSelectState
-	playlistBatchBusy     bool
-	playlistPick          playlistPickState
+	// statsPage 缓存统计页的记录；进页面读一次，周期切换只重算。
+	statsPage  playStatsPageState
+	statsRecap statsRecapState
+	// clearStatsConfirm 是设置页里“清空听歌统计”的二次确认状态。
+	clearStatsConfirm bool
+	trackSelect       trackSelectState
+	playlistBatchBusy bool
+	playlistPick      playlistPickState
 	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
 	sourceDiagnosis        *library
@@ -282,6 +289,7 @@ type app struct {
 	npCoverState          coverState           // the cover of Now Playing, as it is tilted and flicked
 	wallState             wallState            // the wall of the queue's covers, as it is dragged
 	wallBrowse            *wallBrowse          // 墙正在浏览的列表；nil 时是播放队列
+	stageVideoDownload    *stageVideoPending   // 等待用户确认下载编码器的导出
 	commandPalette        commandPaletteState  // ⌘K 的命令面板
 	wantSearchFocus       bool                 // 命令面板选了「搜索」，下一帧把焦点给搜索框
 	playSource            *playSource          // 队列从哪一页开始播，用来「播放自」和回到来源
@@ -312,6 +320,8 @@ type app struct {
 	shareList           []shareListItem
 	shareListLoading    bool
 	shareListError      string
+	uploadAccounts      map[string]*uploadAccount
+	uploadAsk           *uploadAsk
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -388,6 +398,7 @@ func (a *app) makeSources() {
 	a.plugins = plugin.Discover(pluginsDir(), userDataDir("plugin-data"))
 	a.headers = &headerPlugins{}
 	music.ImageHeaders = a.headers.image
+	player.SystemArtwork = systemArtwork
 	for _, p := range a.plugins {
 		lib := newLibrary(p)
 		if !slices.ContainsFunc(a.allLibs, func(l *library) bool { return l.id == lib.id }) {
@@ -579,6 +590,7 @@ func Run() error {
 		}
 		a.setBetterLyricsIntegration()
 		a.setupPlayReport()
+		a.setupPlayStats()
 		a.volume = a.settings.Volume
 		a.mutedFrom = a.settings.MutedFrom
 		if a.volume < 0 || a.volume > 1 {
@@ -605,7 +617,11 @@ func Run() error {
 			// macOS 保留侧栏玻璃。
 			Vibrancy:        vibrancyForPlatform(),
 			BackgroundColor: "light-dark(#ffffff, #141416)",
-			Content:         ui.View(a.safeView),
+			// 投稿要在隐藏窗口里把视频传完，而网页被判定为看不见时上传会停住。
+			// WebView2 的「关掉后台节流」参数在创建内核时定死，只有第一个页面能设，
+			// 所以放在主窗口上；代价是窗口最小化后也照常渲染。
+			Page:    mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
+			Content: ui.View(a.safeView),
 		})
 		a.pl.StartSystemMedia()
 		a.setMenu()

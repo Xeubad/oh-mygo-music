@@ -441,6 +441,29 @@ func decodeImage(b []byte) (image.Image, error) {
 	return img, err
 }
 
+// systemArtwork returns the cover for the system media session: a JPEG, as
+// 番茄等书源给的是 HEIC、有的给 WebP，别的应用读这张缩略图时不一定解得出。
+func systemArtwork(b []byte) []byte {
+	if !isHEIF(b) && !isWebP(b) {
+		return b
+	}
+	img, err := decodeImage(coverData(b))
+	if err != nil {
+		return b
+	}
+	// 缩略图不必比它显示的大；小封面保持原尺寸，免得放大成 600 像素。
+	_, data, err := shrinkArt(img, min(max(img.Bounds().Dx(), img.Bounds().Dy()), 600))
+	if err != nil {
+		return b
+	}
+	return data
+}
+
+// isWebP tells whether data is a WebP file, animated or not.
+func isWebP(b []byte) bool {
+	return len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP"
+}
+
 // coverData returns the cover's data as the decoders read it.
 func coverData(b []byte) []byte {
 	b = stillCover(b)

@@ -636,6 +636,9 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 	add("shares", T("Online Sharing"), iconLink, func(row settingsRow, block settingsBlock) {
 		a.onlineShareSettings(c, p, row, block)
 	})
+	add("upload", T("Accounts & Upload"), iconVideo, func(row settingsRow, block settingsBlock) {
+		a.uploadSettings(c, p, row, block)
+	})
 	// Only on macOS, the one with a notch player.
 	if a.notch != nil {
 		add("notch", T("Notch Player"), iconLaptop, func(row settingsRow, block settingsBlock) {
@@ -744,6 +747,13 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 		})
 		row(T("Save Lyrics With Downloads"), T("Save a matching LRC when available, using the source's timestamps"), func() {
 			if ui.Switch(c.Key("download-lyrics"), &s.DownloadLyrics).Label(T("Save Lyrics With Downloads")).Changed() {
+				a.changed()
+			}
+		})
+		row(T("Save Cover With Downloads"), T("Write the cover beside each download, named after the song and keeping the source's format"), func() {
+			on := !s.DownloadCoverOff
+			if ui.Switch(c.Key("download-cover"), &on).Label(T("Save Cover With Downloads")).Changed() {
+				s.DownloadCoverOff = !on
 				a.changed()
 			}
 		})
@@ -956,6 +966,48 @@ func (a *app) settingsSections(c *ui.Context, p palette) []settingsSection {
 			}
 		})
 	}
+
+	add("playstats", T("Listening Stats"), iconCharts, func(row settingsRow, block settingsBlock) {
+		row(T("Record Listening on This Device"), T("Keep a local record of what you play, for stats and export. It stays on this device and is never uploaded."), func() {
+			on := !s.PlayStatsOff
+			if ui.Switch(c.Key("play-stats"), &on).Label(T("Record Listening on This Device")).Changed() {
+				s.PlayStatsOff = !on
+				a.changed()
+			}
+		})
+		row(T("Export Listening Stats"), T("Save every play as JSON or CSV, or copy a prompt for an AI annual report."), func() {
+			ui.Row(c).Gap(8).Children(func() {
+				if ui.Button(c.Key("export-play-stats"), T("JSON")).Clicked() {
+					a.exportPlayStats()
+				}
+				if ui.Button(c.Key("export-play-stats-csv"), T("CSV")).Clicked() {
+					a.exportPlayStatsCSV()
+				}
+				if ui.Button(c.Key("copy-play-stats-prompt"), T("Copy AI Prompt")).Clicked() {
+					a.copyStatsPrompt()
+				}
+			})
+		})
+		row(T("Clear Listening Stats"), T("Delete every play recorded on this device. This can't be undone."), func() {
+			if a.clearStatsConfirm {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, T("Clear all listening history?")).FontSize(12).TextColor(p.muted)
+					if ui.Button(c.Key("clear-stats-cancel"), T("Cancel")).Clicked() {
+						a.clearStatsConfirm = false
+						a.redraw()
+					}
+					if ui.Button(c.Key("clear-stats-confirm"), T("Clear")).Clicked() {
+						a.clearPlayStats()
+					}
+				})
+				return
+			}
+			if ui.Button(c.Key("clear-play-stats"), T("Clear")).Clicked() {
+				a.clearStatsConfirm = true
+				a.redraw()
+			}
+		})
+	})
 
 	add("experiments", T("Experiments"), iconFlask, func(row settingsRow, block settingsBlock) {
 		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {

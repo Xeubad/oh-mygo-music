@@ -84,6 +84,7 @@ func TestMain(m *testing.M) {
 // ErrUnsupported to the rest. Can says true of what's in caps, which
 // newFakeSource fills with everything; a test deletes what it wants hidden.
 type fakeSource struct {
+	// 只由测试显式包装，实现可选统计能力，不让普通 fake 自动冒充统计插件。
 	info   music.Info
 	caps   map[string]bool
 	valsMu sync.RWMutex // settings can be written while the test UI reads them
@@ -136,6 +137,7 @@ type fakeSource struct {
 	alternativesFn func(id string) ([]music.Track, error)
 	stream         func(id, quality string) (*music.Stream, error)
 	setSetting     func(key, value string) error
+	statistics     func(period string) (*music.Statistics, error)
 	stopped        func(track music.Track, heard, duration time.Duration, finished bool)
 
 	// 歌单只载入一部分时，继续取下一页；nil 表示不支持。
@@ -147,6 +149,8 @@ func newFakeSource(id string) *fakeSource {
 	for _, name := range capabilities {
 		s.caps[name] = true
 	}
+	// statistics is a newly introduced optional capability; legacy fake sources must not claim it by default.
+	delete(s.caps, "statistics")
 	return s
 }
 
@@ -250,6 +254,12 @@ func (s *fakeSource) Browse(page string) (*music.Browse, error) {
 		return nil, music.ErrUnsupported
 	}
 	return s.browse(page)
+}
+func (s *fakeSource) Statistics(period string) (*music.Statistics, error) {
+	if s.statistics == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.statistics(period)
 }
 func (s *fakeSource) IsLiked(ids []string) (map[string]bool, error) {
 	if s.isLiked == nil {
