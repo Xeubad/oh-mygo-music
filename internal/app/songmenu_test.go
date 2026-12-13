@@ -81,6 +81,9 @@ func TestSongMenuCopies(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct{ item, want string }{
 		{"Copy Title", "宝船"},
 		{"Copy Title and Artists", "宝船 - DOUDOU, 小明"},

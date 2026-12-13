@@ -283,6 +283,8 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			} else {
 				a.pl.PlayTrack([]music.Track{first, second}, 0)
 			}
+			// 先在查找音源期间挂载播放页，曾有失败回调抵达后界面仍停在加载中的问题。
+			settled(tt)
 			until(t, ch, func() bool { return a.pl.Err() != "" })
 			settled(tt)
 			if tc.name == "sign-in" && ensureSignal(&a.signIn.open).Peek() {
@@ -296,7 +298,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			if _, ok := tt.Find(secret); ok {
 				t.Fatal("raw plugin error leaked into UI")
 			}
-			if _, ok := tt.Find(tc.wantTitle); !ok {
+			if _, ok := tt.Find(tc.wantTitle); !ok || tt.HasText(T("Finding source…")) {
 				t.Fatalf("missing failure summary %q in %q", tc.wantTitle, tt.Texts())
 			}
 			if tc.keepSingleItem && a.pl.Current().ID != "first" {

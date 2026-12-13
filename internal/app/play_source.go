@@ -139,10 +139,10 @@ func (a *app) playSourceBar() {
 		return
 	}
 	label := Tf("Playing from %s", src.title)
-	b := ui.ButtonBase().Key("play-source").Style(s.Direction(s.Horizontal), s.Gap(8), s.Height(32), s.Padding(0, 16), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label)
+	b := ui.ButtonBase().Key("play-source").Style(s.Direction(s.Horizontal), s.Gap(8), s.Height(32), s.Padding(0, 12), s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label).Tooltip(label)
 	b.Children(func() {
 		ui.Icon(iconQueue).Style(s.Width(14), s.Height(14), s.TextColor(white.Alpha(0.55)))
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(550), s.TextColor(white.Alpha(0.7)), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(550), s.TextColor(white.Alpha(0.7)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 	})
 	b.OnClick(func() {
 		a.open(src.r)

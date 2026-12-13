@@ -61,7 +61,7 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 	ws := &a.wallState
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(a.pl.Queue(), order, at)
-	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	for k, pos := range vis {
 		if pos == song {
 			if r := wallScreenRect(ws, k, p, gap); wallClickable(r) {
@@ -89,7 +89,7 @@ func wallScreenRect(ws *wallState, k int, p, gap float32) ui.Rect {
 // 卡片本身可以有一部分被边缘裁掉。
 func wallClickable(r ui.Rect) bool {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	return r.W < 460 && cx > 8 && cx < 1192 && cy > 72 && cy < 792
+	return r.W < 460 && cx > 8 && cx < 1192 && cy > 72 && cy < 792-playerBarHeight
 }
 
 // wallSongOnScreen 是从播放位置 from 起，第一张点得到的卡的播放位置；away
@@ -100,7 +100,7 @@ func wallSongOnScreen(t *testing.T, a *app, from int, away bool) int {
 	ws := &a.wallState
 	order, at := a.pl.PlayOrder()
 	vis := a.wallVisible(a.pl.Queue(), order, at)
-	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	play := wallRef{}
 	for k, pos := range vis {
 		if pos == at {
@@ -165,7 +165,7 @@ func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	// 只有 7 首，中心块里空着的那些格子都还没坐歌。
 	ref := wallEmptySlot(t, ws)
 	cells := wallBlockCells(ref.bx, ref.by, ws)
-	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
 	tt.ClickAt(ui.Point{X: float32(float64(w.X)-ws.cam.x) + w.W/2, Y: float32(float64(w.Y)-ws.cam.y) + w.H/2})
 	tt.Frame()
@@ -435,7 +435,7 @@ func TestWallCtrlWheelZoomsAtThePointer(t *testing.T) {
 	a, tt := wallApp(t, 300, 0)
 	tt.Frame()
 	px, py := float32(760), float32(300)
-	p0, _ := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p0, _ := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	before := wallPoint{X: a.wallState.cam.x + float64(px), Y: a.wallState.cam.y + float64(py)}
 	a.wallZoomWheel(40, px, py)
 	for range 20 {
@@ -787,7 +787,7 @@ func TestWallMoreOpensSongMenu(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
 	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-	tt.Frame()
+	settled(tt)
 	if err := tt.Click(T("More")); err != nil {
 		t.Fatal(err)
 	}
@@ -805,7 +805,7 @@ func TestWallPlayNextKeepsTheCard(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
 	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-	tt.Frame()
+	settled(tt)
 	ws := &a.wallState
 	id := ws.expID
 	if id != a.pl.QueueEntryID(5) {
@@ -838,7 +838,7 @@ func TestWallReturnWaitsForIdle(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
 	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-	tt.Frame()
+	settled(tt)
 	preview := a.wallState.expID
 	if err := tt.Click(T("Play Next")); err != nil {
 		t.Fatal(err)
@@ -850,7 +850,7 @@ func TestWallReturnWaitsForIdle(t *testing.T) {
 		t.Fatal("the wall returned before the pointer had been still")
 	}
 	// 指针一动就重新计时，不在用户还在看的时候抢走大卡。
-	tt.MoveTo(ui.Point{X: 30, Y: 770})
+	tt.MoveTo(ui.Point{X: 30, Y: 800 - playerBarHeight - 30})
 	tt.Frame()
 	tt.Advance(wallFollowIdle - 200*time.Millisecond)
 	tt.Frame()
@@ -950,7 +950,7 @@ func TestWallBigCardMoreOpensTheMenu(t *testing.T) {
 		{"preview", func(t *testing.T, a *app, tt *ui.Tester) {
 			r := wallRectInView(t, a, 5)
 			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
-			tt.Frame()
+			settled(tt)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1057,7 +1057,7 @@ func TestWallSettingsApply(t *testing.T) {
 	if _, ok := tt.Find(T("Cover Tint")); !ok {
 		t.Fatalf("no settings panel: %q", tt.Texts())
 	}
-	beforeP, _ := wallPitch(1200, 800, a.settings.wallScaleOf())
+	beforeP, _ := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	if err := tt.Click(T("Far")); err != nil {
 		t.Fatal(err)
 	}
@@ -1269,7 +1269,7 @@ func TestWallWideCardFrames(t *testing.T) {
 	// 在视野里找一张宽大于高的卡，展开它。墙铺满整窗，坐标不再加顶部
 	// 偏移；判定放宽到窗口内一段安全区，避免夹具因居中位置变化而失效。
 	ws := &a.wallState
-	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	var r ui.Rect
 search:
 	for by := -3; by <= 3; by++ {
@@ -1590,7 +1590,7 @@ func TestWallGapFillFrames(t *testing.T) {
 	if asked == 0 {
 		t.Fatal("the wall did not ask for more with gaps in view")
 	}
-	p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	ws := &a.wallState
 	shown, inView := wallShown(a), 0
 	for k := 12; k < len(shown); k++ {
@@ -1658,7 +1658,7 @@ func TestWallFillsVisibleGapsFirst(t *testing.T) {
 				}
 			}
 			// 新卡至少有一张落在当前视口里。
-			p, gap := wallPitch(1200, 800, a.settings.wallScaleOf())
+			p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 			ws := &a.wallState
 			inView := 0
 			for k := 12; k < len(shown); k++ {

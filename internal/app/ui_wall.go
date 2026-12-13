@@ -616,6 +616,121 @@ func (a *app) wallPosition(w, h float32) {
 	}
 }
 
+func (a *app) openQueueWall() {
+	a.npWallFromPlaying = a.nowPlaying.Peek()
+	a.npWallReturn = a.npPane.Peek()
+	a.queueOpen.Set(false)
+	a.setQueueWallMode(a.settings.WallMode)
+	a.nowPlaying.Set(true)
+}
+
+// 待播按钮始终打开右栏，只有主动展开封面墙才恢复上一次的墙模式。
+func (a *app) setQueueWallMode(immersive bool) {
+	if a.settings.WallMode != immersive {
+		a.settings.WallMode = immersive
+		if err := a.settings.save(); err != nil {
+			a.toast = T("Could not save display preferences")
+		}
+	}
+	a.closeNowPlayingDrawer()
+	if immersive {
+		a.wallReset()
+		a.npPane.Set(paneWall)
+	} else {
+		a.npPane.Set(paneWallGrid)
+	}
+}
+
+func (a *app) backFromQueueWall() {
+	a.closeNowPlayingDrawer()
+	a.npPane.Set(a.npWallReturn)
+	if a.npWallFromPlaying {
+		a.setNowPlayingDrawer(paneQueue)
+	} else {
+		a.nowPlaying.Set(false)
+		a.queueDrawer.current = 0
+		a.queueOpen.Set(true)
+	}
+}
+
+func (a *app) queueWall(w float32) {
+	p := a.pal
+	bar := ui.Current().TitleBar().Get()
+	ui.Column().Key("queue-wall").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight), style.Background(p.bg), style.TextColor(p.text)).Children(func() {
+		ui.Row().Key("queue-wall-tools").Style(style.Height(max(62, topBar())), style.Padding(0, max(24, bar.Right+12), 0, max(24, bar.Left+12)), style.Align(style.Center), style.Gap(8)).DragWindow().Children(func() {
+			iconButton(iconBack, 18, p.muted, T("Back")).Key("back").OnClick(a.backFromQueueWall)
+			ui.Text(T("Cover Wall")).Style(style.FontSize(18), style.FontWeight(700))
+			ui.Spacer()
+			pillButton(iconWall, T("Immersive Wall"), style.Transparent, p.muted).Key("immersive-wall").Label(T("Immersive Wall")).OnClick(func() {
+				a.setQueueWallMode(true)
+			})
+			pillButton(iconQueue, T("Up Next"), style.Transparent, p.muted).Key("wall-queue").Label(T("Up Next")).OnClick(func() { a.toggleNowPlayingDrawer(paneQueue) })
+		})
+		ui.Box().Style(style.Height(1), style.Background(p.hairline))
+		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+			pad := max(float32(20), w*0.027)
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(22, pad, 0, pad), style.Gap(18)).Children(func() {
+				ui.DynamicOn(a.ps.queueRev.Get, func(int) {
+					order, at := a.pl.PlayOrder()
+					ui.Column().Style(style.Gap(5)).Children(func() {
+						if a.playSource != nil && a.playSource.title != "" {
+							ui.Text(Tf("Playing from %s", a.playSource.title)).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
+						}
+						ui.Text(i18n.Songs(len(order))).Style(style.FontSize(12), style.TextColor(p.muted))
+					})
+					ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+						contents := w - 2*pad
+						if drawer != 0 {
+							contents -= min(350, w*0.46)
+						}
+						// GridView 的每格自带四周 6 DIP 内边距，封面按格内宽度保持正方形。
+						const gap, inset = 6, 12
+						cols := max(1, min(7, int((contents+gap)/(145+inset+gap))))
+						cell := (contents-float32(cols-1)*gap)/float32(cols)
+						ui.GridView(order, a.pl.QueueEntryID, func(index int, row ui.ListRow) {
+							a.queueWallTile(index, row.Index() == at, max(1, cell-inset))
+						}).CellSize(max(1, cell-1), cell+52).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
+					})
+				})
+			})
+			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+				if drawer != 0 && a.pl.Current() != nil {
+					a.nowPlayingDrawer(a.pl.Current(), drawer, w)
+				}
+			})
+		})
+	})
+}
+
+func (a *app) queueWallTile(index int, current bool, size float32) {
+	track := a.pl.Queue()[index]
+	entry := a.pl.QueueEntryID(index)
+	p := a.pal
+	button := ui.ButtonBase().Key(entry).Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Align(style.Stretch), style.Gap(5)).Label(track.Name).Tooltip(track.Name).Disabled(track.Unavailable).ContextMenu(a.wallSongItems(&track, entry))
+	button.Children(func() {
+		ui.Box().Style(style.Height(size), style.Radius(8)).Children(func() {
+			a.cover(track.Album.ImageURL, wallCoverPixels(size), size, 8).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Width(style.Fill), style.Height(style.Fill))
+			if current {
+				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(8), style.BorderWidth(2), style.BorderColor(p.accent)).PassThrough(true)
+				ui.Icon(iconCharts).Style(style.Position(style.Absolute), style.Width(19), style.Height(19), style.Right(10), style.Bottom(10), style.TextColor(white)).PassThrough(true)
+			}
+		})
+		ink := p.text
+		if current {
+			ink = p.accent
+		}
+		playbackTitleRow(track.Name, 13, ink, p)
+		ui.Text(track.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+	})
+	button.OnClick(func() {
+		if current {
+			a.pl.TogglePlay()
+		} else {
+			a.pl.JumpQueued(entry)
+		}
+	})
+}
+
 // wallPane 用墙填满正在播放页签以下的区域。
 func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h float32, pointerIn *ui.Signal[bool]) {
 	// 墙铺满整窗，顶部不再露出 Now Playing 的封面染色带；关闭条和页签
@@ -625,10 +740,11 @@ func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h f
 	if tr != nil {
 		a.npRise(reveal(npTabsRow(w), pointerIn), 0).Children(func() { a.paneTabs() })
 	}
-	// 右下角三枚玻璃圆钮：回到正在播放、切歌时重排、墙设置。
+	// 右下角切换网格、定位当前歌、重排待播或打开墙设置。
 	a.npRise(reveal(ui.Row().Key("wall-tools").Style(style.Position(style.Absolute), style.Bottom(24), style.Right(24), style.Gap(10), style.Align(style.Center)), pointerIn), 0).Children(func() {
 		// 浏览墙没有「当前播放」可回，也不聊切歌重排。
 		if a.wallBrowse == nil {
+			a.wallToolButton("wall-grid", iconWall, T("Cover Grid")).Tooltip(T("Cover Grid")).OnClick(func() { a.setQueueWallMode(false) })
 			b := a.wallToolButton("wall-locate", iconTarget, T("Back to Now Playing"))
 			b.OnClick(func() {
 				a.wallState.followNow = true

@@ -494,9 +494,9 @@ func TestPlayerBarWidths(t *testing.T) {
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)
-		bar := image.Rect(int(float32(sidebarWidth)*s), int(float32(600-playerBarHeight)*s), img.Bounds().Dx(), img.Bounds().Dy())
+		bar := image.Rect(0, int(float32(600-playerBarHeight)*s), img.Bounds().Dx(), img.Bounds().Dy())
 		if i == 0 {
-			strip = image.NewRGBA(image.Rect(0, 0, int(float32(1180-sidebarWidth)*s), bar.Dy()*len(widths)))
+			strip = image.NewRGBA(image.Rect(0, 0, int(1180*s), bar.Dy()*len(widths)))
 			draw.Draw(strip, strip.Bounds(), image.NewUniform(color.RGBA{60, 60, 60, 255}), image.Point{}, draw.Src)
 		}
 		draw.Draw(strip, image.Rect(0, y, bar.Dx(), y+bar.Dy()), img, bar.Min, draw.Src)
@@ -515,7 +515,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("7", "迷星叫", "MyGO!!!!!")})
 		a.volume = 0.63
-		tt := ui.NewTester(a.view, 1000, 600)
+		tt := ui.NewTester(a.view, 760, 600)
 		tt.SetDark(dark)
 		tt.Frame()
 		r, ok := tt.Find("Volume")
@@ -529,7 +529,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 			t.Fatalf("popover not open: %v %q", a.volumeOpen.Peek(), tt.Texts())
 		}
 		img := tt.Image()
-		s := float32(img.Bounds().Dx()) / 1000
+		s := float32(img.Bounds().Dx()) / 760
 		cx := int((r.X + r.W/2) * s)
 		crop := image.Rect(cx-int(70*s), int((r.Y-240)*s), cx+int(70*s), int((r.Y+r.H+6)*s))
 		out := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))

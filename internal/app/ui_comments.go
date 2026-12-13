@@ -114,10 +114,18 @@ func (a *app) commentCount() int {
 // rollState is a count as it rolls from one value to another.
 type rollState struct{ n int }
 
-func rollCount(st *rollState, n int, text string, fg style.Color) {
-	st.n = n
-	ui.Text(text).Style(style.FontSize(13), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg)).
-		ContentTransition(ui.ContentTransition{Numeric: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}}})
+// 分页和换歌只刷新计数，不应重新挂载歌词或抢走输入框的焦点。
+func (a *app) commentBadge(fg style.Color) {
+	ui.DynamicOn(a.comments.rev.Get, func(int) {
+		n := a.commentCount()
+		a.tabCount.n = n
+		text := ""
+		if n > 0 {
+			text = count(n)
+		}
+		ui.Text(text).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true)).
+			ContentTransition(ui.ContentTransition{Numeric: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}}})
+	})
 }
 
 // rollLine is how far a character rolls, about a line of the tab's text.
@@ -163,7 +171,6 @@ func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 		cs.scroll = ui.NewScrollState()
 	}
 	scroll := ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll)
-	var end ui.Rect
 	scroll.Children(func() {
 		ui.Column().Style(style.Gap(2)).Children(func() {
 			for i := range cs.list {
@@ -172,7 +179,8 @@ func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 			if cs.loading {
 				commentSkeleton(npShimmer(), 2)
 			}
-			ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center))
+			foot.Children(func() {
 				switch {
 				case cs.loading:
 				case cs.err != "":
@@ -187,13 +195,17 @@ func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 					ui.Text(T("That's all the comments")).Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
 				}
 			})
-			end = ui.Box().Key("end").Style(style.Height(0)).Bounds()
+			// 刚挂载时尚无布局，等页脚进入预加载范围后再请求下一页。
+			if cs.more && !cs.loading && cs.err == "" {
+				near := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, c.Size().Get().Height, 0)})
+				ui.Watch(near.Get, func(visible, _ bool) {
+					if visible {
+						a.loadComments()
+					}
+				})
+			}
 		})
 	})
-	// The next page, once the foot is within a screen of coming into view.
-	if box := scroll.Bounds(); cs.more && !cs.loading && cs.err == "" && end.W > 0 && end.Y < box.Y+box.H*2 {
-		a.loadComments()
-	}
 }
 
 // commentBox is where the listener writes a comment.

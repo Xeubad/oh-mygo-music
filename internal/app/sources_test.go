@@ -315,8 +315,8 @@ func TestCommentsGoWithoutCapability(t *testing.T) {
 	if _, ok := tt.Find("Comments"); ok {
 		t.Error("a Comments tab without comments")
 	}
-	if a.npPane.Get() != paneQueue {
-		t.Errorf("on pane %d", a.npPane.Get())
+	if a.npPane.Peek() != paneLyrics || a.npDrawer.Peek() != paneQueue {
+		t.Errorf("pane=%d drawer=%d", a.npPane.Peek(), a.npDrawer.Peek())
 	}
 	if len(asked) > 0 {
 		t.Error("asked a source without comments for them")

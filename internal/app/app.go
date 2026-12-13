@@ -128,6 +128,7 @@ type playerState struct {
 
 	lastLyricsLen    int
 	lastLyricsLoaded bool
+	lastLyricsFailed bool
 	lastLyricsPtr    *lyrics.Line
 	lastQueueLen     int
 	lastOrderLen     int
@@ -165,6 +166,7 @@ func (a *app) initViewState() {
 	a.ps = newPlayerState()
 	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
 	a.lyricScroll = ui.NewScrollState()
+	a.lyricReading, a.lyricReadActivity = ui.NewSignal(false), ui.NewSignal(0)
 	a.pageRev = ui.NewSignal(0)
 	a.likesRev = ui.NewSignal(0)
 	a.shareRev, a.candidatesRev, a.tasksRev = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
@@ -174,6 +176,7 @@ func (a *app) initViewState() {
 	a.resourceCommentsOpen = ui.NewSignal(false)
 	a.signIn.open = ui.NewSignal(false)
 	a.nowPlaying = ui.NewSignal(false)
+	a.npDrawer = ui.NewSignal(0)
 	a.stagePanelOpen = ui.NewSignal(false)
 	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
@@ -224,8 +227,9 @@ func (a *app) syncPlayer() {
 	if len(lines) > 0 {
 		lptr = &lines[0]
 	}
-	if len(lines) != ps.lastLyricsLen || loaded != ps.lastLyricsLoaded || lptr != ps.lastLyricsPtr {
-		ps.lastLyricsLen, ps.lastLyricsLoaded, ps.lastLyricsPtr = len(lines), loaded, lptr
+	failed := pl.LyricsFailed()
+	if len(lines) != ps.lastLyricsLen || loaded != ps.lastLyricsLoaded || failed != ps.lastLyricsFailed || lptr != ps.lastLyricsPtr {
+		ps.lastLyricsLen, ps.lastLyricsLoaded, ps.lastLyricsFailed, ps.lastLyricsPtr = len(lines), loaded, failed, lptr
 		bump(ps.lyricsRev)
 	}
 
@@ -428,8 +432,13 @@ type app struct {
 	npStill                        *ui.Signal[bool]    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
 	npFrom                         ui.Rect             // the player bar's cover, which it grows out of
 	npPane                         *ui.Signal[int]     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
-	npPrevPane                     int                 // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	npDrawer                       *ui.Signal[int]
+	npWallReturn                   int
+	npWallFromPlaying              bool
+	npPrevPane                     int // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
 	lyricScroll                    *ui.ScrollState
+	lyricReading                   *ui.Signal[bool]
+	lyricReadActivity              *ui.Signal[int]
 
 	lyricAt         int
 	lyricTrack      string
@@ -447,7 +456,6 @@ type app struct {
 	queueButton     ui.Element
 	queueDrawer     queueViewState
 	queuePaneView   queueViewState
-	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
 	comments        commentState
 	tabCount        rollState // the count on the comments' tab, as it rolls
 
@@ -760,7 +768,6 @@ func Run() error {
 		signInOver:  new(atomic.Pointer[mygo.Window]),
 		settingText: map[string]*string{},
 		lyricAt:     -1,
-		queueAt:     -1,
 		cacheUsed:   -1,
 		logPath:     logPath,
 	}

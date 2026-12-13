@@ -120,7 +120,7 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 	})
 	ui.Watch(visible.Get, func(vis, _ bool) {
 		if !vis {
-			a.queueAt = -1
+			a.npDrawer.Set(0)
 			if a.mv.player != nil || a.mv.proxy != nil || a.mv.key != "" {
 				a.closeMV()
 			}
@@ -232,7 +232,7 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 		h := max(1, size.Get().Height)
 		switch ev.Kind {
 		case ui.PointerPress:
-			if ev.Button != 0 || !npOpen.Peek() || a.npPane.Peek() == paneWall || a.npPane.Peek() == paneMV {
+			if ev.Button != 0 || !npOpen.Peek() || (a.npPane.Peek() == paneWall || a.npPane.Peek() == paneWallGrid) || a.npPane.Peek() == paneMV {
 				return
 			}
 			pressing = true
@@ -285,6 +285,20 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 		ui.Show(visible.Get, func() {
 			// 切歌、切换页签或修改设置后校正一次，避免在绘制期间回写状态。
 			type paneState struct{ selected, available int }
+			ui.Watch(a.ps.track.Get, func(tr, _ *music.Track) {
+				if tr != nil && a.npDrawer.Peek() == paneComments && !a.trackLib(tr).can("comments") {
+					a.setNowPlayingDrawer(paneQueue)
+				}
+			})
+			ui.Watch(a.npPane.Get, func(pane, _ int) {
+				if tr := a.pl.Current(); tr != nil && (pane == paneQueue || pane == paneComments) {
+					a.npPane.Set(a.songReadingPane(tr))
+					if pane == paneComments && !a.trackLib(tr).can("comments") {
+						pane = paneQueue
+					}
+					a.setNowPlayingDrawer(pane)
+				}
+			})
 			ui.Watch(func() paneState {
 				a.settingsRev.Get()
 				pane := a.npPane.Get()
@@ -347,7 +361,7 @@ func (a *app) npFromRect(w, h float32) ui.Rect {
 		return a.npFrom
 	}
 	// 尚未点过小封面时也要落在底栏中线。
-	return ui.Rect{X: sidebarWidth + 24, Y: h - (playerBarHeight+48)/2, W: 48, H: 48}
+	return ui.Rect{X: 20, Y: h - (playerBarHeight+48)/2, W: 48, H: 48}
 }
 
 // npMorph moves e, a cover of Now Playing, out of the player bar's cover
@@ -433,12 +447,15 @@ func (a *app) nowPlayingView(pane int, video bool) {
 	if tr == nil && a.wallBrowse == nil {
 		return
 	}
+	if pane == paneWallGrid && tr != nil {
+		a.queueWall(w)
+		return
+	}
 	if tr == nil {
-		// 还没在播放：浏览墙自己铺满，不画封面、页签和播控。
-		root := ui.Box().Key("now-playing").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Background(mygostyle.Hex("#0b0b0d")), mygostyle.TextColor(white))
+		root := ui.Box().Key("now-playing").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(playerBarHeight), mygostyle.Background(mygostyle.Hex("#0b0b0d")), mygostyle.TextColor(white))
 		pointerIn := ui.NewSignal(false)
 		root.OnHover(pointerIn.Set)
-		root.Children(func() { a.wallPane(nil, nil, white, w, h, pointerIn) })
+		root.Children(func() { a.wallPane(nil, nil, white, w, h-playerBarHeight, pointerIn) })
 		return
 	}
 	art := a.art.watch(sized(tr.Album.ImageURL, 600), true)
@@ -448,7 +465,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 	if art == nil && tr.Album.ImageURL != "" {
 		shown = a.npArt
 	}
-	if pane == paneStage && (art == nil || art.failed) {
+	if (pane == paneStage || regularPlayingPane(pane)) && (art == nil || art.failed) {
 		// 封面刚切换时不要用上一首的强调色冒充本曲的本地配色。
 		shown = nil
 	}
@@ -484,6 +501,15 @@ func (a *app) nowPlayingView(pane int, video bool) {
 
 	// Near the bar, the card is only its cover, the rest gone clear.
 	bg := mygostyle.Hex("#0b0b0d")
+	bottom := float32(0)
+	regular := regularPlayingPane(pane)
+	if regular || pane == paneWall {
+		bottom = playerBarHeight
+		h -= bottom
+	}
+	if regular {
+		bg = mygostyle.Hex("#141618")
+	}
 	readingStage := pane == paneStage && (a.stageStyleFor(tr) == "fume" || a.stageStyleFor(tr) == "cadenza") && !a.settings.Fog
 	if readingStage {
 		bg = tint.Mix(bg, 0.84)
@@ -497,7 +523,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 		}
 		return bg
 	}
-	root := ui.Box().Key("now-playing").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Background(background), mygostyle.TextColor(white))
+	root := ui.Box().Key("now-playing").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(bottom), mygostyle.Background(background), mygostyle.TextColor(white))
 	// The pointer is over the view whenever it is in the window.
 	pointerIn := ui.NewSignal(false)
 	root.OnHover(pointerIn.Set)
@@ -510,10 +536,14 @@ func (a *app) nowPlayingView(pane int, video bool) {
 		// Its colors bloom out of the bar's cover as it opens.
 		bloom := ui.Box().Key("bloom").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true)
 		bloom.Style(ui.LiveOpacity(func() float32 {
-			if a.npStill.Get() {
-				return 1
+			opacity := float32(1)
+			if regular {
+				opacity = 0.24
 			}
-			return smoothstep(0.05, 0.55, a.npT.Get())
+			if a.npStill.Get() {
+				return opacity
+			}
+			return opacity * smoothstep(0.05, 0.55, a.npT.Get())
 		}),
 			ui.LivePose(func() mygostyle.Transform {
 				t := a.npT.Get()
@@ -556,7 +586,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 				return
 			}
 			// 减少透明度时，模糊材质会填充系统主题底色，盖掉沉浸页的深色封面背景。
-			useMaterial := !c.Preferences().ReduceTransparency && pane != paneWall
+			useMaterial := !regular && !c.Preferences().ReduceTransparency && pane != paneWall
 			if pane == paneStage && a.settings.CoverBackdrop {
 				// 舞台每拍都要重绘，用封面缓存里的模糊图；无封面的渐变本身就是平滑的。
 				useMaterial = false
@@ -678,9 +708,6 @@ func (a *app) availablePane(tr *music.Track, pane int) int {
 		return pane
 	}
 	episode := tr.ShowID != ""
-	if pane == paneComments && !a.trackLib(tr).can("comments") {
-		return a.upNextPane()
-	}
 	if pane == paneMV && (!a.settings.MVBackground || episode) {
 		pane = a.lyricsPaneChosen()
 	}
@@ -691,8 +718,8 @@ func (a *app) availablePane(tr *music.Track, pane int) int {
 		return pane
 	}
 	switch {
-	case pane == paneWall:
-		return paneQueue
+	case pane == paneWall || pane == paneWallGrid:
+		return paneShow
 	case pane == paneStage || pane == paneLyrics && !a.trackLib(tr).can("lyrics"):
 		if a.captionsOn() && a.captionsShown() {
 			return paneCaptions
@@ -704,15 +731,19 @@ func (a *app) availablePane(tr *music.Track, pane int) int {
 	return pane
 }
 
+func regularPlayingPane(pane int) bool {
+	return pane != paneStage && pane != paneMV && pane != paneWall && pane != paneWallGrid
+}
+
+// 律动和 MV 自带播控，其余页面共用底栏。
+func (a *app) usesPlayerBar() bool {
+	pane := a.npPane.Get()
+	return !a.nowPlaying.Get() || a.ps.track.Get() == nil || (pane != paneStage && pane != paneMV)
+}
+
 func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool]) {
-	pl := a.pl
 	a.commentsFor(tr)
-	if pane != paneQueue {
-		a.queueAt = -1
-	}
 	if pane != paneWall {
-		// 离开墙时收起大卡和未完成的动画，回来重新从当前歌铺开。
-		// 帧时钟也归零，别把离开的时长当成一帧算进镜头。
 		ws := &a.wallState
 		ws.expanded, ws.drag, ws.hover = false, nil, wallRef{}
 		ws.anims, ws.followNow, ws.last = nil, false, time.Time{}
@@ -720,158 +751,133 @@ func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork
 		ws.lyricAt, ws.lyricSeen, ws.exits = time.Time{}, false, nil
 		ws.lyricCur, ws.lyricPrev = -1, -1
 	}
-	// MV 是独立页签：只有选中它时，视频才成为主体。
-	if pane == paneMV {
+	switch pane {
+	case paneMV:
 		a.mvBody(tr, accent, w, h, pointerIn, video)
-		return
+	case paneStage:
+		if !a.mountWebStage(tr, w) {
+			ui.Column().Key("native-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
+				Children(func() { a.stage(tr, accent) })
+		}
+		// 首帧遮罩期间不让辅助技术提前找到背景里的播控。
+		if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
+			a.stageControlLayers(tr, art, accent, w)
+		}
+	case paneWall:
+		a.wallPane(tr, art, accent, w, h, pointerIn)
+	default:
+		a.songPlayingView(pane, tr, art, accent, w, h)
 	}
-	{
-		webStage := pane == paneStage && a.mountWebStage(tr, w)
-		if pane == paneStage {
-			if !webStage {
-				ui.Column().Key("native-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
-					Children(func() { a.stage(tr, accent) })
+}
+
+func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32) {
+	coverVisible := func() bool { return w >= 720 && h >= 310 && (w >= 1050 || a.npDrawer.Get() == 0) }
+	pad := max(24, w*0.09)
+	coverSize := min(w*0.26, h*0.47, 340)
+	top := max(topBar(), 62)
+	bar := ui.Current().TitleBar().Get()
+	bodyPane := pane
+	if pane == paneQueue || pane == paneComments {
+		bodyPane = a.songReadingPane(tr)
+	}
+	ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(top), mygostyle.Padding(0, max(20, bar.Right+12), 0, max(20, bar.Left+12)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).DragWindow().Children(func() {
+		iconButton(iconDown, 19, white.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
+		a.playSourceBar()
+		ui.Spacer()
+		fb := a.pl.Feedback()
+		if fb.Failure == "" {
+			outcome := a.playbackOutcomeText(tr, a.pl.Stream(), fb)
+			if outcome != "" {
+				a.playbackDetailsTrigger("np", tr, fb, white.Alpha(0.8), white.Alpha(0.08), outcome, true, true, false)
 			}
-			// 首帧遮罩期间先不建播控，避免加载页后面的控件被无窗口测试和辅助技术先看到。
-			if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
-				a.stageControlLayers(tr, art, accent, w)
+		}
+		a.voiceButton("np", white.Alpha(0.8), true, false)
+		for _, tab := range a.npTabs() {
+			if tab.pane == paneQueue || tab.pane == paneComments || tab.pane == paneLyrics && tr.ShowID == "" {
+				continue
 			}
-			return
+			pillButton(nil, tab.label, white.Alpha(0.08), white.Alpha(0.88)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
 		}
-		// 墙的关闭条在墙之后绘制，普通播放页保留顶部的布局占位。
-		if pane != paneWall {
-			a.npClose(pointerIn, false)
+		if bodyPane == paneLyrics {
+			a.lyricDisplayButton(tr)
+			a.lyricTimingButton(tr)
 		}
-		if pane == paneWall {
-			// The wall takes the whole view too, under the song playing.
-			a.wallPane(tr, art, accent, w, h, pointerIn)
-			return
+		if a.trackLib(tr).can("comments") {
+			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+				ink := white.Alpha(0.82)
+				if drawer == paneComments {
+					ink = darkPalette.accent
+				}
+				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.Width(80), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
+				comments.Children(func() {
+					ui.Icon(iconComment).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
+					a.commentBadge(ink)
+				})
+				comments.OnClick(func() { a.choosePane(paneComments) })
+			})
 		}
-		side := float32(math.Min(float64(w)*0.36, 440))
-		// The cover leaves room above it for the tabs, starting as far
-		// under them as the wall's song does.
-		coverSize := max(96, min(side, h-414))
-		// The column is as wide as the cover, for the cover, what plays
-		// and the tabs over it to start at one edge, but wide enough for
-		// the controls.
-		side = max(coverSize, 280)
-		padX := npSideX(w)
-		a.npRise(reveal(npTabsRow(w), pointerIn), 0).Children(func() {
-			a.paneTabs()
-			if tr.ShowID == "" {
-				a.lyricDisplayButton(tr)
-				a.lyricTimingButton(tr)
-			}
-		})
-		ui.Row().Style(mygostyle.Grow(1), mygostyle.Padding(0, padX, 44, padX), mygostyle.Gap(72), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-			ui.Column().Style(mygostyle.Width(side), mygostyle.Gap(0)).Children(func() {
-				// The column sits in the middle of its room, but never
-				// closer to the tabs than npCoverTop: what shows only at
-				// times, such as the radio's chip over the title, would
-				// lift the cover up against them, so it pushes the
-				// controls down into the room under them instead.
-				ui.Box().Key("over-cover").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinHeight(npCoverTop))
-				// The cover flies out of the bar's as Now Playing opens.
-				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize), mygostyle.AlignSelf(mygostyle.Start))).Children(func() {
-					if w >= 960 && coverSize >= 236 {
-						sleeveRecord(coverSize, 46)
-					}
+	})
+	ui.Row().Key("np-reading").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Align(mygostyle.Stretch)).Children(func() {
+		ui.Show(coverVisible, func() {
+			ui.Column().Key("np-cover-column").Style(mygostyle.Width(w*0.35), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 40, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
+				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize))).Children(func() {
 					a.npCover(func() *artwork { return art }, func() float32 { return coverSize }, func() mygostyle.Color { return accent })
 				})
-
-				// 播控直接排在封面下方，保留整列宽度给歌名与进度。
-				ctrl := a.npRise(ui.Column().Key("np-controls").Style(mygostyle.Margin(20, 0, 0, 0)), 1)
-				ctrl.Children(func() {
-					ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center), mygostyle.Margin(0, 0, 12, 0)).Children(func() {
-						ui.Column().Style(mygostyle.Grow(1), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
-							ui.DynamicOn(a.ps.radio.Get, func(r string) {
-								if r != "" {
-									a.radioChip(r)
-								}
-							})
-							ui.Text(tr.Name).Style(mygostyle.FontSize(23), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.3), mygostyle.SingleLine(true))
-							a.artistLinks(tr, white.Alpha(0.65), white, true).Style(mygostyle.FontSize(14.5), mygostyle.SingleLine(true))
+				a.npRise(ui.Row().Key("np-credit").Style(mygostyle.Width(coverSize), mygostyle.Align(mygostyle.Center), mygostyle.Gap(3), mygostyle.Margin(18, 0, 0, 0)), 1).Children(func() {
+					ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+						ui.DynamicOn(a.ps.radio.Get, func(r string) {
+							if r != "" {
+								a.radioChip(r)
+							}
 						})
-						a.likeButton(tr, 21, white.Alpha(0.75))
-						a.saveCoverButton("np-save-cover", tr, 21, white.Alpha(0.75))
-						a.songMenu(tr, 21, white.Alpha(0.75)).Style(mygostyle.Margin(0, -8, 0, 0))
+						playbackTitleRow(tr.Name, 24, white, darkPalette)
+						ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
+							a.artistLinks(tr, white.Alpha(0.75), white, true).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
+						})
 					})
-					a.scrubber(&a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, accent.Mix(white, 0.35))
-					// As tall with the quality's badge as without it: the badge goes
-					// while the next song loads, and the column would move with it.
-					ui.Row().Style(mygostyle.Height(16), mygostyle.Align(mygostyle.Center)).Children(func() {
-						ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
-						ui.Spacer()
-						fb := pl.Feedback()
-						a.syncPlaybackDetailsState(tr, fb)
-						if fb.Failure != "" || fb.Stage != "" || pl.Loading() {
-							sub, isErr := a.playbackStatusText(fb)
-							fg, bg := white.Alpha(0.85), white.Alpha(0.12)
-							if isErr {
-								fg, bg = mygostyle.Hex("#f5d58a"), mygostyle.Hex("#f5d58a").Alpha(0.16)
-							}
-							a.playbackDetailsTrigger("np", tr, fb, fg, bg, sub, false, true, true)
-							a.playbackSwitchButton(tr, fb, fg, bg)
-							a.alternativeButton(tr, fb, fg, bg)
-						} else if st := pl.Stream(); st != nil {
-							if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
-								fg, bg := white.Alpha(0.75), white.Alpha(0.1)
-								if st.Quality == "lossless" || st.Type == "flac" || st.Type == "wav" {
-									fg, bg = mygostyle.Hex("#f5d58a"), mygostyle.Transparent
-								}
-								a.playbackDetailsTrigger("np", tr, fb, fg, bg, outcome, false, true, true)
-							}
-						}
-						ui.Spacer()
-						ui.Text(func() string {
-							if a.ps.loading.Get() && pl.Feedback().Stage == "" {
-								return T("Buffering…")
-							}
-							return "-" + clock(a.ps.dur.Get()-a.ps.pos.Get())
-						}).Style(mygostyle.FontSize(11), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(white.Alpha(0.55)))
-					})
-					ui.Box().Style(mygostyle.Margin(10, 0, 12, 0)).Children(func() {
-						a.transport(white, white.Alpha(0.65), accent, 27)
-					})
-					// 窄窗口下音量、倍速、音色、定时放不进一行：换行，别画到卡片外面。
-					ui.Row().Style(mygostyle.Wrap(true), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
-						a.volumeSlider(white.Alpha(0.75), white.Alpha(0.18), min(168, side-172))
-						a.speedButton("np", white.Alpha(0.75), true, true)
-						a.voiceButton("np", white.Alpha(0.75), true, true)
-						a.sleepTimerButton("np", white.Alpha(0.75), true, true)
-					})
-				})
-				ui.Box().Key("under-controls").Style(mygostyle.Grow(1), mygostyle.Basis(0))
-			})
-
-			content := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0))
-			a.npRise(content, 2)
-			content.Children(func() {
-				// The pane starts where the cover does as tall as its room,
-				// below the tabs, which start level with the pane's top: they
-				// come and go with the pointer, so they sit out of the flow,
-				// never over it. In a tall window, where the cover sinks into
-				// the middle of its column, the pane stays up there: level
-				// with the cover, it left the top of the window empty, cutting
-				// off the lines before the one sung.
-				ui.Box().Style(mygostyle.Height(npCoverTop))
-				a.npZoomFusion(pane, func() {
-					switch pane {
-					case paneLyrics:
-						a.lyricsPane(tr, h)
-					case paneComments:
-						a.commentsPane(tr)
-					case paneShow:
-						a.showPane(tr)
-					case paneCaptions:
-						a.captionsPane(tr)
-					default:
-						a.queuePane()
-					}
+					a.likeButton(tr, 19, white.Alpha(0.8))
 				})
 			})
 		})
+		content := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip), mygostyle.Padding(0, 16, 0, 0), mygostyle.PaddingLeft(func() float32 {
+			if coverVisible() {
+				if a.npDrawer.Get() != 0 {
+					return 32
+				}
+				return w * 0.085
+			}
+			return 20
+		}))
+		a.npRise(content, 2).Children(func() {
+			ui.Show(func() bool { return !coverVisible() }, func() {
+				ui.DynamicOn(a.ps.radio.Get, func(r string) {
+					if r != "" {
+						a.radioChip(r)
+					}
+				})
+			})
+			switch bodyPane {
+			case paneShow:
+				a.showPane(tr)
+			case paneCaptions:
+				a.captionsPane(tr)
+			default:
+				a.lyricsPane(tr, h-top)
+			}
+		})
+		ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+			if drawer != 0 {
+				a.nowPlayingDrawer(tr, drawer, w)
+			}
+		})
+	})
+}
+
+func (a *app) songReadingPane(tr *music.Track) int {
+	if tr.ShowID != "" {
+		return a.availablePane(tr, paneLyrics)
 	}
+	return paneLyrics
 }
 
 // mvBody 是 MV 开启时的正文：歌词居中单列，底部一条纯色控制条。
@@ -975,15 +981,6 @@ func npSideX(w float32) float32 {
 // under it to start below it.
 const npTabsHeight = 32
 
-// npCoverTop is how far under the strip along the top Now Playing's cover
-// starts, at the least, and the pane beside it: clear of the tabs over
-// them. It is where the cover starts as tall as its room.
-const npCoverTop = npTabsHeight + 22
-
-// npTabsRow is the row of Now Playing's tabs, in the same place for every
-// pane, so that they stay put going from one to another: at the top, level
-// with the cover's left. They start from the left, so that only the last,
-// the comments, moves as its count changes.
 // npClose 是顶部的拖动条和关闭按钮：overlay 时绝对定位，浮在铺满整窗的
 // 墙上面，不占布局；否则占住顶部一行，让下面的内容从它下面开始。
 func (a *app) npClose(pointerIn *ui.Signal[bool], overlay bool) {
@@ -1025,7 +1022,6 @@ func npTabsRow(w float32) ui.Element {
 }
 
 func npTabsRowAt(w, top float32) ui.Element {
-	// 整行浮在正文之上：待播清单的二级菜单挂在页签下面，不能被后面的列表盖住。
 	return ui.Row().Key("tabs").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(npSideX(w)), mygostyle.Height(npTabsHeight), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
 }
 
@@ -1061,6 +1057,7 @@ const (
 	paneCaptions
 	paneWall
 	paneMV
+	paneWallGrid
 )
 
 // npTab is a tab of Now Playing: its pane, and what it says.
@@ -1090,8 +1087,6 @@ func (a *app) npTabs() []npTab {
 		if a.settings.MVBackground {
 			tabs = append(tabs, npTab{paneMV, T("MV")})
 		}
-		// 待播清单和海报墙合并成一个页签：墙是待播清单的第二种模式，
-		// 不再单独占一格，页签数量也不随墙模式变化。
 		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	}
 	if tr != nil && a.trackLib(tr).can("comments") {
@@ -1146,7 +1141,6 @@ func (a *app) paneTabs() {
 	pane := a.npPane.Peek()
 	selected := 0
 	for i, t := range tabs {
-		// 墙模式没有自己的页签，高亮仍停在待播清单那一格。
 		if t.pane == pane || (t.pane == paneQueue && pane == paneWall) {
 			selected = i
 			break
@@ -1200,21 +1194,11 @@ func (a *app) paneTabs() {
 				}
 			}
 			seg.Children(func() {
-				if tab.pane != paneComments {
-					ui.Text(tab.label).Style(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(fg), mygostyle.SingleLine(true))
-					return
+				ui.Text(tab.label).Style(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(fg), mygostyle.SingleLine(true))
+				if tab.pane == paneComments {
+					a.commentBadge(fg)
 				}
-				n, text := a.commentCount(), ""
-				if n > 0 {
-					text = " " + count(n)
-				}
-				ui.Text(tab.label).Style(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(fg))
-				rollCount(&a.tabCount, n, text, fg)
 			})
-			// 待播清单合并了墙：悬停这一格，在它下面浮出两种模式。
-			if tab.pane == paneQueue {
-				a.upNextModes(seg, segW)
-			}
 			seg.OnClick(func() {
 				a.choosePane(tab.pane)
 			})
@@ -1222,134 +1206,28 @@ func (a *app) paneTabs() {
 	})
 }
 
-// npModeKey keys a mode of the Up Next tab's menu.
-type npModeKey int
-
-// npModeMenuHeight is how tall the Up Next tab's menu is, for the pointer
-// going off the tab onto it to keep it open.
-const npModeMenuHeight = 2*28 + 2 + 8
-
-// upNextModes floats the Up Next tab's two modes, the list and the wall,
-// under it, the one showing checked. It goes over the pane as an overlay:
-// the pane's own list would take the pointer after the tab and cover the
-// menu. The menu counts as part of the tab, so the pointer going from one
-// to the other keeps it open.
-func (a *app) upNextModes(seg ui.Element, width float32) {
-	c := ui.Current()
-	open := ui.NewSignal(false)
-	var cancel func()
-	// 跨过按钮和浮层之间的缝隙时，允许指针进入菜单。
-	stayOpen := func(in bool) {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-		if in {
-			open.Set(true)
-		} else {
-			cancel = c.After(120*time.Millisecond, func() { open.Set(false) })
-		}
-	}
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
-		}
-	})
-	seg.OnHover(stayOpen)
-	ui.Show(open, func() {
-		at := seg.Bounds()
-		// 菜单按两种模式里更长的文字取宽，别把「列表模式」截成「List mo…」。
-		modeW := width
-		for _, label := range []string{T("List mode"), T("Wall mode")} {
-			tw := c.ShapeText(label, mygostyle.Of(mygostyle.FontSize(12.5), mygostyle.FontWeight(600)), 0).Width
-			modeW = max(modeW, tw+60) // 模式图标 14 + 两处间距 12 + 打勾 13 + 左右内边距 16，再留一点余量
-		}
-		ui.Overlay(func() {
-			iconInk, textInk, checkInk := white.Alpha(0.7), white.Alpha(0.86), white
-			edge, hover := white.Alpha(0.14), white.Alpha(0.14)
-			menu := ui.Column().Key("np-modes").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(at.X-2), mygostyle.Top(at.Y+24), mygostyle.Width(modeW+8), mygostyle.Padding(4), mygostyle.Gap(1), mygostyle.Radius(12), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -10, Color: mygostyle.RGBA(0, 0, 0, 0.45)}))
-			if a.stageChromeLight() {
-				ink := a.stagePalette.ink
-				iconInk, textInk, checkInk = ink.secondary, ink.primary, ink.primary
-				edge, hover = ink.primary.Alpha(0.14), ink.primary.Alpha(0.09)
-				menu.Style(mygostyle.Background(ink.bg))
-			} else {
-				menu.Material(forcedGlass{})
-			}
-			menu.OnHover(stayOpen).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(edge))
-			menu.Children(func() {
-				for _, m := range []struct {
-					pane  int
-					label string
-					icon  *ui.SVG
-				}{
-					{paneQueue, T("List mode"), iconQueue},
-					{paneWall, T("Wall mode"), iconWall},
-				} {
-					pane, label, icon := m.pane, m.label, m.icon
-					hot := ui.NewSignal(false)
-					row := ui.ButtonBase().Key(npModeKey(pane)).Style(mygostyle.Height(28), mygostyle.Padding(0, 8), mygostyle.Radius(8), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).FocusRing(false).OnHover(hot.Set)
-					row.Style(mygostyle.Background(ui.AnimateColorTo(func() mygostyle.Color {
-						if hot.Get() {
-							return hover
-						}
-						return mygostyle.Transparent
-					}, ui.Animation{Duration: 120 * time.Millisecond}).Get))
-					chosen := a.npPane.Peek() == pane
-					row.Children(func() {
-						// 两种模式都带自己的图标；打勾留在选中项的右边。
-						ui.Icon(icon).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.TextColor(iconInk))
-						ui.Text(label).Style(mygostyle.FontSize(12.5), mygostyle.FontWeight(600), mygostyle.TextColor(textInk), mygostyle.SingleLine(true))
-						if chosen {
-							ui.Icon(iconCheck).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.TextColor(checkInk))
-						}
-					})
-					row.OnClick(func() {
-						open.Set(false)
-						a.chooseUpNext(pane)
-					})
-				}
-			})
-		})
-	})
-}
-
-// choosePane shows pane i in Now Playing, remembering lyrics or the stage,
-// whichever was chosen, for the next song.
+// 打开待播或评论时保留正在阅读的歌词、简介或字幕。
 func (a *app) choosePane(i int) {
-	// 待播清单按上次记下的模式打开：选过墙就直接进墙。
-	if i == paneQueue {
-		i = a.upNextPane()
+	if i == paneQueue || i == paneComments {
+		tr := a.pl.Current()
+		if tr == nil || i == paneComments && !a.trackLib(tr).can("comments") {
+			return
+		}
+		if !regularPlayingPane(a.npPane.Peek()) {
+			a.npPane.Set(a.songReadingPane(tr))
+		}
+		a.toggleNowPlayingDrawer(i)
+		return
 	}
 	if i == paneStage {
 		a.stageControls.wake = true
 	}
+	a.npDrawer.Set(0)
 	a.npPane.Set(i)
 	if (i == paneLyrics || i == paneStage) && a.settings.LyricsStage != (i == paneStage) {
 		a.settings.LyricsStage = i == paneStage
 		a.settings.save()
 	}
-}
-
-// upNextPane 是「待播清单」该进的模式：记住上次选的墙或列表；播客没有
-// 墙，只能看列表。
-func (a *app) upNextPane() int {
-	if a.settings.WallMode {
-		if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
-			return paneWall
-		}
-	}
-	return paneQueue
-}
-
-// chooseUpNext 从二级菜单选待播清单的模式，并记住它：下次点页签照这个
-// 模式打开。选列表也要记，否则关不掉墙的默认。
-func (a *app) chooseUpNext(pane int) {
-	if a.settings.WallMode != (pane == paneWall) {
-		a.settings.WallMode = pane == paneWall
-		a.settings.save()
-	}
-	a.npPane.Set(pane)
 }
 
 // radioChip says which radio plays, over the title: a click on it, or on
@@ -1479,6 +1357,18 @@ func wordNextWait(words []lyrics.Word, pos time.Duration) time.Duration {
 }
 
 func (a *app) lyricsPane(tr *music.Track, h float32) {
+	reading, activity := a.lyricReading, a.lyricReadActivity
+	type readingState struct {
+		reading, playing bool
+		activity         int
+	}
+	ui.Watch(func() readingState {
+		return readingState{reading.Get(), a.ps.playing.Get(), activity.Get()}
+	}, func(state, _ readingState) {
+		if state.reading && state.playing {
+			ui.OnCleanup(ui.Current().After(5*time.Second, func() { reading.Set(false) }))
+		}
+	})
 	// 歌词逐句推进，靠定时信号让这一块重建，替代旧版每帧重跑视图。
 	tick := ui.NewSignal(0)
 	ui.Dynamic(func() {
@@ -1486,6 +1376,9 @@ func (a *app) lyricsPane(tr *music.Track, h float32) {
 		a.ps.lyricsRev.Get()
 		a.ps.seekRev.Get()
 		a.ps.playing.Get()
+		if a.settings.HotComments {
+			a.comments.rev.Get()
+		}
 		a.lyricsPaneView(tr, h, tick)
 	})
 }
@@ -1500,7 +1393,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 		if loaded {
 			col.Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
-		dim, _, quietWait := a.quietShown(tr, lines, loaded)
+		dim, _, quietWait := a.quietShown(tr, lines, loaded && !pl.LyricsFailed())
 		scheduleIn(tick, quietWait)
 		quietUnder(col, dim)
 		col.Children(func() {
@@ -1508,31 +1401,73 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 				lyricsSkeleton(npShimmer())
 				return
 			}
-			ui.Text(T("No lyrics. Enjoy the music.")).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700), mygostyle.TextColor(white.Alpha(0.4)))
+			if pl.LyricsFailed() {
+				ui.Text(T("Couldn't load lyrics")).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700))
+				ui.Text(T("You can keep listening and try again.")).Style(mygostyle.FontSize(13), mygostyle.TextColor(white.Alpha(0.72)))
+				pillButton(nil, T("Retry"), white.Alpha(0.14), white).Key("retry-lyrics").Label(T("Retry")).Style(mygostyle.Margin(12, 0, 0, 0)).OnClick(pl.ReloadLyrics)
+				return
+			}
+			label := T("No lyrics")
+			if _, version := playbackTitle(tr.Name); version == "Instrumental" || version == "\u4f34\u594f" || version == "\u94a2\u7434\u7248" {
+				label = T("No lyrics. Enjoy the music.")
+			}
+			ui.Text(label).Style(mygostyle.FontSize(24), mygostyle.FontWeight(700), mygostyle.TextColor(white.Alpha(0.65)))
+			ui.Text(tr.Name).Tooltip(tr.Name).Style(mygostyle.FontSize(13), mygostyle.TextColor(white.Alpha(0.65)), mygostyle.SingleLine(true))
 		})
 		a.quietCard(dim, h*0.18)
 		return
 	}
 	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
-	// 下一句开始时重建，静止时也不用一直刷帧。
 	if pl.Playing() && cur+1 < len(lines) {
-		scheduleIn(tick, lines[cur+1].At-pos+20*time.Millisecond)
+		next := lines[cur+1].At
+		if cur >= 0 && next-lines[cur].End > 4*time.Second && pos < lines[cur].End+time.Second {
+			next = lines[cur].End + time.Second
+		}
+		scheduleIn(tick, time.Duration(float64(next-pos)/max(0.5, pl.Speed()))+20*time.Millisecond)
+	}
+	interlude := cur < 0 || cur+1 < len(lines) && pos >= lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second
+	if interlude {
+		cur++
 	}
 	if key := tr.Source + "\x00" + tr.ID; a.lyricTrack != key {
 		a.lyricTrack, a.lyricAt = key, -2
 		a.lyricScroll = ui.NewScrollState()
+		a.lyricReading.Set(false)
 	}
-
-	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.Padding(0, 8, h*0.5, 0)).TrackScroll(a.lyricScroll)
+	reading := a.lyricReading
+	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(h*0.32, 8, h*0.64, 0)).TrackScroll(a.lyricScroll).Label(T("Lyrics")).Focusable()
+	read := func() {
+		a.lyricAt = -2
+		reading.Set(true)
+		bump(a.lyricReadActivity)
+	}
+	scroll.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY != 0 {
+			read()
+		}
+		return false
+	}).OnKey(func(ev ui.KeyEvent) bool {
+		switch ev.Key {
+		case ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown, ui.KeyHome, ui.KeyEnd:
+			read()
+		}
+		return false
+	})
 	dim, quiet, quietWait := a.quietShown(tr, lines, loaded)
 	scheduleIn(tick, quietWait)
 	if dim > 0.98 {
-		// Under the hot comment, gone, not drawn faint.
 		scroll.Style(mygostyle.Opacity(0)).IgnoreInput(true)
 	}
 	defer a.quietCard(dim, h*0.18)
-	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{size: 30, weight: 650, lineHeight: 1.3, shadow: a.mvShown(), lyricTiming: true}, func() bool { return quiet }, nil)
+	font := min(float32(32), max(22, ui.Current().Size().Get().Width*0.026))
+	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{size: font, weight: 700, lineHeight: 1.25, shadow: a.mvShown(), lyricTiming: true, interlude: interlude, reading: reading}, func() bool { return quiet }, nil)
+	ui.Show(reading.Get, func() {
+		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(16), mygostyle.Left(18)).Children(func() {
+			label := T("Back to Current Line")
+			pillButton(iconTarget, label, mygostyle.Hex("#2a2d32"), white).Key("follow-lyrics").Label(label).OnClick(func() { reading.Set(false) })
+		})
+	})
 }
 
 // linesStyle is how timedLines sets its lines: the size, weight and
@@ -1544,6 +1479,8 @@ type linesStyle struct {
 	quiet       bool
 	shadow      bool
 	lyricTiming bool // 播客字幕复用此视图，但不能套用歌曲歌词偏移。
+	interlude   bool
+	reading     *ui.Signal[bool]
 }
 
 // timedLines fills scroll with lines that follow the track playing at
@@ -1554,7 +1491,9 @@ type linesStyle struct {
 func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn func() int, st linesStyle, quietFn func() bool, foot func()) {
 	c := ui.Current()
 	pl := a.pl
-	lineEls := map[int]ui.Element{}
+	lineEls := map[int]*ui.Element{}
+	var scrollRef ui.Element
+	scroll.Ref(&scrollRef)
 
 	indices := ui.NewMemoFunc(func() []int {
 		n := len(linesFn())
@@ -1567,14 +1506,14 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 
 	// Scroll active line to a third of the way down when cur changes.
 	scrollToCur := func(cur int) bool {
-		box := scroll.Bounds()
+		box := scrollRef.LayoutBounds()
 		if box.H <= 0 {
 			return false
 		}
 		target := float32(0)
 		if cur >= 0 {
-			el, ok := lineEls[cur]
-			if !ok || !el.Valid() {
+			el := lineEls[cur]
+			if el == nil || !el.Valid() {
 				return false
 			}
 			lb := el.LayoutBounds()
@@ -1582,7 +1521,7 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 				return false
 			}
 			y := ui.Untrack(a.lyricScroll.Y)
-			target = lb.Y - box.Y + y - box.H*0.3
+			target = lb.Y + lb.H/2 - box.Y + y - box.H*0.355
 		}
 		maxY := ui.Untrack(a.lyricScroll.MaxY)
 		target = min(max(0, target), maxY)
@@ -1591,33 +1530,18 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 		return true
 	}
 
-	retry := ui.NewSignal(0).OwnedWrite()
-	ui.Watch(func() struct {
-		cur   int
-		n     int
-		retry int
-	} {
-		return struct {
-			cur   int
-			n     int
-			retry int
-		}{curFn(), len(linesFn()), retry.Get()}
-	}, func(s, _ struct {
-		cur   int
-		n     int
-		retry int
-	}) {
-		if s.cur == a.lyricAt && a.lyricAt != -2 {
+	type readingPosition struct {
+		cur, count, drawer int
+		reading            bool
+	}
+	ui.Watch(func() readingPosition {
+		return readingPosition{curFn(), len(linesFn()), a.npDrawer.Get(), st.reading != nil && st.reading.Get()}
+	}, func(next, prev readingPosition) {
+		if next.reading || next.cur == a.lyricAt && next.drawer == prev.drawer {
 			return
 		}
-		if !scrollToCur(s.cur) {
-			// Not laid out yet: try again on the next frame.
-			loop := ui.OnFrame(func(f ui.Frame) bool {
-				if scrollToCur(s.cur) {
-					return false
-				}
-				return true
-			})
+		if !scrollToCur(next.cur) {
+			loop := ui.OnFrame(func(ui.Frame) bool { return !scrollToCur(next.cur) })
 			ui.OnCleanup(loop.Stop)
 		}
 	})
@@ -1649,6 +1573,9 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					al := float32(0.36)
 					if on.Get() {
 						al = 1
+						if st.interlude {
+							al = 0.68
+						}
 					} else if hovered.Get() {
 						al = 0.55
 					} else if distance := abs32(float32(curFn() - i)); curFn() >= 0 && distance <= 2 {
@@ -1672,11 +1599,13 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					mygostyle.Origin(0, 0.5),
 					ui.LivePose(ui.AnimatedPose{Scale: scale}),
 				).FocusRing(false).Label(l.Text).OnHover(func(in bool) { hovered.Set(in) })
-				lineEls[i] = line
+				el := new(ui.Element)
+				line.Ref(el)
+				lineEls[i] = el
 				ui.OnCleanup(func() { delete(lineEls, i) })
 
 				line.Children(func() {
-					if st.lyricTiming {
+					if st.lyricTiming && !st.interlude {
 						ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(16), mygostyle.Width(3), mygostyle.Height(25), mygostyle.Radius(2), mygostyle.Background(darkPalette.accent), ui.LiveOpacity(func() float32 { return b2f(on.Get()) * alpha.Get() })).PassThrough(true)
 					}
 					// The line fades at paint time without rebuilding styles.
@@ -1749,6 +1678,8 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 				})
 				line.OnClick(func() {
 					if st.lyricTiming {
+						a.lyricAt = -2
+						st.reading.Set(false)
 						a.seekLyric(l.At)
 					} else {
 						pl.Seek(l.At)
@@ -1760,12 +1691,4 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 			foot()
 		}
 	})
-}
-func (a *app) queuePane() {
-	if a.queueAt < 0 {
-		a.queuePaneView.current = 0
-	}
-	a.playSourceBar()
-	a.queueRows(&a.queuePaneView, white)
-	a.queueAt = 0
 }

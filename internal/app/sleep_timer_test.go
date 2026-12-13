@@ -37,6 +37,9 @@ func TestSleepTimerPanelCustomInputAndCancel(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +170,9 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +260,9 @@ func TestSleepTimerFrame(t *testing.T) {
 	a.startSleepTimer(30, sleepModeEndOfTrack)
 	now = now.Add(15*time.Minute + 15*time.Second)
 	tt.Frame()
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
@@ -269,6 +278,9 @@ func TestSleepTimerFrame(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}

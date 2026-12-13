@@ -108,7 +108,7 @@ func (a *app) mainView() {
 						// Keyed, so that a popover of the sidebar opening or closing
 						// keeps what the page and its bars hold, their edges' fades.
 						ui.Box().Key("main").Style(s.Grow(1)).Children(func() {
-							// 切页只替换正文和导航，不中断播放条上的拖动。
+							// 切页只替换正文和导航。
 							ui.DynamicOn(a.pageRev.Get, func(int) {
 								a.content()
 							})
@@ -119,8 +119,11 @@ func (a *app) mainView() {
 			})
 		})
 		a.nowPlayingLayer(npOpen)
-		ui.Show(func() bool { return !npCovered.Get() }, func() {
-			ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
+		ui.Show(a.usesPlayerBar, func() {
+			ui.Dynamic(func() {
+				a.ps.rev.Get()
+				a.playerBar()
+			})
 		})
 		ui.Dynamic(func() { a.aiSuggestOverlay(npCovered.Get()) })
 		ui.Dynamic(a.stageLoading)
@@ -221,6 +224,13 @@ func (a *app) shortcuts() {
 			// 设置和菜单在最上层，Esc 先关它们；设置走 220ms 滑出。
 			if a.wallState.settingsOpen {
 				a.wallCloseSettings()
+				return
+			}
+			if a.closeNowPlayingDrawer() {
+				return
+			}
+			if a.npPane.Peek() == paneWallGrid {
+				a.backFromQueueWall()
 				return
 			}
 			// 浏览墙的 Esc 先退出这次浏览，回到底下的页面。
@@ -367,6 +377,10 @@ func (a *app) load(r route) {
 // closes Now Playing, which covers the pages.
 func (a *app) back() {
 	if a.nowPlaying.Get() {
+		if a.npPane.Peek() == paneWallGrid {
+			a.backFromQueueWall()
+			return
+		}
 		a.nowPlaying.Set(false)
 		return
 	}

@@ -385,7 +385,7 @@ func (p *Player) commitTransitions() {
 		p.err = ""
 		p.feedback = PlaybackFeedback{}
 		p.loading = false
-		p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+		p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
 		if p.info != nil && p.info.PlaybackID != "" {
 			p.track.PlaybackID = p.info.PlaybackID
 			p.queue[preparation.index].PlaybackID = p.info.PlaybackID

@@ -49,6 +49,9 @@ func TestSaveCoverFrames(t *testing.T) {
 		a.nowPlaying.Set(true)
 		a.npPane.Set(paneQueue)
 		settled(tt)
+		if err := tt.Click(T("More playback options")); err != nil {
+			t.Fatal(err)
+		}
 		np := tt.Image()
 		if r, ok := tt.Find(T("Save Cover")); ok {
 			saveFrame(t, dir, "save-cover-np-"+suffix+".png", crop(t, np, r.X-300, r.Y-40, 520, 100))

@@ -1,0 +1,228 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
+	"mygo-music/internal/lyrics"
+	"mygo-music/internal/music"
+)
+
+// 手动滚动歌词后保持阅读位置，播放中停止操作五秒才恢复跟随。
+func TestLyricsReadingResumesFollowing(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "歌曲")})
+	var lines []lyrics.Line
+	for i := range 30 {
+		at := time.Duration(i) * 5 * time.Second
+		lines = append(lines, lyrics.Line{At: at, End: at + 5*time.Second, Text: fmt.Sprintf("歌词%d", i)})
+	}
+	a.pl.SetLyrics(lines)
+	a.pl.Hold(30 * time.Second)
+	a.nowPlaying.Set(true)
+	tester := ui.NewTester(a.view, 1180, 780)
+	settled(tester)
+	r, ok := tester.Find("Lyrics")
+	if !ok {
+		t.Fatal("no lyrics scroll view")
+	}
+	tester.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 120)
+	tester.Frame()
+	if !a.lyricReading.Peek() {
+		t.Fatal("scrolling did not enter reading mode")
+	}
+	tester.Advance(3 * time.Second)
+	tester.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 120)
+	tester.Frame()
+	tester.Advance(3 * time.Second)
+	tester.Frame()
+	if !a.lyricReading.Peek() {
+		t.Fatal("reading mode ended before five seconds after the last scroll")
+	}
+	tester.Advance(3 * time.Second)
+	tester.Frame()
+	if a.lyricReading.Peek() {
+		t.Fatal("reading mode did not return to the current line")
+	}
+}
+
+// 歌词请求失败后重试成功，页面恢复显示歌词。
+func TestLyricsRetryAfterFailure(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	usePostedPlayer(a)
+	attempt := 0
+	fake(a).lyrics = func(string) (*music.Lyrics, error) {
+		attempt++
+		if attempt == 1 {
+			return nil, errors.New("lyrics unavailable")
+		}
+		return &music.Lyrics{LRC: "[00:01.00]恢复的歌词"}, nil
+	}
+	track := song("1", "歌曲")
+	track.Source = "fake"
+	a.pl.Cue([]music.Track{track})
+	a.pl.Hold(10 * time.Second)
+	a.settings.HotComments = true
+	a.comments = commentState{track: "fake\x001", id: track.ID, lib: a.library, rev: a.comments.rev, loaded: true, list: []music.Comment{{ID: "1", Text: "播放中", Likes: 20}}}
+	a.nowPlaying.Set(true)
+	tester := ui.NewTester(a.view, 880, 580)
+	tester.Frame()
+	a.pl.ReloadLyrics()
+	until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+	tester.Frame()
+	if !a.pl.LyricsFailed() {
+		t.Fatal("lyrics failure was not recorded")
+	}
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		saveFrame(t, dir, "playing-v2-lyrics-error.png", tester.Image())
+	}
+	if err := tester.Click("Retry"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+	tester.Frame()
+	lines, loaded := a.pl.Lyrics()
+	if !a.pl.Playing() || a.pl.Position() != 10*time.Second || !tester.HasText("恢复的歌词") {
+		t.Fatal("retry did not restore the lyrics in place during playback")
+	}
+	if !loaded || a.pl.LyricsFailed() || len(lines) != 1 || lines[0].Text != "恢复的歌词" {
+		t.Fatalf("retry left lyrics loaded=%v failed=%v lines=%v", loaded, a.pl.LyricsFailed(), lines)
+	}
+}
+
+// 待播和评论保持歌词页，封面墙选曲后回到同一个待播栏。
+func TestQueueCoverWallRoundTrip(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue(framesTracks(a))
+	a.pl.SetLyrics([]lyrics.Line{{At: time.Second, Text: "当前歌词"}})
+	a.nowPlaying.Set(true)
+	tester := ui.NewTester(a.view, 1180, 780)
+	tester.SetDark(true)
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tester)
+	click := func(label string) { clickPlaying(t, tester, label) }
+	if r, ok := tester.Find("Play/Pause"); !ok || r.Y < 780-playerBarHeight || r.Y+r.H > 780 {
+		t.Fatalf("transport button outside the shared bar: %+v", r)
+	}
+	click("Comments")
+	if a.npDrawer.Peek() != paneComments || a.npPane.Peek() != paneLyrics {
+		t.Fatal("comments displaced the lyrics")
+	}
+	click("Up Next")
+	if a.npDrawer.Peek() != paneQueue || a.npPane.Peek() != paneLyrics {
+		t.Fatal("queue displaced the lyrics")
+	}
+	dir := os.Getenv("MM_FRAMES")
+	if dir != "" {
+		saveFrame(t, dir, "playing-v2-queue.png", tester.Image())
+	}
+	click("Open Cover Wall")
+	if a.npPane.Peek() != paneWallGrid || a.npDrawer.Peek() != 0 {
+		t.Fatal("cover wall did not take over the reading area")
+	}
+	if dir != "" {
+		saveFrame(t, dir, "playing-v2-cover-wall.png", tester.Image())
+	}
+	track := a.pl.Queue()[1]
+	if err := tester.Click(track.Name); err != nil {
+		t.Fatal(err)
+	}
+	tester.MoveTo(ui.Point{X: 600, Y: 60})
+	settled(tester)
+	if a.pl.Current().ID != track.ID {
+		t.Fatal("clicking a cover did not select its queue entry")
+	}
+	tester.Key(0, ui.KeyEscape)
+	settled(tester)
+	if !a.nowPlaying.Peek() || a.npPane.Peek() != paneLyrics || a.npDrawer.Peek() != paneQueue {
+		t.Fatalf("Escape after wall selection: open=%v pane=%d drawer=%d return=%d from-playing=%v", a.nowPlaying.Peek(), a.npPane.Peek(), a.npDrawer.Peek(), a.npWallReturn, a.npWallFromPlaying)
+	}
+	tester.Key(0, ui.KeyEscape)
+	settled(tester)
+	if !a.nowPlaying.Peek() || a.npDrawer.Peek() != 0 || a.pl.Current().ID != track.ID {
+		t.Fatal("closing the drawer changed playback or left Now Playing")
+	}
+}
+
+func clickPlaying(t *testing.T, tester *ui.Tester, label string) {
+	t.Helper()
+	if err := tester.Click(T(label)); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+}
+
+// 不截掉歌名里的括号，只有可识别的演出版本单独显示。
+func TestPlaybackTitle(t *testing.T) {
+	for _, tc := range []struct{ title, name, version string }{
+		{"长长的歌名 (主题曲) (Live)", "长长的歌名 (主题曲)", "Live"},
+		{"雨声（钢琴版）", "雨声", "钢琴版"},
+		{"北方 - 录音室版", "北方", "录音室版"},
+		{"北方 [Acoustic]", "北方", "Acoustic"},
+		{"Song (Part II)", "Song (Part II)", ""},
+		{"(Live)", "(Live)", ""},
+	} {
+		if name, version := playbackTitle(tc.title); name != tc.name || version != tc.version {
+			t.Errorf("%q returned %q and %q", tc.title, name, version)
+		}
+	}
+}
+
+// 最后一首移除后，不能再触发播放、跳转或改动播放顺序。
+func TestEmptyPlayerDisablesTrackActions(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "歌曲")})
+	tester := ui.NewTester(a.view, 880, 580)
+	settled(tester)
+	clickPlaying(t, tester, "Queue")
+	clickPlaying(t, tester, "Remove from Queue: 歌曲")
+	if a.pl.Current() != nil {
+		t.Fatal("removed track stayed current")
+	}
+	for _, action := range []string{"Shuffle", "Previous", "Play/Pause", "Next", "Repeat", "Progress", "Lyrics", "Queue"} {
+		if control, ok := tester.AccessNamed(action); !ok || !control.Disabled {
+			t.Errorf("%s still enabled after queue emptied", action)
+		}
+	}
+}
+
+// 以长标题、来源和逐句歌词检查两档窗口的底栏、右栏和封面网格。
+func TestPlayingV2Frames(t *testing.T) {
+	dir := framesDir(t)
+	language := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(language) })
+	for _, size := range [][2]int{{1180, 780}, {880, 580}} {
+		a := newTestApp()
+		tracks := framesTracks(a)
+		tracks[0].Name = "沿着山谷与海岸继续前行，直到遥远的灯光再一次亮起 (Live)"
+		tracks[1].Name = "沿着山谷与海岸继续前行，直到遥远的灯光再一次亮起（录音室版）"
+		a.pl.Cue(tracks)
+		a.pl.SetStream(&music.Stream{Platform: "网易云音乐", Quality: "lossless"})
+		a.pl.SetLyrics(lyrics.Build("[00:00]把风留在海岸\n[00:04]沿着灯光走过这条街\n[00:09]直到远方的灯光再次亮起\n[00:14]我会在路口等你\n[00:18]夏天还没有过去\n[00:22]还有一些歌想唱给你听", ""))
+		a.pl.Hold(11 * time.Second)
+		a.comments = commentState{track: "fake\x001", id: "1", lib: a.library, rev: a.comments.rev, loaded: true, total: 123456, list: []music.Comment{{ID: "1", Author: "听众", Text: "以前放学路上总在听这首歌。", Likes: 230}}}
+		tester := ui.NewTester(a.view, float32(size[0]), float32(size[1]))
+		if size[0] == 880 {
+			a.playSource = &playSource{title: "沿着山谷与海岸继续前行，直到遥远的灯光再一次亮起"}
+			tester.SetTitleBar(ui.TitleBar{Height: buttonsHeight, Right: 138})
+		}
+		tester.SetDark(size[0] == 1180)
+		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+		settled(tester)
+		for _, scene := range []struct{ action, file string }{{"Open Now Playing", "lyrics"}, {"Comments", "comments"}, {"Up Next", "queue"}, {"Open Cover Wall", "grid"}} {
+			clickPlaying(t, tester, scene.action)
+			tester.MoveTo(ui.Point{X: 25, Y: 80})
+			settled(tester)
+			saveFrame(t, dir, fmt.Sprintf("playing-v2-%d-%s.png", size[0], scene.file), tester.Image())
+		}
+	}
+}

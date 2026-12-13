@@ -26,7 +26,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText("Up Next") {
+	if _, ok := tt.Find("Close"); !ok {
 		t.Fatal("now playing did not open")
 	}
 	// Mid-way out, it still covers the page and the sidebar alike.
@@ -43,7 +43,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	}
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	if tt.HasText("Up Next") {
+	if _, ok := tt.Find("Close"); ok {
 		t.Error("now playing still shows after closing")
 	}
 }
@@ -155,178 +155,13 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 			}
 			tt.Key(ui.Cmd, ui.Key1+ui.Key(n-1))
 			tt.Frame()
-			if a.npPane.Get() != c.panes[i] {
-				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane.Get(), c.panes[i])
+			got := a.npPane.Peek()
+			if c.panes[i] == paneQueue || c.panes[i] == paneComments {
+				got = a.npDrawer.Peek()
 			}
-		}
-	}
-}
-
-// 悬停待播清单页签浮出二级菜单：选墙模式切到墙，选列表模式切回；
-// 指针不在页签上时菜单不出现。
-func TestUpNextTabMenuSwitchesModes(t *testing.T) {
-	a := newTestApp()
-	a.pl.Cue([]music.Track{song("1", "一")})
-	a.pl.SetLyrics(nil)
-	a.nowPlaying.Set(true)
-	tt := ui.NewTester(a.view, 1200, 800)
-	settle := func() {
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	settle()
-
-	tab, ok := tt.Find("Up Next")
-	if !ok {
-		t.Fatal("no Up Next tab")
-	}
-	if tt.HasText(T("Wall mode")) {
-		t.Fatal("the menu showed without the pointer on the tab")
-	}
-	tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
-	settle()
-	if _, ok := tt.Find(T("Wall mode")); !ok {
-		t.Fatalf("hovering Up Next showed no menu: %q", tt.Texts())
-	}
-	if dir := os.Getenv("MM_FRAMES"); dir != "" {
-		saveFrame(t, dir, "np-modes.png", tt.Image())
-	}
-	if err := tt.Click(T("Wall mode")); err != nil {
-		t.Fatal(err)
-	}
-	settle()
-	if a.npPane.Peek() != paneWall {
-		t.Fatalf("Wall mode chose pane %d, want the wall", a.npPane)
-	}
-	// 墙模式没有自己的页签，待播清单仍停在原位。
-	if r, _ := tt.Find("Up Next"); r.X != tab.X || r.Y != tab.Y {
-		t.Errorf("the Up Next tab moved to %v,%v, was at %v,%v", r.X, r.Y, tab.X, tab.Y)
-	}
-	if err := tt.Click(T("List mode")); err != nil {
-		t.Fatal(err)
-	}
-	settle()
-	if a.npPane.Peek() != paneQueue {
-		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
-	}
-}
-
-// 选过墙模式后，下次点待播清单页签直接进墙；选回列表也记住，写进设置。
-func TestUpNextModeIsRemembered(t *testing.T) {
-	a := newTestApp()
-	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
-	a.pl.Cue([]music.Track{song("1", "一")})
-	a.pl.SetLyrics(nil)
-	a.nowPlaying.Set(true)
-	tt := ui.NewTester(a.view, 1200, 800)
-	settle := func() {
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	settle()
-
-	tab, ok := tt.Find("Up Next")
-	if !ok {
-		t.Fatal("no Up Next tab")
-	}
-	open := func() {
-		tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
-		settle()
-	}
-	choose := func(label string) {
-		t.Helper()
-		open()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		settle()
-	}
-	leaveAndReturn := func() {
-		t.Helper()
-		if err := tt.Click(T("Lyrics")); err != nil {
-			t.Fatal(err)
-		}
-		settle()
-		if err := tt.Click("Up Next"); err != nil {
-			t.Fatal(err)
-		}
-		settle()
-	}
-
-	choose(T("Wall mode"))
-	if !a.settings.WallMode {
-		t.Fatal("choosing the wall was not remembered")
-	}
-	leaveAndReturn()
-	if a.npPane.Peek() != paneWall {
-		t.Fatalf("Up Next opened pane %d, want the wall", a.npPane)
-	}
-	b, err := os.ReadFile(a.settings.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got settings
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if !got.WallMode {
-		t.Error("the wall mode was not written to the settings")
-	}
-
-	choose(T("List mode"))
-	if a.settings.WallMode {
-		t.Fatal("choosing the list did not clear the memory")
-	}
-	leaveAndReturn()
-	if a.npPane.Peek() != paneQueue {
-		t.Fatalf("Up Next opened pane %d, want the list", a.npPane)
-	}
-}
-
-// Now Playing's tabs stay where they are going from one pane to another,
-// and as the comments' count changes: the lyrics, the queue and the
-// comments had them over the pane, and the stage and the wall at the top
-// on the right, where a longer count pushed the others along.
-func TestNowPlayingTabsStayPut(t *testing.T) {
-	a := newTestApp()
-	a.pl.Cue([]music.Track{song("1", "一")})
-	a.pl.SetLyrics(nil)
-	a.nowPlaying.Set(true)
-	tt := ui.NewTester(a.view, 1200, 800)
-	settle := func() {
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	settle()
-	first, ok := tt.Find("Lyrics")
-	if !ok {
-		t.Fatal("no Lyrics tab")
-	}
-	for _, tab := range []string{"Stage", "Up Next", "Lyrics"} {
-		tt.Click(tab)
-		settle()
-		if a.npPane.Get() == paneLyrics && tab != "Lyrics" {
-			t.Fatalf("%s was not chosen", tab)
-		}
-		if r, _ := tt.Find("Lyrics"); r.X != first.X || r.Y != first.Y {
-			t.Errorf("on %s the Lyrics tab is at %v,%v, was at %v,%v", tab, r.X, r.Y, first.X, first.Y)
-		}
-	}
-	for _, pane := range []int{paneStage, paneLyrics} {
-		a.npPane.Set(pane)
-		// 舞台空闲两秒会收起工具栏，比较布局时把指针停在页签上。
-		tt.MoveTo(first.Center())
-		a.comments.loaded, a.comments.total = true, 0
-		bump(a.comments.rev)
-		settle()
-		a.comments.total = 12345678
-		bump(a.comments.rev)
-		settle()
-		if r, _ := tt.Find("Lyrics"); r.X != first.X || r.Y != first.Y {
-			t.Errorf("in pane %d, with the count, the Lyrics tab is at %v,%v, was at %v,%v", pane, r.X, r.Y, first.X, first.Y)
+			if got != c.panes[i] {
+				t.Errorf("%s: ⌘%d chose %d, want %d", c.track.Name, n, got, c.panes[i])
+			}
 		}
 	}
 }
@@ -440,7 +275,7 @@ func TestNowPlayingSlidesUpUnlessItGrows(t *testing.T) {
 		at := func() (px [2][3]uint32) {
 			img := tt.Image()
 			sc := float32(img.Bounds().Dx()) / 1200
-			for i, y := range []float32{60, 780} {
+			for i, y := range []float32{60, 700} {
 				r, g, b, _ := img.At(int(1100*sc), int(y*sc)).RGBA()
 				px[i] = [3]uint32{r, g, b}
 			}
@@ -519,7 +354,88 @@ func TestLyricsFillATallWindow(t *testing.T) {
 	}
 }
 
-// 合并后墙模式不回退：从菜单切墙，拖动并点一首，再切回列表，队列还在。
+// 浏览页从待播右栏进入网格，返回时仍保留原页面和右栏。
+func TestUpNextTabMenuSwitchesModes(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue(framesTracks(a))
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	clickPlaying(t, tt, "Open Cover Wall")
+	if !a.nowPlaying.Peek() || a.npPane.Peek() != paneWallGrid || a.queueOpen.Peek() {
+		t.Fatal("the cover grid did not replace the queue")
+	}
+	// 鼠标还在封面上时，第一次 Escape 会先关闭歌名提示。
+	tt.MoveTo(ui.Point{X: 400, Y: 50})
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	if a.nowPlaying.Peek() || !a.queueOpen.Peek() || a.route.page != pageHome {
+		t.Fatalf("leaving the grid did not restore the browsing queue: open=%v queue=%v pane=%d route=%v fromPlaying=%v", a.nowPlaying.Peek(), a.queueOpen.Peek(), a.npPane.Peek(), a.route, a.npWallFromPlaying)
+	}
+	clickPlaying(t, tt, "Close Queue")
+}
+
+// 待播按钮只开右栏，下次主动展开封面墙时才恢复上次选择的墙模式。
+func TestUpNextModeIsRemembered(t *testing.T) {
+	a := newTestApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.pl.Cue(framesTracks(a))
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	click := func(label string) { clickPlaying(t, tt, label) }
+	click("Queue")
+	click("Open Cover Wall")
+	click("Immersive Wall")
+	data, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got settings
+	if err := json.Unmarshal(data, &got); err != nil || !got.WallMode {
+		t.Fatalf("immersive preference not saved: %v", err)
+	}
+	click("Queue")
+	if a.npDrawer.Peek() != paneQueue || a.npPane.Peek() != paneLyrics {
+		t.Fatal("remembered mode bypassed the queue")
+	}
+	click("Open Cover Wall")
+	if a.npPane.Peek() != paneWall {
+		t.Fatal("reopening the wall did not restore immersive mode")
+	}
+	click("Cover Grid")
+	if a.settings.WallMode || a.npPane.Peek() != paneWallGrid {
+		t.Fatal("could not return to the grid")
+	}
+}
+
+// 切换右栏和评论计数变化都不能挤动底栏或遮挡当前歌词。
+func TestNowPlayingTabsStayPut(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue(framesTracks(a))
+	a.pl.SetLyrics(lyrics.Build("[00:00]当前一句\n[00:10]下一句", ""))
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	first, ok := tt.Find("Play/Pause")
+	if !ok {
+		t.Fatal("no shared playback control")
+	}
+	for _, label := range []string{"Comments", "Up Next", "Close Queue"} {
+		clickPlaying(t, tt, label)
+		a.comments.loaded, a.comments.total = true, 12345678
+		bump(a.comments.rev)
+		settled(tt)
+		if r, ok := tt.Find("Play/Pause"); !ok || r != first {
+			t.Fatalf("%s moved the player from %v to %v", label, first, r)
+		}
+		if r, ok := tt.Find("当前一句"); !ok || r.Y < 0 || r.Y+r.H > 580-playerBarHeight {
+			t.Fatalf("%s obscured the current lyric: %v", label, r)
+		}
+	}
+}
+
+// 从待播栏切进沉浸墙，拖动后选择可见卡片，再切回待播检查当前曲目。
 func TestUpNextModesRoundTrip(t *testing.T) {
 	a := newTestApp()
 	var tracks []music.Track
@@ -527,58 +443,22 @@ func TestUpNextModesRoundTrip(t *testing.T) {
 		tracks = append(tracks, song(fmt.Sprint(i+1), fmt.Sprintf("歌%03d", i)))
 	}
 	a.pl.Cue(tracks)
-	a.pl.SetLyrics(nil)
 	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
-	tt.Advance(time.Second)
-	tt.Frame()
-
-	tab, ok := tt.Find("Up Next")
-	if !ok {
-		t.Fatal("no Up Next tab")
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	clickPlaying(t, tt, "Open Cover Wall")
+	clickPlaying(t, tt, "Immersive Wall")
+	drag(tt, wallRectInView(t, a, 1), -200, 200*time.Millisecond)
+	idx := wallSongOnScreen(t, a, 1, false)
+	tt.ClickAt(wallRectInView(t, a, idx).Center())
+	settled(tt)
+	if a.wallState.expID != a.pl.QueueEntryID(idx) {
+		t.Fatal("the wrong preview opened after dragging")
 	}
-	open := func() {
-		tt.MoveTo(ui.Point{X: tab.X + tab.W/2, Y: tab.Y + tab.H/2})
-		tt.Frame()
-		tt.Advance(300 * time.Millisecond)
-		tt.Frame()
-	}
-	open()
-	if err := tt.Click(T("Wall mode")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.npPane.Peek() != paneWall {
-		t.Fatalf("the menu chose pane %d, want the wall", a.npPane)
-	}
-	// 拖一下再把一张封面展开，点卡里的播放才切歌。
-	r := wallRectInView(t, a, 1)
-	drag(tt, r, -200, 200*time.Millisecond)
-	tt.Frame()
-	next := wallRectInView(t, a, 2)
-	tt.ClickAt(ui.Point{X: next.X + next.W/2, Y: next.Y + next.H/2})
-	tt.Frame()
-	if a.wallState.expID != a.pl.QueueEntryID(2) {
-		t.Fatalf("clicking song 3 opened another card")
-	}
-	if err := tt.Click(T("Play")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if got := a.pl.Current().Name; got != "歌002" {
-		t.Errorf("playing %s, want 歌002", got)
-	}
-	// 切回列表，队列还在。
-	open()
-	if err := tt.Click(T("List mode")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.npPane.Peek() != paneQueue {
-		t.Fatalf("List mode chose pane %d, want the list", a.npPane)
-	}
-	if !tt.HasText("歌002") {
-		t.Error("the list lost the queue")
+	clickPlaying(t, tt, "Play")
+	clickPlaying(t, tt, "Queue")
+	if a.npDrawer.Peek() != paneQueue || a.pl.Current().ID != tracks[idx].ID || len(a.pl.Queue()) != len(tracks) {
+		t.Fatal("leaving the wall changed the queue or current song")
 	}
 }

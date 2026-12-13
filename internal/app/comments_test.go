@@ -28,9 +28,7 @@ func commentsApp() (*app, *ui.Tester, chan func()) {
 	return a, tt, ch
 }
 
-// The count on the comments' tab holds the last song's while the next
-// one's loads, for it to roll from one to the other, and goes once the
-// next song turns out to have none.
+// 切歌时评论计数应保留至下一首加载完毕，再更新为新值或归零。
 func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	setComments := func(c commentState) {
@@ -58,6 +56,40 @@ func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	tt.Frame()
 	if a.tabCount.n != 0 {
 		t.Errorf("a song without comments counts %d", a.tabCount.n)
+	}
+}
+
+// 从底栏打开评论后点下一首，只刷新当前歌曲的评论，旧内容不能留在右栏。
+func TestNowPlayingCommentsFollowTrack(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	fake(a).comments = func(track string, _ int) (*music.CommentPage, error) {
+		return &music.CommentPage{Comments: []music.Comment{{ID: track, Text: "Comment for song " + track}}, Total: map[string]int{"1": 128, "2": 96}[track]}, nil
+	}
+	a.pl.Cue([]music.Track{song("1", "一"), song("2", "二")})
+	a.pl.SetLyrics(nil)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click("Open Now Playing"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	until(t, ch, func() bool { return a.comments.loaded })
+	if err := tt.Click("Comments"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.tabCount.n != 128 || !tt.HasText("Comment for song 1") {
+		t.Fatal("opening comments did not show the current song's comment")
+	}
+	if err := tt.Click("Next"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	until(t, ch, func() bool { return a.comments.loaded && a.comments.id == "2" })
+	tt.Frame()
+	if a.tabCount.n != 96 || a.npDrawer.Peek() != paneComments || !tt.HasText("Comment for song 2") || tt.HasText("Comment for song 1") {
+		t.Fatal("the open drawer did not update to the new song")
 	}
 }
 
@@ -89,8 +121,8 @@ func TestEpisodeComments(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.npPane.Peek() != paneComments {
-		t.Errorf("on pane %d", a.npPane.Peek())
+	if a.npPane.Peek() != paneShow || a.npDrawer.Peek() != paneComments {
+		t.Errorf("pane=%d drawer=%d", a.npPane.Peek(), a.npDrawer.Peek())
 	}
 }
 

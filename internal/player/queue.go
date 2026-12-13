@@ -118,7 +118,7 @@ func (p *Player) clearQueue() {
 	p.at, p.pending = -1, 0
 	p.loading, p.playing, p.err = false, false, ""
 	p.feedback = PlaybackFeedback{}
-	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
 	p.sync()
 }
 

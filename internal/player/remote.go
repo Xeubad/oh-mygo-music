@@ -449,7 +449,7 @@ func (p *Player) follow(r *remote, at int, st *music.RemoteState) {
 	p.track = &t
 	p.err = ""
 	p.feedback = PlaybackFeedback{}
-	p.lyrics, p.lyricsLoaded = nil, false
+	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsFailed = nil, nil, false, false
 	r.seen, r.near, r.polls = true, false, 0
 	r.pos, r.at, r.running = time.Duration(st.Position)*time.Millisecond, p.now(), st.Playing
 	r.duration = time.Duration(st.Duration) * time.Millisecond

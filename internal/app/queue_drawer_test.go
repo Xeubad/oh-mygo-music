@@ -131,7 +131,7 @@ func TestQueueDrawerEscapeClosesMenuFirst(t *testing.T) {
 	}
 }
 
-// 移除按钮只编辑指定位置，抽屉和全屏队列随即展示同一份剩余队列。
+// 移除按钮只编辑指定位置，浏览抽屉和播放页右栏随即展示同一份剩余队列。
 func TestQueueDrawerRemovalIsSharedWithNowPlaying(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "第一首"), song("2", "第二首"), song("3", "第三首")})
@@ -157,7 +157,7 @@ func TestQueueDrawerRemovalIsSharedWithNowPlaying(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	if err := tester.Click("Up Next"); err != nil {
+	if err := tester.Click("Queue"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tester)

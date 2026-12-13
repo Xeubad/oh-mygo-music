@@ -240,8 +240,7 @@ type settings struct {
 	WallFollowOff bool `json:"wallFollowOff,omitempty"`
 	// WallTranslationOff 关掉墙里大卡的歌词翻译。只影响墙，不动播放页的译文。
 	WallTranslationOff bool `json:"wallTranslationOff,omitempty"`
-	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
-	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
+	// WallMode 记住从待播右栏展开封面墙时使用沉浸墙还是网格。
 	WallMode bool `json:"wallMode,omitempty"`
 	// WallReshuffle 让墙模式下手动切歌时重排待播：当前和已播的次序不动，
 	// 只换后面，墙不会一直是同一批封面。
