@@ -29,6 +29,6 @@ var brandMark = func() *ui.Bitmap {
 func (a *app) sidebarBrand() {
 	ui.Row().Key("brand").Style(s.Height(44), s.NoShrink(true), s.Padding(0, 10), s.Gap(9), s.Align(s.Center)).Children(func() {
 		ui.Image(brandMark).Style(s.Width(26), s.Height(26), s.Radius(6), s.NoShrink(true))
-		ui.Text("MyGo Music").Style(s.FontSize(16), s.FontWeight(750), s.LetterSpacing(-0.35), s.TextColor(a.pal.text), s.SingleLine(true))
+		ui.Text("Oh MyGo Music").Style(s.FontSize(15), s.FontWeight(750), s.LetterSpacing(-0.35), s.TextColor(a.pal.text), s.SingleLine(true))
 	})
 }

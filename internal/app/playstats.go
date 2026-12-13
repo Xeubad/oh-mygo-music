@@ -323,7 +323,7 @@ func topPlayStats(byName map[string]*playStatsTop, limit int) []playStatsTop {
 }
 
 // 统计导出配套的 AI 提示词：只要求模型用文件里的数字，不编造。
-const statsAIPrompt = `You are my listening-data visualization designer. Attached is a JSON export from MyGo Music (schema 1): summary holds totals, plays holds each play.
+const statsAIPrompt = `You are my listening-data visualization designer. Attached is a JSON export from Oh MyGo Music (schema 1): summary holds totals, plays holds each play.
 
 Build a single-file HTML annual report:
 1. Use only the numbers in the file. Never invent values; hide anything the file does not have.
