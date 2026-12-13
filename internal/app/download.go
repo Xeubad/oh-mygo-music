@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,15 +160,23 @@ type downloadPromptItem struct {
 	lib       *library
 	epoch     uint64
 	accountID string
+	position  int
+	included  bool
+	copies    []downloadCopy
 }
 
 // downloadPromptState 保存单曲或批量下载前确认弹窗的临时状态。
 type downloadPromptState struct {
 	open          *ui.Signal[bool]
 	generation    uint64
+	rev           *ui.Signal[int]
 	batch         bool
 	items         []downloadPromptItem
+	tracks        []music.Track
 	skipped       int
+	existing      int
+	checking      bool
+	batchName     string
 	folder        string
 	fileName      string
 	defaultName   string
@@ -181,7 +190,7 @@ type downloadPromptState struct {
 func (a *app) collectDownloadPromptItems(tracks []music.Track) ([]downloadPromptItem, int) {
 	var items []downloadPromptItem
 	skipped := 0
-	for _, tr := range tracks {
+	for i, tr := range tracks {
 		lib := a.trackLib(&tr)
 		if lib == nil || (tr.Source != "" && tr.Source != lib.id) || !a.canDownload(&tr) {
 			skipped++
@@ -193,6 +202,8 @@ func (a *app) collectDownloadPromptItems(tracks []music.Track) ([]downloadPrompt
 			accountID = lib.account.ID
 		}
 		items = append(items, downloadPromptItem{
+			position:  i,
+			included:  true,
 			track:     tr,
 			lib:       lib,
 			epoch:     a.downloads.epochs[lib.id],
@@ -223,18 +234,24 @@ func (a *app) openDownloadPrompt(items []downloadPromptItem, skipped int, batch 
 	}
 	open := ensureSignal(&a.downloadPrompt.open)
 	a.downloadPrompt = downloadPromptState{
-		open:        open,
-		generation:  a.downloadPrompt.generation + 1,
-		batch:       batch,
-		items:       items,
-		skipped:     skipped,
-		folder:      a.downloadFolder(),
-		fileName:    fileName,
-		defaultName: fileName,
-		naming:      naming,
-		quality:     a.downloadQualitySelection(),
+		open:         open,
+		generation:   a.downloadPrompt.generation + 1,
+		rev:          ui.NewSignal(0),
+		dontAskAgain: !a.settings.PromptDownload,
+		batch:        batch,
+		items:        items,
+		skipped:      skipped,
+		batchName:    a.downloadBatchName(),
+		folder:       a.downloadFolder(),
+		fileName:     fileName,
+		defaultName:  fileName,
+		naming:       naming,
+		quality:      a.downloadQualitySelection(),
 	}
 	open.Set(true)
+	if batch {
+		a.checkPromptExisting()
+	}
 }
 
 func (a *app) browseDownloadPromptFolder() {
@@ -254,10 +271,12 @@ func (a *app) browseDownloadPromptFolder() {
 			}
 			if err != nil {
 				a.downloadPrompt.errorText = T("Check the download location")
+				bump(a.downloadPrompt.rev)
 				return
 			}
 			a.downloadPrompt.folder = dir
 			a.downloadPrompt.errorText = ""
+			bump(a.downloadPrompt.rev)
 		})
 	}()
 }
@@ -267,9 +286,13 @@ func (a *app) confirmDownloadPrompt() {
 		return
 	}
 	p := a.downloadPrompt
+	if p.checking {
+		return
+	}
 	dir, err := a.resolveAndEnsureDownloadDir(p.folder, strings.TrimSpace(p.folder) == defaultSystemDownloadDir())
 	if err != nil {
 		a.downloadPrompt.errorText = T("Check the download location")
+		bump(a.downloadPrompt.rev)
 		return
 	}
 	// 仅接收受支持的音质档位（含空字符串表示跟随播放音质）。
@@ -281,14 +304,12 @@ func (a *app) confirmDownloadPrompt() {
 		}
 	}
 	quality := a.resolveDownloadQuality(qualitySelection)
-	if p.saveAsDefault || p.dontAskAgain {
+	if p.saveAsDefault || p.dontAskAgain == a.settings.PromptDownload {
 		if p.saveAsDefault {
 			a.settings.DownloadDirectory = dir
 			a.settings.DownloadQuality = qualitySelection
 		}
-		if p.dontAskAgain {
-			a.settings.PromptDownload = false
-		}
+		a.settings.PromptDownload = !p.dontAskAgain
 		a.changed()
 	}
 	customName := ""
@@ -296,24 +317,45 @@ func (a *app) confirmDownloadPrompt() {
 		customName = customDownloadName(p.fileName)
 	}
 	ensureSignal(&a.downloadPrompt.open).Set(false)
-	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, p.naming, customName)
+	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, p.naming, customName, p.batchName)
 }
 
-func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, naming, customName string) {
+func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, naming, customName, batchName string) {
 	added := 0
 	changed := false
 	duplicate := false
+	batchID := ""
+	if batch {
+		batchID = rand.Text()
+		defer a.groupDownloadChanges()()
+	}
+	reused := 0
+	total := skipped
 	for _, item := range items {
+		if item.included {
+			total++
+		}
+	}
+	for _, item := range items {
+		if !item.included {
+			continue
+		}
 		// 跨弹窗或目录选择期间账号或音源可能变化，逐项核对当时的代次再入队。
 		if a.libOf(item.lib.id) != item.lib || a.downloads.epochs[item.lib.id] != item.epoch {
 			changed = true
+			continue
+		}
+		entry := offlineEntry{ID: batchID, Name: batchName, Position: item.position, Total: total}
+		if saved := item.reusable(dir, quality); batch && saved != nil {
+			saved.playlists = append(saved.playlists, entry)
+			reused++
 			continue
 		}
 		name := ""
 		if !batch {
 			name = customName
 		}
-		switch a.addDirDownload(item.track, item.lib, quality, dir, naming, name, item.accountID) {
+		switch a.addDirDownload(item.track, item.lib, quality, dir, naming, name, item.accountID, entry) {
 		case batchAddQueued:
 			added++
 		case batchAddDuplicate:
@@ -321,6 +363,9 @@ func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch 
 		}
 	}
 	switch {
+	case reused > 0:
+		a.exitTrackSelect()
+		a.toast = Tf("Queued %d · Reused %d · Unavailable %d", added, reused, skipped)
 	case batch && added > 0 && skipped > 0:
 		a.exitTrackSelect()
 		a.toast = Tf("Queued %d songs (%d skipped)", added, skipped)
@@ -353,10 +398,10 @@ func (a *app) download(tr music.Track) {
 		a.toast = T("Check the download location")
 		return
 	}
-	a.enqueuePromptItems(items, 0, false, dir, a.downloadQuality(), a.settings.DownloadName, "")
+	a.enqueuePromptItems(items, 0, false, dir, a.downloadQuality(), a.settings.DownloadName, "", "")
 }
 
-// downloadBatch 过滤可下载曲目，按设置弹出确认框或直接使用默认目录与音质批量入队。
+// 批量操作总是列出范围和复用数量，跳过确认仅适用于单曲。
 func (a *app) downloadBatch(tracks []music.Track) {
 	if a.quitting {
 		return
@@ -366,16 +411,8 @@ func (a *app) downloadBatch(tracks []music.Track) {
 		a.toast = T("No downloadable songs")
 		return
 	}
-	if a.settings.PromptDownload {
-		a.openDownloadPrompt(items, skipped, true)
-		return
-	}
-	dir, err := a.resolveAndEnsureDownloadDir(a.downloadFolder(), strings.TrimSpace(a.settings.DownloadDirectory) == "")
-	if err != nil {
-		a.toast = T("Check the download location")
-		return
-	}
-	a.enqueuePromptItems(items, skipped, true, dir, a.downloadQuality(), a.settings.DownloadName, "")
+	a.openDownloadPrompt(items, skipped, true)
+	a.downloadPrompt.tracks = append([]music.Track(nil), tracks...)
 }
 
 // sanitizeDownloadBaseName 清洗用户或元数据提供的基础文件名，移除路径分隔符与非法字符。

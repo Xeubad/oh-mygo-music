@@ -1233,10 +1233,20 @@ func TestDownloadsPageNavigationFiltersAndBatchControls(t *testing.T) {
 	until(t, ch, func() bool { return a.downloads.tasks[2].card.state == backgroundTaskCanceled })
 	blockActive.Store(false)
 	failSecond.Store(false)
+	clickDownloadUI(t, tt, "Failed")
 	clickDownloadUI(t, tt, "Retry Failed")
 	until(t, ch, func() bool { return a.downloads.tasks[1].card.state == backgroundTaskSucceeded })
 
-	// 清除已结束任务只移出历史记录，不能删除已经保存的本地音频文件。
+	// 重试失败项不能重启已取消的下载。清理当前筛选只能影响这组记录。
+	if a.downloads.tasks[2].card.state != backgroundTaskCanceled {
+		t.Fatal("retrying failures restarted a canceled download")
+	}
+	clickDownloadUI(t, tt, "Completed")
+	clickDownloadUI(t, tt, "Clear Finished")
+	if len(a.downloads.tasks) != 1 || a.downloads.tasks[0].card.state != backgroundTaskCanceled {
+		t.Fatal("clearing completed downloads changed canceled tasks")
+	}
+	clickDownloadUI(t, tt, "Canceled")
 	clickDownloadUI(t, tt, "Clear Finished")
 	settled(tt)
 	if len(a.downloads.tasks) != 0 || len(a.backgroundTasks) != 0 {
@@ -1252,8 +1262,8 @@ func TestDownloadsPageNavigationFiltersAndBatchControls(t *testing.T) {
 	if a.route.page != pageDownloads {
 		t.Fatalf("sidebar Downloads did not navigate to pageDownloads: %+v", a.route)
 	}
-	if _, ok := tt.Find("No download tasks"); !ok {
-		t.Fatal("empty downloads detail page did not show empty notice")
+	if len(a.downloadGroups()) != 0 {
+		t.Fatal("removed downloads returned after navigation")
 	}
 }
 
@@ -1327,6 +1337,7 @@ func TestBatchDownloadAllTracksAndSafety(t *testing.T) {
 	addFake(a, other)
 	clickDownloadUI(t, tt, "Batch Download")
 	tt.Frame()
+	until(t, ch, func() bool { return a.downloadPrompt.existing == 2 })
 	clickDownloadUI(t, tt, "Browse…")
 	wait(t, folderReady, "slow folder picker")
 	a.setPluginEnabled(a.libOf("fake"), false)
@@ -1387,6 +1398,9 @@ func TestTrackSelectionModeBatchDownload(t *testing.T) {
 	clickDownloadUI(t, tt, "Song Three")
 	clickDownloadUI(t, tt, "Download Selected")
 	tt.Frame()
+	if a.downloadPrompt.skipped != 1 || len(a.downloadPrompt.tracks) != 2 {
+		t.Fatal("batch preview lost the unavailable selection")
+	}
 	clickDownloadUI(t, tt, "Download")
 	until(t, ch, func() bool {
 		return len(a.downloads.tasks) == 1 && a.downloads.tasks[0].card.state == backgroundTaskSucceeded
@@ -1421,8 +1435,8 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 		dark bool
 	}{
 		{"p2-downloads-page-light.png", 1160, 740, false},
-		{"p2-downloads-page-dark.png", 1160, 740, true},
-		{"p2-downloads-page-narrow.png", 680, 560, false},
+		{"p2-downloads-page-dark.png", 1180, 780, true},
+		{"p2-downloads-page-narrow.png", 880, 580, false},
 	} {
 		a := newTestApp()
 		a.settings.Quality = "lossless"
@@ -1490,7 +1504,7 @@ func TestDownloadsPageAndBatchFrames(t *testing.T) {
 	batchPromptApp.route = route{page: pagePlaylist, src: "fake", id: "42"}
 	batchPromptApp.downloadBatch([]music.Track{s1, s2, s3})
 	batchPromptApp.downloadPrompt.saveAsDefault = true
-	batchPromptTT := ui.NewTester(batchPromptApp.view, 1160, 740)
+	batchPromptTT := ui.NewTester(batchPromptApp.view, 880, 580)
 	batchPromptTT.SetDark(true)
 	settled(batchPromptTT)
 	saveFrame(t, dir, "p2-download-prompt-batch-dark.png", batchPromptTT.Image())
@@ -1552,7 +1566,7 @@ func TestSettingsDefaultDownloadQuality(t *testing.T) {
 		t.Fatalf("persisted qualities mismatch: %+v", reloaded)
 	}
 
-	// 关闭确认弹窗后，单曲与批量下载都应直接按默认文件夹和默认下载音质发起请求。
+	// 关闭确认仅影响单曲，批量仍需核对范围，两者均应使用保存的目录和音质。
 	batchDir := filepath.Join(tempDir, "batch")
 	if err := os.MkdirAll(batchDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1566,6 +1580,10 @@ func TestSettingsDefaultDownloadQuality(t *testing.T) {
 		return len(a.downloads.tasks) == 1 && a.downloads.tasks[0].card.state == backgroundTaskSucceeded
 	})
 	a.downloadBatch([]music.Track{s2})
+	if !a.downloadPrompt.open.Get() || len(a.downloads.tasks) != 1 {
+		t.Fatal("batch started before confirmation")
+	}
+	a.confirmDownloadPrompt()
 	until(t, post, func() bool {
 		return len(a.downloads.tasks) == 2 && a.downloads.tasks[1].card.state == backgroundTaskSucceeded
 	})
@@ -1707,15 +1725,15 @@ func TestDownloadPromptSingleAndBatchDefaultsAndCustomize(t *testing.T) {
 	if _, ok := tt.Find("File Name"); ok {
 		t.Fatal("batch prompt should not render single-track File Name field")
 	}
-	if _, ok := tt.Find("2 songs ready to download (1 unavailable skipped)"); !ok {
-		t.Fatal("batch prompt missing ready/skipped summary")
+	if len(a.downloadPrompt.tracks) != 3 || len(a.downloadPrompt.items) != 2 {
+		t.Fatalf("batch must account for all three selected tracks, got %+v", a.downloadPrompt)
 	}
 	clickDownloadUI(t, tt, "Browse…")
 	until(t, ch, func() bool { return sameDownloadPath(a.downloadPrompt.folder, dir2) })
 	clickSettingRole(t, tt, ui.RolePopUpButton, "Download Quality")
 	clickDownloadUI(t, tt, "Standard")
 	clickDownloadUI(t, tt, "Save folder and quality as default")
-	clickDownloadUI(t, tt, "Don't ask again before downloading")
+	clickDownloadUI(t, tt, "Skip confirmation for single songs")
 	clickDownloadUI(t, tt, "Download")
 
 	until(t, ch, func() bool {

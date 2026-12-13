@@ -128,6 +128,10 @@ func (a *app) removeBackgroundTask(task *backgroundTask) {
 	}
 	for index, d := range a.downloads.tasks {
 		if d.card == task {
+			// 清除完成记录只收起任务，保留「已下载」的歌曲和磁盘文件。
+			if task.state == backgroundTaskSucceeded && d.path != "" {
+				a.downloads.archived = append(a.downloads.archived, d)
+			}
 			copy(a.downloads.tasks[index:], a.downloads.tasks[index+1:])
 			a.downloads.tasks[len(a.downloads.tasks)-1] = nil
 			a.downloads.tasks = a.downloads.tasks[:len(a.downloads.tasks)-1]
@@ -429,9 +433,16 @@ func (a *app) backgroundTaskFooter(terminal int) {
 
 // 清除已完成/已取消只删任务记录，运行中的工作保持不动。
 func (a *app) clearCompletedTasks() {
+	defer a.groupDownloadChanges()()
+	paused := make(map[*backgroundTask]bool)
+	for _, d := range a.downloads.tasks {
+		if d.paused {
+			paused[d.card] = true
+		}
+	}
 	snapshot := append([]*backgroundTask(nil), a.backgroundTasks...)
 	for _, task := range snapshot {
-		if task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled {
+		if task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled && !paused[task] {
 			a.removeBackgroundTask(task)
 		}
 	}

@@ -277,6 +277,9 @@ func (a *app) show(r route) {
 		bump(a.candidatesRev)
 		a.exitTrackSelect()
 	}
+	if r.page == pageDownloads && r != a.route {
+		a.enterDownloads()
+	}
 	if r.page == pagePlayStats && r != a.route {
 		// 每次进统计页重新读一次记录，播放中新写的条目也能看到。
 		a.statsPage.loaded = false

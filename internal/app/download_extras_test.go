@@ -96,6 +96,8 @@ func TestDownloadExtrasFromSettings(t *testing.T) {
 	withoutCover := song("without-cover", "损坏封面", "测试歌手")
 	withoutCover.Album = music.Album{Name: "保留文字", ImageURL: server.URL + "/bad-cover"}
 	a.downloadBatch([]music.Track{withCover, withoutCover, song("structured", "逐行", "测试歌手"), song("broken", "保留原件", "测试歌手")})
+	until(t, ch, func() bool { return !a.downloadPrompt.checking })
+	a.confirmDownloadPrompt()
 	until(t, ch, func() bool { return a.downloads.active == nil })
 	for _, d := range a.downloads.tasks {
 		if d.card.state != backgroundTaskSucceeded {
@@ -157,6 +159,7 @@ func TestDownloadCancelDuringLyrics(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	a.downloadBatch([]music.Track{song("one", "First"), song("two", "Second")})
+	a.confirmDownloadPrompt()
 	for _, signal := range []<-chan struct{}{entered, canceled} {
 		select {
 		case <-signal:

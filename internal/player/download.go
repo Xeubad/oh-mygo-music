@@ -18,6 +18,7 @@ import (
 type Song struct {
 	// Type is its file's: one of songTypes, as its source said.
 	Type       string
+	Quality    string        // 音源实际返回的档位，未报告时留空。
 	PlaybackID string        // 已核验录音身份供下载任务固定后续重解析。
 	file       *os.File      // kept in the cache, or on disk
 	st         *music.Stream // or else where it streams from
@@ -43,7 +44,7 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 func (p *Player) FindSongWithStream(src music.Source, t music.Track, quality string, st *music.Stream) (*Song, error) {
 	if f, cached, ok := p.Cache.find(t.Source, t.ID, quality); ok {
 		if t.PlaybackID == "" || cached.PlaybackID == t.PlaybackID {
-			return &Song{Type: cached.Type, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
+			return &Song{Type: cached.Type, Quality: cached.Quality, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
 		}
 		f.Close()
 	}
@@ -60,7 +61,7 @@ func (p *Player) FindSongWithStream(src music.Source, t music.Track, quality str
 	if st == nil || st.URL == "" {
 		return nil, music.ErrUnavailable
 	}
-	s := &Song{Type: songType(st.Type), PlaybackID: st.PlaybackID, st: st}
+	s := &Song{Type: songType(st.Type), Quality: st.Quality, PlaybackID: st.PlaybackID, st: st}
 	if path, ok := music.PathOf(st.URL); ok {
 		var err error
 		if s.file, err = os.Open(path); err != nil {

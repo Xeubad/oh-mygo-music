@@ -803,7 +803,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				})
 			})
 		})
-		row(T("Ask Before Downloading"), T("Choose folder and quality before each download; turn off to start immediately using defaults"), func() {
+		row(T("Ask Before Downloading"), T("Choose a folder and quality for single songs. Always review batches."), func() {
 			switchSetting(&s.PromptDownload, "", func() {
 				a.changed()
 			}).Label(T("Ask Before Downloading")).Key("prompt-download")

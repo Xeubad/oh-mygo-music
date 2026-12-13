@@ -368,7 +368,7 @@ func (a *app) trackSelectionBar(tracks []music.Track) {
 			Disabled(len(selected) == 0).OnClick(func() { a.pl.PlayNextAll(selected) })
 		ui.PrimaryButton(T("Download Selected")).Key("download-selected").
 			Style(style.FontSize(12), style.Padding(5, 12)).Disabled(len(downloadable) == 0).OnClick(func() {
-			a.downloadBatch(downloadable)
+			a.downloadBatch(selected)
 		})
 		a.batchAddButton(selected)
 		if a.route.page == pagePlaylist {
