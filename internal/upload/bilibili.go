@@ -15,6 +15,7 @@ import (
 const (
 	BilibiliUploadURL   = "https://member.bilibili.com/platform/upload/video/frame"
 	BilibiliManageURL   = "https://member.bilibili.com/platform/upload-manager/article"
+	BilibiliMusicTag    = "音乐"
 	bilibiliTitle       = `input[placeholder="请输入稿件标题"]`
 	bilibiliTag         = `input[placeholder="按回车键Enter创建标签"]`
 	bilibiliDescription = `textarea[maxlength="2000"], textarea[placeholder*="简介"], .video-desc [contenteditable=true], .desc-container [contenteditable=true], .ql-editor[contenteditable=true]`
@@ -94,17 +95,8 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 		if tag == "" {
 			continue
 		}
-		if err := fillPostField(ctx, w, bilibiliTag, tag); err != nil {
-			return fmt.Errorf("upload: bilibili tag: %w", err)
-		}
-		if v, err := w.Page().EvalContext(ctx, guardedPageJS(fmt.Sprintf(`(() => {
-			const el = field(%s);
-			if (!el || el.value !== %s) return false;
-			el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', bubbles:true}));
-			el.dispatchEvent(new KeyboardEvent('keyup', {key:'Enter', code:'Enter', bubbles:true}));
-			return true;
-		})()`, jsString(bilibiliTag), jsString(tag)))); err != nil || v != true {
-			return fmt.Errorf("upload: bilibili tag submit: %w", ErrForm)
+		if err := addBilibiliTag(ctx, w, tag); err != nil {
+			return err
 		}
 	}
 	if err := selectBilibiliMusic(ctx, w); err != nil {
@@ -128,6 +120,12 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if post.Description != "" {
 		if err := fillPostField(ctx, w, bilibiliDescription, post.Description); err != nil {
 			return fmt.Errorf("upload: bilibili description: %w", err)
+		}
+	}
+	// 创作声明只在公开投稿时必填，草稿不要求。
+	if published {
+		if err := selectBilibiliStatement(ctx, w); err != nil {
+			return fmt.Errorf("upload: bilibili statement: %w", err)
 		}
 	}
 	if err := post.Progress.advance(ctx, Waiting); err != nil {
@@ -200,36 +198,46 @@ func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 	return fmt.Errorf("music category was not selected: %w", ErrForm)
 }
 
+// 「添加封面」的加号也是 img，保存成功后槽位才会出现带背景图的 cover-img。
+const bilibiliCoverReady = `(() => {
+	const img = field('.cover-slot .cover-img');
+	return !!img && getComputedStyle(img).backgroundImage !== 'none';
+})()`
+
 func setBilibiliCover(ctx context.Context, w *mygo.Window, cover string, progress Progress) error {
-	if _, err := w.Page().EvalContext(ctx, `window.__mygoCoverBefore = document.querySelector('.cover-slot img')?.src || ''`); err != nil {
-		return err
-	}
 	if err := clickBilibiliElement(ctx, w, `.cover-slot`); err != nil {
 		return err
 	}
 	if err := waitJS(ctx, w, `document.querySelector('.cover-editor')?.offsetHeight > 0`, 10*time.Second); err != nil {
 		return err
 	}
-	// 预览原本已有视频截图，只能以文件注入后预览变化作为就绪信号。
-	if _, err := w.Page().EvalContext(ctx, `window.__mygoPreviewBefore = document.querySelector('.cover-phone-view-home-video-img img')?.src || ''`); err != nil {
-		return err
-	}
-	if err := handoffFile(ctx, w, w.SetFileInputFiles, `input[type=file][accept*="image"]`, cover); err != nil {
-		return err
-	}
-	if err := waitJS(ctx, w, `(() => { const img = document.querySelector('.cover-phone-view-home-video-img img'); return !!img && img.src !== window.__mygoPreviewBefore && img.complete && img.naturalWidth > 0; })()`, 20*time.Second); err != nil {
-		return fmt.Errorf("home cover preview did not load: %w", err)
+	// 首页和个人空间各有独立的文件框。推荐视频同样有预览图，只认编辑区的画布。
+	for _, ratio := range []string{"4_3", "16_9"} {
+		input := `.cover-editor .cover-editor-panel-canvas-empty.ratio_` + ratio + ` input[type=file][accept*="image"]`
+		canvas := `.cover-editor .editor_` + ratio + ` canvas.lower-canvas`
+		ready := guardedPageJS(`!!field(` + jsString(canvas) + `)?.width`)
+		// 开启双比例同步时，第一张图可能已填好第二个画布。
+		if ratio == "16_9" {
+			if v, err := w.Page().EvalContext(ctx, ready); err == nil && v == true {
+				continue
+			}
+		}
+		if err := handoffFile(ctx, w, w.SetFileInputFiles, input, cover); err != nil {
+			return fmt.Errorf("set %s cover: %w", ratio, err)
+		}
+		if err := waitJS(ctx, w, ready, 20*time.Second); err != nil {
+			return fmt.Errorf("wait for %s cover: %w", ratio, err)
+		}
 	}
 	// 「完成」是编辑器底栏的自绘控件，同一编辑器里还有用于其他操作的确认框。
 	if err := clickBilibiliElement(ctx, w, `.cover-editor .cover-editor-button .button.submit`); err != nil {
 		return fmt.Errorf("apply cover: %w", err)
 	}
-	if err := waitJS(ctx, w, `!document.querySelector('.cover-editor')?.offsetHeight && (() => {
-		const img = document.querySelector('.cover-slot img');
-		return !!img && img.src !== window.__mygoCoverBefore && img.complete && img.naturalWidth > 0;
-	})()`, 10*time.Second); err != nil {
-		// B 站还要求 16:9「个人空间」封面，网页自动化拿不到该槽位；取消本次封面，改用平台默认封面继续存草稿。
-		// 这是已知限制，不当成功处理，也不阻塞草稿。
+	if err := waitJS(ctx, w, guardedPageJS(`!document.querySelector('.cover-editor')?.offsetHeight && `+bilibiliCoverReady), 15*time.Second); err != nil {
+		// 拒绝封面时只有草稿允许留空，公开投稿还会检查实际封面。
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return err
+		}
 		if ok, closeErr := w.Page().EvalContext(ctx, `(() => {
 			const buttons = [...document.querySelectorAll('.cover-editor .cover-editor-button .button')];
 			const cancel = buttons.find(e => e.offsetHeight && (e.innerText || '').trim() === '取消');
@@ -292,7 +300,12 @@ func bilibiliButtonJS(post BilibiliPost, action string, click bool) string {
 		if (matches.length !== 1) return false;
 		const el = matches[0];
 		if (el.closest('[disabled],[aria-disabled=true],.disabled')) return false;
-		if (field(%s)?.value !== %s || !matchesDescription(%s, %s)) return 'form';
+		const title = field(%s);
+		if (!title || title.value !== %s || !matchesDescription(%s, %s)) return 'form';
+		// 只写 input.value 时页面仍可能保存文件名，标题区计数会停在旧值。
+		const count = title.closest('.video-title-content')?.innerText.match(/(\d+)\s*\/\s*80\b/);
+		if (count && Number(count[1]) !== title.value.length) return 'form';
+		if (%t && (!(%s) || field('.statement-main .bcc-select-input-inner')?.value.trim() !== %s)) return 'form';
 		if (field('.video-human-type .select-controller')?.innerText.trim() !== '音乐') return 'form';
 		// 推荐区也会展示同名标签，只有已选区的标签能证明回车生效。
 		const start = lines.indexOf('标签', settings);
@@ -308,7 +321,8 @@ func bilibiliButtonJS(post BilibiliPost, action string, click bool) string {
 		el.dispatchEvent(new MouseEvent('mouseup', {...init, buttons:0}));
 		el.dispatchEvent(new MouseEvent('click', {...init, buttons:0}));
 		return true;
-	})()`, jsString(action), jsString(bilibiliTitle), jsString(post.Title), jsString(bilibiliDescription), jsString(post.Description), tags, click))
+	})()`, jsString(action), jsString(bilibiliTitle), jsString(post.Title), jsString(bilibiliDescription), jsString(post.Description),
+		action == "立即投稿", bilibiliCoverReady, jsString(bilibiliStatement), tags, click))
 }
 
 func waitBilibiliUploadQueue(ctx context.Context, w *mygo.Window) error {
@@ -351,4 +365,77 @@ func bilibiliSnapshot(w *mygo.Window) string {
 func jsString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// 标签框只认带 keyCode 的回车；事件被吞时重填一次，以已选区真的出现该标签为准。
+func addBilibiliTag(ctx context.Context, w *mygo.Window, tag string) error {
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := fillPostField(ctx, w, bilibiliTag, tag); err != nil {
+			return fmt.Errorf("upload: bilibili tag: %w", err)
+		}
+		v, err := w.Page().EvalContext(ctx, guardedPageJS(fmt.Sprintf(`(() => {
+			const el = field(%s);
+			if (!el || el.value !== %s) return 'form';
+			const init = {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true};
+			for (const type of ['keydown', 'keypress', 'keyup']) {
+				const event = new KeyboardEvent(type, init);
+				Object.defineProperty(event, 'keyCode', {get: () => 13});
+				Object.defineProperty(event, 'which', {get: () => 13});
+				el.dispatchEvent(event);
+			}
+			return true;
+		})()`, jsString(bilibiliTag), jsString(tag))))
+		if err != nil {
+			return err
+		}
+		if err := pageProblem(v); err != nil {
+			return err
+		}
+		if v != true {
+			return fmt.Errorf("upload: bilibili tag submit: %w", ErrForm)
+		}
+		if err := waitJS(ctx, w, bilibiliTagChosenJS(tag), 5*time.Second); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("upload: bilibili tag %q was not added", tag)
+}
+
+// bilibiliTagChosenJS 只看标签区的已选项；推荐区会出现同名标签，不能算数。
+func bilibiliTagChosenJS(tag string) string {
+	return guardedPageJS(fmt.Sprintf(`(() => {
+		const lines = (document.body.innerText || '').split('\n').map(s => s.trim());
+		const start = lines.indexOf('标签', lines.indexOf('基本设置'));
+		const end = lines.findIndex((s, i) => i > start && /^(还可以添加|推荐标签|参与话题|简介$)/.test(s));
+		const selected = start >= 0 && end > start ? lines.slice(start + 1, end) : [];
+		return selected.includes(%s);
+	})()`, jsString(tag)))
+}
+
+const bilibiliStatement = "内容无需标注"
+
+// 这里投稿的是本地渲染的律动视频。声明会显示在播放页，不覆盖表单里已有的其他选择。
+func selectBilibiliStatement(ctx context.Context, w *mygo.Window) error {
+	const input = `field('.statement-main .bcc-select-input-inner')`
+	v, err := w.Page().EvalContext(ctx, guardedPageJS(input+`?.value.trim()`))
+	if err != nil || v == bilibiliStatement {
+		return err
+	}
+	if err := pageProblem(v); err != nil {
+		return err
+	}
+	if v != "" {
+		return ErrForm
+	}
+	if err := clickBilibiliElement(ctx, w, ".statement-main .bcc-select"); err != nil {
+		return err
+	}
+	option := `[...document.querySelectorAll('.statement-main .bcc-option')].find(e => visible(e) && e.innerText.trim() === ` + jsString(bilibiliStatement) + `)`
+	if err := waitJS(ctx, w, guardedPageJS(`!!`+option), 5*time.Second); err != nil {
+		return err
+	}
+	if _, err := w.Page().EvalContext(ctx, guardedPageJS(option+`.click()`)); err != nil {
+		return err
+	}
+	return waitJS(ctx, w, guardedPageJS(input+`?.value.trim() === `+jsString(bilibiliStatement)), 5*time.Second)
 }

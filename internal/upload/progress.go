@@ -153,8 +153,14 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 		const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
 		el.dispatchEvent(new Event('input', {bubbles:true}));
+		// B 站标题只触发 input 时会保留原文件名，需在焦点内提交 change。
+		if (%t) {
+			el.focus();
+			el.dispatchEvent(new Event('change', {bubbles:true}));
+			el.blur();
+		}
 		return el.value === text;
-	})()`, jsString(selector), jsString(value)))
+	})()`, jsString(selector), jsString(value), selector == bilibiliTitle))
 	v, err := w.Page().EvalContext(ctx, script)
 	if err != nil || v == true {
 		return err
