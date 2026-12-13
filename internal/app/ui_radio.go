@@ -136,6 +136,9 @@ func (a *app) loadStations(lib *library) {
 			if !a.libraryCurrent(lib, epoch) {
 				return
 			}
+			if a.route.page == pageRoam || (a.route.page == pageStations && a.library == lib) {
+				defer bump(a.pageRev)
+			}
 			lib.stationsBusy = false
 			if err != nil {
 				lib.stationsErr = a.problem(lib, err, T("Couldn't load the stations"), "Stations")
@@ -163,7 +166,7 @@ func (a *app) stationsPage() {
 		ui.Row().Style(s.Align(s.End)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() { a.heading(a.builtinTitle("stations"), T("Music without end")) })
 			if few {
-				a.stationSwitch(lib)
+				ui.DynamicOn(a.ps.radio.Get, func(string) { a.stationSwitch(lib) })
 			}
 		})
 		if !lib.stationsOnce {
@@ -174,7 +177,14 @@ func (a *app) stationsPage() {
 			a.empty(T("No stations yet"))
 			return
 		}
-		a.radioCard(lib)
+		ui.Dynamic(func() {
+			if src, _, _ := radioParts(a.ps.radio.Get()); src == lib.id {
+				a.ps.track.Get()
+				a.ps.loading.Get()
+				a.ps.err.Get()
+			}
+			a.radioCard(lib)
+		})
 		if len(lib.stations) <= maxSwitchedStations {
 			return
 		}
@@ -210,6 +220,9 @@ func (a *app) stationSwitch(lib *library) {
 			a.stationAt = at
 			if src == lib.id {
 				a.playStation(lib, &lib.stations[at])
+			} else {
+				// 未开播时不会收到切歌通知，卡片和开始按钮要同步换到新电台。
+				bump(a.pageRev)
 			}
 		}, labels...).Key("station")
 	})
@@ -266,7 +279,7 @@ func (a *app) radioCard(lib *library) {
 					ui.Text(label).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(white.Alpha(0.75)))
 				})
 				if tr == nil {
-					ui.Text(T("Hear something new")).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6))
+					pageTitle(T("Hear something new"))
 					if first.Description != "" {
 						ui.Text(first.Description).Style(s.FontSize(13.5), s.TextColor(white.Alpha(0.75)), s.MaxLines(2))
 					}
@@ -275,14 +288,14 @@ func (a *app) radioCard(lib *library) {
 						if a.radioStarting != "" {
 							label = T("Tuning in…")
 						}
-						pillButton(iconPlay, label, white, s.Hex("#1d1d1f")).Key("start").OnClick(func() {
+						pillButton(iconPlay, label, white, s.Hex("#1d1d1f")).Style(s.Radius(18)).Key("start").OnClick(func() {
 							a.playStation(lib, first)
 						})
 					})
 					return
 				}
 				// 菜单绑定展示的单曲，沿用重复入队约定，不重新请求或替换整批漫游。
-				ui.Text(tr.Name).Style(s.FontSize(30), s.FontWeight(800), s.LetterSpacing(-0.6), s.MaxLines(2), s.LineHeight(1.2)).ContextMenu(a.songItems(tr, ""))
+				pageTitle(tr.Name).Style(s.MaxLines(2), s.LineHeight(1.2)).ContextMenu(a.songItems(tr, ""))
 				if sub, isErr := a.playbackStatusText(pl.Feedback()); sub != "" {
 					color := white.Alpha(0.7)
 					if isErr {

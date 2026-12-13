@@ -145,18 +145,23 @@ func TestRadioName(t *testing.T) {
 	}
 }
 
-// A few stations are a switch: the one chosen is what Start Listening plays, and
-// with one playing, choosing another changes to it at once.
+// 电台列表异步到达后，首次收听和播放中切台都要用最新选择，曾经只更新了选中标记。
 func TestStationSwitch(t *testing.T) {
 	asked := make(chan string, 4)
 	a, ch := radioApp()
-	a.stations = []music.Station{{ID: "a", Name: "First"}, {ID: "b", Name: "Second"}, {ID: "c", Name: "Third"}}
+	a.stations, a.stationsOnce = nil, false
+	fake(a).stations = func() ([]music.Station, error) {
+		return []music.Station{{ID: "a", Name: "First"}, {ID: "b", Name: "Second"}, {ID: "c", Name: "Third"}}, nil
+	}
+	a.load(a.route)
 	fake(a).stationNext = func(id string) ([]music.Track, error) {
 		asked <- id
 		return sourced(song(id+"1", "一"), song(id+"2", "二"), song(id+"3", "三")), nil
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
+	until(t, ch, func() bool { return a.stationsOnce })
+	settled(tt)
 	if err := tt.Click("Second"); err != nil {
 		t.Fatal(err)
 	}
@@ -181,4 +186,30 @@ func TestStationSwitch(t *testing.T) {
 		}
 	}
 	until(t, ch, func() bool { return a.pl.Radio() == radioName("fake", &a.stations[2]) })
+}
+
+// 聚合漫游中，加载电台失败后保持提示，点重试才再次请求这个音源。
+func TestRoamStationRetry(t *testing.T) {
+	a, ch := radioApp()
+	a.stations, a.stationsOnce = nil, false
+	fake(a).stations = func() ([]music.Station, error) { return nil, errors.New("offline") }
+	a.open(route{page: pageRoam})
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.Frame()
+	runPost(t, ch)
+	settled(tt)
+	if a.stationsBusy || a.stationsErr == "" {
+		t.Fatal("page refresh restarted a failed station request")
+	}
+	fake(a).stations = func() ([]music.Station, error) {
+		return []music.Station{{ID: "mix", Name: "Night Drive"}}, nil
+	}
+	if err := tt.Click(T("Retry") + " · fake"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.stationsOnce })
+	settled(tt)
+	if a.roam.picks["fake"] != "mix" {
+		t.Fatal("recovered station did not join the mix")
+	}
 }

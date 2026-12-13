@@ -156,9 +156,6 @@ func (a *app) roamStatus() string {
 // roamPage 是聚合漫游页：顶部状态卡，漫游中再显示当前歌曲，下方是各平台自己的漫游入口。
 func (a *app) roamPage() {
 	a.ensureRoam()
-	for _, lib := range a.roamSources() {
-		a.loadStations(lib)
-	}
 	a.scrollPage(func() {
 		a.heading(T("Mixed Radio"), T("Blend your sources into one endless station"))
 		a.roamCard()
@@ -198,7 +195,7 @@ func (a *app) roamCard() {
 			case len(a.roamSelected()) == 0:
 				label = T("Choose Sources")
 			}
-			pillButton(iconPlay, label, p.accent, p.onAccent).Key("roam-start").OnClick(func() {
+			a.playAction(label).Key("roam-start").OnClick(func() {
 				switch {
 				case a.roam.starting:
 					// 第一批还在路上，再点没有意义。
@@ -275,6 +272,14 @@ func (a *app) roamPlatforms() {
 				}
 			})
 			ui.Box().Style(s.Height(18))
+		case lib.stationsErr != "":
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(lib.stationsErr).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(p.muted), s.MaxLines(2))
+				ui.Button(T("Retry")).Label(T("Retry") + " · " + lib.name()).OnClick(func() {
+					a.loadStations(lib)
+					bump(a.pageRev)
+				})
+			})
 		case !lib.stationsOnce:
 			ui.Text(T("Reading stations…")).Style(s.FontSize(12.5), s.TextColor(p.muted), s.Padding(4, 8))
 		default:
@@ -388,7 +393,9 @@ func (a *app) roamSourceCard(lib *library) {
 		}
 		if len(lib.stations) == 0 {
 			msg := T("This source has no stations")
-			if !lib.stationsOnce {
+			if lib.stationsErr != "" {
+				msg = lib.stationsErr
+			} else if !lib.stationsOnce {
 				msg = T("Reading stations…")
 			}
 			ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(p.muted))

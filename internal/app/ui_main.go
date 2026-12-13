@@ -352,6 +352,11 @@ func (a *app) load(r route) {
 		a.loadSimilar(lib, r.id)
 	case pageStations:
 		a.loadStations(lib)
+	case pageRoam:
+		// 只在进页时发起加载，失败后刷新视图不能触发下一次请求。
+		for _, source := range a.roamSources() {
+			a.loadStations(source)
+		}
 	case pageLiked:
 		if !lib.likedPaged.loaded {
 			a.loadLikedPage(lib)
