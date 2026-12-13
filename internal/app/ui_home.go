@@ -188,7 +188,7 @@ func (a *app) continueListening(tr *music.Track, compact bool) {
 				})
 			})
 		})
-		ui.ButtonBase().Label(T("Open Now Playing")).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(9), s.Shadow(s.BoxShadow{Y: 7, Blur: 18, Color: s.RGBA(0, 0, 0, 0.23)})).OnClick(func() {
+		ui.ButtonBase().Label(T("Open Now Playing")+" · "+tr.Name).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(9), s.Shadow(s.BoxShadow{Y: 7, Blur: 18, Color: s.RGBA(0, 0, 0, 0.23)})).OnClick(func() {
 			a.nowPlaying.Set(true)
 		}).Children(func() { a.cover(tr.Album.ImageURL, 600, size, 9) })
 	})

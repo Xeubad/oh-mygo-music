@@ -831,19 +831,17 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize))).Children(func() {
 					a.npCover(func() *artwork { return art }, func() float32 { return coverSize }, func() mygostyle.Color { return accent })
 				})
-				a.npRise(ui.Row().Key("np-credit").Style(mygostyle.Width(coverSize), mygostyle.Align(mygostyle.Center), mygostyle.Gap(3), mygostyle.Margin(18, 0, 0, 0)), 1).Children(func() {
-					ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
-						ui.DynamicOn(a.ps.radio.Get, func(r string) {
-							if r != "" {
-								a.radioChip(r)
-							}
-						})
-						playbackTitleRow(tr.Name, 24, white, darkPalette)
-						ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
-							a.artistLinks(tr, white.Alpha(0.75), white, true).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Shrink(1))
-						})
+				a.npRise(ui.Column().Key("np-credit").Style(mygostyle.Width(coverSize), mygostyle.Gap(4), mygostyle.Margin(18, 0, 0, 0)), 1).Children(func() {
+					ui.DynamicOn(a.ps.radio.Get, func(r string) {
+						if r != "" {
+							a.radioChip(r)
+						}
 					})
-					a.likeButton(tr, 19, white.Alpha(0.8))
+					playbackTitleRow(tr.Name, min(24, coverSize/11), 2, white, darkPalette)
+					ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
+						a.artistLinks(tr, white.Alpha(0.75), white, true).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Grow(1), mygostyle.Shrink(1))
+						a.likeButton(tr, 19, white.Alpha(0.8)).Style(mygostyle.NoShrink(true))
+					})
 				})
 			})
 		})

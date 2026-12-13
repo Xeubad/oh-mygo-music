@@ -686,7 +686,7 @@ func (a *app) queueWall(w float32) {
 						// GridView 的每格自带四周 6 DIP 内边距，封面按格内宽度保持正方形。
 						const gap, inset = 6, 12
 						cols := max(1, min(7, int((contents+gap)/(145+inset+gap))))
-						cell := (contents-float32(cols-1)*gap)/float32(cols)
+						cell := (contents - float32(cols-1)*gap) / float32(cols)
 						ui.GridView(order, a.pl.QueueEntryID, func(index int, row ui.ListRow) {
 							a.queueWallTile(index, row.Index() == at, max(1, cell-inset))
 						}).CellSize(max(1, cell-1), cell+52).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
@@ -719,7 +719,7 @@ func (a *app) queueWallTile(index int, current bool, size float32) {
 		if current {
 			ink = p.accent
 		}
-		playbackTitleRow(track.Name, 13, ink, p)
+		playbackTitleRow(track.Name, 13, 1, ink, p)
 		ui.Text(track.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
 	})
 	button.OnClick(func() {

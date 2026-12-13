@@ -225,33 +225,40 @@ func TestFlickNowPlayingDownCloses(t *testing.T) {
 	}
 }
 
-// The bar's cover shows in every frame as Now Playing shrinks back into
-// it: in the frame its cover got there, Now Playing was gone and the bar
-// still hid its own, which blinked.
+// 播放页收起时，普通歌词和待播两种布局的底栏封面都不能闪空。
 func TestClosingCoverLandsWithoutABlink(t *testing.T) {
-	a := newTestApp()
-	a.settings.GrowFromCover = true
-	a.pl.Cue(framesTracks(a))
-	a.pl.SetLyrics(nil)
-	a.nowPlaying.Set(true)
-	a.npPane.Set(paneQueue)
-	tt := ui.NewTester(a.view, 1180, 780)
-	tt.Advance(time.Second)
-	a.nowPlaying.Set(false)
-	tt.Frame()
-	// A millisecond at a time, to look at every frame.
-	for i := range 1500 {
-		tt.Advance(time.Millisecond)
-		if a.npT.Get() > 0.05 {
-			continue // not near the bar yet
+	for _, pane := range []int{paneLyrics, paneQueue} {
+		a := newTestApp()
+		a.settings.GrowFromCover = true
+		a.pl.Cue(framesTracks(a))
+		a.pl.SetLyrics(nil)
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane)
+		tt := ui.NewTester(a.view, 1180, 780)
+		settled(tt)
+		if !a.npAtRest(true) {
+			t.Fatalf("pane %d never opened", pane)
 		}
-		img := tt.Image()
-		sc := float32(img.Bounds().Dx()) / 1180
-		at := a.npFromRect(1180, 780)
-		// The cover is colored, where the bar is gray, light or dark.
-		r, g, b, _ := img.At(int((at.X+at.W/2)*sc), int((at.Y+at.H/2)*sc)).RGBA()
-		if max(r, g, b)-min(r, g, b) < 0x2000 {
-			t.Fatalf("at %d ms: no cover where the bar's is", i)
+		a.nowPlaying.Set(false)
+		// Frame 每次推进 16 ms，检查交接的每一帧和落稳后一帧即可。
+		landed := false
+		for frame := 1; frame <= 100; frame++ {
+			tt.Frame()
+			img := tt.Image()
+			sc := float32(img.Bounds().Dx()) / 1180
+			at := a.npFromRect(1180, 780)
+			// The cover is colored, where the bar is gray, light or dark.
+			r, g, b, _ := img.At(int((at.X+at.W/2)*sc), int((at.Y+at.H/2)*sc)).RGBA()
+			if max(r, g, b)-min(r, g, b) < 0x2000 {
+				t.Fatalf("pane %d frame %d: no cover at the bar", pane, frame)
+			}
+			if landed {
+				break
+			}
+			landed = a.npAtRest(false)
+		}
+		if !landed {
+			t.Fatalf("pane %d never closed", pane)
 		}
 	}
 }

@@ -169,7 +169,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 			play.Children(func() {
 				a.cover(track.Album.ImageURL, 96, 38, 6)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-					playbackTitleRow(track.Name, 13, ink, p)
+					playbackTitleRow(track.Name, 13, 1, ink, p)
 					ui.Text(track.ArtistNames()).Style(s.FontSize(11.5), s.SingleLine(true), s.TextColor(ink.Alpha(0.55)))
 				})
 				ui.Text(clock(track.Length())).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(ink.Alpha(0.45)))

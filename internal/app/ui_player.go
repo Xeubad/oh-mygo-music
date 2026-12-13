@@ -454,7 +454,8 @@ func (a *app) playerBar() {
 	}
 	fb := pl.Feedback()
 	recovery := tr != nil && (fb.Failure != "" || tr.Unavailable)
-	infoWidth, controlsWidth := float32(0), min(450, w*0.47)
+	// 进度条优先收窄，两侧各留出封面、八字歌名、版本和喜欢按钮所需的宽度。
+	infoWidth, controlsWidth := float32(0), min(450, w*0.47, max(300, w-2*(pad+gap+244)))
 	if recovery {
 		// 窄窗下收短进度条，给错误摘要、恢复按钮和右侧音量控件留位。
 		infoWidth = min(300, w*0.42)
@@ -484,13 +485,7 @@ func (a *app) playerBar() {
 			info.OnHover(hovered.Set)
 			info.Children(func() {
 				mini := ui.Box().Key("mini-cover").Ref(&a.barCover).Style(style.Width(48), style.Height(48), style.NoShrink(true))
-				mini.Style(ui.LiveOpacity(func() float32 {
-					t := a.npT.Get()
-					if w >= 720 && a.npDrawer.Get() == 0 && pane == paneLyrics && t > 0 && t < 1 && !a.npStill.Get() {
-						return 0
-					}
-					return 1
-				}))
+				// 共用底栏盖在播放页上方，背后的封面动画不能替代这里的小封面。
 				mini.Children(func() {
 					a.cover(tr.Album.ImageURL, 120, 48, npFromRadius)
 					ui.Show(hovered, func() {
@@ -505,7 +500,7 @@ func (a *app) playerBar() {
 					})
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-					playbackTitleRow(tr.Name, 14, p.text, p)
+					playbackTitleRow(tr.Name, 14, 1, p.text, p)
 					ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
 						if sub, isErr := a.playbackStatusText(fb); sub != "" {
 							ink := p.muted
@@ -653,10 +648,10 @@ func playbackTitle(name string) (string, string) {
 	return name, ""
 }
 
-func playbackTitleRow(title string, size float32, ink style.Color, p palette) {
+func playbackTitleRow(title string, size float32, lines int, ink style.Color, p palette) {
 	name, version := playbackTitle(title)
 	ui.Row().Style(style.Align(style.Center), style.Gap(4), style.MinWidth(0)).Tooltip(title).Children(func() {
-		ui.Text(name).Style(style.FontSize(size), style.FontWeight(650), style.TextColor(ink), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+		ui.Text(name).Style(style.FontSize(size), style.FontWeight(650), style.TextColor(ink), style.SingleLine(lines == 1), style.MaxLines(lines), style.MinWidth(0), style.Shrink(1))
 		if version != "" {
 			ui.Text(version).Tooltip(version).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true), style.MaxWidth(68), style.NoShrink(true), style.Padding(0, 3), style.BorderWidth(1), style.BorderColor(p.hairline), style.Radius(3))
 		}
