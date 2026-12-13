@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -638,21 +639,20 @@ func (a *app) playerOptions(tr *music.Track, p palette) {
 	}, ui.Placement{Side: ui.SideTop, Align: style.End, Offset: (playerBarHeight-32)/2 + 8})
 }
 
+// 英文标记需要完整单词，否则 Alive、Liverpool 等也会被误判为 Live。
+var versionMarker = regexp.MustCompile(`(?i)\b(live|acoustic|instrumental|remix|demo|remaster(ed)?|version)\b` +
+	"|\u73b0\u573a|\u6f14\u5531\u4f1a|\u4e0d\u63d2\u7535|\u4f34\u594f|\u6df7\u97f3|\u7eaf\u97f3\u4e50|\u5f55\u97f3\u5ba4|\u7248$")
+
 // 将短版本后缀单独排版，长歌名省略时仍能区分现场版和录音室版。
 func playbackTitle(name string) (string, string) {
 	stem, suffix := name, ""
-	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}, {" - ", ""}} {
+	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}, {"【", "】"}, {" - ", ""}} {
 		if i := strings.LastIndex(name, pair[0]); i > 0 && strings.HasSuffix(name, pair[1]) {
 			stem, suffix = strings.TrimSpace(name[:i]), strings.TrimSpace(strings.TrimSuffix(name[i+len(pair[0]):], pair[1]))
 			break
 		}
 	}
-	lower := strings.ToLower(suffix)
-	if stem == "" || len([]rune(suffix)) > 18 {
-		return name, ""
-	}
-	// 录音室和「版」是音源标题数据，不随界面语言翻译。
-	if performanceVariant(lower) || lower == "\u7eaf\u97f3\u4e50" || strings.Contains(lower, "remaster") || strings.Contains(lower, "version") || strings.Contains(lower, "\u5f55\u97f3\u5ba4") || strings.HasSuffix(lower, "\u7248") {
+	if suffix != "" && stem != "" && len([]rune(suffix)) <= 18 && versionMarker.MatchString(suffix) {
 		return stem, suffix
 	}
 	return name, ""

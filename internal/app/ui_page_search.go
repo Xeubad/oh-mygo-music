@@ -207,7 +207,7 @@ func (a *app) playlistTools(pl *music.Playlist, s *localSearchState, matches int
 				label = T("Search in This Playlist")
 			}
 			pillButton(iconSearch, label, p.hover.Over(p.bg), p.muted).Key("search-songs").Label(T("Search Songs")).
-				Style(style.Height(30), style.Padding(0, 16)).OnClick(a.toggleLocalSearch)
+				Style(style.Height(30), style.Padding(0, 12), style.Radius(6)).OnClick(a.toggleLocalSearch)
 		}
 		a.trackSelectButton()
 	})

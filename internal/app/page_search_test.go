@@ -400,9 +400,11 @@ func TestTrackSelectionPassesUnavailableToDownloadPrompt(t *testing.T) {
 func TestTrackTitleVersion(t *testing.T) {
 	for _, tc := range []struct{ raw, title, version string }{
 		{"Blue (Live)", "Blue", "Live"}, {"晴天（现场版）", "晴天", "现场版"}, {"Blue - Remix", "Blue", "Remix"},
+		{"晴天 (女声版)", "晴天", "女声版"}, {"Blue【Demo】", "Blue", "Demo"}, {"Blue (Live]", "Blue (Live]", ""},
 		{"Alive", "Alive", ""}, {"Live Forever", "Live Forever", ""}, {"Blue (London)", "Blue (London)", ""},
+		{"Blue (Alive)", "Blue (Alive)", ""}, {"Blue (Liverpool)", "Blue (Liverpool)", ""}, {"Blue (Live 2004)", "Blue", "Live 2004"},
 	} {
-		if title, version := trackTitleVersion(tc.raw); title != tc.title || version != tc.version {
+		if title, version := playbackTitle(tc.raw); title != tc.title || version != tc.version {
 			t.Errorf("%q 拆成了 %q 和 %q", tc.raw, title, version)
 		}
 	}

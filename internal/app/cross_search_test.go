@@ -152,6 +152,33 @@ func TestCrossSearchLoadsMoreInOneGroup(t *testing.T) {
 	}
 }
 
+// 窄窗把专辑移到歌手旁，点场次仍应打开该音源的专辑，不能触发行播放。
+func TestCrossSearchCompactAlbumLink(t *testing.T) {
+	a := newTestApp()
+	a.settings.SearchAll = true
+	alpha := newFakeSource("Alpha")
+	alpha.search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{{
+			ID: "1", Name: "晴天 (Live)", Artists: []music.Artist{{Name: "乐手"}},
+			Album: music.Album{ID: "8", Name: "2004 演唱会"},
+		}}}, nil
+	}
+	addFake(a, alpha)
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 880, 580)
+	a.search("晴天")
+	tt.Frame()
+	until(t, ch, func() bool { return a.cross != nil && a.cross.settled() })
+	tt.Frame()
+	if err := tt.Click("2004 演唱会"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route != (route{page: pageAlbum, src: "Alpha", id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	}
+}
+
 // 点某组的歌，队列保留它的来源，取流走原音源，当前来源不变。
 func TestCrossSearchPlaysFromItsOwnSource(t *testing.T) {
 	a := newTestApp()

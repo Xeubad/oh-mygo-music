@@ -735,6 +735,7 @@ var zhCN = map[string]string{
 	"Connection works":                                "连接正常",
 	"Adjust each song's volume by what its plugin measured of it, for them to sound as loud as each other": "按插件测得的响度调整每首歌的音量，让歌曲听起来一样响",
 	"Album":                              "专辑",
+	"Album / Version":                    "专辑 / 版本",
 	"Album Cover":                        "专辑封面",
 	"Albums":                             "专辑",
 	"Albums you save will show here":     "收藏的专辑会显示在这里",

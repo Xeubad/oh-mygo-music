@@ -190,9 +190,9 @@ func (a *app) crossSourceChips(cs *crossSearch) {
 func (a *app) crossChip(cs *crossSearch, id, label string) {
 	ink, bg := a.pal.muted, s.Transparent
 	if cs.filter == id {
-		ink, bg = a.pal.accent, a.pal.accent.Alpha(0.10)
+		ink, bg = a.pal.accent, a.pal.hover
 	}
-	chip := ui.ButtonBase().Key("cross-filter:" + id).Label(label).Style(s.Height(30), s.Padding(0, 10), s.Radius(6),
+	chip := ui.ButtonBase().Key("cross-filter:" + id).Label(label).Style(s.Height(30), s.Padding(0, 7), s.Radius(5),
 		s.Align(s.Center), s.Background(bg), s.Hover(s.Background(a.pal.hover)))
 	chip.Children(func() {
 		ui.Text(label).Style(s.FontSize(13), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(150)).Tooltip(label)

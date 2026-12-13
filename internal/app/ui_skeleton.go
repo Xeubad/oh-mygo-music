@@ -133,18 +133,16 @@ func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
 // trackSkeleton is trackRows while its tracks load: rows of blocks under
 // the header, which may hold blocks of its own.
 func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
-	c := ui.Current()
-	sz := c.Size().Get()
-	w, h := sz.Width, sz.Height
-	wide := w-sidebarWidth > 820
+	h := ui.Current().Size().Get().Height
+	wide := a.showTrackColumns()
 	top, bottom := a.insets()
 	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).Children(func() {
 		header()
-		for i := range max(8, int(h/54)) {
-			ui.Row().Key(i).Style(style.Height(54), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(14), style.Align(style.Center)).Children(func() {
+		for i := range max(8, int(h/trackRowHeight)) {
+			ui.Row().Key(i).Style(style.Height(trackRowHeight), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(trackColumnGap), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
 				if covers {
-					s.bone(6).Style(style.Width(38), style.Height(38))
+					s.bone(5).Style(style.Width(trackArtSize), style.Height(trackArtSize))
 				}
 				ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
 					s.text(14, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.8)))
@@ -164,21 +162,14 @@ func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 
 // playlistHeaderSkeleton is playlistHeader while the playlist loads.
 func (a *app) playlistHeaderSkeleton(s shimmer) {
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
-		s.bone(14).Style(style.Width(212), style.Height(212))
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			s.text(12, 1.3).Style(style.Width(36))
+	size, gap := playlistCoverLayout(compactCollection())
+	ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(0, 12, gap, 12)).Children(func() {
+		s.bone(8).Style(style.Width(size), style.Height(size))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(4)).Children(func() {
 			s.text(30, 1.2).Style(style.Width(style.Percent(48)))
-			s.text(13, 1.3).Style(style.Width(180))
-			ui.Column().Style(style.Margin(2, 0, 0, 0)).Children(func() {
-				s.text(12.5, 1.45).Style(style.Width(style.Percent(78)))
-				s.text(12.5, 1.45).Style(style.Width(style.Percent(52)))
-			})
-			ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
-				s.bone(18).Style(style.Width(92), style.Height(36))
-				s.bone(18).Style(style.Width(120), style.Height(36))
-			})
+			s.text(13, 1.3).Style(style.Width(style.Percent(70)))
 		})
+		s.bone(7).Style(style.Width(96), style.Height(36))
 	})
 }
 

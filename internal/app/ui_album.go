@@ -107,7 +107,7 @@ func (a *app) albumHeader(d *albumData) {
 					if al.Saved {
 						icon, label = iconCheck, T("Saved")
 					}
-					pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("save").OnClick(func() {
+					a.collectionAction(icon, label).Key("save").OnClick(func() {
 						a.toggleAlbumSaved(a.library, d)
 					})
 				}

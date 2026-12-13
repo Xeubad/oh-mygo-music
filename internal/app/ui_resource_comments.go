@@ -50,7 +50,7 @@ func (a *app) resourceCommentsButton(kind, id, title string) {
 	if id == "" || resourceCommenter(a.library) == nil {
 		return
 	}
-	pillButton(iconComment, T("Comments"), a.pal.hover.Over(a.pal.bg), a.pal.text).Key("resource-comments").OnClick(func() {
+	a.collectionAction(iconComment, T("Comments")).Key("resource-comments").OnClick(func() {
 		a.openResourceComments(kind, id, title)
 	})
 }

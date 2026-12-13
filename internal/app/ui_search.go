@@ -196,7 +196,12 @@ func (a *app) searchEmpty(d *searchData) {
 
 func (a *app) searchHeading(sub string, hasSongs bool) {
 	ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Margin(0, 12, 12, 12)).Children(func() {
-		ui.Text(a.route.query).Style(style.Font(titleFont), style.FontSize(30), style.FontWeight(600), style.MaxWidth(300), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
+		ui.Text(a.route.query).Style(style.Font(titleFont), style.FontSize(func() float32 {
+			if wideTrackLayout() {
+				return 38
+			}
+			return 30
+		}), style.FontWeight(600), style.MaxWidth(300), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
 		ui.Text(sub).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.SingleLine(true), style.MaxWidth(148), style.NoShrink(true)).Tooltip(sub)
 		if hasSongs && !a.trackSelectActive() {
 			ui.DynamicOn(a.searchPlayHint, func(hint string) {
