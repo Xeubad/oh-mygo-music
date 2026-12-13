@@ -242,8 +242,8 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	}
 }
 
-// 顶部悬浮玻璃导航胶囊可跨页面返回/前进，且列表滚动到底部时末行不被悬浮播放胶囊永久遮挡。
-func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
+// 顶栏按历史记录启用返回和前进，长歌单滚到底后最后一首仍在底栏上方。
+func TestTopBarNavigationAndBottomScrollClearance(t *testing.T) {
 	a := newTestApp()
 	tracks := make([]music.Track, 40)
 	for i := range tracks {
@@ -254,21 +254,19 @@ func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
-	if _, ok := tt.Find("Back"); ok {
-		t.Fatal("back button should not appear without navigation history")
+	for _, action := range []string{T("Back"), T("Forward")} {
+		if button, ok := tt.AccessNamed(action); !ok || !button.Disabled {
+			t.Fatalf("%s should be disabled without navigation history", action)
+		}
 	}
 
-	a.open(route{page: pagePlaylist, src: "fake", id: "42"})
+	playlist := route{page: pagePlaylist, src: "fake", id: "42"}
+	a.open(playlist)
 	settled(tt)
-	backBtn, ok := tt.Find("Back")
-	if !ok {
-		t.Fatal("floating nav capsule back button missing after navigation")
-	}
-	if backBtn.X < sidebarWidth {
-		t.Fatalf("floating nav capsule should sit in content area right of sidebar, got x=%v", backBtn.X)
+	if back, ok := tt.Find(T("Back")); !ok || back.X < sidebarWidth {
+		t.Fatal("back button missing from the content area")
 	}
 
-	// 滚动到底部，确认最后一首能露出在悬浮播放条上方（Y+H <= 780-playerBarHeight）。
 	tt.Scroll(ui.Point{X: 650, Y: 420}, 0, 20000)
 	settled(tt)
 	lastRow, ok := tt.Find("曲目-40")
@@ -276,15 +274,22 @@ func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
 		t.Fatal("last track row not visible after scrolling to bottom")
 	}
 	if lastRow.Y+lastRow.H > 780-playerBarHeight {
-		t.Fatalf("last row covered by floating player capsule: row=[%v,%v], limit=%d", lastRow.Y, lastRow.Y+lastRow.H, 780-playerBarHeight)
+		t.Fatalf("last row covered by player bar: row=[%v,%v], limit=%d", lastRow.Y, lastRow.Y+lastRow.H, 780-playerBarHeight)
 	}
 
-	if err := tt.Click("Back"); err != nil {
+	if err := tt.Click(T("Back")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
 	if a.route.page != pageHome {
-		t.Fatalf("clicking floating Back capsule navigated to %+v, want Home", a.route)
+		t.Fatalf("Back navigated to %+v, want Home", a.route)
+	}
+	if err := tt.Click(T("Forward")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if a.route != playlist {
+		t.Fatalf("Forward navigated to %+v, want %+v", a.route, playlist)
 	}
 }
 
