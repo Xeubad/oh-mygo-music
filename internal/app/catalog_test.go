@@ -504,6 +504,10 @@ func TestSubscribeShow(t *testing.T) {
 	if !show.Subscribed || len(a.subscribed) != 1 {
 		t.Errorf("a change the source refused stayed: subscribed %v, listed %+v", show.Subscribed, a.subscribed)
 	}
+	tt.Frame()
+	if _, ok := tt.Find("Subscribed"); !ok {
+		t.Error("failed unsubscribe left the action out of sync with the subscription")
+	}
 }
 
 // Subscribing signed out asks the listener to sign in, not the source.

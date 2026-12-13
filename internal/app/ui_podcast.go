@@ -187,19 +187,27 @@ func (a *app) toggleSubscribe(lib *library, d *showData) {
 	sub := !show.Subscribed
 	show.Subscribed, d.subscribing = sub, true
 	id := show.ID
+	epoch := lib.pageEpoch
+	bump(a.pageRev)
 	go func() {
 		err := lib.src.SubscribeShow(id, sub)
 		a.post(func() {
 			d.subscribing = false
+			if !a.libraryCurrent(lib, epoch) || lib.shows[id] != d {
+				return
+			}
+			// 请求期间可能刷新过章节，结果也要同步到当前页持有的节目。
+			defer bump(a.pageRev)
 			if err != nil {
-				show.Subscribed = !sub
+				d.show.Subscribed = !sub
 				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Subscribe Podcast")
 				return
 			}
+			d.show.Subscribed = sub
 			a.sourceResult(lib, "Subscribe Podcast", nil)
 			lib.subscribed = slices.DeleteFunc(lib.subscribed, func(s music.Show) bool { return s.ID == id })
 			if sub {
-				lib.subscribed = append([]music.Show{*show}, lib.subscribed...)
+				lib.subscribed = append([]music.Show{*d.show}, lib.subscribed...)
 				a.toast = T("Subscribed")
 			} else {
 				a.toast = T("Unsubscribed")
@@ -270,7 +278,7 @@ func (a *app) showPage() {
 						if show.Subscribed {
 							icon, label = iconCheck, T("Subscribed")
 						}
-						pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("subscribe").OnClick(func() {
+						pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("subscribe").Disabled(d.subscribing).OnClick(func() {
 							a.toggleSubscribe(lib, d)
 						})
 					}
