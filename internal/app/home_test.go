@@ -425,3 +425,55 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 	}
 	until(t, ch, func() bool { return a.browses["top"].page.Title == "Page top" })
 }
+
+// 首页预告只打开待播，不跳歌；换歌后预告和返回来源也要跟着更新。
+func TestHomeQueuePreviewAndSource(t *testing.T) {
+	a, pl := sourceApp(t)
+	without(a, "isLiked")
+	a.playSource = &playSource{r: a.route, title: pl.Name}
+	a.pl.Cue(pl.Tracks)
+	a.route = route{page: pageHome, src: a.id}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickShortcut(t, tt, T("Next")+"  乙")
+	if !a.queueOpen.Peek() || a.nowPlaying.Peek() || a.pl.Current().ID != "1" {
+		t.Fatal("opening the queue changed playback or left Home")
+	}
+	clickShortcut(t, tt, T("Close Queue"))
+	a.pl.Next()
+	settled(tt)
+	clickShortcut(t, tt, T("Next")+"  丙")
+	clickShortcut(t, tt, T("Close Queue"))
+	clickShortcut(t, tt, Tf("Playing from %s", pl.Name))
+	if a.route.page != pagePlaylist || a.route.id != pl.ID || a.pl.Current().ID != "2" {
+		t.Fatalf("returned to %+v with track %+v", a.route, a.pl.Current())
+	}
+}
+
+// 两列首页保留第六首后的队列，打开歌词和律动不改变正在听的录音。
+func TestHomeRecentKeepsTailAndOpensPlayer(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	a.mine = []music.Playlist{{ID: "1", Name: "List"}}
+	for _, name := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+		tr := song(name, name)
+		tr.Source = a.id
+		a.recentTracks = append(a.recentTracks, tr)
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickShortcut(t, tt, "F")
+	if next, ok := a.pl.UpNext(); !ok || next.ID != "G" || a.playSource.r.page != pageRecent {
+		t.Fatalf("lost the end of recent history: %+v", a.pl.Queue())
+	}
+	for _, tab := range []npTab{{paneLyrics, T("Lyrics")}, {paneStage, T("Stage")}} {
+		settled(tt)
+		clickShortcut(t, tt, tab.label)
+		if !a.nowPlaying.Peek() || a.npPane.Peek() != tab.pane || a.pl.Current().ID != "F" {
+			t.Fatalf("didn't open %s on F", tab.label)
+		}
+		a.nowPlaying.Set(false)
+	}
+}

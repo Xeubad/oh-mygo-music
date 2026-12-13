@@ -209,15 +209,22 @@ func (a *app) searchHeading(sub string, hasSongs bool) {
 	})
 }
 
-// 插播保留当前歌曲之后的顺序。未确定下一首时不预告具体歌名。
-func (a *app) searchPlayHint() string {
+// 首页和搜索都按实际播放顺序预告，单曲循环或播完停止时不猜下一首。
+func (a *app) nextTrackName() string {
 	a.ps.queueRev.Get()
 	a.ps.repeat.Get()
 	ensureSignal(&a.sleep.rev).Get()
 	if a.ps.track.Get() != nil && !a.pl.StopAfterTrack() {
 		if next, ok := a.pl.UpNext(); ok && !next.Unavailable && next.Name != "" {
-			return Tf("Insert a song, then play “%s”", next.Name)
+			return next.Name
 		}
+	}
+	return ""
+}
+
+func (a *app) searchPlayHint() string {
+	if name := a.nextTrackName(); name != "" {
+		return Tf("Insert a song, then play “%s”", name)
 	}
 	return T("Play one song")
 }

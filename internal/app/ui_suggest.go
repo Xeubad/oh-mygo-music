@@ -103,7 +103,7 @@ func (a *app) searchField() {
 	rev := ensureSignal(&a.suggestRev)
 	query := ui.NewSignal(a.query)
 	focus := ui.NewSignal(false)
-	field := ui.Row().Style(style.Height(34), style.Width(366), style.MinWidth(135), style.Shrink(1), style.Radius(9), style.Align(style.Stretch), style.Margin(0, 6, 0, 12),
+	field := ui.Row().Style(style.Height(34), style.Width(366), style.MinWidth(135), style.Shrink(1), style.Radius(7), style.Align(style.Stretch), style.Margin(0, 6, 0, 12),
 		style.Background(p.subtle), style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.15)})))
 	field.Children(func() {
@@ -115,6 +115,9 @@ func (a *app) searchField() {
 			}
 		}).Key("search").Ref(&a.searchBox).Label(T("Search")).OnFocus(focus.Set).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(31), style.FontSize(13))
 		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(10), style.Top(9)).IgnoreInput(true)
+		ui.Show(func() bool { return !focus.Get() && query.Get() == "" && a.searched.query == "" }, func() {
+			ui.Text(paletteShortcut("F")).Style(style.FontSize(11), style.TextColor(p.faint), style.Padding(1, 4), style.Margin(6, 8, 6, 0), style.BorderColor(p.hairline), style.BorderWidth(1), style.Radius(4)).IgnoreInput(true)
+		})
 		ui.Show(func() bool { return query.Get() != "" || a.searched.query != "" && a.searched.src == a.id }, func() {
 			x := ui.ButtonBase().Key("clear-search").Style(style.Width(28), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).KeepFocus().FocusRing(false).Label(T("Clear Search"))
 			x.Children(func() {

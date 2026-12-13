@@ -27,10 +27,7 @@ func (a *app) showAlbumColumn() bool {
 
 // columns returns how many cards of at least min DIPs fit across the page.
 func (a *app) columns(min float32) int {
-	c := ui.Current()
-	sz := c.Size().Get()
-	w, _ := sz.Width, sz.Height
-	inner := w - sidebarWidth - 2*pagePad
+	inner := a.pageWidth()
 	return max(2, int((inner+20)/(min+20)))
 }
 

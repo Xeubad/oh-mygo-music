@@ -16,6 +16,11 @@ const (
 	sidebarIconSize = 17
 )
 
+// 窄窗侧栏让出的宽度也要算进翻页距离和网格列宽。
+func navWidth(w float32) float32 {
+	return min(sidebarWidth, max(166, w-812))
+}
+
 func (a *app) view() {
 	c := ui.Current()
 	c.SetThemes(appThemes())
@@ -99,7 +104,7 @@ func (a *app) mainView() {
 							a.pageRev.Get()
 							return !a.inSettings() && a.route.page != pageVideoEditor && a.route.page != pageVideoPublish
 						}, func() {
-							side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
+							side := ui.Column().Key("sidebar").Style(s.Width(func() float32 { return navWidth(c.Size().Get().Width) }), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
 							if !mode.vibrancy {
 								side.Style(s.Background(p.sidebar))
 							}
@@ -429,37 +434,51 @@ func (a *app) sourceIcon(lib *library, color s.Color) {
 
 func (a *app) sidebar() {
 	p := a.pal
-	top := float32(10)
+	top := float32(5)
 	if ui.Current().TitleBar().Get().Left > 0 {
 		top = topBar()
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 12, 10, 12), s.Gap(8)).DragWindow().Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 10, 8, 10), s.Gap(5)).DragWindow().Children(func() {
 		a.sidebarBrand()
 		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
 			a.navItem(iconHome, T("Home"), route{page: pageHome})
 			a.navItem(iconHistory, T("Recently Played"), route{page: pageRecent})
-			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
-				OnClick(func() { a.open(route{page: pageDownloads}) }).
-				Children(func() { ui.Dynamic(a.downloadIndicator) })
-			a.navItem(iconVideo, T("Video Projects"), route{page: pageVideoWorks})
+			if a.can("search") {
+				search := a.navButton(iconSearch, T("Search"), a.route.page == pageSearch)
+				if a.searched.query != "" {
+					search.Label(T("Search Results")).Tooltip(a.searched.query)
+				} else {
+					search.Label(T("Songs, artists, albums"))
+				}
+				search.OnClick(func() {
+					if a.searched.query != "" && a.route.page != pageSearch {
+						a.open(a.searched)
+					} else {
+						a.searchBox.Focus()
+					}
+				})
+			}
 			if len(a.roamSources()) > 0 {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
-			if a.searched.query != "" {
-				a.navItem(iconSearch, T("Search Results"), a.searched)
-			}
 		})
 		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Margin(8, 0, 2, 10), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Margin(6, 0, 1, 10), s.Align(s.Center)).Children(func() {
 				ui.Text(T("My Sources")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
 				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
 					a.open(route{page: pagePlugins})
+				})
+				iconButton(iconPlus, 15, p.muted, T("Add Source")).Tooltip(T("Add Source")).OnClick(func() {
+					a.open(route{page: pagePlugins, id: communityTab})
 				})
 			})
 			a.sourceList()
 		})
 		ui.Column().Style(s.NoShrink(true), s.Gap(1), s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.hairline)).Children(func() {
-			a.navItem(iconPlus, T("Add Source"), route{page: pagePlugins, id: communityTab})
+			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
+				OnClick(func() { a.open(route{page: pageDownloads}) }).
+				Children(func() { ui.Dynamic(a.downloadIndicator) })
+			a.navItem(iconVideo, T("Video Projects"), route{page: pageVideoWorks})
 			a.navButton(iconSettings, T("Settings"), false).OnClick(a.openSettings)
 		})
 	})
@@ -495,13 +514,17 @@ func (a *app) navRow(key, label string, selected bool, drawIcon func(s.Color)) u
 	b.OnHover(hot.Set)
 	color := p.muted
 	if selected {
-		color = p.accent
-		b.Style(s.Background(p.accent.Alpha(0.13)))
+		color = p.text
+		b.Style(s.Background(p.hover), s.FontWeight(600))
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
 		if drawIcon != nil {
-			drawIcon(color)
+			if selected {
+				drawIcon(p.accent)
+			} else {
+				drawIcon(color)
+			}
 		}
 		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
@@ -997,11 +1020,11 @@ func (a *app) sourceList() {
 			continue
 		}
 		ui.Show(expanded.Get, func() {
-			ui.Column().Key("source-items").Style(s.Padding(0, 0, 3, 12), s.Gap(1)).Children(func() {
+			ui.Column().Key("source-items").Style(s.Padding(0, 0, 3, 21), s.Gap(1)).Children(func() {
 				for _, n := range a.sidebarItems() {
 					if n.route.page != pageHome {
 						a.navRow(n.label, n.label, a.route.page == n.route.page && a.route.id == n.route.id, nil).
-							Style(s.Height(29), s.Padding(0, 13)).OnClick(func() { a.open(n.route) })
+							Style(s.Height(27), s.Padding(0, 10)).OnClick(func() { a.open(n.route) })
 					}
 				}
 				if a.can("playlists") {

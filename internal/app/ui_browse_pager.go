@@ -130,10 +130,8 @@ func pagerSnap(width float32, pages int) func(ui.Point) ui.Point {
 // pageWidth 在窗口刚创建、尺寸还没测出来时会是负数；取正值，
 // 否则分页器的可拖动范围会得到负宽度而 panic。
 func (a *app) pageWidth() float32 {
-	c := ui.Current()
-	sz := c.Size().Get()
-	w, _ := sz.Width, sz.Height
-	return max(1, w-sidebarWidth-2*pagePad)
+	w := ui.Current().Size().Get().Width
+	return max(1, w-navWidth(w)-2*pagePad)
 }
 
 // pagerStores is where a page's pagers keep their places, made as it shows.

@@ -29,8 +29,8 @@ type palette struct {
 
 // 封面会在底色上叠一层光晕。次要文字也用实色，避免浅封面让时长和歌手名变淡。
 var lightPalette = palette{
-	bg:        style.Hex("#fafbfc"),
-	sidebar:   style.Hex("#eff1f4"),
+	bg:        style.Hex("#fafafa"),
+	sidebar:   style.Hex("#f1f1f0"),
 	text:      style.Hex("#191b20"),
 	muted:     style.Hex("#505560"),
 	faint:     style.Hex("#626773"),
@@ -40,13 +40,13 @@ var lightPalette = palette{
 	accent:    style.Hex("#1b59ac"),
 	onAccent:  style.Hex("#ffffff"),
 	cardShade: style.RGBA(19, 37, 64, 0.14),
-	subtle:    style.Hex("#ecedf0"),
+	subtle:    style.Hex("#efeff0"),
 }
 
 var darkPalette = palette{
 	dark:      true,
-	bg:        style.Hex("#151618"),
-	sidebar:   style.Hex("#101113"),
+	bg:        style.Hex("#141517"),
+	sidebar:   style.Hex("#0f1012"),
 	text:      style.Hex("#f6f6f6"),
 	muted:     style.Hex("#b2b5bd"),
 	faint:     style.Hex("#9b9da5"),
@@ -56,7 +56,7 @@ var darkPalette = palette{
 	accent:    style.Hex("#94bbff"),
 	onAccent:  style.Hex("#17181a"),
 	cardShade: style.RGBA(0, 0, 0, 0.32),
-	subtle:    style.Hex("#1d1e21"),
+	subtle:    style.Hex("#1c1d1f"),
 }
 
 // appPalette resolves to lightPalette or darkPalette at paint time, so styles

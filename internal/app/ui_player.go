@@ -399,7 +399,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 	skip, modeSize := size*0.85, size*0.62
 	if len(neutral) > 0 {
 		bg, face = color, neutral[0]
-		skip, modeSize = size, 15
+		skip, modeSize = size+2, 16
 	}
 	if empty {
 		bg, face, dim, color = a.pal.hover, a.pal.faint, a.pal.faint, a.pal.faint
@@ -453,7 +453,7 @@ func (a *app) playerBar() {
 	}
 	pane := a.npPane.Get()
 	w := c.Size().Get().Width
-	pad, gap := float32(20), float32(12)
+	pad, gap := float32(18), float32(10)
 	if w < 700 {
 		pad, gap = 12, 8
 	}
@@ -466,7 +466,13 @@ func (a *app) playerBar() {
 		infoWidth = min(300, w*0.42)
 		controlsWidth = min(controlsWidth, max(210, w-2*(pad+gap)-infoWidth-210))
 	}
-	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, pad), style.Gap(gap), style.Align(style.Center), style.Background(p.subtle))
+	fill := p.subtle
+	if open {
+		fill = p.bg
+	} else if !p.dark {
+		fill = white
+	}
+	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, pad), style.Gap(gap), style.Align(style.Center), style.Background(fill))
 	bar.Children(func() {
 		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(1), style.Background(p.hairline)).PassThrough(true)
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(infoWidth), style.Align(style.Center)).Children(func() {
