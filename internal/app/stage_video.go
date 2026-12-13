@@ -34,6 +34,7 @@ type stageVideoOptions struct {
 	bg        string
 	intensity string
 	language  string
+	snapshot  stageVideoLook
 	beats     bool
 	lyrics    bool
 	height    int
@@ -49,6 +50,7 @@ type stageVideoOptions struct {
 type stageVideoLook struct {
 	style, bg, url      string
 	language, intensity string
+	fontScale           float32
 	tuning, bgTuning    string
 	seed                string
 	entry               songStagePalette
@@ -272,37 +274,46 @@ func (a *app) stageVideoAction(job *stageVideoJob, action string, epoch uint64, 
 	}
 }
 
-// stageVideoLookFor 固定这次导出的外观：样式、参数、配色与明暗都和启动时
-// 的舞台一致，之后舞台再改也不影响这次导出。
+// 导出拿到的是曲目副本，当前曲的录音身份和临时配置需从播放项取。
+func (a *app) stageVideoTrack(tr *music.Track) *music.Track {
+	if current := a.pl.Current(); sameTrack(current, tr) && current.PlaybackID == tr.PlaybackID {
+		return current
+	}
+	return tr
+}
+
+// 确认保存位置、等待编码器或重试期间切歌，都不能改变已选的试用画面。
 func (a *app) stageVideoLookFor(tr music.Track, options stageVideoOptions) stageVideoLook {
-	song := a.stageSong(&tr)
-	entry := a.songStagePalette(song)
-	// 封面配色还没接上时用默认主题，避免把上一首的临时配色带进来。
-	if entry.Cover || !entry.hasColors() {
-		entry = songStagePalette{}
+	look := options.snapshot
+	if look.style == "" {
+		track := a.stageVideoTrack(&tr)
+		song := a.stageSong(track)
+		current := a.stageLookFor(track)
+		entry := a.songStagePalette(song)
+		if entry.Cover || !entry.hasColors() {
+			entry = songStagePalette{}
+		}
+		seed := stageSongSeed(song)
+		if seed == "" {
+			seed = tr.Name + "|" + tr.ArtistNames()
+		}
+		look = stageVideoLook{
+			style: current.Style, bg: current.Background, url: a.stageBackgroundURL(song),
+			fontScale: current.FontScale, seed: seed, entry: entry, light: stageWebLight(current.Style, a.pal.dark),
+			tuning: string(a.stageTuning(current, current.Style)), bgTuning: string(a.stageTuning(current, "bg:"+current.Background)),
+		}
 	}
-	style := options.style
-	if style == "" {
-		style = a.stageStyleFor(&tr)
+	// 导出面板另选了样式或背景时，只替换该项的参数。
+	if options.style != "" && options.style != look.style {
+		look.style, look.light = options.style, stageWebLight(options.style, a.pal.dark)
+		look.tuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), options.style))
 	}
-	bg := options.bg
-	if bg == "" {
-		bg = a.stageBackgroundFor(&tr)
+	if options.bg != "" && options.bg != look.bg {
+		look.bg = options.bg
+		look.bgTuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), "bg:"+options.bg))
 	}
-	if bg == "" {
-		bg = "latent"
-	}
-	seed := stageSongSeed(song)
-	if seed == "" {
-		seed = tr.Name + "|" + tr.ArtistNames()
-	}
-	return stageVideoLook{
-		style: style, bg: bg, url: a.settings.StageBackgroundURL,
-		language: options.language, intensity: options.intensity,
-		tuning:   string(a.settings.StageTunings[style]),
-		bgTuning: string(a.settings.StageTunings["bg:"+bg]),
-		seed:     seed, entry: entry, light: stageWebLight(style, a.pal.dark),
-	}
+	look.language, look.intensity = options.language, options.intensity
+	return look
 }
 
 // pushStageVideoScene 构造这首歌在导出实例里的场景，并送出第一帧时钟。
@@ -321,7 +332,7 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		tuning: look.tuning, bgTuning: look.bgTuning, locale: i18n.Language(),
 		theme: look.entry.Theme, colors: look.entry.Colors, loaded: loaded,
 		duration: tr.Length(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name,
-		light: look.light,
+		fontScale: look.fontScale, light: look.light,
 	}
 	cover := ""
 	if len(job.cover) > 0 {
@@ -333,7 +344,7 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		"title": key.title, "artist": key.artist, "album": key.album,
 		"duration": key.duration.Seconds(), "reduced": false,
 		"theme": a.webStageTheme(key, look.entry), "light": key.light,
-		"subtitle": key.language == "", "fontScale": 1, "loading": !loaded,
+		"subtitle": key.language == "", "fontScale": key.fontScale, "loading": !loaded,
 		"controls": false, "awaitingFirstFrame": true, "settings": false,
 		"settingsAccent": stageCSSColor(a.pal.accent),
 		"beatMode":       "", "modelsReady": false, "analysisKey": song.key,

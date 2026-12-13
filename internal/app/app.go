@@ -177,7 +177,7 @@ func (a *app) initViewState() {
 	a.signIn.open = ui.NewSignal(false)
 	a.nowPlaying = ui.NewSignal(false)
 	a.npDrawer = ui.NewSignal(0)
-	a.stagePanelOpen = ui.NewSignal(false)
+	a.stagePanelOpen, a.stageTrialRev = ui.NewSignal(false), ui.NewSignal(0)
 	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.settingEditsRev = ui.NewSignal(0)
@@ -418,6 +418,8 @@ type app struct {
 
 	npWindowTheme  mygo.ThemeSource // 播放页上一次设置的窗口按钮配色。
 	stagePanelOpen *ui.Signal[bool]
+	stageTrial     *stageTrialState
+	stageTrialRev  *ui.Signal[int]
 	stagePreview   stagePreviewMotion
 	stageControls  stageControlState
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。

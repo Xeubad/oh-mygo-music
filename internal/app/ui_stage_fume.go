@@ -28,16 +28,16 @@ type fumeType struct {
 	times         []time.Duration // 对齐原始词时间的印字时刻
 }
 type fumePage struct {
-	first      *lyrics.Line
-	w, h, zoom float32
-	extent     ui.Rect
-	blocks     []fumeBlock
-	types      [12]fumeType
-	next       int
+	first                 *lyrics.Line
+	w, h, zoom, fontScale float32
+	extent                ui.Rect
+	blocks                []fumeBlock
+	types                 [12]fumeType
+	next                  int
 }
 
-func newFumePage(lines []lyrics.Line, w, h, zoom float32) fumePage {
-	page := fumePage{first: &lines[0], w: w, h: h, zoom: zoom, blocks: make([]fumeBlock, len(lines))}
+func newFumePage(lines []lyrics.Line, w, h, zoom, fontScale float32) fumePage {
+	page := fumePage{first: &lines[0], w: w, h: h, zoom: zoom, fontScale: fontScale, blocks: make([]fumeBlock, len(lines))}
 	// 跳到任意一行前不必顺次量整首的字。每格按保守的中日韩字宽预留纵向空间。
 	gap, col := max(28, w*0.065), max(180, w*0.53)
 	y := gap
@@ -49,7 +49,7 @@ func newFumePage(lines []lyrics.Line, w, h, zoom float32) fumePage {
 		height := float32(0)
 		for j := range count {
 			l := lines[i+j]
-			size := min(68, max(27, w*0.045))
+			size := min(68, max(27, w*0.045)) * fontScale
 			width := col
 			if count == 1 {
 				width = 2*col + gap
@@ -154,11 +154,11 @@ func (t *fumeType) reading(pos time.Duration) (int, ui.Point) {
 	return end, ui.Point{X: x, Y: y}
 }
 
-func (a *app) fumeStage(lines []lyrics.Line, cur int, pos time.Duration, w, h float32, accent s.Color) {
+func (a *app) fumeStage(lines []lyrics.Line, cur int, pos time.Duration, w, h, fontScale float32, accent s.Color) {
 	c := ui.Current()
 	page := &a.fumePage
-	if page.first != &lines[0] || page.w != w || page.h != h || page.zoom != c.Zoom() {
-		*page = newFumePage(lines, w, h, c.Zoom())
+	if page.first != &lines[0] || page.w != w || page.h != h || page.zoom != c.Zoom() || page.fontScale != fontScale {
+		*page = newFumePage(lines, w, h, c.Zoom(), fontScale)
 	}
 	lang := a.stageDisplay.textLang
 	current := page.typeFor(cur, &lines[cur], lang)

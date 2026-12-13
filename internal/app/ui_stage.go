@@ -99,6 +99,7 @@ func (a *app) stage(tr *music.Track, accent mygostyle.Color) {
 	tick := ui.NewSignal(0)
 	ui.Dynamic(func() {
 		tick.Get()
+		a.stageTrialRev.Get()
 		a.ps.lyricsRev.Get()
 		a.ps.playing.Get()
 		a.ps.seekRev.Get()
@@ -111,13 +112,19 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 	c := ui.Current()
 	pl := a.pl
 	lines, loaded := pl.Lyrics()
-	lines = a.stageLyrics(tr, lines)
+	look := a.stageLookFor(tr)
+	lines = a.stageLyricsWith(tr, lines, look.Language)
 	sz := c.Size().Get()
 	w, h := sz.Width, sz.Height
-	f := min(64, max(36, w*0.045))
-	box := ui.Box().Key("stage").Style(mygostyle.Grow(1))
+	side := float32(0)
+	if a.stagePanelOpen.Get() {
+		side = stageSideWidth(w)
+		w -= side
+	}
+	f := min(64, max(36, w*0.045)) * look.FontScale
+	box := ui.Box().Key("stage").Style(mygostyle.Grow(1), mygostyle.MarginEnd(side), mygostyle.Overflow(mygostyle.Clip))
 	if bounds := box.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
-		w, h = bounds.W, bounds.H
+		h = bounds.H
 	} else {
 		h = max(1, h-160)
 	}
@@ -143,8 +150,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 		return
 	}
 	// 歌词、译文、热评和前奏共用校准后的时间；音频进度条仍读播放器。
-	// AI 为这首歌选过样式时以它的选择为准，否则用全局设置。
-	style := a.stageStyleFor(tr)
+	style := look.Style
 	pos := a.lyricPosition()
 	cur := lyrics.Index(lines, pos)
 	// Under a hot comment there is nothing to move: the quiet asks for
@@ -186,7 +192,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 				// A long break before the next line.
 				a.interlude(tr, accent, pos, lines[cur].End, lines[cur+1].At)
 			case style == "fume":
-				a.fumeStage(lines, cur, pos, w, max(1, h-84), accent)
+				a.fumeStage(lines, cur, pos, w, max(1, h-84), look.FontScale, accent)
 			default:
 				if style == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
 					// 旧字群向上远离并先淡出，当前句保持在焦点位置。
@@ -301,21 +307,22 @@ func (a *app) stageLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float32
 	seed := float64(l.At / time.Millisecond)
 	layout := a.lineLayout(l, f, w, h)
 	shapes, f := layout.shapes, layout.size
+	motion := a.stageMotion()
 	// Where the line sits: to one side or the middle, a little up or down.
 	justify := []mygostyle.Alignment{mygostyle.Start, mygostyle.Center, mygostyle.End}[int(seed)%3]
 	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
-	ui.Row().Key(l).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(60), mygostyle.Padding(0, w*0.1), mygostyle.Wrap(true), mygostyle.Justify(justify), mygostyle.AlignContent(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(fade), mygostyle.Translate(0, lift*a.stageMotion())).
+	ui.Row().Key(l).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(60), mygostyle.Padding(0, w*0.1), mygostyle.Wrap(true), mygostyle.Justify(justify), mygostyle.AlignContent(mygostyle.Center), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(fade), mygostyle.Translate(0, lift*motion)).
 		PassThrough(true).Children(func() {
 		for i, word := range l.Words {
-			a.stageWord(word, shapes[i], pos, f, accent, !l.WordsSource)
+			a.stageWord(word, shapes[i], pos, f, motion, accent, !l.WordsSource)
 		}
 	})
 }
 
 // stageWord shows a word as it is at pos: waiting to be sung, being sung,
 // or sung.
-func (a *app) stageWord(word lyrics.Word, s wordShape, pos time.Duration, f float32, accent mygostyle.Color, estimated bool) {
+func (a *app) stageWord(word lyrics.Word, s wordShape, pos time.Duration, f, motion float32, accent mygostyle.Color, estimated bool) {
 	const lookahead = 80 * time.Millisecond
 	start := word.Start - lookahead
 	end := max(word.End, word.Start+150*time.Millisecond)
@@ -350,7 +357,6 @@ func (a *app) stageWord(word lyrics.Word, s wordShape, pos time.Duration, f floa
 		glow = 1 - clamp01(after/0.9)
 	}
 
-	motion := a.stageMotion()
 	if motion == 0 || estimated && since <= 0 {
 		color = a.stagePalette.ink.secondary
 		if !estimated && pos >= word.Start && pos < word.End {

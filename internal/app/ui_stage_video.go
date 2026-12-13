@@ -29,6 +29,7 @@ type stageVideoDraft struct {
 	bg        string
 	intensity string
 	language  string
+	snapshot  stageVideoLook
 	beats     bool
 	lyrics    bool
 	height    int
@@ -52,26 +53,24 @@ func (a *app) openStageVideoExport(tr music.Track) {
 // stageVideoDraftFor 取当前舞台的设置做导出草稿。直接导出（followStage）
 // 的语言和强度都跟随舞台，不沿用上次导出面板里的选择。
 func (a *app) stageVideoDraftFor(tr music.Track, followStage bool) stageVideoDraft {
-	intensity := a.settings.StageIntensity
-	if !followStage && (intensity == "" || intensity == "standard") {
-		intensity = "lively"
-	}
-	language := a.settings.StageLanguage
-	if !followStage {
+	track := a.stageVideoTrack(&tr)
+	look := a.stageLookFor(track)
+	if !followStage && !a.tryingStage(a.stageSong(track)) {
+		if look.Intensity == "" || look.Intensity == "standard" {
+			look.Intensity = "lively"
+		}
 		if stored := a.settings.StageVideoLanguage; stored != "" {
-			language = stageVideoLanguage(stored)
+			look.Language = stageVideoLanguage(stored)
 		}
 	}
 	return stageVideoDraft{
 		open: ui.NewSignal(!followStage), track: tr,
-		style:     stageStyleID(a.stageStyleFor(&tr)),
-		bg:        a.stageBackgroundFor(&tr),
-		intensity: intensity,
-		language:  language,
-		beats:     a.settings.StageBeatMode == "on",
-		lyrics:    true,
-		height:    1080,
-		targets:   a.uploadTargets(),
+		style: look.Style, bg: look.Background, intensity: look.Intensity, language: look.Language,
+		snapshot: a.stageVideoLookFor(tr, stageVideoOptions{intensity: look.Intensity, language: look.Language}),
+		beats:    a.settings.StageBeatMode == "on",
+		lyrics:   true,
+		height:   1080,
+		targets:  a.uploadTargets(),
 	}
 }
 
@@ -167,7 +166,7 @@ func (a *app) stageVideoDialog() {
 			a.stageStyleGrid("video-styles", width >= stageTwoColumnWidth, d.style, expanded, styleScroll, func(id string) {
 				d.style = id
 				bump(choices)
-			})
+			}, nil)
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 				a.stageVideoBackgroundButton(d, choices)
 				ui.Text(T("Motion")).Style(s.FontSize(12.5), s.TextColor(p.muted))
@@ -313,7 +312,7 @@ func (a *app) exportStageVideoDraft(d stageVideoDraft, previousOutput string) {
 func stageVideoOptionsOf(d stageVideoDraft) stageVideoOptions {
 	return stageVideoOptions{
 		style: d.style, bg: d.bg, intensity: d.intensity,
-		language: d.language, beats: d.beats, lyrics: d.lyrics, height: d.height,
+		language: d.language, snapshot: d.snapshot, beats: d.beats, lyrics: d.lyrics, height: d.height,
 		targets: d.targets, posts: d.posts, portrait: d.portrait,
 	}
 }
@@ -423,7 +422,7 @@ func (a *app) failStageVideoTask(d stageVideoDraft, output, status string) {
 func retryStageVideoDraft(job *stageVideoJob) stageVideoDraft {
 	o := job.options
 	return stageVideoDraft{track: job.track, style: o.style, bg: o.bg, intensity: o.intensity,
-		language: o.language, beats: o.beats, lyrics: o.lyrics, height: o.height, portrait: o.portrait,
+		language: o.language, snapshot: o.snapshot, beats: o.beats, lyrics: o.lyrics, height: o.height, portrait: o.portrait,
 		targets: o.targets, retryTask: job.task}
 }
 

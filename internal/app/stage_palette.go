@@ -24,9 +24,13 @@ type songStagePalette struct {
 	Theme   *ai.StageTheme  `json:"theme,omitempty"`
 	Cover   bool            `json:"cover,omitempty"`
 	// v3：锁定的舞台配置。Locked 表示用户手动改过，随机不再覆盖这首歌。
-	Style      string `json:"style,omitempty"`
-	Background string `json:"background,omitempty"`
-	Locked     bool   `json:"locked,omitempty"`
+	Style      string                     `json:"style,omitempty"`
+	Background string                     `json:"background,omitempty"`
+	Locked     bool                       `json:"locked,omitempty"`
+	Intensity  string                     `json:"intensity,omitempty"`
+	Language   *string                    `json:"language,omitempty"`
+	FontScale  float32                    `json:"fontScale,omitempty"`
+	Tunings    map[string]json.RawMessage `json:"tunings,omitempty"`
 }
 
 type stageSong struct {
@@ -62,6 +66,9 @@ func (a *app) stageSong(tr *music.Track) stageSong {
 }
 
 func (a *app) songStagePalette(song stageSong) songStagePalette {
+	if a.tryingStage(song) {
+		return a.stageTrial.palette
+	}
 	if song.key != "" {
 		return a.settings.SongStagePalettes[song.key]
 	}
@@ -73,7 +80,12 @@ func (a *app) songStagePalette(song stageSong) songStagePalette {
 
 func (a *app) storeStagePalette(song stageSong, entry songStagePalette) error {
 	// 暂停时没有下一帧可等，配色和舞台样式也要立刻生效。
-	defer bump(a.settingsRev)
+	defer bump(a.webStageRev)
+	if a.tryingStage(song) {
+		a.stageTrial.palette = entry
+		a.changeStageTrial()
+		return nil
+	}
 	if song.key == "" {
 		if song == a.stageSong(a.pl.Current()) {
 			a.stagePalette.temporaryFor, a.stagePalette.temporary = song, entry
@@ -238,6 +250,7 @@ func (a *app) generateStagePalette(tr *music.Track) {
 	if a.stagePalette.jobs == nil {
 		a.stagePalette.jobs = make(map[stageSong]*stagePaletteJob)
 	}
+	trial := a.stageTrial
 	job := &stagePaletteJob{useWhenReady: true}
 	a.stagePalette.jobs[song] = job
 	a.toast = T("Generating Colors…")
@@ -250,6 +263,10 @@ func (a *app) generateStagePalette(tr *music.Track) {
 				return
 			}
 			delete(a.stagePalette.jobs, song)
+			// 已退出的试用不能因为异步配色晚到而写入设置。
+			if trial != nil && trial != a.stageTrial && !trial.applied {
+				return
+			}
 			current := song == a.stageSong(a.pl.Current())
 			if err != nil {
 				if current {
@@ -341,19 +358,8 @@ func (a *app) resolveStageInk(tr *music.Track, accent mygostyle.Color) stageInk 
 	return a.stagePalette.lastInk
 }
 
-// stageStyleFor 取当前曲实际使用的样式：手动改过的歌用手动设置，
-// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageStyleFor(tr *music.Track) string {
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if entry.Locked && entry.Style != "" && stageStylePick(entry.Style) {
-		return entry.Style
-	}
-	// 旧版只保存了锁，无法恢复当时选的样式，仍沿用全局默认。
-	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
-		return randomStageStyle(song)
-	}
-	return a.stageStyleSetting()
+	return a.stageLookFor(tr).Style
 }
 
 func (a *app) stageStyleSetting() string {
@@ -363,18 +369,8 @@ func (a *app) stageStyleSetting() string {
 	return a.settings.StageStyle
 }
 
-// stageBackgroundFor 取当前曲实际使用的背景：手动改过的歌用手动设置，
-// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageBackgroundFor(tr *music.Track) string {
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if entry.Locked && entry.Background != "" && stageBackgroundPick(entry.Background) {
-		return entry.Background
-	}
-	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
-		return randomStageBackground(song)
-	}
-	return a.stageBackgroundSetting()
+	return a.stageLookFor(tr).Background
 }
 
 func (a *app) stageBackgroundSetting() string {
@@ -389,36 +385,15 @@ func (a *app) stageBeatsFor(*music.Track) string {
 	return a.settings.StageBeatMode
 }
 
-// saveStageChoice 同一首歌可分别指定样式和背景，另一项继续按舞台设置决定。
-func (a *app) saveStageChoice(style, background string) {
-	tr := a.pl.Current()
-	if tr == nil {
-		return
-	}
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if style != "" {
-		entry.Style = style
-	}
-	if background != "" {
-		entry.Background = background
-	}
-	entry.Locked = true
-	if entry.Version == 0 {
-		entry.Version = 3
-	}
-	if err := a.storeStagePalette(song, entry); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
-}
-
 func (a *app) resetStageChoice() {
-	song := a.stageSong(a.pl.Current())
-	entry := a.songStagePalette(song)
+	trial := a.stageTrial
+	entry := &trial.palette
 	entry.Style, entry.Background, entry.Locked = "", "", false
-	if err := a.storeStagePalette(song, entry); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
+	entry.Intensity, entry.Language, entry.FontScale, entry.Tunings = "", nil, 0, nil
+	trial.address = nil
+	trial.look = a.storedStageLook(trial.song, *entry)
+	trial.changed, trial.reset = true, true
+	bump(a.stageTrialRev)
 }
 
 func (e songStagePalette) hasColors() bool {
@@ -445,12 +420,13 @@ type shareStageLook struct {
 }
 
 func (a *app) shareStageFor(tr *music.Track) shareStageLook {
-	style := a.stageStyleFor(tr)
+	current := a.stageLookFor(tr)
+	style := current.Style
 	// 桌面内部用 classic 表示经典流光，分享契约用空 ID 表示同一样式。
 	if style == "classic" {
 		style = ""
 	}
-	bg := a.stageBackgroundFor(tr)
+	bg := current.Background
 	// 嵌入网页背景是一个私人地址，分享出去等于公开，分享页沙箱里也多半加载不出来。
 	if bg == "url" {
 		bg = "latent"
@@ -464,10 +440,10 @@ func (a *app) shareStageFor(tr *music.Track) shareStageLook {
 		look.Appearance = "light"
 	}
 	// 参数按样式分开存；只带当前样式和当前背景两份，其余样式在分享页用默认值。
-	if raw := a.settings.StageTunings[style]; len(raw) > 0 {
+	if raw := a.stageTuning(current, style); len(raw) > 0 {
 		look.Tuning = raw
 	}
-	if raw := a.settings.StageTunings["bg:"+bg]; len(raw) > 0 {
+	if raw := a.stageTuning(current, "bg:"+bg); len(raw) > 0 {
 		look.BgTuning = raw
 	}
 	return look

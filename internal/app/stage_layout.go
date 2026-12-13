@@ -10,9 +10,9 @@ import (
 
 // 仅保留最近三句。显示副本在换歌、切语言或换歌词时换地址，尺寸变化也会重新量字。
 type stageLayoutKey struct {
-	line       *lyrics.Line
-	style      string
-	w, h, zoom float32
+	line                 *lyrics.Line
+	style                string
+	w, h, zoom, fontSize float32
 }
 
 type stageLineLayout struct {
@@ -30,7 +30,7 @@ type stageLayoutCache struct {
 
 func (a *app) lineLayout(l *lyrics.Line, f, w, h float32) *stageLineLayout {
 	c := ui.Current()
-	key := stageLayoutKey{l, a.stageStyleFor(a.pl.Current()), w, h, c.Zoom()}
+	key := stageLayoutKey{l, a.stageStyleFor(a.pl.Current()), w, h, c.Zoom(), f}
 	cache := &a.stageLayouts
 	for i := range cache.lines {
 		if cache.lines[i].key == key {

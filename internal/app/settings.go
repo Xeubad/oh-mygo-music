@@ -143,6 +143,8 @@ type settings struct {
 	StageBackgroundURL string                      `json:"stageBackgroundURL,omitempty"`
 	StageBeatMode      string                      `json:"stageBeatMode,omitempty"`
 	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
+	StageFavorites     map[string]bool             `json:"stageFavorites,omitempty"`
+	StageLooks         []stageLook                 `json:"stageLooks,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
 	// StageRandom 按歌曲身份为每首歌固定随机样式和背景；手动改过样式的

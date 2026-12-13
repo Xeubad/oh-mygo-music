@@ -233,8 +233,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = err
 							return
 						}
-						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) != nil {
-							result = fmt.Errorf("stage webpage still takes input behind the style panel")
+						if driver.WebViewAt(ui.Point{X: 1050, Y: 200}) != nil || driver.WebViewAt(ui.Point{X: 580, Y: 200}) == nil {
+							result = fmt.Errorf("stage webpage input did not follow the side panel")
 							return
 						}
 						// 收起前一组，让场景卡片进入可点击区域，不依赖上方有几行样式。
@@ -270,7 +270,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
-						for _, label := range []string{"Stage background", "Common", "Style settings"} {
+						for _, label := range []string{"Background", "Common", "Adjust", "Style settings"} {
 							if result = driver.Click(label); result != nil {
 								return
 							}
@@ -294,7 +294,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						result = err
 						return
 					}
-					// 真正点击上游通用背景的开关，确认设置经过本地桥保存。
+					// 点击通用背景的开关，本地桥只能更新试用草稿。
 					for {
 						val, err := view.Page().EvalContext(ctx, `(() => { const control = document.querySelector('aside.options [role=switch]'); if (!control) return false; control.click(); return true; })()`)
 						if val == true {
@@ -311,8 +311,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						mygo.RunOnMain(func() {
 							driver.Frame()
 							var tuning struct{ DisableVignette bool }
-							_ = json.Unmarshal(a.settings.StageTunings["bg:common"], &tuning)
-							saved = tuning.DisableVignette
+							_ = json.Unmarshal(a.stageLookFor(a.pl.Current()).Tunings["bg:common"], &tuning)
+							saved = tuning.DisableVignette && a.settings.StageTunings["bg:common"] == nil
 						})
 						if saved {
 							break
@@ -354,6 +354,9 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
+						if result = driver.Click("Apply to this song"); result != nil {
+							return
+						}
 						a.setStageFullScreen(true)
 						if !a.win.IsFullScreen() {
 							result = fmt.Errorf("stage did not enter the operating-system full screen")

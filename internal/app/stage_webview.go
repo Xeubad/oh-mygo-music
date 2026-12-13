@@ -66,6 +66,7 @@ type stageWebHost struct {
 // 可比较的键让频段和播放位置更新时不必重新序列化整首歌词或封面。
 type stageWebKey struct {
 	beatMode                                            string
+	fontScale                                           float32
 	modelsReady                                         bool
 	style, bg, url, language, intensity, tuning, locale string
 	bgTuning                                            string
@@ -275,11 +276,18 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 }
 
 func (a *app) saveStageTuning(target string, value json.RawMessage) {
-	if a.settings.StageTunings == nil {
-		a.settings.StageTunings = make(map[string]json.RawMessage)
+	if !a.tryingStage(a.stageSong(a.pl.Current())) {
+		return
 	}
-	a.settings.StageTunings[target] = value
-	a.saveStageDisplay()
+	look := &a.stageTrial.look
+	if target != look.Style && target != "bg:"+look.Background {
+		return
+	}
+	if look.Tunings == nil {
+		look.Tunings = make(map[string]json.RawMessage)
+	}
+	look.Tunings[target] = value
+	a.changeStageTrial()
 }
 
 func (a *app) webStageFailure() {
@@ -456,7 +464,12 @@ func (a *app) mountWebStage(tr *music.Track, w float32) bool {
 				return
 			}
 		}
-		ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0))
+		ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(func() float32 {
+			if a.stagePanelOpen.Get() {
+				return stageSideWidth(c.Size().Get().Width)
+			}
+			return 0
+		}))
 	})
 	if !a.stageControls.fullScreen {
 		ui.Box().Key("stage-top-drag").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar())).DragWindow()
@@ -478,8 +491,10 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 			s.songSeed = tr.Name + "|" + tr.ArtistNames() + "|" + strconv.FormatUint(song.entry, 10)
 		}
 	}
+	a.stageTrialRev.Get()
+	look := a.stageLookFor(tr)
 	source, loaded := a.pl.Lyrics()
-	lines := a.stageLyrics(tr, source)
+	lines := a.stageLyricsWith(tr, source, look.Language)
 	var first *lyrics.Line
 	if len(lines) > 0 {
 		first = &lines[0]
@@ -488,15 +503,20 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 	if entry.Cover || !entry.hasColors() {
 		entry = songStagePalette{}
 	}
-	style := a.stageStyleFor(tr)
-	key := stageWebKey{style: style, bg: a.stageBackgroundFor(tr), url: a.settings.StageBackgroundURL, language: a.settings.StageLanguage,
-		intensity: a.settings.StageIntensity, tuning: string(a.settings.StageTunings[style]), locale: i18n.Language(),
+	style := look.Style
+	key := stageWebKey{style: style, bg: look.Background, url: a.settings.StageBackgroundURL, language: look.Language,
+		intensity: look.Intensity, tuning: string(a.stageTuning(look, style)), locale: i18n.Language(),
 		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: stageWebLight(style, c.Theme().Dark), loaded: loaded, controls: a.stageControls.shown,
 		duration: a.pl.Duration(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name}
 	if key.bg == "" {
 		key.bg = "latent"
 	}
-	key.bgTuning = string(a.settings.StageTunings["bg:"+key.bg])
+	// 试用网页背景不加载外部地址，确认用于本曲后再交给渲染器。
+	if key.bg == "url" && a.tryingStage(song) && (a.stageTrial.address != nil || a.storedStageLook(song, a.stageTrial.palette).Background != "url") {
+		key.url = ""
+	}
+	key.fontScale = look.FontScale
+	key.bgTuning = string(a.stageTuning(look, "bg:"+key.bg))
 	key.settingsOpen = s.settingsOpen
 	key.beatMode, key.modelsReady = a.stageBeatsFor(tr), s.beats.ready.Load()
 	if newSong || key.beatMode != s.last.beatMode || key.modelsReady != s.last.modelsReady {
@@ -540,7 +560,7 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 		s.ink = a.stagePalette.ink
 		update.scene = map[string]any{"epoch": s.epoch, "seed": s.songSeed, "mode": style, "bg": bg, "url": key.url, "lang": key.locale, "cover": coverURL,
 			"title": key.title, "artist": key.artist, "album": key.album, "duration": key.duration.Seconds(), "reduced": key.reduced, "theme": theme, "light": key.light,
-			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
+			"subtitle": key.language == "", "fontScale": key.fontScale, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
 			"settingsAccent": stageCSSColor(a.pal.accent)}
 		if key.tuning != "" {
 			update.scene["tuning"] = json.RawMessage(key.tuning)
@@ -574,31 +594,28 @@ var stageBackgrounds = []struct{ id, label string }{
 	{"latent", N("Latent")}, {"common", N("Common")}, {"monet", N("Monet")}, {"nomand", N("Nomand")}, {"sora", N("Sora")}, {"url", N("Embedded webpage")},
 }
 
-func (a *app) stageBackgroundMenu(menu *ui.Menu) {
-	c := ui.Current()
-	bg := a.stageBackgroundFor(a.pl.Current())
-	for _, item := range stageBackgrounds {
-		menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").OnClick(func() {
-			a.saveStageChoice("", item.id)
-		})
+func (a *app) stageBackgroundURL(song stageSong) string {
+	if a.tryingStage(song) && a.stageTrial.address != nil {
+		return *a.stageTrial.address
 	}
-	menu.Item(T("Use HTTPS address from clipboard")).OnClick(func() {
-		a.setStageBackgroundURL(c.Clipboard().Text())
-	})
+	return a.settings.StageBackgroundURL
 }
 
 func (a *app) setStageBackgroundURL(raw string) {
+	if !a.tryingStage(a.stageSong(a.pl.Current())) {
+		return
+	}
 	address := strings.TrimSpace(raw)
 	if address == "" && a.stageWeb.settingsOpen {
-		a.settings.StageBackgroundURL = ""
-		a.saveStageDisplay()
-		return
+		a.stageTrial.look.Background = "latent"
+	} else {
+		u, err := url.Parse(address)
+		if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			a.toast = T("Use a valid HTTPS webpage address")
+			return
+		}
+		a.stageTrial.look.Background = "url"
 	}
-	u, err := url.Parse(address)
-	if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		a.toast = T("Use a valid HTTPS webpage address")
-		return
-	}
-	a.settings.StageBackgroundURL = address
-	a.saveStageChoice("", "url")
+	a.stageTrial.address = &address
+	a.changeStageTrial()
 }

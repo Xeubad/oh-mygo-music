@@ -25,7 +25,7 @@ var stageLanguages = []struct{ id, label string }{
 }
 
 func (a *app) stageLyrics(track *music.Track, source []lyrics.Line) []lyrics.Line {
-	return a.stageLyricsWith(track, source, a.settings.StageLanguage)
+	return a.stageLyricsWith(track, source, a.stageLookFor(track).Language)
 }
 
 // stageLyricsWith 按给定语言整理歌词，导出实例用自己的语言而不改全局设置。
@@ -123,33 +123,40 @@ func (a *app) stageExportButton() {
 }
 
 func (a *app) stageLanguageButton() {
-	selected, label := "", stageLanguages[0].label
-	for _, option := range stageLanguages {
-		if option.id == a.settings.StageLanguage {
-			selected, label = option.id, option.label
-		}
-	}
 	hot := ui.NewSignal(false)
 	button := a.npStageGlassControl(ui.ButtonBase().Key("stage-language").Style(s.Padding(6, 12), s.Gap(4), s.Align(s.Center)).
 		FocusRing(false).Label(T("Stage Language")).Tooltip(T("Stage Language"))).OnHover(hot.Set)
 	foreground := ui.AnimateColorTo(func() s.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	button.Children(func() {
-		ui.Text(T(label)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(foreground.Get))
+		ui.Text(func() string {
+			a.stageTrialRev.Get()
+			return stageVideoLanguageLabel(a.stageLookFor(a.pl.Current()).Language)
+		}).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(foreground.Get))
 		ui.Icon(iconDown).Style(s.Width(12), s.Height(12), s.TextColor(foreground.Get))
 	})
 	a.stageControlMenu(button, func(menu *ui.Menu) {
+		song := a.stageSong(a.pl.Current())
+		selected := a.stageLookFor(a.pl.Current()).Language
 		for _, option := range stageLanguages {
 			item := menu.Item(T(option.label)).Radio(selected == option.id)
 			if option.id == "translation" {
 				item.Subtitle(T("Use original lyrics when a translation is missing"))
 			}
 			item.OnClick(func() {
-				if a.settings.StageLanguage != option.id {
-					a.settings.StageLanguage = option.id
-					bump(a.settingsRev)
-					if err := a.settings.save(); err != nil {
+				if selected == option.id || song != a.stageSong(a.pl.Current()) {
+					return
+				}
+				if a.tryingStage(song) {
+					a.stageTrial.look.Language = option.id
+					a.changeStageTrial()
+				} else if entry := a.songStagePalette(song); entry.Language != nil {
+					entry.Language = &option.id
+					if err := a.storeStagePalette(song, entry); err != nil {
 						a.toast = T("Could not save display preferences")
 					}
+				} else {
+					a.settings.StageLanguage = option.id
+					a.saveStageDisplay()
 				}
 			})
 		}

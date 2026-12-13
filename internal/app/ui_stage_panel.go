@@ -32,7 +32,7 @@ var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 })
 
 func (a *app) saveStageDisplay() {
-	bump(a.settingsRev)
+	bump(a.webStageRev)
 	if err := a.settings.save(); err != nil {
 		a.toast = T("Could not save display preferences")
 	}
@@ -40,144 +40,277 @@ func (a *app) saveStageDisplay() {
 
 const stageTwoColumnWidth = 584
 
+func stageSideWidth(width float32) float32 { return min(368, max(300, width*.28)) }
+
 func (a *app) stagePanel() {
-	c := ui.Current()
-	// 始终注册弹层，由信号决定挂载；关闭时组件清理会取消预览定时器。
-	ui.Watch(func() bool {
-		return a.stagePanelOpen.Get() && (!a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.ps.track.Get() == nil)
-	}, func(invalid, _ bool) {
-		if invalid {
+	c, p := ui.Current(), a.pal
+	previous := ui.NewSignal[*stageTrialState](nil)
+	ui.Watch(func() stageSong {
+		if !a.stagePanelOpen.Get() || !a.nowPlaying.Get() || a.npPane.Get() != paneStage {
+			return stageSong{}
+		}
+		a.ps.stream.Get()
+		return a.stageSong(a.ps.track.Get())
+	}, func(song, _ stageSong) {
+		if song == (stageSong{}) {
+			if a.stageTrial != nil {
+				a.beginStageTrial(nil)
+				bump(a.webStageRev)
+			}
+			previous.Set(nil)
 			a.stagePanelOpen.Set(false)
+			return
 		}
+		if a.tryingStage(song) {
+			return
+		}
+		// 上一首只保留一次显式保存的机会，不能自动写入下一首。
+		previous.Set(nil)
+		if old := a.stageTrial; old != nil && old.changed && old.song.key != "" {
+			previous.Set(old)
+		}
+		a.beginStageTrial(a.pl.Current())
 	})
-	ui.DialogBase(a.stagePanelOpen, func(backdrop, panel ui.Element) {
-		p := a.pal
-		backdrop.Style(s.Background(s.RGBA(0, 0, 0, .38)))
-		panel.Label(T("Stage Style")).Style(s.Width(func() float32 { return min(816, c.Size().Get().Width-32) }), s.Height(func() float32 { return min(582, c.Size().Get().Height-32) }), s.Padding(16, 20), s.Gap(12),
-			s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
-		// 键盘导航接管预览，鼠标移动后再切回悬停预览。
-		keyboard := ui.NewSignal(false)
-		backdrop.OnPointerMove(func(_, _ float32) { keyboard.Set(false) })
-		panel.ObserveInput(func(ev ui.InputEvent) {
-			if ev.Kind == ui.InputKeyDown {
-				keyboard.Set(true)
-			}
-		})
-		ui.Row().Key("header").Style(s.Align(s.Center)).Children(func() {
-			ui.Text(T("Stage Style")).Style(s.Grow(1), s.FontSize(20), s.FontWeight(700))
-			iconButton(iconX, 18, p.muted, T("Close")).Key("close").AutoFocus().OnClick(func() {
-				a.stagePanelOpen.Set(false)
-			})
-		})
-		// 改样式和切换列数时沿用原滚动位置，面板外壳与关闭按钮保持挂载。
+	ui.Show(a.stagePanelOpen, func() {
+		tab := ui.NewSignal(0)
+		group, query := ui.NewSignal("all"), ui.NewSignal("")
+		keyboard, saving := ui.NewSignal(false), ui.NewSignal(false)
+		catalog := ui.NewSignal(0)
 		scroll := ui.NewScrollState()
-		type gridState struct {
-			style string
-			wide  bool
-		}
-		ui.DynamicOn(func() gridState {
-			a.settingsRev.Get()
-			return gridState{a.stageStyleFor(a.ps.track.Get()), c.Size().Get().Width-32 >= stageTwoColumnWidth}
-		}, func(state gridState) {
-			a.stageStyleGrid("stage-styles", state.wide, state.style, keyboard, scroll, func(id string) {
-				a.saveStageChoice(id, "")
-			})
-		})
-		a.stagePanelOptions()
-	})
-}
-
-func (a *app) stagePanelOptions() {
-	p := a.pal
-	ui.Row().Key("stage-settings").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-		a.stageControlMenu(
-			pillButton(iconDown, T("Stage background"), p.sidebar, p.text).Key("background").Label(T("Stage background")),
-			func(menu *ui.Menu) { a.stageBackgroundMenu(menu) })
-		a.stageControlMenu(
-			pillButton(iconDown, T("Song Colors"), p.sidebar, p.text).Key("colors").Label(T("Song Colors")),
-			a.stagePaletteMenu)
-		a.stageControlMenu(
-			pillButton(iconDown, T("Beat effects"), p.sidebar, p.text).Key("beats").Label(T("Beat effects")),
-			a.stageBeatMenu)
-		// 背景、配色和节拍菜单由点击时的状态生成，后台返回配色不能卸载菜单按钮。
-		ui.DynamicOn(a.webStageRev.Get, func(int) {
-			if a.stageWeb.failed {
-				pillButton(nil, T("Retry full lyric stage"), p.sidebar, p.text).Key("retry").
-					Label(T("Retry full lyric stage")).OnClick(func() {
-					a.stageWeb.failed = false
-					bump(a.webStageRev)
-				})
-			} else {
-				pillButton(nil, T("Style settings"), p.sidebar, p.text).Key("details").
-					Label(T("Style settings")).Disabled(!a.stageWeb.ready).OnClick(func() {
-					a.stagePanelOpen.Set(false)
-					a.stageWeb.settingsOpen = true
-					bump(a.webStageRev)
-				})
-			}
-		})
-	})
-	ui.Dynamic(func() {
-		a.settingsRev.Get()
-		a.webStageRev.Get()
-		a.ps.track.Get()
-		a.stageMotionOptions()
-	})
-}
-
-func (a *app) stageMotionOptions() {
-	p := a.pal
-	if a.stageWeb.ready {
-		a.stageQuickTuning()
-	}
-	ui.Row().Key("motion-options").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Text(T("Motion Intensity")).Style(s.FontSize(12), s.TextColor(p.muted), s.Margin(0, 6, 0, 0))
-		for _, option := range stageIntensities {
-			id := a.settings.StageIntensity
-			picked := id == option.id || id == "" && option.id == "standard"
-			fill, fg := p.sidebar, p.text
-			if picked {
-				fill, fg = p.accent, p.onAccent
-			}
-			pillButton(nil, T(option.label), fill, fg).Key(option.id).
-				Label(T(option.label)).Selected(picked).OnClick(func() {
-				if !picked {
-					a.settings.StageIntensity = option.id
-					a.saveStageDisplay()
+		ui.Overlay(func() {
+			ui.Shortcut(0, ui.KeyEscape, func() { a.stagePanelOpen.Set(false) })
+			panel := ui.Column().Key("stage-side").Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0),
+				s.Width(func() float32 { return stageSideWidth(c.Size().Get().Width) }), s.Padding(12, 15), s.Gap(10), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline))
+			panel.OnPointerMove(func(_, _ float32) { keyboard.Set(false) })
+			panel.OnHover(func(in bool) {
+				if !in {
+					keyboard.Set(false)
 				}
 			})
-		}
-		// 火花由原生歌词绘制，完整网页舞台使用各主题自己的动效。
-		if !a.stageWeb.ready {
-			ui.Box().Style(s.Grow(1))
-			switchSetting(&a.settings.StageSparks, T("Sparks"), func() {
-				a.saveStageDisplay()
-			}).Key("sparks")
-		}
-	})
-	// 随机开关不需要 AI 连接；手动生成配色仍取决于 AI 配置。
-	ui.Row().Key("auto-options").Style(s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Box().Style(s.Grow(1))
-		switchSetting(&a.settings.StageRandom, T("Random stage"), func() {
-			a.saveStageDisplay()
-		}).Key("stage-random")
-		if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
-			pillButton(nil, T("Reset this song's stage"), p.sidebar, p.text).Key("reset-song-stage").OnClick(func() {
-				a.resetStageChoice()
+			panel.ObserveInput(func(ev ui.InputEvent) {
+				if ev.Kind == ui.InputKeyDown {
+					keyboard.Set(true)
+				}
 			})
-		}
+			panel.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					for i, label := range []string{T("Styles"), T("Background"), T("Adjust")} {
+						a.stageOption(label, func() bool { return tab.Get() == i }).OnClick(func() { tab.Set(i) })
+					}
+					ui.Spacer()
+					iconButton(iconX, 16, p.muted, T("Discard trial")).Tooltip(T("Discard trial")).OnClick(func() { a.stagePanelOpen.Set(false) })
+				})
+				ui.DynamicOn(tab.Get, func(current int) {
+					switch current {
+					case 0:
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.TextInput(query).Placeholder(T("Search stage styles")).Key("stage-search").Label(T("Search stage styles")).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.Height(32))
+							groups := []struct{ id, label string }{{"all", N("All")}, {"favorites", N("Favorites")}}
+							groups = append(groups, stageStyleGroups...)
+							groups = append(groups, struct{ id, label string }{"looks", N("My looks")})
+							filter := pillButtonDyn(func() *ui.SVG { return iconDown }, func() string {
+								for _, option := range groups {
+									if group.Get() == option.id {
+										return T(option.label)
+									}
+								}
+								return T("All")
+							}, p.sidebar, p.text).Label(T("Filter")).Style(s.Height(32), s.PaddingX(8))
+							a.stageControlMenu(filter, func(menu *ui.Menu) {
+								for _, option := range groups {
+									menu.Item(T(option.label)).Radio(group.Peek() == option.id).OnClick(func() { group.Set(option.id) })
+								}
+							})
+						})
+						ui.Dynamic(func() {
+							catalog.Get()
+							q := strings.ToLower(strings.TrimSpace(query.Get()))
+							if group.Get() == "looks" {
+								a.stageSavedLooks(q, catalog)
+								return
+							}
+							a.stageStyleGrid("stage-trial-grid", true, "", keyboard, scroll, func(id string) {
+								a.stageTrial.look.Style = id
+								a.changeStageTrial()
+							}, &stageStyleFilter{group.Get(), q, catalog})
+						})
+					case 1:
+						a.stageBackgroundOptions()
+					case 2:
+						a.stageTrialAdjustments()
+					}
+				})
+				ui.DynamicOn(previous.Get, func(old *stageTrialState) {
+					if old != nil {
+						ui.Button(Tf("Save previous trial for %s", old.title)).Style(s.FontSize(12), s.SingleLine(true)).OnClick(func() {
+							a.saveStageTrial(old)
+							previous.Set(nil)
+						})
+					}
+				})
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					pillButton(nil, T("Save look"), p.sidebar, p.text).Style(s.Grow(1), s.Basis(100), s.PaddingX(6), s.Justify(s.Center)).OnClick(func() { saving.Set(true) })
+					pillButton(nil, T("Apply to this song"), p.accent, p.onAccent).Style(s.Grow(1), s.Basis(142), s.PaddingX(6), s.Justify(s.Center)).OnClick(a.applyStageTrial)
+				})
+			})
+		})
+		ui.DialogBase(saving, func(backdrop, panel ui.Element) {
+			look := a.stageLookSnapshot()
+			name := ui.NewSignal(look.Name)
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, .4)))
+			panel.Style(s.Width(340), s.Padding(20), s.Gap(14), s.Radius(14), s.Background(p.bg), s.TextColor(p.text))
+			ui.Text(T("Save look")).Style(s.FontSize(17), s.FontWeight(700))
+			save := func() {
+				if text := strings.TrimSpace(name.Peek()); text != "" {
+					look.Name = text
+				}
+				a.settings.StageLooks = append(a.settings.StageLooks, look)
+				a.saveStageDisplay()
+				bump(catalog)
+				saving.Set(false)
+			}
+			in := ui.TextInput(name).MaxLength(22).OnSubmit(save)
+			in.Label(T("Look name")).AutoFocus()
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button(T("Cancel")).OnClick(func() { saving.Set(false) })
+				ui.Button(T("Save")).OnClick(save)
+			})
+		})
 	})
-
-	if a.settings.StageRandom {
-		ui.Text(T("Unset styles and backgrounds vary by song.")).Style(s.FontSize(11), s.TextColor(p.muted))
-	}
 }
 
-// 这里改的是主题本身的参数，和网页高级设置共用同一份保存值。
+func (a *app) stageOption(label string, selected func() bool) ui.Element {
+	p := a.pal
+	button := ui.ButtonBase().Label(label).Checked(selected).Style(s.Padding(7, 8), s.Radius(7), s.TextColor(p.text), s.Background(p.sidebar),
+		s.Hover(s.Background(p.hover)), s.Checked(s.Background(p.accent.Alpha(.14)), s.TextColor(p.accent)))
+	button.Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+	})
+	return button
+}
+
+func (a *app) stageBackgroundOptions() {
+	p, c := a.pal, ui.Current()
+	ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(10)).Children(func() {
+		ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Children(func() {
+			for _, item := range stageBackgrounds {
+				picked := func() bool {
+					a.stageTrialRev.Get()
+					return a.stageTrial != nil && a.stageTrial.look.Background == item.id
+				}
+				button := a.stageOption(T(item.label), picked).Style(s.Height(60)).Disabled(func() bool {
+					a.stageTrialRev.Get()
+					return item.id == "url" && a.stageBackgroundURL(a.stageSong(a.pl.Current())) == ""
+				})
+				button.OnClick(func() { a.stageTrial.look.Background = item.id; a.changeStageTrial() })
+			}
+		})
+		ui.Text(T("The webpage loads only after applying. Its address is shared by all songs.")).Style(s.FontSize(12), s.TextColor(p.muted))
+		ui.Button(T("Use HTTPS address from clipboard")).OnClick(func() { a.setStageBackgroundURL(c.Clipboard().Text()) })
+	})
+}
+
+func (a *app) stageTrialAdjustments() {
+	p := a.pal
+	ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 4, 4, 1)).Children(func() {
+		ui.Dynamic(func() {
+			a.stageTrialRev.Get()
+			a.webStageRev.Get()
+			if a.stageTrial == nil {
+				return
+			}
+			look := &a.stageTrial.look
+			ui.Text(T("Motion Intensity")).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Row().Style(s.Gap(5)).Children(func() {
+				for _, option := range stageIntensities {
+					a.stageOption(T(option.label), func() bool { return look.Intensity == option.id || look.Intensity == "" && option.id == "standard" }).Style(s.Grow(1)).OnClick(func() { look.Intensity = option.id; a.changeStageTrial() })
+				}
+			})
+			ui.Text(T("Lyric size")).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Row().Style(s.Gap(5)).Children(func() {
+				for _, option := range []struct {
+					label string
+					scale float32
+				}{{N("Small"), .84}, {N("Medium"), 1}, {N("Large"), 1.18}} {
+					a.stageOption(T(option.label), func() bool { return look.FontScale == option.scale }).Style(s.Grow(1)).OnClick(func() { look.FontScale = option.scale; a.changeStageTrial() })
+				}
+			})
+			ui.Text(T("Stage Language")).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Row().Style(s.Gap(5), s.Wrap(true)).Children(func() {
+				for _, option := range stageLanguages {
+					a.stageOption(T(option.label), func() bool { return look.Language == option.id }).Style(s.Grow(1)).OnClick(func() { look.Language = option.id; a.changeStageTrial() })
+				}
+			})
+			if a.stageWeb.ready {
+				a.stageQuickTuning()
+			}
+			ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+				a.stageControlMenu(ui.Button(T("Song Colors")), a.stagePaletteMenu)
+				if a.stageWeb.failed {
+					ui.Button(T("Retry full lyric stage")).OnClick(func() { a.stageWeb.failed = false; bump(a.webStageRev) })
+				} else if a.stageWeb.ready {
+					ui.Button(T("Style settings")).OnClick(func() { a.stageWeb.settingsOpen = !a.stageWeb.settingsOpen; bump(a.webStageRev) })
+				}
+			})
+			ui.Button(T("Restore song look")).OnClick(func() { a.beginStageTrial(a.pl.Current()); bump(a.webStageRev) })
+			if a.stageTrial.palette.Locked {
+				ui.Button(T("Reset this song's stage")).OnClick(a.resetStageChoice)
+			}
+		})
+		ui.Text(T("Global settings · saved immediately")).Style(s.FontSize(12), s.TextColor(p.muted), s.MarginTop(6))
+		a.stageControlMenu(ui.Button(T("Beat effects")), a.stageBeatMenu)
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			switchSetting(&a.settings.StageRandom, T("Random stage"), func() {
+				if !a.stageTrial.changed {
+					a.beginStageTrial(a.pl.Current())
+				}
+				a.saveStageDisplay()
+			})
+			ui.Show(func() bool { a.webStageRev.Get(); return !a.stageWeb.ready }, func() {
+				switchSetting(&a.settings.StageSparks, T("Sparks"), a.saveStageDisplay)
+			})
+		})
+	})
+}
+
+func (a *app) stageSavedLooks(query string, catalog *ui.Signal[int]) {
+	p := a.pal
+	ui.ScrollView().Key("stage-saved-looks").Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8)).Children(func() {
+		found := false
+		for i, look := range a.settings.StageLooks {
+			if !strings.Contains(strings.ToLower(look.Name), query) {
+				continue
+			}
+			found = true
+			ui.Row().Key(i).Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.ButtonBase().Label(look.Name).Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(6), s.Gap(8), s.Radius(6), s.Hover(s.Background(p.hover))).OnClick(func() { a.tryStageLook(look) }).Children(func() {
+					style := stageStyleChoice(look.Style)
+					if bmp := stagePreviews()[style.id]; bmp != nil {
+						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(60), s.Height(34), s.Radius(4))
+					}
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+						ui.Text(look.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+						ui.Text(T(style.label)+" · "+stageBackgroundLabel(look.Background)).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
+					})
+				})
+				iconButton(iconX, 14, p.muted, T("Delete look")+" "+look.Name).OnClick(func() {
+					a.settings.StageLooks = append(a.settings.StageLooks[:i], a.settings.StageLooks[i+1:]...)
+					a.saveStageDisplay()
+					bump(catalog)
+				})
+			})
+		}
+		if !found {
+			ui.Text(T("No matching looks")).Style(s.FontSize(13), s.TextColor(p.muted))
+		}
+	})
+}
+
 func (a *app) stageQuickTuning() {
-	style := a.stageStyleFor(a.pl.Current())
+	look := a.stageTrial.look
+	style := look.Style
 	var tuning map[string]json.RawMessage
-	_ = json.Unmarshal(a.settings.StageTunings[style], &tuning)
+	_ = json.Unmarshal(a.stageTuning(look, style), &tuning)
 	if tuning == nil {
 		tuning = make(map[string]json.RawMessage)
 	}
@@ -206,8 +339,26 @@ func (a *app) stageQuickTuning() {
 	})
 }
 
-// stageStyleGrid 画出带预览和分组的样式选择，舞台设置和导出面板共用。
-func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *ui.Signal[bool], scroll *ui.ScrollState, onPick func(string)) {
+type stageStyleFilter struct {
+	group, query string
+	catalog      *ui.Signal[int]
+}
+
+// 试用与导出共用分组和动态预览，仅右栏需要搜索与收藏。
+func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *ui.Signal[bool], scroll *ui.ScrollState, onPick func(string), filter *stageStyleFilter) {
+	groupFilter, query := "all", ""
+	if filter != nil {
+		groupFilter, query = filter.group, filter.query
+	}
+	current := func() string {
+		if filter != nil {
+			a.stageTrialRev.Get()
+			if a.stageTrial != nil {
+				return a.stageTrial.look.Style
+			}
+		}
+		return selected
+	}
 	p := a.pal
 	cols := 1
 	if wide {
@@ -218,22 +369,28 @@ func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *u
 	previewFrame := watchStagePreview(&a.stagePreview, keyboard, hovered, focused)
 	ui.ScrollView().Key(key).TrackScroll(scroll).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 5, 1, 1)).Children(func() {
 		// 按表现方式分节：组标题可折叠，收起后只留这一行。
+		found := false
 		for gi, group := range stageStyleGroups {
 			var styles []struct{ id, label, group string }
 			for _, style := range stageStyles {
-				if style.group == group.id {
-					styles = append(styles, style)
+				id := stageStyleID(style.id)
+				if style.group != group.id || groupFilter != "all" && groupFilter != style.group && !(groupFilter == "favorites" && a.settings.StageFavorites[id]) {
+					continue
 				}
+				if query != "" && !strings.Contains(strings.ToLower(T(style.label)), query) && !strings.Contains(strings.ToLower(style.label), query) {
+					continue
+				}
+				styles = append(styles, style)
 			}
 			if len(styles) == 0 {
 				continue
 			}
-			// 组里有当前选中的样式时标题用正文色，收起后也能看出选在哪组。
-			title := p.muted
-			for _, style := range styles {
-				if stageStyleID(style.id) == stageStyleID(selected) {
-					title = p.text
+			found = true
+			title := func() s.Color {
+				if stageStyleChoice(current()).group == group.id {
+					return p.text
 				}
+				return p.muted
 			}
 			header := ui.ButtonBase().Key("stage-group-"+group.id).Style(s.Height(24), s.Gap(4), s.Padding(0), s.Align(s.Center), s.AlignSelf(s.Start)).Label(T(group.label))
 			collapsed := ui.NewSignal(a.stageCollapsed[group.id])
@@ -258,60 +415,78 @@ func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *u
 				for first := 0; first < len(styles); first += cols {
 					ui.Row().Key(gi*1000 + first).Style(s.Gap(8)).Children(func() {
 						for _, style := range styles[first:min(first+cols, len(styles))] {
-							picked := stageStyleID(style.id) == stageStyleID(selected)
-							fill, edge := p.sidebar, p.hairline
-							if picked {
-								fill, edge = p.accent.Alpha(.09), p.accent.Alpha(.75)
-							}
-							card := ui.ButtonBase().Key(style.id).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(68), s.Gap(12), s.Padding(5, 12, 5, 5), s.Radius(9), s.Align(s.Center)).Label(T(style.label)).Selected(picked)
-							id := stageStyleID(style.id)
-							card.OnHover(func(in bool) {
-								if in {
-									hovered.Set(id)
-								} else if hovered.Peek() == id {
-									hovered.Set("")
+							ui.Column().Key(style.id).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+								id := stageStyleID(style.id)
+								picked := func() bool { return id == stageStyleID(current()) }
+								card := ui.ButtonBase().Key(style.id).Style(s.Width(s.Fill), s.Height(68), s.Gap(12), s.Padding(5, 12, 5, 5), s.Radius(8), s.Align(s.Center)).Label(T(style.label)).Checked(picked)
+								if filter != nil {
+									card.Style(s.Direction(s.Vertical), s.Height(106), s.Gap(4), s.Align(s.Stretch), s.Padding(2))
 								}
-							}).OnFocus(func(in bool) {
-								if in {
-									focused.Set(id)
-								} else if focused.Peek() == id {
-									focused.Set("")
-								}
-							})
-							card.Style(s.Background(fill), s.BorderWidth(1), s.BorderColor(edge))
-							if !picked {
-								card.Style(s.Hover(s.Background(p.hover)), s.FocusVisible(s.Background(p.hover)))
-							}
-							card.Children(func() {
-								// 模组样式没有预置静帧，不占预览位，名字直接靠左排。
-								if bmp := previews[style.id]; bmp != nil {
-									preview := ui.Box().Key("preview").Style(s.Width(104), s.Height(56), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(5)).PassThrough(true)
-									preview.Children(func() {
-										ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-										ui.DynamicOn(func() stagePreviewMotion {
-											frame := previewFrame.Get()
-											if frame.candidate != id {
-												return stagePreviewMotion{}
-											}
-											return frame
-										}, func(frame stagePreviewMotion) {
-											if frame.strip != nil {
-												ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, dst ui.Rect) {
-													p.Clip(dst, 5, func() { p.ImageRegion(frame.strip, frame.src, dst, ui.ImageOptions{}) })
-												})
-											}
+								card.OnHover(func(in bool) {
+									if in {
+										hovered.Set(id)
+									} else if hovered.Peek() == id {
+										hovered.Set("")
+									}
+								}).OnFocus(func(in bool) {
+									if in {
+										focused.Set(id)
+									} else if focused.Peek() == id {
+										focused.Set("")
+									}
+								})
+								card.Style(s.Background(p.sidebar), s.Hover(s.Background(p.hover)), s.FocusVisible(s.Background(p.hover)), s.BorderWidth(2), s.BorderColor(s.Transparent), s.Checked(s.BorderColor(p.accent)))
+								card.Children(func() {
+									if bmp := previews[style.id]; bmp != nil {
+										preview := ui.Box().Key("preview").Style(s.Width(104), s.Height(56), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(5)).PassThrough(true)
+										if filter != nil {
+											preview.Style(s.Width(s.Fill), s.Height(72))
+										}
+										preview.Children(func() {
+											ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											ui.DynamicOn(func() stagePreviewMotion {
+												frame := previewFrame.Get()
+												if frame.candidate != id {
+													return stagePreviewMotion{}
+												}
+												return frame
+											}, func(frame stagePreviewMotion) {
+												if frame.strip != nil {
+													ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, dst ui.Rect) {
+														p.Clip(dst, 5, func() { p.ImageRegion(frame.strip, frame.src, dst, ui.ImageOptions{}) })
+													})
+												}
+											})
 										})
+									}
+									label := ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true))
+									if filter != nil {
+										label.Style(s.FontSize(12), s.Margin(0, 24, 0, 3))
+									} else if id == stageStyleID(selected) {
+										ui.Icon(iconCheck).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(p.accent))
+									}
+								})
+								card.OnClick(func() { onPick(id) })
+								if filter != nil {
+									label := T("Favorite style") + " " + T(style.label)
+									color := p.muted
+									if a.settings.StageFavorites[id] {
+										label, color = T("Unfavorite style")+" "+T(style.label), p.accent
+									}
+									iconButton(iconStar, 14, color, label).Checked(a.settings.StageFavorites[id]).Tooltip(label).
+										Style(s.Position(s.Absolute), s.Right(1), s.Bottom(0)).OnClick(func() {
+										if a.settings.StageFavorites == nil {
+											a.settings.StageFavorites = make(map[string]bool)
+										}
+										if a.settings.StageFavorites[id] {
+											delete(a.settings.StageFavorites, id)
+										} else {
+											a.settings.StageFavorites[id] = true
+										}
+										a.saveStageDisplay()
+										bump(filter.catalog)
 									})
-									ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true))
-								} else {
-									ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.Margin(10, 0, 0, 0), s.FontSize(14), s.FontWeight(650), s.TextColor(p.text), s.SingleLine(true))
 								}
-								if picked {
-									ui.Icon(iconCheck).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(p.accent))
-								}
-							})
-							card.OnClick(func() {
-								onPick(stageStyleID(style.id))
 							})
 						}
 						if cols == 2 && first+1 == len(styles) {
@@ -320,6 +495,9 @@ func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *u
 					})
 				}
 			})
+		}
+		if !found {
+			ui.Text(T("No matching styles")).Style(s.FontSize(13), s.TextColor(p.muted))
 		}
 	})
 }

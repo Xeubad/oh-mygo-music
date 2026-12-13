@@ -11,11 +11,15 @@ import (
 func TestStageVideoExportNow(t *testing.T) {
 	a := newTestApp()
 	a.settings.StageStyle = "cadenza"
-	a.settings.StageIntensity = "gentle"
-	a.settings.StageLanguage = "original"
+	a.settings.StageIntensity = "standard"
+	a.settings.StageLanguage = "translation"
 	track := song("1", "甲")
 	a.pl.Cue([]music.Track{track})
 	a.pl.Jump(0)
+	language := "original"
+	a.stagePanelOpen.Set(true)
+	a.beginStageTrial(a.pl.Current())
+	a.stageTrial.look = stageLook{Style: "cadenza", Background: "common", Intensity: "gentle", Language: language, FontScale: .84}
 
 	previousFind := findStageVideoFFmpeg
 	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
@@ -38,7 +42,7 @@ func TestStageVideoExportNow(t *testing.T) {
 	if len(a.backgroundTasks) != 1 {
 		t.Fatalf("got %d background tasks, want 1", len(a.backgroundTasks))
 	}
-	if got.style != "cadenza" || got.intensity != "gentle" || got.language != "original" {
+	if got.style != "cadenza" || got.bg != "common" || got.intensity != "gentle" || got.language != "original" || got.snapshot.fontScale != .84 {
 		t.Fatalf("direct export used %+v", got)
 	}
 }
@@ -49,12 +53,34 @@ func TestStageVideoLookIsSnapshot(t *testing.T) {
 	a.settings.StageTunings = map[string]json.RawMessage{"cadenza": json.RawMessage(`{"camera":1}`)}
 	a.settings.StageBackgroundURL = "https://example.test/bg"
 	look := a.stageVideoLookFor(song("1", "甲"), stageVideoOptions{style: "cadenza", bg: "url", language: "original"})
-	if look.tuning != `{"camera":1}` || look.url != "https://example.test/bg" {
+	if look.tuning != `{"camera":1}` || look.url != "https://example.test/bg" || look.fontScale != 1 {
 		t.Fatalf("look %+v", look)
 	}
 	a.settings.StageTunings["cadenza"] = json.RawMessage(`{"camera":2}`)
 	a.settings.StageBackgroundURL = "https://example.test/other"
 	if look.tuning != `{"camera":1}` || look.url != "https://example.test/bg" {
 		t.Fatal("the look followed a later change instead of its snapshot")
+	}
+}
+
+// 导出面板曾在确认路径后重读设置，试用结束或换歌会丢失录音对应的临时参数。
+func TestStageVideoTrialSnapshotSurvivesTrackChangeAndRetry(t *testing.T) {
+	a, _ := stagePreviewSong()
+	a.settings.StageVideoLanguage = "translation"
+	a.pl.SetStream(&music.Stream{PlaybackID: "live"})
+	a.stagePanelOpen.Set(true)
+	a.beginStageTrial(a.pl.Current())
+	a.stageTrial.look = stageLook{Style: "fume", Background: "common", Language: "original", Intensity: "standard", FontScale: 1.18}
+	a.saveStageTuning("fume", json.RawMessage(`{"cameraSpeed":1.2}`))
+	a.saveStageTuning("bg:common", json.RawMessage(`{"opacity":0.5}`))
+	d := a.stageVideoDraftFor(*a.pl.Current(), false)
+	seed := a.stageSong(a.pl.Current()).key
+	a.stagePanelOpen.Set(false)
+	a.pl.Cue([]music.Track{song("next", "乙")})
+	for _, draft := range []stageVideoDraft{d, retryStageVideoDraft(&stageVideoJob{track: d.track, options: stageVideoOptionsOf(d)})} {
+		look := a.stageVideoLookFor(draft.track, stageVideoOptionsOf(draft))
+		if look.seed != seed || look.style != "fume" || look.bg != "common" || look.intensity != "standard" || look.language != "original" || look.fontScale != 1.18 || look.tuning != `{"cameraSpeed":1.2}` || look.bgTuning != `{"opacity":0.5}` {
+			t.Fatalf("export lost the trial snapshot: %+v", look)
+		}
 	}
 }

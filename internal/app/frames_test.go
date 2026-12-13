@@ -288,7 +288,7 @@ func TestStageStylePanelFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	tester.Scroll(ui.Point{X: 600, Y: 350}, 0, 700)
+	tester.Scroll(ui.Point{X: 1000, Y: 350}, 0, 700)
 	settled(tester)
 	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())
 }

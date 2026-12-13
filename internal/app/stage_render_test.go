@@ -74,6 +74,9 @@ func TestStagePanelFrames(t *testing.T) {
 			if err := a.storeStagePalette(a.stageSong(a.pl.Current()), songStagePalette{Version: 2, Theme: theme}); err != nil {
 				t.Fatal(err)
 			}
+			if err := tt.Click(T("Adjust")); err != nil {
+				t.Fatal(err)
+			}
 			if err := tt.Click(T("Song Colors")); err != nil {
 				t.Fatal(err)
 			}
@@ -119,6 +122,9 @@ func TestFoliaStageFrames(t *testing.T) {
 	tt.MoveTo(ui.Point{X: 600, Y: 200})
 	settled(tt)
 	if err := tt.Click(T("Stage Style")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(T("Adjust")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click(T("Song Colors")); err != nil {
@@ -209,13 +215,11 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
-		// 样式面板按表现方式分组，场景组在首屏下方，先滚到窗口里再点。
-		tt.Scroll(ui.Point{X: 450, Y: 320}, 0, 300)
-		settled(tt)
-		if err := tt.Click(style); err != nil {
-			t.Fatal(err)
+		for _, label := range []string{"Filter", "Scenes", style, "Apply to this song"} {
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
 		}
-		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 		if _, ok := tt.Find(lines[2].Text); !ok {
 			t.Fatalf("%s missed active line", style)

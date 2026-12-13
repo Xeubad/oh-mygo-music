@@ -38,6 +38,9 @@ func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.Click("Adjust"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Song Colors"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,9 +118,15 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 	first, second := song("1", "A"), song("2", "B")
 	first.Source, second.Source = "fake", "fake"
 	a.pl.Cue([]music.Track{first})
-	a.saveStageChoice("fume", "monet")
+	apply := func(style, bg string) {
+		a.stagePanelOpen.Set(true)
+		a.beginStageTrial(a.pl.Current())
+		a.stageTrial.look.Style, a.stageTrial.look.Background = style, bg
+		a.applyStageTrial()
+	}
+	apply("fume", "monet")
 	a.pl.Cue([]music.Track{second})
-	a.saveStageChoice("partita", "sora")
+	apply("partita", "sora")
 	a.pl.Cue([]music.Track{first})
 	assertChoice := func(style, bg string) {
 		t.Helper()
@@ -139,7 +148,7 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 	defer service.Close()
 	a.settings.AIBaseURL, a.settings.AIModel = service.URL, "fixture"
 	a.generateStagePalette(a.pl.Current())
-	a.saveStageChoice("", "latent")
+	apply("fume", "latent")
 	until(t, posted, func() bool { return len(a.stagePalette.jobs) == 0 })
 	assertChoice("fume", "latent")
 	if !a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
