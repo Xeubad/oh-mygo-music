@@ -112,6 +112,7 @@ func (a *app) stagePanelOptions() {
 					Label(T("Style settings")).Disabled(!a.stageWeb.ready).OnClick(func() {
 					a.stagePanelOpen.Set(false)
 					a.stageWeb.settingsOpen = true
+					bump(a.webStageRev)
 				})
 			}
 		})

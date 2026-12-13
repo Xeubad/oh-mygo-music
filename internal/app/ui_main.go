@@ -113,7 +113,6 @@ func (a *app) mainView() {
 			})
 		})
 		a.nowPlayingLayer(npOpen)
-		ui.Watch(func() bool { a.npPane.Get(); return npOpen.Get() }, func(open, _ bool) { a.syncNPWindowButtons(open) })
 		ui.Dynamic(func() { a.aiSuggestOverlay(npCovered.Get()) })
 		ui.Dynamic(a.stageLoading)
 	})

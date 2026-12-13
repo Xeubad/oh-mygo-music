@@ -124,7 +124,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 	a.npRise(box, 1)
 	// In a quiet part a hot comment takes the middle, the lyrics nearly
 	// gone under it (ui_quiet.go).
-	dim, quiet, quietWait := a.quietShown(box, tr, lines, loaded)
+	dim, quiet, quietWait := a.quietShown(tr, lines, loaded)
 	scheduleIn(tick, quietWait)
 	if len(lines) == 0 {
 		box.Children(func() {

@@ -43,6 +43,7 @@ type stageWebHost struct {
 	open, opening, ready, failed bool
 	presented                    bool
 	settingsOpen                 bool
+	onPointer                    func()
 	ink                          stageInk
 	epoch, coverID               uint64
 	instance                     uint64
@@ -241,7 +242,9 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 	case "fullscreen":
 		a.toggleStageFullScreen()
 	case "pointer":
-		a.stageControls.wake, a.stageControls.keyboard = true, false
+		if s.onPointer != nil {
+			s.onPointer()
+		}
 	case "toggle":
 		a.pl.TogglePlay()
 	case "events":
@@ -250,6 +253,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		a.toast = T("Audio analysis unavailable for this track or device")
 	case "settings-close":
 		s.settingsOpen = false
+		bump(a.webStageRev)
 	case "background-url":
 		var address string
 		if s.settingsOpen && s.last.bg == "url" && json.Unmarshal(value, &address) == nil {
@@ -329,7 +333,13 @@ func (a *app) openWebStage() {
 		return
 	}
 	s.view = view
-	page := view.Page()
+	a.connectWebStage(view.Page())
+}
+
+// 页面的加载、首帧确认和时钟共用同一个实例，旧页面的回调不能影响新舞台。
+func (a *app) connectWebStage(page *mygo.Page) {
+	s := &a.stageWeb
+	view := s.view
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -428,19 +438,30 @@ func (a *app) mountWebStage(tr *music.Track, w float32) bool {
 		return false
 	}
 	// 画面铺到窗口四边，标题栏仅保留透明的原生拖动命中区。
-	web := ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0))
+	tick := ui.NewSignal(0)
+	ui.Dynamic(func() {
+		// 先让网页完成首帧回调，避免直接打开在间奏的歌曲时一直停在加载页。
+		if s.presented && a.settings.HotComments && !s.settingsOpen {
+			tick.Get()
+			a.ps.seekRev.Get()
+			a.ps.playing.Get()
+			a.ps.lyricsRev.Get()
+			a.comments.rev.Get()
+			lines, loaded := a.pl.Lyrics()
+			dim, quiet, wait := a.quietShown(tr, lines, loaded)
+			scheduleIn(tick, wait)
+			if quiet {
+				// 透明网页仍会截获点击。间奏只保留网页实例，恢复歌词时再挂回原处。
+				a.stageQuiet(dim, min(64, max(36, w*.045)), w)
+				return
+			}
+		}
+		ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(0))
+	})
 	if !a.stageControls.fullScreen {
 		ui.Box().Key("stage-top-drag").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar())).DragWindow()
 	}
-	if !s.ready {
-		return false
-	}
-	lines, loaded := a.pl.Lyrics()
-	// 等这一块接上定时信号后再按 quietWait 预约下一条热评。
-	dim, _, _ := a.quietShown(web, tr, lines, loaded)
-	quietUnder(web, dim)
-	a.stageQuiet(dim, min(64, max(36, w*.045)), w)
-	return true
+	return s.ready
 }
 
 // updateWebStage 把舞台时钟推给网页，返回下一次推送前要等的时长（0 表示不需要）。

@@ -93,23 +93,16 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 	return nil, 0
 }
 
-// quietShown returns how far a hot comment has come in on el, the
-// lyrics, from 0 to 1, keeping it to show as it goes, and whether one
-// shows now. wait is how long until that changes, 0 for never: the caller
-// schedules its own rebuild, so a comment goes on to the next in its quiet.
-func (a *app) quietShown(el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (dim float32, shown bool, wait time.Duration) {
+// 热评可能先于歌词或在暂停后返回，是否显示由歌曲位置决定，与歌词控件是否挂载无关。
+func (a *app) quietShown(tr *music.Track, lines []lyrics.Line, loaded bool) (dim float32, shown bool, wait time.Duration) {
 	c := ui.Current()
 	pl := a.pl
 	cm, next := a.quietComment(tr, lines, loaded, a.lyricPosition())
 	if pl.Playing() && !c.WindowHidden().Get() && next > 0 {
 		wait = time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond
 	}
-	to := float32(0)
 	if cm != nil {
-		to = 1
-	}
-	dim = to
-	if cm != nil {
+		dim = 1
 		a.quiet.cm = cm
 	}
 	return dim, cm != nil, wait

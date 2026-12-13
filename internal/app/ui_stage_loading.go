@@ -9,6 +9,7 @@ import (
 // 子视图，布局、字体或显卡初始化时会把下面的浏览页和半成品逐帧露出来。
 func (a *app) stageLoading() {
 	s := &a.stageWeb
+	a.webStageRev.Get() // 网页首帧和失败回调都能独立撤掉遮罩。
 	if !a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.pl.Current() == nil || !s.open || s.presented || s.failed {
 		return
 	}

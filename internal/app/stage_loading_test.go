@@ -4,12 +4,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
+
+// 只在投递消息期间代替原生视图，Tester 不会挂载或销毁真正的 WebView。
+func stageTestPresented(a *app) {
+	s := &a.stageWeb
+	s.view, s.track, s.ready, s.opening = &mygo.WebView{}, a.pl.Current(), true, false
+	s.last.style = "classic"
+	a.stageWebAction("presented", s.epoch, []byte(`"classic"`))
+	s.view = nil
+}
 
 // 网页舞台首帧前用整窗加载页盖住旧页面，首帧完成后同一次切歌不再重新出现。
 func TestStageLoadingCoversFirstPresentation(t *testing.T) {
@@ -20,7 +30,7 @@ func TestStageLoadingCoversFirstPresentation(t *testing.T) {
 	if _, ok := tt.Find(T("Preparing lyric stage…")); !ok {
 		t.Fatal("stage loading did not cover the first frame")
 	}
-	a.stageWeb.presented = true
+	stageTestPresented(a)
 	tt.Frame()
 	if _, ok := tt.Find(T("Preparing lyric stage…")); ok {
 		t.Fatal("stage loading stayed after the first frame")
@@ -43,8 +53,7 @@ func TestStageLoadingClearsOnFailureOrLeave(t *testing.T) {
 	a.stageWeb.open, a.stageWeb.opening = true, true
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	a.stageWeb.failed = true
-	a.stageWeb.open = false
+	a.webStageFailure()
 	tt.Frame()
 	if _, ok := tt.Find(T("Preparing lyric stage…")); ok {
 		t.Fatal("stage loading stayed after the web stage failed")
@@ -69,7 +78,7 @@ func TestStageLoadingReduceMotionSettles(t *testing.T) {
 	if _, ok := tt.Find(T("Preparing lyric stage…")); !ok {
 		t.Fatal("stage loading was missing with reduced motion")
 	}
-	a.stageWeb.presented = true
+	stageTestPresented(a)
 	tt.Frame()
 	settled(tt)
 	if tt.FrameRequested() {

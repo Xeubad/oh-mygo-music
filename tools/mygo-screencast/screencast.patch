@@ -89,6 +89,17 @@
 +		return p.ClickElement(selector, done)
 +	})
 +}
+--- a/webview.go
++++ b/webview.go
+@@ -177,6 +177,7 @@
+ 	if !ok {
+ 		return nil // destroyed
+ 	}
+-	if conn.Window != v.w.host {
++	// ui.Tester 只记录网页的命中区域，没有原生窗口连接。
++	if conn != nil && conn.Window != v.w.host {
+ 		if !n.misplaced {
+ 			n.misplaced = true
 --- a/internal/windows/window.go
 +++ b/internal/windows/window.go
 @@ -41,10 +41,14 @@

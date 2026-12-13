@@ -88,6 +88,7 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 
 	var customClose bool
 	ui.Watch(npOpen.Get, func(open, prev bool) {
+		a.syncNPWindowButtons(open)
 		if open == prev {
 			return
 		}
@@ -331,6 +332,8 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 					}
 				}
 				a.nowPlayingView(pane, video)
+				// 页签或网页底色变化时播放页仍然打开，仅监听开关会漏掉按钮配色。
+				a.syncNPWindowButtons(npOpen.Peek())
 			})
 		})
 	})
@@ -463,6 +466,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 			webTick := ui.NewSignal(0)
 			ui.Dynamic(func() {
 				webTick.Get()
+				ensureSignal(&a.controlsVisible).Get()
 				a.ps.lyricsRev.Get()
 				a.ps.seekRev.Get()
 				a.ps.playing.Get()
@@ -1496,7 +1500,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 		if loaded {
 			col.Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
-		dim, _, quietWait := a.quietShown(col, tr, lines, loaded)
+		dim, _, quietWait := a.quietShown(tr, lines, loaded)
 		scheduleIn(tick, quietWait)
 		quietUnder(col, dim)
 		col.Children(func() {
@@ -1521,7 +1525,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 	}
 
 	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.Padding(0, 8, h*0.5, 0)).TrackScroll(a.lyricScroll)
-	dim, quiet, quietWait := a.quietShown(scroll, tr, lines, loaded)
+	dim, quiet, quietWait := a.quietShown(tr, lines, loaded)
 	scheduleIn(tick, quietWait)
 	if dim > 0.98 {
 		// Under the hot comment, gone, not drawn faint.

@@ -13,10 +13,10 @@ const stageControlsDelay = 2 * time.Second
 
 type stageControlState struct {
 	active, over, wake, shown bool
-	keyboard, popup, overlay  bool
+	popup, overlay            bool
 	fullScreen                bool
 	x, y                      float32
-	until, keyUntil           time.Time
+	until                     time.Time
 }
 
 func (a *app) stageControlTop() float32 {
@@ -45,6 +45,7 @@ func (a *app) stageBack() {
 		a.stagePanelOpen.Set(false)
 	case a.stageWeb.settingsOpen:
 		a.stageWeb.settingsOpen = false
+		bump(a.webStageRev)
 	case a.stageControls.fullScreen:
 		a.setStageFullScreen(false)
 	default:
@@ -65,7 +66,10 @@ func (a *app) updateStageControls(root ui.Element) {
 			cancel = nil
 		}
 	}
-	ui.OnCleanup(stop)
+	ui.OnCleanup(func() {
+		a.stageWeb.onPointer = nil
+		stop()
+	})
 	// 弹层和进度拖动期间保留控件，离开控制区后重新计算隐藏时间。
 	wake := func() {
 		stop()
@@ -77,6 +81,13 @@ func (a *app) updateStageControls(root ui.Element) {
 			return
 		}
 		cancel = c.After(stageControlsDelay, func() { s.shown = false; visible.Set(false) })
+	}
+	// WebView 自己接收指针，事件不会冒泡到原生根节点。每次移动都须续期。
+	a.stageWeb.onPointer = func() {
+		if s.active {
+			s.over = false
+			wake()
+		}
 	}
 	root.OnPointerMove(func(x, y float32) {
 		if !s.active || x == s.x && y == s.y {
@@ -110,6 +121,7 @@ func (a *app) updateStageControls(root ui.Element) {
 		if !active {
 			return visibility{}
 		}
+		a.webStageRev.Get()
 		overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
 			ensureSignal(&a.sleep.open).Get() || a.playbackDetailsOpen
 		return visibility{true, overlay, popup.Get() || ensureSignal(&a.npScrub.held).Get(), c.WindowHidden().Get()}
