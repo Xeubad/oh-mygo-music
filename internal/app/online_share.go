@@ -333,27 +333,7 @@ func (a *app) previewShareClip(draft *shareDraft) {
 	serial, track, quality, source, currentPlayer := draft.clipPreviewSerial, draft.track, draft.onlineQuality, lib.src, a.pl
 	go func() {
 		defer cancel()
-		directory, err := os.MkdirTemp("", "mygo-clip-preview-")
-		if err != nil {
-			a.post(func() {
-				if a.sharing == draft && serial == draft.clipPreviewSerial {
-					defer a.shareChanged(draft)
-					draft.clipPreviewLoading = false
-					draft.clipPreviewCancel = nil
-					draft.status = T("Could not preview clip")
-				}
-			})
-			return
-		}
-		var preview *player.ClipPreview
-		song, err := currentPlayer.FindSongContext(ctx, source, track, quality)
-		if err == nil {
-			path := filepath.Join(directory, "preview."+song.Type)
-			err = song.SaveToContext(ctx, path)
-			if err == nil {
-				preview, err = song.OpenClipPreview(path, start, end)
-			}
-		}
+		preview, path, err := openAudioPreview(ctx, currentPlayer, source, track, quality, start, end)
 		workerErr := ctx.Err()
 		a.post(func() {
 			// 被取消的试听不能改动主播放器，当前请求则使用载入期间调整过的边界。
@@ -367,23 +347,48 @@ func (a *app) previewShareClip(draft *shareDraft) {
 				if preview != nil {
 					preview.Close()
 				}
-				os.RemoveAll(directory)
+				if path != "" {
+					os.RemoveAll(filepath.Dir(path))
+				}
 				return
 			}
 			defer a.shareChanged(draft)
 			draft.clipPreviewLoading = false
 			draft.status = ""
 			draft.clipPreview = preview
-			draft.clipPreviewCancel = func() { preview.Close(); os.RemoveAll(directory) }
+			draft.clipPreviewCancel = func() { preview.Close(); os.RemoveAll(filepath.Dir(path)) }
 			a.playSharePreview(draft)
 		})
 	}()
+}
+
+// 分享与制作页共用独立解码器。仅成功时把临时文件的释放责任交给调用方。
+func openAudioPreview(ctx context.Context, pl *player.Player, src music.Source, tr music.Track, quality string, start, end time.Duration) (*player.ClipPreview, string, error) {
+	dir, err := os.MkdirTemp("", "mygo-clip-preview-")
+	if err != nil {
+		return nil, "", err
+	}
+	song, err := pl.FindSongContext(ctx, src, tr, quality)
+	if err == nil {
+		path := filepath.Join(dir, "preview."+song.Type)
+		if err = song.SaveToContext(ctx, path); err == nil {
+			var clip *player.ClipPreview
+			if clip, err = song.OpenClipPreview(path, start, end); err == nil {
+				return clip, path, nil
+			}
+		}
+	}
+	os.RemoveAll(dir)
+	return nil, "", err
 }
 
 func (a *app) playSharePreview(draft *shareDraft) {
 	start, end, _ := draft.clipRange()
 	if draft.clipHead < start || draft.clipHead >= end {
 		draft.clipHead = start
+	}
+	if p := a.videoPreview; p != nil && p.active() {
+		p.pause(a, false)
 	}
 	a.pl.PauseForPreview()
 	draft.clipPreview.SetRange(start, end, draft.clipHead)

@@ -145,7 +145,11 @@ func (a *app) registerStageProtocol() {
 				return
 			}
 			a.post(func() {
-				// 导出实例和主舞台各有自己的令牌，动作不能串台。
+				// 制作预览、后台导出和主舞台各有独立令牌，旧页面不能控制新作品。
+				if p := a.videoPreview; p != nil && p.job.token == token && msg.Instance == p.job.instance {
+					a.previewAction(p, msg.Action, msg.Epoch, msg.Value)
+					return
+				}
 				if job := a.stageVideo; job != nil && job.token == token {
 					if msg.Instance == job.instance {
 						a.stageVideoAction(job, msg.Action, msg.Epoch, msg.Value)
@@ -336,13 +340,7 @@ func (a *app) openWebStage() {
 		a.webStageFailure()
 		return
 	}
-	if s.session == nil {
-		s.session = mygo.NewSession("folia-stage")
-	}
-	view, err := a.win.NewWebView(mygo.WebViewOptions{
-		URL: "about:blank", BackgroundColor: "#10141d",
-		Page: mygo.PageOptions{Untrusted: true, Session: s.session},
-	})
+	view, err := a.newStageView()
 	if err != nil || view == nil {
 		a.webStageFailure()
 		return
@@ -351,10 +349,18 @@ func (a *app) openWebStage() {
 	a.connectWebStage(view.Page())
 }
 
-// 页面的加载、首帧确认和时钟共用同一个实例，旧页面的回调不能影响新舞台。
-func (a *app) connectWebStage(page *mygo.Page) {
-	s := &a.stageWeb
-	view := s.view
+func (a *app) newStageView() (*mygo.WebView, error) {
+	if a.stageWeb.session == nil {
+		a.stageWeb.session = mygo.NewSession("folia-stage")
+	}
+	return a.win.NewWebView(mygo.WebViewOptions{
+		URL: "about:blank", BackgroundColor: "#10141d",
+		Page: mygo.PageOptions{Untrusted: true, Session: a.stageWeb.session},
+	})
+}
+
+// 三种舞台都只允许加载内置入口，禁止弹窗和请求系统权限。
+func loadStagePage(page *mygo.Page, instance uint64, token string) error {
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -363,8 +369,15 @@ func (a *app) connectWebStage(page *mygo.Page) {
 			e.PreventDefault()
 		}
 	})
+	return page.LoadURL(fmt.Sprintf("%s/mygo/index.html?obs=1&instance=%d#%s", stageOrigin, instance, token))
+}
+
+// 页面的加载、首帧确认和时钟共用同一个实例，旧页面的回调不能影响新舞台。
+func (a *app) connectWebStage(page *mygo.Page) {
+	s := &a.stageWeb
+	view := s.view
 	s.instance++
-	if err := page.LoadURL(fmt.Sprintf("%s/mygo/index.html?obs=1&instance=%d#%s", stageOrigin, s.instance, s.token)); err != nil {
+	if err := loadStagePage(page, s.instance, s.token); err != nil {
 		a.webStageFailure()
 		return
 	}

@@ -70,7 +70,7 @@ func (a *app) mainView() {
 	}
 	root.OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Mods == 0 && ev.Key == ui.KeySpace && canToggle() {
-			a.pl.TogglePlay()
+			a.toggleSpacePlayback()
 			return true
 		}
 		return false
@@ -196,7 +196,7 @@ func (a *app) shortcuts() {
 	ui.Show(func() bool {
 		return !a.searchBox.Focused() && !a.settingsSearchBox.Focused() && !a.community.box.Focused() && !ensureSignal(&a.sleep.open).Get()
 	}, func() {
-		ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
+		ui.Shortcut(0, ui.KeySpace, a.toggleSpacePlayback)
 	})
 	ui.Shortcut(0, ui.KeyBack, a.back)
 	ui.Shortcut(0, ui.KeyForward, a.goForward)

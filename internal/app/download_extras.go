@@ -31,6 +31,10 @@ func downloadLRCPath(path string) string {
 }
 
 func loadDownloadLyrics(ctx context.Context, src music.Source, id string) string {
+	return sourceLRC(sourceLyrics(ctx, src, id))
+}
+
+func sourceLyrics(ctx context.Context, src music.Source, id string) *music.Lyrics {
 	ctx, cancel := context.WithTimeout(ctx, downloadResourceTimeout)
 	defer cancel()
 	var words *music.Lyrics
@@ -45,9 +49,9 @@ func loadDownloadLyrics(ctx context.Context, src music.Source, id string) string
 		words, err = src.Lyrics(id)
 	}
 	if err != nil || ctx.Err() != nil {
-		return ""
+		return nil
 	}
-	return sourceLRC(words)
+	return words
 }
 
 func sourceLRC(words *music.Lyrics) string {

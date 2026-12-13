@@ -208,6 +208,10 @@ func (a *app) syncPlayer() {
 	if !sameTrack(prevTrack, tr) {
 		a.lyricReading.Set(false)
 	}
+	if p := a.videoPreview; p != nil && p.active() && !p.samePlayback(pl) {
+		// 用户在底栏切歌、定位或重新开播后，迟到的试听也不能接管播放器。
+		p.pause(a, false)
+	}
 	ps.track.Set(tr)
 	ps.playing.Set(pl.Playing())
 	ps.loading.Set(pl.Loading())
@@ -461,6 +465,7 @@ type app struct {
 	stageVideoQueue []stageVideoPending
 	exportRev       *ui.Signal[int]
 	stageVideoDraft stageVideoDraft
+	videoPreview    *videoPreview
 	videoWorks      []*videoWork
 	videoWorkPath   string
 	nextVideoWork   uint64
@@ -944,6 +949,9 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if p := a.videoPreview; p != nil {
+			p.close(a)
+		}
 		if stop := a.stageWeb.beats.cancel; stop != nil {
 			stop()
 		}

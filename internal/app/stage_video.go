@@ -12,7 +12,6 @@ import (
 	"image"
 	"image/jpeg"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +85,7 @@ type stageVideoJob struct {
 	src         music.Source
 	quality     string
 	duration    time.Duration
+	lyricDelay  time.Duration
 	dir         string
 	audioPath   string
 	levels      [][player.Bands]float32
@@ -169,30 +169,9 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 	job.ctx, job.cancel = context.WithCancel(context.Background())
 	job.out = make(chan stageWebUpdate, 3)
 	job.firstFrame = make(chan struct{})
-	job.quality = a.settings.Quality
-	job.duration = tr.Length()
-	if job.duration <= 0 {
-		job.duration = time.Duration(tr.Duration) * time.Millisecond
-	}
-	if lib := a.trackLib(&tr); lib != nil {
-		job.src = lib.src
-	}
-	// 当前这首歌的歌词已经在内存里；别的歌在后台按音源取。
-	if current := a.pl.Current(); current != nil && bindingKeyOf(current) == bindingKeyOf(&tr) {
-		job.lines, job.linesLoaded = a.pl.Lyrics()
-	}
+	a.initVideoTrack(job)
 	canLyrics := job.src != nil && job.src.Can("lyrics")
 	a.stageVideo = job
-	page := job.page
-	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
-	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
-	// 导出页只允许停在舞台自己的入口，任何跳转都拦下。
-	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-		u, err := url.Parse(e.URL)
-		if err != nil || !(u.Scheme == "mygostage" && u.Host == "localhost" || u.Scheme == "http" && u.Host == "mygostage.localhost") || u.Path != "/mygo/index.html" {
-			e.PreventDefault()
-		}
-	})
 	go a.runStageVideoUpdates(job)
 	// 页面未就绪或素材准备一直没返回，也要让任务结束并允许重试。
 	job.deadline = time.AfterFunc(10*time.Minute, func() {
@@ -202,12 +181,29 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 			}
 		})
 	})
-	if err := page.LoadURL(fmt.Sprintf("%s/mygo/index.html?obs=1&instance=%d#%s", stageOrigin, job.instance, token)); err != nil {
+	if err := loadStagePage(job.page, job.instance, token); err != nil {
 		a.stopStageVideo(job)
 		return nil, err
 	}
 	go a.prepareStageVideo(job, canLyrics)
 	return job, nil
+}
+
+// 制作和导出绑定同一录音。只带本曲校准，设备的全局延迟不应写入成片。
+func (a *app) initVideoTrack(job *stageVideoJob) {
+	tr := a.stageVideoTrack(&job.track)
+	job.quality, job.duration = a.settings.Quality, tr.Length()
+	// 已保存的音源可能被移除，不能去当前音源查同编号的另一首歌。
+	if tr.Source == "" && a.library != nil {
+		job.src = a.library.src
+	} else {
+		job.src = a.sourceByID(tr.Source)
+	}
+	if tr == a.pl.Current() && !a.pl.LyricsFailed() {
+		job.lines, job.linesLoaded = a.pl.Lyrics()
+	}
+	delay := a.settings.SongLyricsOffsets[a.lyricTimingKey(tr)]
+	job.lyricDelay = time.Duration(min(lyricOffsetLimit, max(-lyricOffsetLimit, delay))) * time.Millisecond
 }
 
 // runStageVideoUpdates 把场景和时钟交给页面，和主舞台的推送是同一套。
@@ -227,6 +223,8 @@ func (a *app) runStageVideoUpdates(job *stageVideoJob) {
 				a.post(func() {
 					if a.stageVideo == job {
 						a.finishStageVideoRecording(job, err)
+					} else if p := a.videoPreview; p != nil && &p.job == job {
+						a.previewViewFailed(p)
 					}
 				})
 				return
@@ -325,8 +323,8 @@ func (a *app) stageVideoLookFor(tr music.Track, options stageVideoOptions) stage
 	return look
 }
 
-// pushStageVideoScene 构造这首歌在导出实例里的场景，并送出第一帧时钟。
-func (a *app) pushStageVideoScene(job *stageVideoJob) {
+// 预览和导出共用画面参数、歌词及配色，各自管理音频地址与生命周期。
+func (a *app) videoScene(job *stageVideoJob) ([]lyrics.Line, *stageAudioFile) {
 	tr := job.track
 	look := job.look
 	song := a.stageSong(&tr)
@@ -359,17 +357,18 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		"beatMode":       "", "modelsReady": false, "analysisKey": song.key,
 		"lines": webLines(lines),
 	}
+	if !job.options.lyrics || loaded && len(lines) == 0 {
+		// 舞台用空字符串回退到“暂无歌词”，关闭歌词或纯音乐的成片应只保留画面。
+		scene["loading"], scene["lyricsMessage"] = false, " "
+	}
+	var audio *stageAudioFile
 	if job.options.beats && len(job.levels) > 0 && song.key != "" && job.audioPath != "" {
-		audio := newStageAudioFile(job.token, job.epoch)
+		audio = newStageAudioFile(job.token, job.epoch)
 		audio.path = job.audioPath
-		a.stageWeb.beats.video.Store(audio)
 		scene["audio"] = audio.address
 		scene["beatMode"] = "on"
 		scene["exporting"] = true
 		scene["modelsReady"] = a.stageWeb.beats.ready.Load()
-	} else {
-		// 没有发起分析时，页面不会回传完成事件。
-		job.analysisReady = true
 	}
 	if key.tuning != "" {
 		scene["tuning"] = json.RawMessage(key.tuning)
@@ -378,6 +377,14 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 		scene["bgTuning"] = json.RawMessage(key.bgTuning)
 	}
 	job.scene, job.last = scene, key
+	return lines, audio
+}
+
+func (a *app) pushStageVideoScene(job *stageVideoJob) {
+	_, audio := a.videoScene(job)
+	a.stageWeb.beats.video.Store(audio)
+	// 没有发起分析时，页面不会回传完成事件。
+	job.analysisReady = audio == nil
 	// 首帧依赖素材。编码器首次下载和音频准备可能远超过 20 秒，不能占用首帧预算。
 	if !job.presented {
 		if job.deadline != nil {
@@ -391,7 +398,7 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 			})
 		})
 	}
-	a.sendStageVideo(job, stageWebUpdate{scene: scene, clock: job.frameClock(0)})
+	a.sendStageVideo(job, stageWebUpdate{scene: job.scene, clock: job.frameClock(0)})
 	a.armStageVideoAnalysis(job)
 	if job.presented {
 		a.startStageVideoRecording(job)
@@ -401,8 +408,11 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 // 导出页保持动画运行，但令 Rate 为零，只按成片帧号推进。准备、分析和编码等待都不计入歌词与节拍时间。
 func (job *stageVideoJob) frameClock(frame int) stageWebClock {
 	pos := job.options.clipStart.Seconds() + float64(frame)/stageVideoFPS
-	clock := stageWebClock{Epoch: job.epoch, Pos: pos, Media: pos, Playing: true}
-	levelFrame := frame + int(job.options.clipStart.Seconds()*stageVideoFPS)
+	return job.clockAt(pos, frame+int(job.options.clipStart.Seconds()*stageVideoFPS))
+}
+
+func (job *stageVideoJob) clockAt(pos float64, levelFrame int) stageWebClock {
+	clock := stageWebClock{Epoch: job.epoch, Pos: pos - job.lyricDelay.Seconds(), Media: pos, Playing: true}
 	if levelFrame >= 0 && levelFrame < len(job.levels) {
 		clock.Levels = job.levels[levelFrame][:]
 	}
@@ -496,10 +506,9 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 		}
 	}
 	var lines []lyrics.Line
-	loaded := job.linesLoaded
-	if !loaded && canLyrics {
-		if answer, lyricErr := job.src.Lyrics(job.track.ID); lyricErr == nil && answer != nil {
-			lines, loaded = lyrics.FromSource(answer), true
+	if !job.linesLoaded && canLyrics {
+		if answer := sourceLyrics(ctx, job.src, job.track.ID); answer != nil {
+			lines = lyrics.FromSource(answer)
 		}
 	}
 	cover := a.loadStageVideoCover(ctx, job.track, job.options.work)
@@ -517,7 +526,7 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 		}
 		job.ffmpegPath = ffmpegPath
 		// 当前播放歌的歌词已经在启动时快照过，不能用准备阶段取回的空值覆盖。
-		if !job.linesLoaded && loaded {
+		if !job.linesLoaded {
 			job.lines, job.linesLoaded = lines, true
 		}
 		job.prepared = true

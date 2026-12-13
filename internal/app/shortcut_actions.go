@@ -71,6 +71,9 @@ func (a *app) setPlayerVolume(value float64) {
 	a.volume = value
 	a.volumeSignal().Set(value)
 	a.pl.SetVolume(value)
+	if p := a.videoPreview; p != nil && p.audio != nil {
+		p.audio.SetVolume(value, a.settings.Normalize)
+	}
 	if draft := a.sharing; draft != nil && draft.clipPreview != nil {
 		draft.clipPreview.SetVolume(value, a.settings.Normalize)
 	}

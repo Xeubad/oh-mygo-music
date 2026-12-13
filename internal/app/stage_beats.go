@@ -39,11 +39,13 @@ type stageAudioFile struct {
 	cache                    *player.Cache
 }
 type stageBeatState struct {
-	dir    string
-	ready  atomic.Bool
-	audio  atomic.Pointer[stageAudioFile]
-	video  atomic.Pointer[stageAudioFile] // 导出和播放各持有一份只读快照，协议线程不直接读取当前任务。
-	cancel context.CancelFunc
+	dir   string
+	ready atomic.Bool
+	// 三个页面各持有只读快照，协议线程不读取主线程上的活动任务。
+	audio   atomic.Pointer[stageAudioFile]
+	video   atomic.Pointer[stageAudioFile]
+	preview atomic.Pointer[stageAudioFile]
+	cancel  context.CancelFunc
 }
 
 func installStageModels(ctx context.Context, dir string, download bool) error {
@@ -169,6 +171,11 @@ func (a *app) serveStageAnalysis(w http.ResponseWriter, r *http.Request) {
 	audio := s.beats.audio.Load()
 	if !ok {
 		if audio = s.beats.video.Load(); audio != nil {
+			rest, ok = strings.CutPrefix(r.URL.Path, "/analysis/"+audio.token+"/")
+		}
+	}
+	if !ok {
+		if audio = s.beats.preview.Load(); audio != nil {
 			rest, ok = strings.CutPrefix(r.URL.Path, "/analysis/"+audio.token+"/")
 		}
 	}

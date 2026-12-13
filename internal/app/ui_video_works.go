@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mygo-music/internal/lyrics"
 )
 
 func videoShape(portrait bool) string {
@@ -206,7 +205,7 @@ func (a *app) videoWorkspace(w *videoWork, title string, choices *ui.Signal[int]
 	})
 }
 
-func (a *app) videoCanvas(w *videoWork, portrait bool, width, height float32, cover *ui.Bitmap, guide bool) {
+func (a *app) videoCanvas(w *videoWork, portrait bool, width, height float32, cover *ui.Bitmap, guide bool, preview *videoPreview) {
 	v := w.Versions[videoVersionIndex(portrait)]
 	width = min(width-24, (height-16)*16/9)
 	h := width * 9 / 16
@@ -216,7 +215,9 @@ func (a *app) videoCanvas(w *videoWork, portrait bool, width, height float32, co
 	}
 	ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Background(a.pal.sidebar), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() {
 		ui.Box().Style(s.Width(width), s.Height(h), s.Radius(8), s.Background(s.RGB(21, 24, 32)), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			if cover != nil {
+			if preview != nil {
+				preview.canvas(a, width, portrait)
+			} else if cover != nil {
 				ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 			} else if bmp := stagePreviews()[stageStyleChoice(v.Style).id]; bmp != nil {
 				if portrait {
@@ -239,23 +240,20 @@ func (a *app) videoEditorPage() {
 	if w != nil && d.work != w {
 		*d = w.draft(false)
 	}
-	if w != nil && a.videoWorkPath != "" && w.Track.Album.ImageURL != "" && !w.AlbumSaved {
-		ui.Watch(func() *artwork { return a.art.watch(sized(w.Track.Album.ImageURL, 600), true) }, func(art, _ *artwork) {
-			if art != nil {
-				a.saveVideoAlbum(w, art.stageJPEG)
-			}
-		})
-	}
 	choices := ui.NewSignal(0)
 	scroll := ui.NewScrollState()
 	guide := false
+	rangeChange := ui.NewSignal(0)
+	var preview *videoPreview
+	if w != nil {
+		preview = a.mountVideoPreview(d, choices, rangeChange)
+	}
 	a.videoWorkspace(w, T("Create Video"), choices, func(width, height float32) {
 		p := a.pal
 		i := videoVersionIndex(d.portrait)
 		v := w.Versions[i]
 		panel := min(float32(352), width*.51)
 		refresh := func() { a.saveVideoEditorDraft(d); bump(choices) }
-		rangeChange := ui.NewSignal(0)
 		ui.DynamicOn(rangeChange.Get, func(int) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Height(30), s.Align(s.Center)).Children(func() {
@@ -268,24 +266,16 @@ func (a *app) videoEditorPage() {
 						ui.Text("30 FPS").Style(s.FontSize(12), s.TextColor(p.muted))
 					}
 				})
-				var cover *ui.Bitmap
-				if d.cover == "album" {
-					if art := a.art.watch(sized(w.Track.Album.ImageURL, 600), false); art != nil {
-						cover = art.bmp
-					}
-				}
-				a.videoCanvas(w, d.portrait, width-panel-16, height-144, cover, guide)
-
-				start, end := time.Duration(0), w.Track.Length()
-				if d.clip {
-					start, end = d.clipStart, d.clipEnd
-				}
-				position := ui.NewSignal(max(start, min(end, d.coverAt)).Seconds())
+				a.videoCanvas(w, d.portrait, width-panel-16, height-144, nil, guide, preview)
+				start, end := d.previewRange()
+				position := preview.position
 				if end > start {
-					a.videoTimeline(d, position, start, end)
+					preview.timeline(a)
 					ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.Text(func() string { return clock(clipSliderTime(position.Get())) }).Style(s.FontSize(12))
-						ui.Slider(position, start.Seconds(), end.Seconds()).Key("video-position").Label(T("Video preview position")).Style(s.Grow(1))
+						ui.Slider(position, start.Seconds(), end.Seconds()).Key("video-position").Label(T("Video preview position")).Style(s.Grow(1)).OnChange(func() {
+							preview.seek(a, clipSliderTime(position.Peek()))
+						})
 						ui.Text(clock(end)).Style(s.FontSize(12), s.TextColor(p.muted))
 					})
 				}
@@ -416,60 +406,6 @@ func (a *app) videoEditorPage() {
 	})
 }
 
-// 用播放器已有的歌词预览所选时间，不改变播放进度，也不另开渲染窗口。
-func (a *app) videoTimeline(d *stageVideoDraft, position *ui.Signal[float64], start, end time.Duration) {
-	var lines []lyrics.Line
-	if d.lyrics && sameTrack(a.pl.Current(), &d.track) {
-		lines, _ = a.pl.Lyrics()
-	}
-	c := ui.Current()
-	playing := ui.NewSignal(false)
-	var last time.Time
-	watchTimer(func() bool { return playing.Get() && !c.WindowHidden().Get() }, func(on bool) time.Duration {
-		if !on {
-			last = time.Time{}
-			return 0
-		}
-		now := c.Now()
-		if !last.IsZero() {
-			position.Set(min(end.Seconds(), position.Peek()+now.Sub(last).Seconds()))
-		}
-		last = now
-		if position.Peek() >= end.Seconds() {
-			playing.Set(false)
-			return 0
-		}
-		return 100 * time.Millisecond
-	})
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.DynamicOn(playing.Get, func(on bool) {
-			icon, label := iconPlay, T("Play preview")
-			if on {
-				icon, label = iconPause, T("Pause preview")
-			}
-			iconButton(icon, 15, a.pal.text, label).OnClick(func() {
-				if position.Peek() >= end.Seconds() {
-					position.Set(start.Seconds())
-				}
-				playing.Set(!on)
-			})
-		})
-		ui.Text(func() string {
-			if i := lyrics.Index(lines, clipSliderTime(position.Get())); i >= 0 {
-				line := lines[i]
-				if d.language == "translation" && line.Translation != "" {
-					return line.Translation
-				}
-				if d.language == "" && line.Translation != "" {
-					return line.Text + " · " + line.Translation
-				}
-				return line.Text
-			}
-			return T("Style preview · Check the frame after export")
-		}).Style(s.TextColor(a.pal.muted), s.FontSize(12), s.MinWidth(0), s.Grow(1), s.SingleLine(true))
-	})
-}
-
 func videoField(label string, control func()) {
 	ui.Row().Key(label).Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Text(label).Style(s.Grow(1), s.FontSize(13))
@@ -515,7 +451,7 @@ func (a *app) videoPublishPage() {
 				if v.State == videoReady && v.HasCover {
 					cover, _ = ui.DecodeBitmap(a.videoWorkCover(w, portrait))
 				}
-				a.videoCanvas(w, portrait, width-panel-16, height-130, cover, false)
+				a.videoCanvas(w, portrait, width-panel-16, height-130, cover, false, nil)
 				ui.Text(w.Track.Name).Style(s.FontSize(16), s.FontWeight(650), s.SingleLine(true))
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Text(videoTimeRange(w, v)).Style(s.FontSize(12), s.TextColor(p.muted), s.Grow(1), s.SingleLine(true))
