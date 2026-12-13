@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"image"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1613,6 +1614,52 @@ func githubPlugin(t *testing.T) *plugin.Plugin {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// 侧栏加载随包图标，不为缺图的插件联网查头像，图标区也能切换音源。
+func TestSidebarPluginIcons(t *testing.T) {
+	old := ownerAvatar
+	defer func() { ownerAvatar = old }()
+	ownerAvatar = func(string) string {
+		t.Error("sidebar requested a GitHub avatar")
+		return ""
+	}
+	a := localApp(t)
+	ch := posts(a)
+	a.art = newArtCache(a.post)
+	addFake(a, githubPlugin(t))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"radio","name":"Radio One","icon":"icon.png"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveFrame(t, dir, "icon.png", image.NewGray(image.Rect(0, 0, 120, 120)))
+	p, err := plugin.Load(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	lib := addFake(a, p)
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.Frame()
+	until(t, ch, func() bool { return len(a.art.busy) == 0 })
+	// 小窗中本地曲库默认展开，先把末尾的插件滚到可见区域再点图标。
+	tt.Scroll(ui.Point{X: sidebarWidth / 2, Y: 300}, 0, 580)
+	settled(tt)
+	if bitmap(a.art.art[sized(p.Icon(), pluginTileSize*3)]) == nil {
+		t.Fatal("the bundled icon did not load")
+	}
+	r, ok := tt.Find(lib.name())
+	if !ok {
+		t.Fatal("plugin missing from sidebar")
+	}
+	tt.ClickAt(ui.Point{X: r.X + 18, Y: r.Y + r.H/2})
+	tt.Frame()
+	if a.library != lib {
+		t.Error("clicking the icon did not select its source")
+	}
 }
 
 // Clicking where a plugin came from on the Plugins page opens its repository on

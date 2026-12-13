@@ -797,23 +797,27 @@ func pluginIcon(lib *library) string {
 // pluginTile is the square at the start of a plugin's card: its icon, fading in
 // over its monogram, which stays where there's none, or it doesn't load.
 func (a *app) pluginTile(lib *library) {
-	bmp := ui.NewMemo(func() *ui.Bitmap {
-		if icon := pluginIcon(lib); icon != "" {
-			return bitmap(a.art.watch(sized(icon, pluginTileSize*3), false))
-		}
-		return nil
-	})
-	box := ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.NoShrink(true))
+	a.pluginBadge(lib, pluginIcon(lib), pluginTileSize)
+}
+
+func (a *app) pluginBadge(lib *library, icon string, size float32) {
+	if icon == "" {
+		monogram(lib.name(), lib.id, size)
+		return
+	}
+	// 侧栏和插件页共用同一份缩略图，避免切页时重复解码。
+	bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(icon, pluginTileSize*3), false)) })
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/4), style.NoShrink(true))
 	in := artIn(bmp.Get)
 	box.Children(func() {
-		ui.Show(func() bool { return in.Get() < 1 }, func() { monogram(lib.name(), lib.id) })
-		artImage(bmp.Get, 10, in)
+		ui.Show(func() bool { return in.Get() < 1 }, func() { monogram(lib.name(), lib.id, size) })
+		artImage(bmp.Get, size/4, in)
 	})
 }
 
 // monogram is a plugin's tile: the first letter of its name, on a color of its
 // own, which its ID chooses, to stay the same as it's renamed.
-func monogram(name, id string) {
+func monogram(name, id string, size float32) {
 	letter := "?"
 	for _, r := range strings.TrimSpace(name) {
 		letter = strings.ToUpper(string(r))
@@ -823,9 +827,9 @@ func monogram(name, id string) {
 	h.Write([]byte(id))
 	hue := float32(h.Sum32() % 360)
 	top, bottom := style.Oklch(0.7, 0.14, hue), style.Oklch(0.56, 0.16, hue+20)
-	ui.Box().Style(style.Width(pluginTileSize), style.Height(pluginTileSize), style.Radius(10), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: top, To: bottom, Angle: 180})).
+	ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/4), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: top, To: bottom, Angle: 180})).
 		Children(func() {
-			ui.Text(letter).Style(style.FontSize(18), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)))
+			ui.Text(letter).Style(style.FontSize(max(11, size*0.45)), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)))
 		})
 }
 

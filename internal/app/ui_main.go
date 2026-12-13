@@ -11,7 +11,10 @@ import (
 	"mygo-music/internal/music"
 )
 
-const sidebarWidth = 188
+const (
+	sidebarWidth    = 188
+	sidebarIconSize = 17
+)
 
 func (a *app) view() {
 	c := ui.Current()
@@ -405,12 +408,19 @@ func (a *app) goForward() {
 	a.show(r)
 }
 
-func iconForSource(lib *library) *ui.SVG {
-	if lib.id == local.ID {
-		return iconDatabase
+func (a *app) sourceIcon(lib *library, color s.Color) {
+	if plug := pluginOf(lib); plug != nil {
+		// 常驻侧栏只用随包图标，不为缺图的插件联网取作者头像。
+		a.pluginBadge(lib, plug.Icon(), sidebarIconSize)
+		return
 	}
-	return iconNote
+	icon := iconNote
+	if lib.id == local.ID {
+		icon = iconDatabase
+	}
+	ui.Icon(icon).Style(s.Width(sidebarIconSize), s.Height(sidebarIconSize), s.TextColor(color))
 }
+
 func (a *app) sidebar() {
 	p := a.pal
 	top := float32(10)
@@ -458,6 +468,12 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 }
 
 func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
+	return a.navRow(label, label, selected, func(color s.Color) {
+		ui.Icon(icon).Style(s.Width(sidebarIconSize), s.Height(sidebarIconSize), s.TextColor(color))
+	})
+}
+
+func (a *app) navRow(key, label string, selected bool, drawIcon func(s.Color)) ui.Element {
 	p := a.pal
 	size := ui.Current().Size()
 	height := func() float32 {
@@ -466,7 +482,7 @@ func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
 		}
 		return 34
 	}
-	b := ui.ButtonBase().Key(label).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
+	b := ui.ButtonBase().Key(key).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
 	hot := ui.NewSignal(false)
@@ -478,7 +494,7 @@ func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
-		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(color))
+		drawIcon(color)
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
 	return b
@@ -934,7 +950,9 @@ func (a *app) sourceList() {
 	buttons := make([]ui.Element, len(a.libs))
 	for i, lib := range a.libs {
 		expanded := ui.NewSignal(a.library == lib && !a.sourceCollapsed)
-		b := a.navButton(iconForSource(lib), lib.name(), false).Key(lib.id).Role(ui.RoleDisclosure).Expanded(expanded.Get)
+		b := a.navRow(lib.id, lib.name(), false, func(color s.Color) {
+			a.sourceIcon(lib, color)
+		}).Role(ui.RoleDisclosure).Expanded(expanded.Get)
 		buttons[i] = b
 		b.OnClick(func() {
 			if a.library != lib {
