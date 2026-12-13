@@ -229,7 +229,7 @@ func (a *app) empty(msg string) {
 }
 
 // artistPhotoSize is the width of an artist's round photo on their page.
-const artistPhotoSize = 212
+const artistPhotoSize = 140
 
 func (a *app) artistHeader(d *artistData) {
 	p := a.pal
@@ -242,7 +242,7 @@ func (a *app) artistHeader(d *artistData) {
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text(T("Artist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(ar.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			ui.Text(ar.Name).Style(style.FontSize(30), style.Font(titleFont), style.FontWeight(600), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			var meta []string
 			if len(songs) > 0 {
 				meta = append(meta, i18n.Songs(len(songs)))

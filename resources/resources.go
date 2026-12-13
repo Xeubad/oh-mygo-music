@@ -6,3 +6,9 @@ import _ "embed"
 //
 //go:embed icon.png
 var Icon []byte
+
+//go:embed SourceHanSerifCN-SemiBold.otf
+var TitleFont []byte
+
+//go:embed SourceHanSerif-LICENSE.txt
+var TitleFontLicense string

@@ -74,7 +74,10 @@ func (a *app) openPlugins() {
 func (a *app) changed() {
 	bump(a.settingsRev)
 	a.settings.save()
-	a.settings.applyAppearance()
+	// 原生主题切换同步等待窗口线程，无窗口渲染由 Tester 的主题控制。
+	if a.win != nil {
+		a.settings.applyAppearance()
+	}
 	if a.notch != nil {
 		a.notch.setEnabled(a.settings.Notch)
 	}

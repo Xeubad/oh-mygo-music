@@ -1,11 +1,22 @@
 package app
 
 import (
+	"log"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/resources"
 )
+
+// 只为大标题注册一次，系统不支持这个字体时仍能正常显示歌名。
+const titleFont = "Source Han Serif CN SemiBold"
+
+func init() {
+	if err := ui.RegisterFont(resources.TitleFont, titleFont); err != nil {
+		log.Printf("register title font: %v", err)
+	}
+}
 
 var brandMark = func() *ui.Bitmap {
 	bitmap, err := ui.DecodeBitmap(resources.Icon)
@@ -16,8 +27,8 @@ var brandMark = func() *ui.Bitmap {
 }()
 
 func (a *app) sidebarBrand() {
-	ui.Row().Key("brand").Style(s.Height(44), s.NoShrink(true), s.Padding(0, 6), s.Gap(9), s.Align(s.Center), s.Margin(0, 0, 8, 0)).Children(func() {
-		ui.Image(brandMark).Style(s.Width(30), s.Height(30), s.Radius(6), s.NoShrink(true))
-		ui.Text("Oh MyGo Music").Style(s.FontSize(18.5), s.FontWeight(800), s.LetterSpacing(-0.55), s.TextColor(a.pal.text), s.SingleLine(true))
+	ui.Row().Key("brand").Style(s.Height(44), s.NoShrink(true), s.Padding(0, 10), s.Gap(9), s.Align(s.Center)).Children(func() {
+		ui.Image(brandMark).Style(s.Width(26), s.Height(26), s.Radius(6), s.NoShrink(true))
+		ui.Text("MyGo Music").Style(s.FontSize(16), s.FontWeight(750), s.LetterSpacing(-0.35), s.TextColor(a.pal.text), s.SingleLine(true))
 	})
 }

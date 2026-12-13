@@ -71,13 +71,13 @@ func (a *app) albumHeader(d *albumData) {
 	p := a.pal
 	al := &d.album.Album
 	tracks := d.album.Tracks
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
-		ui.Box().Style(style.Width(212), style.Height(212), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 12, 0)).Children(func() {
+		ui.Box().Style(style.Width(140), style.Height(140), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(al.ImageURL, 600, 14)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text(T("Album")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(al.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			ui.Text(al.Name).Style(style.FontSize(30), style.Font(titleFont), style.FontWeight(600), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			ui.RichText(func() {
 				for i, ar := range al.Artists {
 					if i > 0 {

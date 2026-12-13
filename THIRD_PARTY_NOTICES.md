@@ -2,6 +2,11 @@
 
 本项目以 **AGPL-3.0** 分发，见 [LICENSE](LICENSE)。下列组件随发行包一同构建或以源码方式获取；本文件记录来源与许可，不改变项目自身的许可。
 
+## 思源宋体 CN SemiBold 2.003
+
+- [Adobe Source Han Serif](https://github.com/adobe-fonts/source-han-serif) 的简体中文半粗体用于桌面首页、歌手与专辑标题，字体文件保持原样。
+- Copyright 2017-2024 Adobe. Reserved Font Name 'Source'. [SIL Open Font License 1.1](resources/SourceHanSerif-LICENSE.txt)
+
 ## NeteaseCloudMusic-Audio-Recognize-Reverse
 
 - 来源：https://github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse
