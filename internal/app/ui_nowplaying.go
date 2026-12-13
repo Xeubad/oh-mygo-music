@@ -762,6 +762,11 @@ func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork
 		// 首帧遮罩期间不让辅助技术提前找到背景里的播控。
 		if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
 			a.stageControlLayers(tr, art, accent, w)
+			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+				if drawer != 0 {
+					a.nowPlayingDrawer(tr, drawer, w)
+				}
+			})
 		}
 	case paneWall:
 		a.wallPane(tr, art, accent, w, h, pointerIn)
@@ -1215,7 +1220,7 @@ func (a *app) choosePane(i int) {
 		if tr == nil || i == paneComments && !a.trackLib(tr).can("comments") {
 			return
 		}
-		if !regularPlayingPane(a.npPane.Peek()) {
+		if a.npPane.Peek() != paneStage && !regularPlayingPane(a.npPane.Peek()) {
 			a.npPane.Set(a.songReadingPane(tr))
 		}
 		a.toggleNowPlayingDrawer(i)

@@ -137,6 +137,11 @@ func (a *app) stageStyleButton() {
 		ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(fg.Get))
 	})
 	b.OnClick(func() {
+		a.closeNowPlayingDrawer()
+		if a.stageTrial != nil && a.stageTrial.expanded {
+			a.stageBack()
+			return
+		}
 		a.stagePanelOpen.Set(true)
 	})
 }

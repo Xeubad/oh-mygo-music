@@ -465,10 +465,7 @@ func (a *app) mountWebStage(tr *music.Track, w float32) bool {
 			}
 		}
 		ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(func() float32 {
-			if a.stagePanelOpen.Get() {
-				return stageSideWidth(c.Size().Get().Width)
-			}
-			return 0
+			return a.stageSideInset(c.Size().Get().Width)
 		}))
 	})
 	if !a.stageControls.fullScreen {

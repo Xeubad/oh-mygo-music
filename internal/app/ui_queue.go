@@ -87,8 +87,14 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	if pane == paneComments && !comments {
 		pane = paneQueue
 	}
-	ui.Column().Key("np-drawer").Style(s.Width(min(350, w*0.46)), s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
-		s.Background(s.Hex("#1c1e22")), s.Padding(8, 14), s.Gap(8), s.TextColor(white)).Children(func() {
+	drawer := ui.Column().Key("np-drawer").Style(s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
+		s.Background(s.Hex("#1c1e22")), s.Padding(8, 14), s.Gap(8), s.TextColor(white))
+	if a.npPane.Peek() == paneStage {
+		drawer.Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0), s.Width(stageSideWidth(w)))
+	} else {
+		drawer.Style(s.Width(min(350, w*0.46)))
+	}
+	drawer.Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			for _, tab := range []npTab{{paneQueue, T("Up Next")}, {paneComments, T("Comments")}} {
 				if tab.pane == paneComments && !comments {

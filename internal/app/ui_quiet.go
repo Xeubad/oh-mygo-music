@@ -11,13 +11,7 @@ import (
 	"mygo-music/internal/music"
 )
 
-// Through the quiet parts of a song, its intro, an interlude or its outro,
-// the lyrics dim, and one of its top comments rises in where they were, down
-// the lyrics pane or in the middle of the stage, with who wrote it and how
-// many liked it, giving way as the singing comes back. A long quiet shows a
-// few, one after another; a song without lyrics shows them all along. A click
-// on one opens the comments. The listener turns them on (settings.HotComments)
-// for a source with comments.
+// 间奏期间显示热评，点开评论时保留原来的播放页面。
 
 const (
 	quietLeast = 8 * time.Second         // the shortest quiet a comment shows in
@@ -97,6 +91,9 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 func (a *app) quietShown(tr *music.Track, lines []lyrics.Line, loaded bool) (dim float32, shown bool, wait time.Duration) {
 	c := ui.Current()
 	pl := a.pl
+	if a.npPane.Get() == paneStage && (a.stagePanelOpen.Get() || a.npDrawer.Get() != 0) {
+		return 0, false, 0
+	}
 	cm, next := a.quietComment(tr, lines, loaded, a.lyricPosition())
 	if pl.Playing() && !c.WindowHidden().Get() && next > 0 {
 		wait = time.Duration(float64(next)/max(0.5, pl.Speed())) + 20*time.Millisecond
@@ -128,14 +125,13 @@ func (a *app) quietCard(dim, top float32) {
 	a.hotCard(dim, 22, func(card ui.Element) { card.Style(s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(24)) })
 }
 
-// stageQuiet shows the hot comment kept in the middle of the stage, w
-// wide, its lines sung at f, as far in as dim.
+// 间奏只显示两行短评，在下方给随时出现的播放控件留出空间。
 func (a *app) stageQuiet(dim, f, w float32) {
 	if dim <= 0.01 || a.quiet.cm == nil {
 		return
 	}
-	ui.Column().Key("quiet-stage").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
-		a.hotCard(dim, min(34, max(24, f*0.55)), func(card ui.Element) { card.Style(s.Width(min(760, w*0.6))) })
+	ui.Column().Key("quiet-stage").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(100), s.Align(s.Center)).PassThrough(true).Children(func() {
+		a.hotCard(dim, min(24, max(18, f*0.45)), func(card ui.Element) { card.Style(s.Width(min(760, w*0.72))) })
 	})
 }
 
@@ -163,7 +159,11 @@ func (a *app) hotCard(dim, size float32, place func(ui.Element)) {
 			ui.Icon(iconComment).Style(s.Width(14), s.Height(14))
 			ui.Text(T("Top Comment")).Style(s.FontSize(12.5), s.FontWeight(700), s.LetterSpacing(0.6))
 		})
-		ui.Text(cm.Text).Style(s.FontSize(size), s.FontWeight(600), s.LineHeight(1.5), s.TextColor(text), s.MaxLines(6))
+		lines := 6
+		if a.npPane.Peek() == paneStage {
+			lines = 2
+		}
+		ui.Text(cm.Text).Style(s.FontSize(size), s.FontWeight(600), s.LineHeight(1.5), s.TextColor(text), s.MaxLines(lines))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			a.avatar(cm.AvatarURL, 22, text.Alpha(0.12))
 			ui.Text(cm.Author).Style(s.FontSize(13), s.TextColor(author), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
@@ -176,6 +176,6 @@ func (a *app) hotCard(dim, size float32, place func(ui.Element)) {
 		})
 	})
 	card.OnClick(func() {
-		a.npPane.Set(paneComments)
+		a.setNowPlayingDrawer(paneComments)
 	})
 }

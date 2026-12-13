@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -42,6 +43,7 @@ type stageSong struct {
 type stagePaletteJob struct{ useWhenReady bool }
 type stagePaletteState struct {
 	jobs         map[stageSong]*stagePaletteJob
+	picks        []stagePick
 	excerptFor   stageSong
 	temporaryFor stageSong
 	temporary    songStagePalette
@@ -392,6 +394,7 @@ func (a *app) resetStageChoice() {
 	entry.Intensity, entry.Language, entry.FontScale, entry.Tunings = "", nil, 0, nil
 	trial.address = nil
 	trial.look = a.storedStageLook(trial.song, *entry)
+	trial.look.Tunings = maps.Clone(trial.look.Tunings)
 	trial.changed, trial.reset = true, true
 	bump(a.stageTrialRev)
 }

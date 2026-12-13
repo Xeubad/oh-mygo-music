@@ -116,11 +116,8 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 	lines = a.stageLyricsWith(tr, lines, look.Language)
 	sz := c.Size().Get()
 	w, h := sz.Width, sz.Height
-	side := float32(0)
-	if a.stagePanelOpen.Get() {
-		side = stageSideWidth(w)
-		w -= side
-	}
+	side := a.stageSideInset(w)
+	w -= side
 	f := min(64, max(36, w*0.045)) * look.FontScale
 	box := ui.Box().Key("stage").Style(mygostyle.Grow(1), mygostyle.MarginEnd(side), mygostyle.Overflow(mygostyle.Clip))
 	if bounds := box.LayoutBounds(); bounds.W > 0 && bounds.H > 0 {
@@ -129,8 +126,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 		h = max(1, h-160)
 	}
 	a.npRise(box, 1)
-	// In a quiet part a hot comment takes the middle, the lyrics nearly
-	// gone under it (ui_quiet.go).
+	// 间奏短评单独绘制，避免与译文叠在一起。
 	dim, quiet, quietWait := a.quietShown(tr, lines, loaded)
 	scheduleIn(tick, quietWait)
 	if len(lines) == 0 {

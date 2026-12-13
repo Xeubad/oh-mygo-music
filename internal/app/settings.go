@@ -144,10 +144,10 @@ type settings struct {
 	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
 	StageFavorites     map[string]bool             `json:"stageFavorites,omitempty"`
 	StageLooks         []stageLook                 `json:"stageLooks,omitempty"`
+	StageAssignments   map[string]string           `json:"stageAssignments,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
-	// StageRandom 按歌曲身份为每首歌固定随机样式和背景；手动改过样式的
-	// 歌保持手动选择。AI 配色仍由「Generate Song Colors」单独触发。
+	// 保留旧版开关键名，已手动指定的歌曲始终优先于自动分配。
 	StageRandom bool `json:"stageRandom,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`

@@ -32,6 +32,7 @@ var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
 })
 
 func (a *app) saveStageDisplay() {
+	a.stagePalette.picks = nil
 	bump(a.webStageRev)
 	if err := a.settings.save(); err != nil {
 		a.toast = T("Could not save display preferences")
@@ -41,6 +42,18 @@ func (a *app) saveStageDisplay() {
 const stageTwoColumnWidth = 584
 
 func stageSideWidth(width float32) float32 { return min(368, max(300, width*.28)) }
+
+func (a *app) stageSideInset(width float32) float32 {
+	if a.npDrawer.Get() != 0 || a.stagePanelOpen.Get() && !a.stagePreviewExpanded() {
+		return stageSideWidth(width)
+	}
+	return 0
+}
+
+func (a *app) stagePreviewExpanded() bool {
+	a.stageTrialRev.Get()
+	return a.stageTrial != nil && a.stageTrial.expanded
+}
 
 func (a *app) stagePanel() {
 	c, p := ui.Current(), a.pal
@@ -77,8 +90,7 @@ func (a *app) stagePanel() {
 		keyboard, saving := ui.NewSignal(false), ui.NewSignal(false)
 		catalog := ui.NewSignal(0)
 		scroll := ui.NewScrollState()
-		ui.Overlay(func() {
-			ui.Shortcut(0, ui.KeyEscape, func() { a.stagePanelOpen.Set(false) })
+		showPanel := func() {
 			panel := ui.Column().Key("stage-side").Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0),
 				s.Width(func() float32 { return stageSideWidth(c.Size().Get().Width) }), s.Padding(12, 15), s.Gap(10), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline))
 			panel.OnPointerMove(func(_, _ float32) { keyboard.Set(false) })
@@ -104,6 +116,25 @@ func (a *app) stagePanel() {
 						}
 					})
 					iconButton(iconX, 16, p.muted, T("Discard trial")).Tooltip(T("Discard trial")).OnClick(func() { a.stagePanelOpen.Set(false) })
+				})
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(func() string {
+						a.stageTrialRev.Get()
+						tr := a.stageTrial
+						if tr == nil {
+							return ""
+						}
+						name := T(stageStyleChoice(tr.look.Style).label)
+						if tr.look.Style != tr.original {
+							return Tf("Trying %s · was %s", name, T(stageStyleChoice(tr.original).label))
+						}
+						return name
+					}).Style(s.FontSize(12), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					iconButton(iconShuffle, 15, p.text, T("Try another style")).Tooltip(T("Try another style")).OnClick(a.nextStageTrial)
+					ui.Button(T("Expand preview")).Style(s.FontSize(12)).OnClick(func() {
+						a.stageTrial.expanded = true
+						bump(a.stageTrialRev)
+					})
 				})
 				ui.DynamicOn(tab.Get, func(current int) {
 					switch current {
@@ -135,7 +166,7 @@ func (a *app) stagePanel() {
 								return
 							}
 							a.stageStyleGrid("stage-trial-grid", true, "", keyboard, scroll, func(id string) {
-								a.stageTrial.look.Style = id
+								a.stageTrial.look.Style, a.stageTrial.look.Name = id, ""
 								a.changeStageTrial()
 							}, &stageStyleFilter{group.Get(), q, catalog})
 						})
@@ -156,6 +187,20 @@ func (a *app) stagePanel() {
 				ui.Row().Style(s.Gap(8)).Children(func() {
 					pillButton(nil, T("Save look"), p.sidebar, p.text).Style(s.Grow(1), s.Basis(100), s.PaddingX(6), s.Justify(s.Center)).OnClick(func() { saving.Set(true) })
 					pillButton(nil, T("Apply to this song"), p.accent, p.onAccent).Style(s.Grow(1), s.Basis(142), s.PaddingX(6), s.Justify(s.Center)).OnClick(a.applyStageTrial)
+				})
+			})
+		}
+		ui.Overlay(func() {
+			ui.Shortcut(0, ui.KeyEscape, a.stageBack)
+			// 只临时移开编辑控件，试用、当前页签、搜索词和滚动位置仍归右栏持有。
+			ui.Show(func() bool { return a.npDrawer.Get() == 0 }, func() {
+				ui.DynamicOn(a.stagePreviewExpanded, func(expanded bool) {
+					if expanded {
+						pillButton(iconBack, T("Back to adjustments"), p.bg, p.text).
+							Style(s.Position(s.Absolute), s.Right(18), s.Top(a.stageControlTop()+npTabsHeight+8)).OnClick(a.stageBack)
+						return
+					}
+					showPanel()
 				})
 			})
 		})
@@ -217,7 +262,7 @@ func (a *app) stageBackgroundOptions() {
 
 func (a *app) stageTrialAdjustments() {
 	p := a.pal
-	ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 4, 4, 1)).Children(func() {
+	ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(6), s.Padding(1, 4, 4, 1)).Children(func() {
 		ui.Dynamic(func() {
 			a.stageTrialRev.Get()
 			a.webStageRev.Get()
@@ -256,16 +301,16 @@ func (a *app) stageTrialAdjustments() {
 				} else if a.stageWeb.ready {
 					ui.Button(T("Style settings")).OnClick(func() { a.stageWeb.settingsOpen = !a.stageWeb.settingsOpen; bump(a.webStageRev) })
 				}
+				ui.Button(T("Restore song look")).OnClick(func() { a.beginStageTrial(a.pl.Current()); bump(a.webStageRev) })
 			})
-			ui.Button(T("Restore song look")).OnClick(func() { a.beginStageTrial(a.pl.Current()); bump(a.webStageRev) })
 			if a.stageTrial.palette.Locked {
 				ui.Button(T("Reset this song's stage")).OnClick(a.resetStageChoice)
 			}
 		})
-		ui.Text(T("Global settings · saved immediately")).Style(s.FontSize(12), s.TextColor(p.muted), s.MarginTop(6))
+		ui.Text(T("Global settings · saved immediately")).Style(s.FontSize(12), s.TextColor(p.muted), s.MarginTop(4))
 		a.stageControlMenu(ui.Button(T("Beat effects")), a.stageBeatMenu)
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-			switchSetting(&a.settings.StageRandom, T("Random stage"), func() {
+			switchSetting(&a.settings.StageRandom, T("Assign by song"), func() {
 				if !a.stageTrial.changed {
 					a.beginStageTrial(a.pl.Current())
 				}

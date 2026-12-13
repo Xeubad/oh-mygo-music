@@ -105,7 +105,7 @@ func TestQuietCard(t *testing.T) {
 		if err := tt.Click("View Comments"); err != nil {
 			t.Fatal(err)
 		}
-		if a.npDrawer.Peek() != paneComments || a.npPane.Peek() != paneLyrics {
+		if a.npDrawer.Peek() != paneComments || a.npPane.Peek() != pane {
 			t.Errorf("pane %d: the comment did not open the comments", pane)
 		}
 	}

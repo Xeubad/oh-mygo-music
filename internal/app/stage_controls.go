@@ -40,7 +40,13 @@ func (a *app) toggleStageFullScreen() {
 }
 
 func (a *app) stageBack() {
+	if a.closeNowPlayingDrawer() {
+		return
+	}
 	switch {
+	case a.stagePanelOpen.Peek() && a.stageTrial != nil && a.stageTrial.expanded:
+		a.stageTrial.expanded = false
+		bump(a.stageTrialRev)
 	case a.stagePanelOpen.Peek():
 		a.stagePanelOpen.Set(false)
 	case a.stageWeb.settingsOpen:
@@ -122,7 +128,7 @@ func (a *app) updateStageControls(root ui.Element) {
 			return visibility{}
 		}
 		a.webStageRev.Get()
-		overlay := a.stagePanelOpen.Get() || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
+		overlay := a.stagePanelOpen.Get() || a.npDrawer.Get() != 0 || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
 			ensureSignal(&a.sleep.open).Get() || a.playbackDetailsOpen
 		return visibility{true, overlay, popup.Get() || ensureSignal(&a.npScrub.held).Get(), c.WindowHidden().Get()}
 	}, func(state, prev visibility) {

@@ -94,6 +94,91 @@ func TestStageTrialDoesNotCrossSongs(t *testing.T) {
 	}
 }
 
+// 从零开始收藏时，已听过的歌保留原有的内置效果，下一首才使用第一款收藏。
+func TestStageAssignedLookBeforeFirstFavorite(t *testing.T) {
+	a, _ := stagePreviewSong()
+	a.settings.StageRandom = true
+	tr := a.pl.Current()
+	first := a.stageLookFor(tr)
+	favorite := "hanabi"
+	if first.Style == favorite {
+		favorite = "fume"
+	}
+	a.settings.StageFavorites = map[string]bool{favorite: true}
+	a.saveStageDisplay()
+	if got := a.stageLookFor(tr); got.Style != first.Style || got.Background != first.Background {
+		t.Fatalf("first favorite changed the playing song from %s to %s", first.Style, got.Style)
+	}
+	next := *tr
+	next.ID = "next"
+	if got := a.stageLookFor(&next); got.Style != favorite {
+		t.Fatalf("new song missed favorite %q, got %q", favorite, got.Style)
+	}
+}
+
+// 加收藏不应重排已分配的歌，自动选中的搭配也不能被试用中的修改污染。
+func TestStageAssignedLookSurvivesCatalogChanges(t *testing.T) {
+	a, _ := stagePreviewSong()
+	a.settings.StageRandom = true
+	a.settings.StageFavorites = map[string]bool{"mod:blank:blank": true}
+	a.settings.StageLooks = []stageLook{
+		{Name: "Web", Style: "hanabi", Background: "url"},
+		{Name: "Water", Style: "fume", Background: "monet", Intensity: "gentle", FontScale: 1.18, Tunings: map[string]json.RawMessage{"fume": json.RawMessage(`{"cameraSpeed":1.2}`)}},
+	}
+	tr := a.pl.Current()
+	look := a.stageLookFor(tr)
+	if look.Style != "fume" || look.Background != "monet" || look.FontScale != 1.18 || look.Intensity != "gentle" {
+		t.Fatalf("did not assign the whole eligible look: %+v", look)
+	}
+	a.stagePanelOpen.Set(true)
+	a.beginStageTrial(tr)
+	a.stageTrial.look.Tunings["fume"] = json.RawMessage(`{}`)
+	a.stagePanelOpen.Set(false)
+	a.beginStageTrial(nil)
+	a.settings.StageFavorites["hanabi"] = true
+	a.saveStageDisplay()
+	if got := a.stageLookFor(tr); got.Style != "fume" || string(got.Tunings["fume"]) != `{"cameraSpeed":1.2}` {
+		t.Fatalf("assignment changed after editing the catalog: %+v", got)
+	}
+	a.settings.StageLooks = a.settings.StageLooks[:1]
+	a.saveStageDisplay()
+	if got := a.stageLookFor(tr); got.Style != "hanabi" || got.Background == "url" || got.FontScale != 1 {
+		t.Fatalf("removed look or webpage used for assignment: %+v", got)
+	}
+}
+
+// 放大看只收起右栏，返回仍可编辑，第二次退出才放弃本次换样式。
+func TestStageTrialExpandThenDiscard(t *testing.T) {
+	a, _ := stagePreviewSong()
+	a.settings.StageFavorites = map[string]bool{"hanabi": true}
+	original := a.stageStyleFor(a.pl.Current())
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.MoveTo(ui.Point{X: 440, Y: 180})
+	settled(tt)
+	for _, label := range []string{"Stage Style", "Try another style", "Expand preview"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+	}
+	if got := a.stageStyleFor(a.pl.Current()); got == original || !a.stagePreviewExpanded() {
+		t.Fatalf("no expanded trial, got %q", got)
+	}
+	if _, visible := tt.Find("Apply to this song"); visible {
+		t.Fatal("editing panel still mounted during expanded preview")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	if a.stagePreviewExpanded() || !a.stagePanelOpen.Peek() || a.stageStyleFor(a.pl.Current()) == original {
+		t.Fatal("returning to panel lost the trial")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	if a.stagePanelOpen.Peek() || a.stageStyleFor(a.pl.Current()) != original {
+		t.Fatal("closing the panel saved an unconfirmed trial")
+	}
+}
+
 // 搜索过滤和收藏搭配操作保留歌曲草稿，应用前不修改本曲。
 func TestStageTrialFilterAndSavedLook(t *testing.T) {
 	a, tt, _ := playingApp()
@@ -199,13 +284,51 @@ func TestStageTrialPanelFrame(t *testing.T) {
 		tt := ui.NewTesterWith(a.view, size.w, size.h, ui.TesterOptions{Dark: size.w == 880})
 		tt.MoveTo(ui.Point{X: size.w / 2, Y: 180})
 		settled(tt)
-		for _, step := range []struct{ button, name string }{{"Stage Style", "styles"}, {"Background", "background"}, {"Adjust", "adjust"}} {
+		for _, step := range []struct{ button, name string }{{"Stage Style", "styles"}, {"Background", "background"}, {"Adjust", "adjust"}, {"Up Next", "queue"}, {"Comments", "comments"}, {"Close Comments", "resumed"}, {"Expand preview", "expanded"}} {
 			if err := tt.Click(T(step.button)); err != nil {
 				t.Fatal(err)
 			}
 			settled(tt)
 			saveFrame(t, dir, "stage-trial-"+size.name+"-"+step.name+".png", tt.Image())
 		}
+	}
+}
+
+// 以前打开待播会直接退出律动，切换到评论再关掉右栏时丢失未保存的样式和字号。
+func TestStageTrialKeepsChangesWhileReadingQueueAndComments(t *testing.T) {
+	a, _ := stagePreviewSong()
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.MoveTo(ui.Point{X: 420, Y: 160})
+	settled(tt)
+	for _, label := range []string{"Stage Style", "Hanabi", "Adjust", "Large", "Up Next"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settled(tt)
+	if _, found := tt.Find("Close Queue"); !found || a.npPane.Peek() != paneStage {
+		t.Fatal("queue replaced the stage")
+	}
+	if _, found := tt.Find("Apply to this song"); found {
+		t.Fatal("queue and stage settings overlapped")
+	}
+	if err := tt.Click("Comments"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if _, found := tt.Find("Close Comments"); !found {
+		t.Fatal("comments did not replace queue")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	if _, found := tt.Find("Large"); !found || a.npDrawer.Peek() != 0 {
+		t.Fatal("Escape did not return to adjustments")
+	}
+	if err := tt.Click("Apply to this song"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.songStagePalette(a.stageSong(a.pl.Current())); got.Style != "hanabi" || got.FontScale != 1.18 {
+		t.Fatalf("lost settings after closing comments: %+v", got)
 	}
 }
 
