@@ -197,7 +197,7 @@ func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 			})
 			// 刚挂载时尚无布局，等页脚进入预加载范围后再请求下一页。
 			if cs.more && !cs.loading && cs.err == "" {
-				near := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, c.Size().Get().Height, 0)})
+				near := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, c.Size().Peek().Height, 0)})
 				ui.Watch(near.Get, func(visible, _ bool) {
 					if visible {
 						a.loadComments()

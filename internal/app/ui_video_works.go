@@ -185,7 +185,7 @@ func (a *app) openVideoFile(v videoWorkVersion) {
 }
 
 // 两页共用预览区，窄窗口只滚动表单，导出和确认按钮始终可见。
-func (a *app) videoWorkspace(w *videoWork, title string, body func(float32, float32)) {
+func (a *app) videoWorkspace(w *videoWork, title string, choices *ui.Signal[int], body func(float32, float32)) {
 	if w == nil {
 		a.centered(T("Video project not found"), nil)
 		return
@@ -199,6 +199,7 @@ func (a *app) videoWorkspace(w *videoWork, title string, body func(float32, floa
 			ui.Button(T("View Projects")).Key("works").OnClick(func() { a.open(route{page: pageVideoWorks}) })
 		})
 		ui.Dynamic(func() {
+			choices.Get()
 			sz := c.Size().Get()
 			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(16), s.Align(s.Stretch)).Children(func() { body(sz.Width-52, sz.Height-top-bottom-80) })
 		})
@@ -248,8 +249,7 @@ func (a *app) videoEditorPage() {
 	choices := ui.NewSignal(0)
 	scroll := ui.NewScrollState()
 	guide := false
-	a.videoWorkspace(w, T("Create Video"), func(width, height float32) {
-		choices.Get()
+	a.videoWorkspace(w, T("Create Video"), choices, func(width, height float32) {
 		p := a.pal
 		i := videoVersionIndex(d.portrait)
 		v := w.Versions[i]
@@ -488,21 +488,18 @@ func videoSelect(label, value string, options []string, choose func(int)) {
 
 func (a *app) videoPublishPage() {
 	w := a.findVideoWork(a.route.id)
-	initial := 0
+	index := 0
 	if w != nil {
 		for i, p := range uploadPlatforms {
 			if r := w.Results[p.id]; r != nil && r.State == uploadUncertain {
-				initial = i
+				index = i
 				break
 			}
 		}
 	}
-	selected := ui.NewSignal(initial)
 	choices := ui.NewSignal(0)
 	p := a.pal
-	a.videoWorkspace(w, T("Post Preview"), func(width, height float32) {
-		choices.Get()
-		index := selected.Get()
+	a.videoWorkspace(w, T("Post Preview"), choices, func(width, height float32) {
 		platform := uploadPlatforms[index]
 		post := w.Posts[platform.id]
 		portrait := post.Portrait
@@ -531,7 +528,7 @@ func (a *app) videoPublishPage() {
 			})
 		})
 		ui.Column().Style(s.Width(panel), s.Padding(15), s.Radius(12), s.Background(p.sidebar), s.Gap(12)).Children(func() {
-			segmented(&index, selected.Set, T(uploadPlatforms[0].name), T(uploadPlatforms[1].name)).Style(s.AlignSelf(s.Start))
+			segmented(&index, func(i int) { index = i; bump(choices) }, T(uploadPlatforms[0].name), T(uploadPlatforms[1].name)).Style(s.AlignSelf(s.Start))
 			ui.ScrollView().Key(platform.id).Style(s.Grow(1), s.MinHeight(0), s.Gap(10), s.Padding(0, 10, 4, 0)).Children(func() {
 				ui.DynamicOn(a.settingsRev.Get, func(int) {
 					acc := a.uploadAccount(platform.id)

@@ -204,6 +204,10 @@ func (a *app) syncPlayer() {
 	prevTrack := ps.track.Peek()
 	prevPos := ps.pos.Peek()
 	tr := pl.Current()
+	// 切歌时即使还没有歌词，也要结束上一首的手动阅读。
+	if !sameTrack(prevTrack, tr) {
+		a.lyricReading.Set(false)
+	}
 	ps.track.Set(tr)
 	ps.playing.Set(pl.Playing())
 	ps.loading.Set(pl.Loading())

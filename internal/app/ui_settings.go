@@ -210,14 +210,17 @@ func (a *app) settingsLayout(p palette, body func()) {
 	c := ui.Current()
 	sections := a.settingsSections(p)
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		width := float32(188)
-		if i18n.Language() == i18n.English {
-			width = 218
-		} else if c.Size().Get().Width < 1000 {
-			width = 180
+		width := func() float32 {
+			if i18n.Language() == i18n.English {
+				return 218
+			}
+			if c.Size().Get().Width < 1000 {
+				return 180
+			}
+			return 188
 		}
 		ui.Column().Style(mygostyle.Width(width), mygostyle.NoShrink(true), mygostyle.Padding(12, 10), mygostyle.Background(p.sidebar)).Children(func() {
-			ui.Box().Style(mygostyle.Height(topBar()-12), mygostyle.PaddingLeft(c.TitleBar().Get().Left)).DragWindow().Children(func() {
+			ui.Box().Style(mygostyle.Height(topBar()-12), mygostyle.PaddingLeft(func() float32 { return c.TitleBar().Get().Left })).DragWindow().Children(func() {
 				ui.ButtonBase().Label(T("Home")).Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8), mygostyle.PaddingLeft(8)).OnClick(func() { a.open(route{page: pageHome}) }).Children(func() {
 					ui.Image(brandMark).Style(mygostyle.Width(24), mygostyle.Height(24))
 					ui.Text(productName).Style(mygostyle.FontSize(15), mygostyle.FontWeight(700), mygostyle.LetterSpacing(-0.35), mygostyle.SingleLine(true))
@@ -250,7 +253,7 @@ func (a *app) settingsLayout(p palette, body func()) {
 			})
 		})
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Background(p.bg)).Children(func() {
-			ui.Row().Style(mygostyle.Height(topBar()+10), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(max(20, c.TitleBar().Get().Right)), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
+			ui.Row().Style(mygostyle.Height(topBar()+10), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(func() float32 { return max(20, c.TitleBar().Get().Right) }), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
 				iconButton(iconBack, 16, p.muted, T("Back")).Key("settings-back").Disabled(len(a.history) == 0).OnClick(a.back)
 				iconButton(iconForward, 16, p.muted, T("Forward")).Key("settings-forward").Disabled(len(a.forward) == 0).OnClick(a.goForward)
 				ui.Box().Style(mygostyle.Width(354), mygostyle.MaxWidth(mygostyle.Percent(75))).Children(func() { a.settingsSearch(p) })

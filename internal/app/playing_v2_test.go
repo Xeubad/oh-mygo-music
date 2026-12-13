@@ -52,6 +52,31 @@ func TestLyricsReadingResumesFollowing(t *testing.T) {
 	}
 }
 
+// 以往等新歌词画出来才重置手动阅读，换到同编号的另一音源且歌词为空时会一直停留。
+func TestLyricsReadingEndsOnSourceChange(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying.Set(true)
+	settled(tt)
+	r, ok := tt.Find("Lyrics")
+	if !ok {
+		t.Fatal("no lyrics scroll view")
+	}
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 120)
+	tt.Frame()
+	if !a.lyricReading.Peek() {
+		t.Fatal("expected manual reading before switching sources")
+	}
+	next := *a.pl.Current()
+	next.Source = "other"
+	addFake(a, newFakeSource(next.Source))
+	a.pl.Cue([]music.Track{next})
+	a.pl.SetLyrics(nil)
+	tt.Frame()
+	if a.lyricReading.Peek() {
+		t.Fatal("new source inherited the previous song's reading position")
+	}
+}
+
 // 歌词请求失败后重试成功，页面恢复显示歌词。
 func TestLyricsRetryAfterFailure(t *testing.T) {
 	a := newTestApp()

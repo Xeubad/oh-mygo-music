@@ -459,9 +459,12 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 
 func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
 	p := a.pal
-	height := float32(34)
-	if ui.Current().Size().Get().Height < 680 {
-		height = 29
+	size := ui.Current().Size()
+	height := func() float32 {
+		if size.Get().Height < 680 {
+			return 29
+		}
+		return 34
 	}
 	b := ui.ButtonBase().Key(label).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
@@ -608,7 +611,7 @@ func (a *app) content() {
 	case pageRecent:
 		a.recentPage()
 	case pagePlaylists:
-		a.allPlaylistsPage()
+		ui.Dynamic(a.allPlaylistsPage)
 	case pagePlaylist:
 		ui.Dynamic(a.playlistPage)
 	case pageSearch:

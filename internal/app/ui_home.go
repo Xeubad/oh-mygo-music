@@ -31,16 +31,17 @@ func (a *app) homePlaylists() []homePlaylist {
 
 func (a *app) homePage() {
 	lib := a.library
+	compact := ui.Current().Size().Get().Height < 680
 	if lib.home != nil && len(lib.home.Sections) > 0 {
 		a.browseRows(lib.home, "", func() {
-			a.homeOverview()
+			a.homeOverview(compact)
 			ui.Text(lib.name()).Style(s.FontSize(19), s.FontWeight(700), s.Margin(0, 0, 10, 0))
 		})
 		return
 	}
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.homeOverview()
+		a.homeOverview(compact)
 		if lib.homeErr != "" {
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Text(lib.homeErr).Style(s.FontSize(13), s.TextColor(a.pal.muted), s.Shrink(1))
@@ -53,8 +54,7 @@ func (a *app) homePage() {
 	})
 }
 
-func (a *app) homeOverview() {
-	compact := ui.Current().Size().Get().Height < 680
+func (a *app) homeOverview(compact bool) {
 	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
 		if tr != nil {
 			a.continueListening(tr, compact)
@@ -110,9 +110,13 @@ func (a *app) homeHeading(title string, page pageKind, compact bool) {
 
 func (a *app) playlistShelf(lists []homePlaylist, cols int) {
 	// 虚拟列表预估表头高度时拿不到方形封面的最终高度，给每行留足封面和两行标题。
-	w := (ui.Current().Size().Get().Width - sidebarWidth - 2*pagePad - float32(cols-1)*16) / float32(cols)
+	size := ui.Current().Size()
 	rows := (len(lists) + cols - 1) / cols
-	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(16), s.GapY(22), s.Height(max(0, float32(rows)*(w+68)-22))).Children(func() {
+	height := func() float32 {
+		w := (size.Get().Width - sidebarWidth - 2*pagePad - float32(cols-1)*16) / float32(cols)
+		return max(0, float32(rows)*(w+68)-22)
+	}
+	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(16), s.GapY(22), s.Height(height)).Children(func() {
 		for _, item := range lists {
 			pl, lib := item.pl, item.lib
 			r := route{page: pagePlaylist, src: lib.id, id: pl.ID}

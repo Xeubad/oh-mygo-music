@@ -775,12 +775,14 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 	pad := max(24, w*0.09)
 	coverSize := min(w*0.26, h*0.47, 340)
 	top := max(topBar(), 62)
-	bar := ui.Current().TitleBar().Get()
+	bar := ui.Current().TitleBar()
+	left := func() float32 { return max(20, bar.Get().Left+12) }
+	right := func() float32 { return max(20, bar.Get().Right+12) }
 	bodyPane := pane
 	if pane == paneQueue || pane == paneComments {
 		bodyPane = a.songReadingPane(tr)
 	}
-	ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(top), mygostyle.Padding(0, max(20, bar.Right+12), 0, max(20, bar.Left+12)), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).DragWindow().Children(func() {
+	ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(top), mygostyle.PaddingLeft(left), mygostyle.PaddingRight(right), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).DragWindow().Children(func() {
 		iconButton(iconDown, 19, white.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
 		a.playSourceBar()
 		ui.Spacer()
@@ -1433,7 +1435,6 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 	if key := tr.Source + "\x00" + tr.ID; a.lyricTrack != key {
 		a.lyricTrack, a.lyricAt = key, -2
 		a.lyricScroll = ui.NewScrollState()
-		a.lyricReading.Set(false)
 	}
 	reading := a.lyricReading
 	scroll := ui.ScrollView().Key("lyrics").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(h*0.32, 8, h*0.64, 0)).TrackScroll(a.lyricScroll).Label(T("Lyrics")).Focusable()
