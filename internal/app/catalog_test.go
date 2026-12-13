@@ -157,7 +157,11 @@ func TestSearchHistoryChoice(t *testing.T) {
 		a.settings.SearchHistory = []string{"迷星叫", "壱雫空"}
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
-		if err := tt.Click("Search"); err != nil {
+		// 侧栏只聚焦输入框，顶部则直接点击；两条路径都要能展开历史。
+		if keys {
+			r := a.searchBox.Bounds()
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+		} else if err := tt.Click(T("Songs, artists, albums")); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -193,10 +197,8 @@ func TestSearchFieldClickFocuses(t *testing.T) {
 		a := newTestApp()
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
-		r, ok := tt.Find("Search")
-		if !ok {
-			t.Fatal("no search field")
-		}
+		// 侧栏也有同名文字，直接取顶栏输入框，确保测到图标和边缘。
+		r := a.searchBox.Bounds()
 		tt.ClickAt(ui.Point{X: r.X + r.W/2 + at.dx*(r.W/2-6), Y: r.Y + r.H/2 + at.dy})
 		tt.Frame()
 		tt.Type("迷星叫")

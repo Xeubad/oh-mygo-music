@@ -113,7 +113,13 @@ func (a *app) searchField() {
 				cb.Close()
 				a.search(q)
 			}
-		}).Key("search").Ref(&a.searchBox).Label(T("Search")).OnFocus(focus.Set).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(31), style.FontSize(13))
+		}).Key("search").Ref(&a.searchBox).Label(T("Search")).OnFocus(func(on bool) {
+			focus.Set(on)
+			// 侧栏和快捷键只转移焦点，组合框本身只在点击输入框时展开。
+			if on && query.Peek() == "" {
+				cb.SetOpen(true)
+			}
+		}).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(31), style.FontSize(13))
 		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(10), style.Top(9)).IgnoreInput(true)
 		ui.Show(func() bool { return !focus.Get() && query.Get() == "" && a.searched.query == "" }, func() {
 			ui.Text(paletteShortcut("F")).Style(style.FontSize(11), style.TextColor(p.faint), style.Padding(1, 4), style.Margin(6, 8, 6, 0), style.BorderColor(p.hairline), style.BorderWidth(1), style.Radius(4)).IgnoreInput(true)
