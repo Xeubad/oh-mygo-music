@@ -35,7 +35,7 @@ func (a *app) homePage() {
 	if lib.home != nil && len(lib.home.Sections) > 0 {
 		a.browseRows(lib.home, "", func() {
 			a.homeOverview(compact)
-			ui.Text(lib.name()).Style(s.FontSize(19), s.FontWeight(700), s.Margin(0, 0, 10, 0))
+			ui.Text(lib.name()).Style(s.FontSize(18), s.FontWeight(600), s.Margin(0, 0, 10, 0))
 		})
 		return
 	}
@@ -78,7 +78,7 @@ func (a *app) homeOverview(compact bool) {
 				row.OnClick(func() { a.playTrackFrom(T("Recently Played"), recent, i) }).Children(func() {
 					a.cover(tr.Album.ImageURL, 96, 38, 5)
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-						ui.Text(tr.Name).Style(s.FontSize(13.5), s.FontWeight(550), s.SingleLine(true))
+						ui.Text(tr.Name).Style(s.FontSize(14), s.FontWeight(500), s.SingleLine(true))
 						ui.Text(tr.ArtistNames()).Style(s.FontSize(12), s.TextColor(a.pal.faint), s.SingleLine(true))
 					})
 					if tr.Duration > 0 {
@@ -93,12 +93,12 @@ func (a *app) homeOverview(compact bool) {
 }
 
 func (a *app) homeHeading(title string, page pageKind, compact bool) {
-	h := float32(54)
+	h := float32(64)
 	if compact {
-		h = 43
+		h = 49
 	}
 	ui.Row().Style(s.Height(h), s.Align(s.Center)).Children(func() {
-		ui.Text(title).Style(s.Grow(1), s.FontSize(19), s.FontWeight(700))
+		ui.Text(title).Style(s.Grow(1), s.FontSize(18), s.FontWeight(600))
 		ui.ButtonBase().Label(title+" · "+T("See All")).Style(s.Height(30), s.Gap(4), s.Align(s.Center), s.TextColor(a.pal.faint), s.Hover(s.TextColor(a.pal.text))).OnClick(func() {
 			a.open(route{page: page})
 		}).Children(func() {
@@ -109,18 +109,43 @@ func (a *app) homeHeading(title string, page pageKind, compact bool) {
 }
 
 func (a *app) playlistShelf(lists []homePlaylist, cols int) {
-	// 虚拟列表预估表头高度时拿不到方形封面的最终高度，给每行留足封面和两行标题。
+	// 同一组歌单只在来源混合时单列平台名，留足第二行，避免压到下一组。
+	mixed := false
+	for _, item := range lists {
+		if item.lib != lists[0].lib {
+			mixed = true
+			break
+		}
+	}
 	size := ui.Current().Size()
 	rows := (len(lists) + cols - 1) / cols
 	height := func() float32 {
 		w := (size.Get().Width - sidebarWidth - 2*pagePad - float32(cols-1)*16) / float32(cols)
-		return max(0, float32(rows)*(w+68)-22)
+		extra := float32(52)
+		if mixed {
+			extra = 68
+		}
+		return max(0, float32(rows)*(w+extra)-22)
 	}
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(16), s.GapY(22), s.Height(height)).Children(func() {
 		for _, item := range lists {
 			pl, lib := item.pl, item.lib
 			r := route{page: pagePlaylist, src: lib.id, id: pl.ID}
-			b := a.coverCard(pl.Name, pl.ImageURL, lib.name(), func() { a.loadPlaylist(lib, pl.ID, true) })
+			play := func() { a.loadPlaylist(lib, pl.ID, true) }
+			var b ui.Element
+			if mixed {
+				b = a.coverCard(pl.Name, pl.ImageURL, lib.name(), play)
+			} else {
+				b = a.coverTile(pl.ImageURL, iconNote, play).Label(pl.Name)
+				b.Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						ui.Text(pl.Name).Style(s.FontSize(13.5), s.FontWeight(500), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+						if pl.TrackCount > 0 && (wideTrackLayout() || len([]rune(pl.Name)) <= 4) {
+							ui.Text(i18n.Songs(pl.TrackCount)).Style(s.FontSize(11), s.TextColor(a.pal.faint), s.SingleLine(true), s.NoShrink(true))
+						}
+					})
+				})
+			}
 			b.Key(r).OnClick(func() { a.open(r) }).Tooltip(lib.name() + " · " + pl.Name)
 		}
 	})
@@ -135,7 +160,7 @@ func (a *app) allPlaylistsPage() {
 }
 
 func (a *app) continueListening(tr *music.Track, compact bool) {
-	size, inset, gap, font := float32(188), float32(36), float32(12), float32(48)
+	size, inset, gap, font := float32(188), float32(36), float32(12), float32(50)
 	if compact {
 		size, inset, gap, font = 134, 22, 6, 32
 	}
@@ -152,7 +177,7 @@ func (a *app) continueListening(tr *music.Track, compact bool) {
 		label += "  ·  " + lib.name()
 	}
 	art := ui.NewMemo(func() *artwork { return a.art.watch(sized(background, 600), false) })
-	card := ui.Row().Key("resume").Style(s.Height(size+inset), s.Padding(0, inset*1.5, 0, inset), s.Gap(18), s.Align(s.Center), s.Radius(12), s.Overflow(s.Clip), s.Background(s.Hex("#263344")))
+	card := ui.Row().Key("resume").Style(s.Height(size+inset), s.Padding(0, inset), s.Gap(18), s.Align(s.Center), s.Radius(12), s.Overflow(s.Clip), s.Background(s.Hex("#263344")))
 	card.Children(func() {
 		// 歌单配图已由封面缓存管理，播放进度不触发重新取色。
 		ui.DynamicOn(art.Get, func(img *artwork) {
@@ -165,7 +190,7 @@ func (a *app) continueListening(tr *music.Track, compact bool) {
 			}}))
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(gap), s.Align(s.Start)).Children(func() {
-			ui.Text(label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(white.Alpha(0.9)), s.SingleLine(true))
+			ui.Text(label).Style(s.FontSize(13), s.TextColor(white.Alpha(0.78)), s.SingleLine(true))
 			ui.Text(tr.Name).Style(s.Font(titleFont), s.FontSize(font), s.LineHeight(1.12), s.FontWeight(600), s.TextColor(white), s.SingleLine(true)).Tooltip(tr.Name)
 			meta := strings.Trim(strings.Join([]string{tr.ArtistNames(), tr.Album.Name}, "  ·  "), " ·")
 			if meta != "" {

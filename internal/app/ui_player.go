@@ -392,12 +392,14 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 }
 
 // transport is the row of controls: shuffle, previous, play, next, repeat.
-func (a *app) transport(color, dim, on style.Color, size float32, neutral ...bool) {
+func (a *app) transport(color, dim, on style.Color, size float32, neutral ...style.Color) {
 	pl := a.pl
 	empty := pl.Current() == nil
 	bg, face := lightPalette.accent, white
-	if len(neutral) > 0 && neutral[0] {
-		bg, face = color, a.pal.bg
+	skip, modeSize := size*0.85, size*0.62
+	if len(neutral) > 0 {
+		bg, face = color, neutral[0]
+		skip, modeSize = size, 15
 	}
 	if empty {
 		bg, face, dim, color = a.pal.hover, a.pal.faint, a.pal.faint, a.pal.faint
@@ -408,11 +410,11 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...boo
 			if enabled {
 				shuffle = on
 			}
-			iconButton(iconShuffle, size*0.62, shuffle, T("Shuffle")).Key("shuffle").Disabled(empty).OnClick(func() {
+			iconButton(iconShuffle, modeSize, shuffle, T("Shuffle")).Key("shuffle").Disabled(empty).OnClick(func() {
 				pl.ToggleShuffle()
 			})
 		})
-		iconButton(iconPrev, size*0.85, color, T("Previous")).Key("prev").Disabled(empty).OnClick(func() {
+		iconButton(iconPrev, skip, color, T("Previous")).Key("prev").Disabled(empty).OnClick(func() {
 			pl.Prev()
 		})
 		playButton(a.ps.playing.Get, size, face).Key("play").Disabled(empty).Style(
@@ -421,7 +423,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...boo
 		).OnClick(func() {
 			pl.TogglePlay()
 		})
-		iconButton(iconNext, size*0.85, color, T("Next")).Key("next").Disabled(empty).OnClick(func() {
+		iconButton(iconNext, skip, color, T("Next")).Key("next").Disabled(empty).OnClick(func() {
 			pl.Next()
 		})
 		ui.DynamicOn(a.ps.repeat.Get, func(mode player.RepeatMode) {
@@ -432,7 +434,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...boo
 			case player.RepeatOne:
 				repeat, ricon = on, iconRepeat1
 			}
-			iconButton(ricon, size*0.62, repeat, T("Repeat")).Key("repeat").Disabled(empty).OnClick(func() {
+			iconButton(ricon, modeSize, repeat, T("Repeat")).Key("repeat").Disabled(empty).OnClick(func() {
 				pl.CycleRepeat()
 			})
 		})
@@ -446,6 +448,9 @@ func (a *app) playerBar() {
 	pl := a.pl
 	tr := pl.Current()
 	open := a.nowPlaying.Get()
+	if open {
+		p = darkPalette
+	}
 	pane := a.npPane.Get()
 	w := c.Size().Get().Width
 	pad, gap := float32(20), float32(12)
@@ -480,7 +485,7 @@ func (a *app) playerBar() {
 			if open {
 				label, glyph = T("Close Now Playing"), 0
 			}
-			info := ui.ButtonBase().Key("info").Style(style.Gap(10), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).FocusRing(false).Label(label).Tooltip(tr.Name)
+			info := ui.ButtonBase().Key("info").Style(style.Gap(10), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).FocusRing(false).Label(label).Tooltip(tr.Name)
 			hovered := ui.NewSignal(false)
 			info.OnHover(hovered.Set)
 			info.Children(func() {
@@ -545,7 +550,7 @@ func (a *app) playerBar() {
 		})
 
 		ui.Column().Style(style.Width(controlsWidth), style.NoShrink(true), style.Gap(3), style.Align(style.Stretch)).Children(func() {
-			a.transport(p.text, p.muted, p.accent, 18, true)
+			a.transport(p.text, p.muted, p.accent, 18, p.bg)
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.Width(36), style.TextAlign(style.End))
 				a.scrubber(&a.barScrub, p.press, p.text, 15, p.accent).Style(style.Grow(1))
@@ -582,19 +587,18 @@ func (a *app) playerBar() {
 				a.npPane.Set(a.songReadingPane(tr))
 				a.nowPlaying.Set(true)
 			})
-			a.queueDrawerButton()
+			a.queueDrawerButton(p)
 			if w >= 820 {
 				a.volumeSlider(p.text, p.press, min(78, w*0.072))
 			} else {
 				a.volumeButton(p.text)
 			}
-			a.playerOptions(tr)
+			a.playerOptions(tr, p)
 		})
 	})
 }
 
-func (a *app) playerOptions(tr *music.Track) {
-	p := a.pal
+func (a *app) playerOptions(tr *music.Track, p palette) {
 	label := T("More playback options")
 	open := ui.NewSignal(ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == "bar" || a.playbackDetailsOpen && a.playbackDetailsAnchor == "bar-options")
 	button := iconButton(iconMore, 16, p.muted, label).Key("playback-options").Tooltip(label).OnClick(func() { open.Set(!open.Peek()) })

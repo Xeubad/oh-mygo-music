@@ -444,7 +444,7 @@ func (a *app) sidebar() {
 			}
 		})
 		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Margin(4, 0, 2, 10), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Margin(8, 0, 2, 10), s.Align(s.Center)).Children(func() {
 				ui.Text(T("My Sources")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
 				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
 					a.open(route{page: pagePlugins})
@@ -452,7 +452,7 @@ func (a *app) sidebar() {
 			})
 			a.sourceList()
 		})
-		ui.Column().Style(s.NoShrink(true), s.Gap(1)).Children(func() {
+		ui.Column().Style(s.NoShrink(true), s.Gap(1), s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.hairline)).Children(func() {
 			a.navItem(iconPlus, T("Add Source"), route{page: pagePlugins, id: communityTab})
 			a.navButton(iconSettings, T("Settings"), false).OnClick(a.openSettings)
 		})
@@ -487,15 +487,17 @@ func (a *app) navRow(key, label string, selected bool, drawIcon func(s.Color)) u
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)
-	color := p.text
+	color := p.muted
 	if selected {
 		color = p.accent
 		b.Style(s.Background(p.accent.Alpha(0.13)))
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
-		drawIcon(color)
-		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
+		if drawIcon != nil {
+			drawIcon(color)
+		}
+		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
 	return b
 }
@@ -992,7 +994,8 @@ func (a *app) sourceList() {
 			ui.Column().Key("source-items").Style(s.Padding(0, 0, 3, 12), s.Gap(1)).Children(func() {
 				for _, n := range a.sidebarItems() {
 					if n.route.page != pageHome {
-						a.navItem(n.icon, n.label, n.route)
+						a.navRow(n.label, n.label, a.route.page == n.route.page && a.route.id == n.route.id, nil).
+							Style(s.Height(29), s.Padding(0, 13)).OnClick(func() { a.open(n.route) })
 					}
 				}
 				if a.can("playlists") {

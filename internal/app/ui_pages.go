@@ -99,10 +99,21 @@ func (a *app) coverCard(name, cover, sub string, play func()) ui.Element {
 // coverCardWith is a card that shows icon if there's no cover to show, as a
 // source needn't have one.
 func (a *app) coverCardWith(name, cover string, icon *ui.SVG, sub string, play func()) ui.Element {
+	card := a.coverTile(cover, icon, play).Label(name)
+	card.Children(func() {
+		ui.Text(name).Style(style.FontSize(13.5), style.FontWeight(500), style.SingleLine(true), style.LineHeight(1.35))
+		if sub != "" {
+			ui.Text(sub).Style(style.FontSize(12), style.TextColor(a.pal.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
+		}
+	})
+	return card
+}
+
+func (a *app) coverTile(cover string, icon *ui.SVG, play func()) ui.Element {
 	p := a.pal
 	// From the top: a grid stretches the cards of a row as tall as the
 	// tallest, whose name or line under it takes two lines.
-	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).FocusRing(false).Label(name)
+	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch), style.Justify(style.Start)).FocusRing(false)
 	hovered := ui.NewSignal(false)
 	card.OnHover(hovered.Set)
 	card.Children(func() {
@@ -129,10 +140,6 @@ func (a *app) coverCardWith(name, cover string, icon *ui.SVG, sub string, play f
 				a.coverPlayButton(hovered, play)
 			}
 		})
-		ui.Text(name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.LineHeight(1.35))
-		if sub != "" {
-			ui.Text(sub).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
-		}
 	})
 	return card
 }
@@ -156,7 +163,7 @@ func (a *app) coverFill(url string, px int, radius float32) {
 // coverPlayButton plays a playlist or a show from its card, without
 // opening it.
 func (a *app) coverPlayButton(shown *ui.Signal[bool], play func()) {
-	b := ui.ButtonBase().Key("play").Style(style.Position(style.Absolute), style.Bottom(10), style.Right(10), style.Width(38), style.Height(38), style.Radius(999), style.Align(style.Center), style.Justify(style.Center), style.Background(a.pal.accent), style.TextColor(style.RGB(255, 255, 255)), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.3)})).Label(T("Play")).FocusRing(false)
+	b := ui.ButtonBase().Key("play").Style(style.Position(style.Absolute), style.Bottom(10), style.Right(10), style.Width(38), style.Height(38), style.Radius(999), style.Align(style.Center), style.Justify(style.Center), style.Background(a.pal.text), style.TextColor(a.pal.bg), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.3)})).Label(T("Play")).FocusRing(false)
 
 	coverPlayLook(b, shown.Get)
 	b.Children(func() { ui.Icon(iconPlay).Style(style.Width(15), style.Height(15), style.Margin(0, 0, 0, 2)) })

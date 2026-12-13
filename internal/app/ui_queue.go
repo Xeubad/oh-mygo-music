@@ -35,9 +35,8 @@ func (a *app) closeNowPlayingDrawer() bool {
 	return true
 }
 
-func (a *app) queueDrawerButton() {
+func (a *app) queueDrawerButton(p palette) {
 	c := ui.Current()
-	p := a.pal
 	openPlaying := a.nowPlaying.Peek()
 	button := iconButtonDyn(func() *ui.SVG { return iconQueue }, 16, func() s.Color {
 		if a.queueOpen.Get() || a.npDrawer.Get() == paneQueue {

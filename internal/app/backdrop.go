@@ -168,7 +168,6 @@ func (a *app) browseBackdropView() {
 	}
 
 	bg := a.pal.bg
-	dark := a.pal.dark
 	reduce := c.Preferences().ReduceMotion
 	ui.Box().Key("browse-backdrop").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, bg, 0)
@@ -180,46 +179,25 @@ func (a *app) browseBackdropView() {
 			} else if k := float32(now.Sub(bb.fadeAt)) / float32(backdropFade); k < 1 {
 				k = 1 - (1-k)*(1-k)*(1-k)
 				alpha = k
-				drawBrowseWash(p, r, bb.before, 1-k, bg, dark)
+				drawBrowseWash(p, r, bb.before, 1-k)
 				p.AnimationFrame()
 			} else {
 				bb.before = nil
 			}
 		}
 		if bb.art != nil {
-			drawBrowseWash(p, r, bb.art, alpha, bg, dark)
+			drawBrowseWash(p, r, bb.art, alpha)
 		}
 	})
 }
 
-// drawBrowseWash 将模糊封面漫射光晕铺满整个浏览页背景，并叠加与主题一致的柔和保护渐变。
-func drawBrowseWash(p *ui.Painter, r ui.Rect, art *artwork, alpha float32, bg mygostyle.Color, dark bool) {
+// 封面色只延伸到顶栏，续播卡片和列表下方保持主题纯色。
+func drawBrowseWash(p *ui.Painter, r ui.Rect, art *artwork, alpha float32) {
 	if art == nil || art.failed || alpha <= 0.004 {
 		return
 	}
-	img := art.backdrop
-	if img == nil {
-		img = art.bmp
-	}
-	if img != nil {
-		p.ImageRegion(img, ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(alpha)})
-	} else {
-		p.Fill(r, art.tint.Mix(bg, 0.45).Alpha(alpha), 0)
-	}
-	// 浅色主题顶部轻透封面色并迅速融回纯净浅底；深色主题略加深氛围以衬托玻璃面板层次。
-	if dark {
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: bg.Alpha(0.68 * alpha), At: 0},
-			{Color: bg.Alpha(0.84 * alpha), At: 0.42},
-			{Color: bg.Alpha(0.94 * alpha), At: 1},
-		}}, 0)
-		return
-	}
-	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: bg.Alpha(0.74 * alpha), At: 0},
-		{Color: bg.Alpha(0.89 * alpha), At: 0.42},
-		{Color: bg.Alpha(0.96 * alpha), At: 1},
-	}}, 0)
+	r.H = min(r.H, 72)
+	p.FillGradient(r, ui.LinearGradient{Angle: 180, From: art.tint.Alpha(0.08 * alpha), To: art.tint.Alpha(0)}, 0)
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.

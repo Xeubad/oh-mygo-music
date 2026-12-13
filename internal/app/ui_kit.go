@@ -48,7 +48,7 @@ var darkPalette = palette{
 	bg:        style.Hex("#151618"),
 	sidebar:   style.Hex("#101113"),
 	text:      style.Hex("#f6f6f6"),
-	muted:     style.Hex("#c4c5c9"),
+	muted:     style.Hex("#b2b5bd"),
 	faint:     style.Hex("#9b9da5"),
 	hairline:  style.RGBA(255, 255, 255, 0.075),
 	hover:     style.RGBA(255, 255, 255, 0.055),
@@ -56,7 +56,7 @@ var darkPalette = palette{
 	accent:    style.Hex("#94bbff"),
 	onAccent:  style.Hex("#17181a"),
 	cardShade: style.RGBA(0, 0, 0, 0.32),
-	subtle:    style.Hex("#242528"),
+	subtle:    style.Hex("#1d1e21"),
 }
 
 // appPalette resolves to lightPalette or darkPalette at paint time, so styles
@@ -237,6 +237,10 @@ func roundButton(size float32, color style.Color, label string) ui.Element {
 
 func pillHoverColor(bg style.Color) style.Color {
 	switch bg {
+	case style.Transparent:
+		return appPalette.hover
+	case darkPalette.text, lightPalette.text, appPalette.text:
+		return appPalette.text.Mix(appPalette.bg, 0.12)
 	case lightPalette.accent, darkPalette.accent, appPalette.accent:
 		return pillAccentHover
 	case lightPalette.subtle, darkPalette.subtle, appPalette.subtle:
@@ -250,7 +254,7 @@ func pillHoverColor(bg style.Color) style.Color {
 func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
 	b := ui.ButtonBase().Style(
 		style.Height(36), style.Padding(0, 15), style.Gap(8),
-		style.Radius(9), style.Align(style.Center),
+		style.Radius(7), style.Align(style.Center),
 		style.TextColor(fg), style.Background(bg),
 		style.Hover(style.Background(pillHoverColor(bg))),
 		style.Pressed(style.Scale(0.96)),
@@ -269,7 +273,7 @@ func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
 func pillButtonDyn(icon func() *ui.SVG, label func() string, bg, fg style.Color) ui.Element {
 	b := ui.ButtonBase().Style(
 		style.Height(36), style.Padding(0, 15), style.Gap(8),
-		style.Radius(9), style.Align(style.Center),
+		style.Radius(7), style.Align(style.Center),
 		style.TextColor(fg), style.Background(bg),
 		style.Hover(style.Background(pillHoverColor(bg))),
 		style.Pressed(style.Scale(0.96)),

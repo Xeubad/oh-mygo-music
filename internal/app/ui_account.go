@@ -460,11 +460,11 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		for i := range lists {
 			pl := &lists[i]
 			selected := a.route.page == pagePlaylist && a.route.id == pl.ID
-			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
+			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
 			if selected {
 				b.Style(style.Background(p.accent.Alpha(0.11)), style.TextColor(p.accent))
 			} else {
-				b.Style(style.Hover(style.Background(p.hover)))
+				b.Style(style.TextColor(p.muted), style.Hover(style.Background(p.hover), style.TextColor(p.text)))
 			}
 			b.Children(func() {
 				a.cover(pl.ImageURL, 80, 22, 5)
