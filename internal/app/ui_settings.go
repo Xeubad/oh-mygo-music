@@ -1204,6 +1204,7 @@ func (a *app) grantPrograms(lib *library, g guarded, on bool) {
 	go func() {
 		err := g.Grant(on)
 		a.post(func() {
+			defer bump(lib.cardRev)
 			if err != nil {
 				a.actionFailed(lib, err, T("Couldn't change that"), "Permissions")
 				return

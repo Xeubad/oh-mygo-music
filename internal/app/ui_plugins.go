@@ -270,6 +270,10 @@ const pluginTileSize = 40
 // its controls, in its head; and under it, while it's on, what it can reach and
 // what it asks of the listener.
 func (a *app) pluginCard(lib *library, p palette) {
+	ui.DynamicOn(ensureSignal(&lib.cardRev).Get, func(int) { a.pluginCardContent(lib, p) })
+}
+
+func (a *app) pluginCardContent(lib *library, p palette) {
 	info := lib.src.Info()
 	enabled := a.pluginEnabled(lib)
 	g, guards := lib.src.(guarded)
@@ -329,9 +333,9 @@ func (a *app) pluginCard(lib *library, p palette) {
 		}
 		a.sourceStatusSummary(lib, enabled, p)
 		a.sourceHealthSummary(lib, p)
-		a.pluginUpdateError(lib, p)
+		ui.DynamicOn(ensureSignal(&a.installer.updateRev).Get, func(int) { a.pluginUpdateError(lib, p) })
 	}, func() {
-		a.pluginUpdateButton(lib)
+		ui.DynamicOn(ensureSignal(&a.installer.updateRev).Get, func(int) { a.pluginUpdateButton(lib) })
 		a.sourceDiagnosisButton(lib, p)
 		if enabled && lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
 			ui.Button(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() {
@@ -365,6 +369,7 @@ func (a *app) pluginCard(lib *library, p palette) {
 		}
 		ui.Button(T("Source capabilities")).Key("capabilities").OnClick(func() {
 			a.capabilitiesOpen[lib.id] = !a.capabilitiesOpen[lib.id]
+			bump(lib.cardRev)
 		})
 	}, body)
 }

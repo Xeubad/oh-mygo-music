@@ -5,6 +5,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
@@ -70,6 +72,7 @@ type library struct {
 	// setupReason is what the source said it needs setting up for, if it did.
 	setupReason string
 	health      sourceHealth
+	cardRev     *ui.Signal[int] // 权限或能力展开状态只刷新当前插件卡片。
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for

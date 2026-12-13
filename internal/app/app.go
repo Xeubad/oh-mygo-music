@@ -702,6 +702,8 @@ func (a *app) enabledChanged() {
 	}
 	// 停用的插件不能再当 MV 源，和它的歌曲一起消失。
 	mvPluginSources = a.mvSources()
+	// 插件增删或升级后，侧栏和设置页需要改用新的来源实例。
+	bump(a.pageRev)
 }
 
 // setPluginEnabled turns a plugin on or off. Off, it stops, its pages go, and if

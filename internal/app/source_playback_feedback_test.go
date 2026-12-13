@@ -191,16 +191,21 @@ func TestSourceSettingsModePermissionsAndHealthSummary(t *testing.T) {
 	if err := tt.Click("Allow Programs"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return guardedOn.Granted() })
+	// 插件先改权限，再把结果发回界面。只等 Granted 会漏掉主线程回调。
+	runPost(t, ch)
 	tt.Frame()
-	if _, ok := tt.Find("Programs allowed"); !ok {
+	if _, ok := tt.Find("Programs allowed"); !ok || !guardedOn.Granted() {
 		t.Fatal("granting programs did not update status summary")
 	}
 	if err := tt.Click("Stop Allowing"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return !guardedOn.Granted() })
-	tt.Frame()
+	// 停用卡片也有「允许」按钮，等本卡片独有的「不再允许」消失，确保撤销回调已执行。
+	until(t, ch, func() bool {
+		tt.Frame()
+		_, canRevoke := tt.Find("Stop Allowing")
+		return !canRevoke && !guardedOn.Granted()
+	})
 	if _, ok := tt.Find("Program permission needed"); !ok {
 		t.Fatal("revoking programs did not restore permission-needed summary")
 	}

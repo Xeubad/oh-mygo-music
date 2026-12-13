@@ -95,6 +95,7 @@ type pluginInstaller struct {
 	busy      bool            // one's downloading
 	err       string          // what went wrong last
 	pending   *plugin.Pending // one downloaded, for the listener to allow
+	updateRev *ui.Signal[int] // 检查更新只替换按钮和提示，避免打断设置输入。
 	updating  map[string]bool
 	updateErr map[string]string // what went wrong updating a plugin, by ID
 	// checked is what checking a plugin for a new version came to, when the
@@ -387,7 +388,7 @@ func (a *app) checkPluginUpdates() {
 			a.installer.found = releases
 			a.settings.save()
 			a.autoUpdatePlugins()
-			a.redraw()
+			bump(a.installer.updateRev)
 		})
 	}()
 }
@@ -439,6 +440,7 @@ func (a *app) checkPluginUpdate(lib *library) {
 	}
 	in.checked[id] = checking
 	delete(in.updateErr, id)
+	bump(in.updateRev)
 	go func() {
 		rel, err := latestPlugin(o.Repo)
 		a.post(func() {
@@ -463,7 +465,7 @@ func (a *app) checkPluginUpdate(lib *library) {
 				delete(in.found, id)
 				a.settings.save()
 			}
-			a.redraw()
+			bump(in.updateRev)
 		})
 	}()
 }
@@ -489,6 +491,11 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 	}
 	in.updating[lib.id] = true
 	delete(in.updateErr, lib.id)
+	bump(in.updateRev)
+	finish := func() {
+		delete(in.updating, lib.id)
+		bump(in.updateRev)
+	}
 	id := lib.id
 	had := p.Permissions()
 	// The version the check found, which the Update button names, rather than
@@ -508,7 +515,7 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 		if err == nil && needsNewerApp(pending.Manifest) {
 			// 装上去也加载不了，还会顶掉能用的旧版；留着更新按钮等应用升级。
 			a.post(func() {
-				delete(in.updating, id)
+				finish()
 				in.updateErr[id] = installError(&plugin.NeedsNewerApp{Plugin: pending.Manifest.Name, Version: pending.Manifest.MinAppVersion})
 			})
 			return
@@ -516,11 +523,11 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 		if err == nil && asksForMore(had, pending.Manifest.Permissions) {
 			if auto {
 				// 自动更新不替听众答应新权限；更新按钮还在，点了会再问。
-				a.post(func() { delete(in.updating, id) })
+				a.post(finish)
 				return
 			}
 			a.post(func() {
-				delete(in.updating, id)
+				finish()
 				a.cancelInstall()
 				ensureSignal(&in.open).Set(true)
 				in.github, in.err, in.pending = false, "", pending
@@ -531,14 +538,14 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			// 下载期间可能刚开始播放，回主线程再确认一次。
 			a.post(func() {
 				if a.pl != nil && a.pl.Playing() {
-					delete(in.updating, id)
+					finish()
 					in.autoPending = true
 					return
 				}
 				go func() {
 					err := pending.Install(pluginsDir())
 					a.post(func() {
-						delete(in.updating, id)
+						finish()
 						if err == nil {
 							err = a.pluginInstalled(id)
 						}
@@ -554,7 +561,7 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			err = pending.Install(pluginsDir())
 		}
 		a.post(func() {
-			delete(in.updating, id)
+			finish()
 			if err == nil {
 				err = a.pluginInstalled(id)
 			}

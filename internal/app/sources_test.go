@@ -1514,6 +1514,7 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 	}
 	a := newTestApp()
 	ch := posts(a)
+	fake(a).info.Settings = []music.Setting{{Key: "region", Label: "Region"}}
 	addFake(a, githubPlugin(t))
 	a.settings.PluginsChecked = time.Now()
 	tt := pluginsView(a, 1000)
@@ -1527,8 +1528,15 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 		if err := tt.ChooseMenuItem("Check for Updates"); err != nil {
 			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
+		// 更新结果可能在填写另一个插件的设置时返回，不应重建输入框。
+		if err := tt.Click("Region"); err != nil {
+			t.Fatal(err)
+		}
 		runPost(t, ch)
 		tt.Frame()
+		if !tt.Focused("Region") {
+			t.Fatal("checking for updates interrupted editing another plugin")
+		}
 	}
 	check()
 	if a.installer.checked["gh"] != upToDate || len(a.settings.PluginUpdates) != 0 {
