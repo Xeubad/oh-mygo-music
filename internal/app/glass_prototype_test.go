@@ -60,24 +60,24 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 	for _, size := range []struct {
 		name          string
 		width, height int
-	}{{"desktop", 1280, 840}, {"compact", 860, 620}} {
+	}{{"desktop", 1180, 780}, {"compact", 880, 580}} {
 		for _, dark := range []bool{false, true} {
 			a := newTestApp()
 			a.account = &music.Account{ID: "1", Name: "Alex"}
 			tracks := framesTracks(a)
 			tracks[0].Name = "山海之间"
 			tracks[0].Artists = []music.Artist{{ID: "1", Name: "听见远方"}}
-			for _, url := range []string{"cover:0", "cover:1", "cover:2"} {
-				giveCover(a, url, cover)
+			giveCover(a, "cover:0", cover)
+			for i, title := range []string{"山海之间", "通勤路上", "轻声民谣", "夏夜", "清晨第一首", "收藏的现场"} {
+				a.mine = append(a.mine, music.Playlist{ID: fmt.Sprint(10 + i), Name: title, ImageURL: fmt.Sprintf("cover:%d", i%3), Mine: true})
 			}
-			a.mine = []music.Playlist{{ID: "10", Name: "山海之间", ImageURL: "cover:0", Mine: true}}
+			a.recentTracks = tracks[1:]
 			a.playlists["10"] = &music.Playlist{
 				ID: "10", Name: "山海之间", Owner: "Alex", Description: "让旋律陪你走过山海。", ImageURL: "cover:0", Tracks: tracks,
 			}
 			fake(a).info.Name = "随身乐库"
 			a.home = &music.Browse{Sections: []music.Section{
 				{Title: "今日推荐", Tracks: tracks},
-				{Title: "最近播放", Tracks: tracks[:4]},
 			}}
 			a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 			a.pl.Cue(tracks)

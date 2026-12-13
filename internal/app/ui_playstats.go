@@ -109,7 +109,7 @@ func (a *app) loadRemoteStatistics(lib *library, period string, retry bool) {
 			}
 			a.statsPage.remote[lib.id][period] = current
 			if a.route.page == pagePlayStats && a.statsPage.selected() == lib.id {
-				a.redraw()
+				bump(a.pageRev)
 			}
 		})
 	}()
@@ -127,7 +127,7 @@ func (a *app) setStatisticsTab(id string) {
 			a.loadRemoteStatistics(lib, statisticsPeriodName(a.statsPage.platformPeriod), false)
 		}
 	}
-	a.redraw()
+	bump(a.pageRev)
 }
 
 func statisticsPeriodName(period playStatsPeriod) string {
@@ -237,7 +237,10 @@ func (a *app) playStatsPage() {
 			ui.Row().Style(style.Wrap(true), style.Gap(12), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 				a.statsTabs(libraries, selected)
 				if localSelected {
-					segmented((*int)(&a.statsPage.period), func(i int) { a.statsPage.period = playStatsPeriod(i) },
+					segmented((*int)(&a.statsPage.period), func(i int) {
+						a.statsPage.period = playStatsPeriod(i)
+						bump(a.pageRev)
+					},
 						T("Today"), T("This week"), T("This month"), T("This year"), T("All")).Key("stats-period")
 				} else if active != nil && periodOptions != nil {
 					showRemote = a.remotePeriodSelector(active, periodOptions)
@@ -261,7 +264,10 @@ func (a *app) playStatsPage() {
 				case remote.loading:
 					a.statsLoadingPanel()
 				case remote.err != "":
-					a.statsErrorPanel(remote.err, func() { a.loadRemoteStatistics(active, periodName, true) })
+					a.statsErrorPanel(remote.err, func() {
+						a.loadRemoteStatistics(active, periodName, true)
+						bump(a.pageRev)
+					})
 				case showRemote && remote.data != nil:
 					a.remoteStatisticsContent(active, remote.data)
 				}
@@ -301,7 +307,7 @@ func (a *app) statsTabs(libraries []*library, selected string) {
 	ui.Row().Key("stats-tabs").Style(style.Wrap(true), style.Gap(12)).Children(func() {
 		add := func(id, label string) {
 			active := selected == id
-			b := ui.ButtonBase().Key("stats-tab-"+id).Style(style.Height(32), style.Padding(0, 2, 0, 2), style.Align(style.Center), style.Justify(style.Center)).Label(label)
+			b := ui.ButtonBase().Key("stats-tab-"+id).Style(style.Height(32), style.Padding(0, 2, 0, 2), style.Align(style.Center), style.Justify(style.Center)).Label(T("Listening Stats") + " · " + label)
 			ink := p.muted
 			if active {
 				ink = p.text
@@ -426,6 +432,7 @@ func (a *app) remotePeriodSelector(lib *library, data *music.Statistics) bool {
 		next, _ := statisticsPeriod(available[index])
 		a.statsPage.platformPeriod = next
 		a.loadRemoteStatistics(lib, available[index], false)
+		bump(a.pageRev)
 	}, names...).Key("platform-period")
 	return true
 }
@@ -550,7 +557,7 @@ func (a *app) statsSortChips() {
 		})
 		b.OnClick(func() {
 			a.statsPage.sortByPlays = i == 1
-			a.redraw()
+			bump(a.pageRev)
 		})
 	}
 }

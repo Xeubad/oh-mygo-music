@@ -91,64 +91,31 @@ func addOther(a *app) (*fakeSource, *library) {
 // chooseSource chooses a source with the sidebar's switcher.
 func chooseSource(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click("Plugin"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
 	if err := tt.Click(name); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 }
 
-// The sidebar's switcher only shows once there's another source to choose.
-func TestSwitcherNeedsAnotherSource(t *testing.T) {
-	a := newTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
-	if _, ok := tt.Find("Plugin"); ok {
-		t.Error("a switcher with nothing to switch to")
-	}
-	addOther(a)
-	tt.Frame()
-	if _, ok := tt.Find("Plugin"); !ok {
-		t.Error("no switcher with two sources")
-	}
-}
-
-// The switcher's dropdown is driven by keys too: Escape closes it on the
-// source it was on, and Down then Enter switches to the next one.
+// 直接从当前音源的按钮按方向键只移动焦点，回车才切换并记住目标音源。
 func TestSwitchSourceWithKeys(t *testing.T) {
 	a := newTestApp()
 	_, lib := addOther(a)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-
-	if err := tt.Click("Plugin"); err != nil {
+	if err := tt.Click(a.name()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tt.Find("Other"); !ok {
-		t.Fatal("the dropdown didn't open")
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.library == lib || !tt.Focused(lib.name()) {
+		t.Fatalf("source focus %v, active %q", tt.Focused(lib.name()), a.library.id)
 	}
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if _, ok := tt.Find("Other"); ok || a.library == lib {
-		t.Fatalf("Escape: open %v, active %q", ok, a.library.id)
-	}
-
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.library != lib || a.settings.Source != "other" {
+	if a.library != lib || a.settings.Source != lib.id || a.sourceCollapsed {
 		t.Fatalf("active %q, remembered %q", a.library.id, a.settings.Source)
-	}
-	if _, ok := tt.Find("fake"); ok {
-		t.Error("the dropdown stayed open")
 	}
 }
 
@@ -183,8 +150,9 @@ func TestSwitchSource(t *testing.T) {
 	if _, ok := tt.Find("Other's list"); !ok {
 		t.Errorf("no playlist of its in the sidebar: %q", tt.Texts())
 	}
-	if _, ok := tt.Find("My list"); ok {
-		t.Error("the other source's playlist stayed in the sidebar")
+	// 个人歌单仍可从统一首页打开，旧音源的侧栏分组必须已收起。
+	if item, ok := tt.Find("My list"); !ok || item.X < sidebarWidth {
+		t.Error("expected the previous playlist only in the global shelf")
 	}
 	if _, ok := tt.Find("Other's album"); !ok {
 		t.Errorf("no Home of its: %q", tt.Texts())
@@ -899,7 +867,7 @@ func TestSourceShowsAsItselfAtOnce(t *testing.T) {
 		if _, ok := tt.Find("Daily"); !ok {
 			t.Error("its own page isn't in the sidebar")
 		}
-		if tt.HasText("Sign in to plugin") || tt.HasText("Settings") {
+		if tt.HasText("Sign in to plugin") || tt.HasText("Recheck account") {
 			t.Error("the account's row says what isn't known yet")
 		}
 	}

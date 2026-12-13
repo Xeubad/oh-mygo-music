@@ -369,7 +369,7 @@ func TestPlayStatsSwitchDuringLoad(t *testing.T) {
 		return data, nil
 	})
 	tt := ui.NewTester(a.view, 1000, 900)
-	if err := tt.Click("Remote"); err != nil {
+	if err := tt.Click(T("Listening Stats") + " · Remote"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { return a.statsPage.remote["remote"]["today"].data != nil })

@@ -257,10 +257,30 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	}
 }
 
-// A source's own Home, slower than its playlists, has them show nowhere on it
-// meanwhile: they showed as the fallback Home, which its sections then took the
-// place of, moving everything at each launch.
-func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
+// 相同歌曲编号可以来自两个音源，点最近播放必须使用对应音源并跳过已移除的音源。
+func TestRecentPlaybackUsesOriginalSource(t *testing.T) {
+	a := newTestApp()
+	_, other := addOther(a)
+	other.recent = []music.Track{{ID: "1", Source: other.id, Name: "Other recording"}}
+	a.recentTracks = []music.Track{
+		{ID: "1", Source: "gone", Name: "Removed"},
+		{ID: "1", Source: a.id, Name: "Original"},
+	}
+	a.recent = a.recentTracks[1:]
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	if err := tt.Click("Other recording"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	q := a.pl.Queue()
+	if len(q) != 2 || q[0].Source != a.id || a.pl.Current() == nil || a.pl.Current().Source != other.id || a.library == other {
+		t.Fatalf("queue %+v, current %+v, browsing %s", q, a.pl.Current(), a.id)
+	}
+}
+
+// 推荐到达前后都保留首页个人歌单，避免首屏闪动并取代可操作的缓存。
+func TestHomeKeepsPlaylistsWhileRecommendationsLoad(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	without(a, "isLiked")
@@ -276,14 +296,15 @@ func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
 	until(t, ch, func() bool { return len(a.mine) > 0 })
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if tt.HasText("通勤") {
-		t.Error("the playlists show while Home loads")
+	before, ok := tt.Find("通勤")
+	if !ok {
+		t.Error("missing library while recommendations load")
 	}
 	close(answer)
 	until(t, ch, func() bool { return a.home != nil })
 	tt.Frame()
-	if !tt.HasText("夜跑") || tt.HasText("通勤") {
-		t.Error("Home isn't the source's own")
+	if after, ok := tt.Find("通勤"); !ok || after.Y != before.Y || !tt.HasText("夜跑") {
+		t.Error("loading recommendations displaced the personal shelf")
 	}
 }
 

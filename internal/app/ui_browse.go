@@ -274,7 +274,6 @@ func browseLayout(page *music.Browse, pageID string, cols, artistCols int) []bro
 
 // browseRows shows a page under a header, which scrolls with it.
 func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
-	c := ui.Current()
 	cols := a.columns(156)
 	artistCols := a.columns(artistCardMinWidth)
 	layout := browseLayout(page, pageID, cols, artistCols)
@@ -295,7 +294,6 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		}
 	}
 	a.rowKeys = trackRowKeys{}
-	now := c.Now()
 	list := ui.List(keys, func(key any) any { return key }, func(_ any, lr ui.ListRow) {
 		i := lr.Index()
 		if i == 0 {
@@ -325,7 +323,7 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 			if i < len(layout) && layout[i].section == r.section {
 				below = cardRowGap
 			}
-			ui.Box().Style(style.Padding(0, 12, below, 12)).Children(func() { a.featureCard(sec, pageID, r.section, now) })
+			ui.Box().Style(style.Padding(0, 12, below, 12)).Children(func() { a.featureCard(sec, pageID, r.section) })
 		default:
 			a.browseSectionRow(pageID, sec, r, cols, artistCols)
 		}

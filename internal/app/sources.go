@@ -215,6 +215,7 @@ func (a *app) trackLib(tr *music.Track) *library {
 func (a *app) boot() {
 	a.keepCheckingPlugins()
 	a.startLibrary(a.library)
+	a.loadListeningHistory()
 	// 上次开着「切歌时重排」就接着用；恢复的队列会在手动切歌时重排待播。
 	a.pl.SetReshuffleOnSwitch(a.settings.WallReshuffle)
 	a.restoreSession()
@@ -240,6 +241,7 @@ func (a *app) activate(lib *library) {
 		return
 	}
 	a.library = lib
+	a.sourceCollapsed = false
 	a.settings.Source = lib.id
 	a.settings.save()
 	a.dismissSuggestions()

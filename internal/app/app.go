@@ -274,6 +274,8 @@ const (
 	pageSavedAlbums
 	pageBrowse
 	pageSection
+	pageRecent
+	pagePlaylists
 	pageDownloads
 	pagePlugins    // the plugins others made, of no source
 	pagePlayStats  // 本机听歌统计，与来源无关
@@ -357,7 +359,6 @@ type app struct {
 	aiPrefs        *preferenceStore             // what the AI learned from adopted suggestions
 	deleting       deleteDialog                 // whether to delete a playlist, asked
 	toast          string                       // a message to show once
-	dailySpin      spinState                    // the record on the feature card
 	dailyBars      barState                     // the bars on its play button
 	settingText    map[string]*string           // the settings of sources, as being typed
 	settingEdits   map[string]*settingEdit      // pending typed-setting saves, main thread only
@@ -371,10 +372,11 @@ type app struct {
 	restoreArtistTab bool
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
-	pageScroll *ui.ScrollState
-	navScroll  *ui.ScrollState
-	scrolled   pageIdentity // the page trackList and pageScroll are of
-	positions  []pagePosition
+	pageScroll      *ui.ScrollState
+	navScroll       *ui.ScrollState
+	sourceCollapsed bool
+	scrolled        pageIdentity // the page trackList and pageScroll are of
+	positions       []pagePosition
 
 	mineCollapsed, savedCollapsed bool
 
@@ -476,8 +478,10 @@ type app struct {
 	downloads             downloadCenter
 	downloadPrompt        downloadPromptState
 	// statsPage 缓存统计页的记录；进页面读一次，周期切换只重算。
-	statsPage  playStatsPageState
-	statsRecap statsRecapState
+	statsPage        playStatsPageState
+	recentTracks     []music.Track // 本机已实际听过的记录，按来源和歌曲编号去重
+	recentGeneration uint64
+	statsRecap       statsRecapState
 	// clearStatsConfirm 是设置页里“清空听歌统计”的二次确认状态。
 	clearStatsConfirm bool
 	trackSelect       trackSelectState
@@ -532,9 +536,7 @@ type app struct {
 	playSource            *playSource         // 队列从哪一页开始播，用来「播放自」和回到来源
 	locate                *locateRequest      // 来源页打开后要滚到的歌，消费一次
 	barCover              ui.Element          // 播放栏当前的封面，布局完成后读取转场终点
-	coverFlightTick       *ui.Signal[int]
-	coverFlight           *coverFlight // 正在飞的封面
-	quiet                 quietState   // the quiet parts of the song playing, for its top comments
+	quiet                 quietState          // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 )
 
@@ -103,6 +104,7 @@ func (a *app) setupPlayStats() {
 			Source:   end.Track.Source,
 			TrackID:  end.Track.ID,
 			Title:    end.Track.Name,
+			AlbumID:  end.Track.Album.ID,
 			Album:    end.Track.Album.Name,
 			Cover:    end.Track.Album.ImageURL,
 			Duration: end.Duration.Milliseconds(),
@@ -116,6 +118,10 @@ func (a *app) setupPlayStats() {
 		}
 		// 写盘失败不打断播放，下次还能继续记。
 		_ = appendPlayStats(ev)
+		a.recentTracks = mergeRecent([]music.Track{end.Track}, a.recentTracks)
+		if a.route.page == pageHome || a.route.page == pageRecent {
+			bump(a.pageRev)
+		}
 	}
 }
 
@@ -473,6 +479,8 @@ func (a *app) clearPlayStats() {
 		return
 	}
 	a.statsPage.events = nil
+	a.recentGeneration++
+	a.recentTracks = nil
 	a.statsPage.loaded = false
 	a.clearStatsConfirm = false
 	a.toast = T("Listening history cleared")

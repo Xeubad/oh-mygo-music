@@ -178,15 +178,15 @@ func TestSearchHistoryChoice(t *testing.T) {
 	}
 }
 
-// A click anywhere on the sidebar's search field focuses it: only the text
+// A click anywhere on the top search field focuses it: only the text
 // in the middle took the click, not the icon, the padding or the edges.
 func TestSearchFieldClickFocuses(t *testing.T) {
 	for _, at := range []struct {
 		name   string
 		dx, dy float32 // from the field's center
 	}{
-		{"icon", -(sidebarWidth-28)/2 + 12, 0},
-		{"end", (sidebarWidth-28)/2 - 4, 0},
+		{"icon", -1, 0},
+		{"end", 1, 0},
 		{"top", 0, -13},
 		{"bottom", 0, 13},
 	} {
@@ -197,7 +197,7 @@ func TestSearchFieldClickFocuses(t *testing.T) {
 		if !ok {
 			t.Fatal("no search field")
 		}
-		tt.ClickAt(ui.Point{X: sidebarWidth/2 + at.dx, Y: r.Y + r.H/2 + at.dy})
+		tt.ClickAt(ui.Point{X: r.X + r.W/2 + at.dx*(r.W/2-6), Y: r.Y + r.H/2 + at.dy})
 		tt.Frame()
 		tt.Type("迷星叫")
 		tt.Frame()

@@ -294,20 +294,18 @@ func TestBackgroundTaskIdleFrameBudget(t *testing.T) {
 	}
 }
 
-// 首页特色卡播放时继续请求唱片动画帧。
-func TestHomeFeatureCardPlayingFrameBudget(t *testing.T) {
+// 首页同时展示续播与推荐时，暂停后不再持续请求整张封面的动画帧。
+func TestHomeFeatureCardIdleFrameBudget(t *testing.T) {
 	a := newTestApp()
 	tracks := framesTracks(a)
 	a.pl.Cue(tracks[:1])
-	a.pl.Hold(10 * time.Second)
+	a.pl.Seek(10 * time.Second)
 	a.home = &music.Browse{Sections: []music.Section{{Title: "For You", Tracks: a.pl.Queue()}}}
 	tester := ui.NewTester(a.view, 1180, 780)
+	settled(tester)
 	tester.Advance(time.Second)
-	// 限帧绘制用定时器等待下一帧，FrameRequested 只统计立即重绘。
-	angle := a.dailySpin.angle
-	tester.Advance(100 * time.Millisecond)
-	if a.dailySpin.angle == angle || a.dailySpin.speed <= 0 {
-		t.Fatal("the feature card stopped requesting frames while its record plays")
+	if tester.FrameRequested() {
+		t.Fatal("the paused home page keeps redrawing")
 	}
 }
 

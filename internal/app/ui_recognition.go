@@ -9,16 +9,14 @@ import (
 	"mygo-music/internal/recognition"
 )
 
-// The entry sits under the search field, where a listener looks for things
-// to play, and only on the systems that have a recorder. It opens the panel;
-// it does not start listening by itself.
+// 顶栏识曲入口只打开面板，不直接采集声音。
 func (a *app) recognitionEntry() {
 	if !recognitionAvailable() {
 		return
 	}
 	p := a.pal
 	open := ensureSignal(&a.recognition.open)
-	b := ui.ButtonBase().Key("recognize-song").Style(style.Height(32), style.Radius(9), style.Padding(0, 10, 0, 10), style.Gap(8), style.Align(style.Center), style.Margin(0, 0, 14, 0)).FocusRing(false).
+	b := ui.ButtonBase().Key("recognize-song").Style(style.Width(32), style.Height(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center)).
 		Label(T("Listen for a song")).Tooltip(T("Recognize the song that's playing"))
 	// 界面只构建一次，开关高亮必须在样式绑定里读取信号。
 	b.Style(style.BorderWidth(1), style.Dynamic(func() style.Attr {
@@ -34,7 +32,6 @@ func (a *app) recognitionEntry() {
 			}
 			return p.muted
 		}))
-		ui.Text(T("Listen for a song")).Style(style.FontSize(12.5), style.TextColor(p.text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 	})
 	b.OnClick(func() {
 		a.startRecognition()

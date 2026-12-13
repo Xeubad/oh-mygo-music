@@ -42,6 +42,8 @@ func (a *app) playTrackFrom(title string, tracks []music.Track, i int) {
 func (a *app) playSourceName() string {
 	r := a.route
 	switch r.page {
+	case pageRecent:
+		return T("Recently Played")
 	case pageSearch:
 		if r.query != "" {
 			return "“" + r.query + "”"

@@ -4,14 +4,14 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 )
 
-const sidebarWidth = 232
+const sidebarWidth = 188
 
 func (a *app) view() {
 	c := ui.Current()
@@ -92,7 +92,7 @@ func (a *app) mainView() {
 					}
 					// 与背景同为定位层，保证流式子内容绘制在封面氛围之上而非被定位背景覆盖。
 					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
-						side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.NoShrink(true), s.Overflow(s.Clip))
+						side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
 						if !mode.vibrancy {
 							side.Style(s.Background(p.sidebar))
 						}
@@ -106,15 +106,17 @@ func (a *app) mainView() {
 							// 切页只替换正文和导航，不中断播放条上的拖动。
 							ui.DynamicOn(a.pageRev.Get, func(int) {
 								a.content()
-								a.pageTop()
 							})
-							ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
+							a.pageTop()
 						})
 					})
 				})
 			})
 		})
 		a.nowPlayingLayer(npOpen)
+		ui.Show(func() bool { return !npCovered.Get() }, func() {
+			ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
+		})
 		ui.Dynamic(func() { a.aiSuggestOverlay(npCovered.Get()) })
 		ui.Dynamic(a.stageLoading)
 	})
@@ -144,8 +146,6 @@ func (a *app) mainView() {
 	a.recognitionDialog()
 	ui.Show(ensureSignal(&a.playlistPick.open), a.playlistPickView)
 	a.roamConfigView()
-	// 行封面飞向播放栏，画在页面之上、命令面板之下。
-	a.coverFlightView()
 	// 命令面板画在所有页面和弹窗之上。
 	ui.Show(ensureSignal(&a.commandPalette.open), a.commandPaletteView)
 	if a.aiToast != nil {
@@ -366,76 +366,74 @@ func (a *app) goForward() {
 	a.show(r)
 }
 
-func (a *app) sidebar() {
-	// Under the window buttons where they sit over the sidebar, as the
-	// traffic lights do; elsewhere, as close to the top as to the sides.
-	c := ui.Current()
-	top := float32(16)
-	left := c.TitleBar().Get().Left
-	if left > 0 {
-		top = max(16, topBar()+4)
+func iconForSource(lib *library) *ui.SVG {
+	if lib.id == local.ID {
+		return iconDatabase
 	}
-	// Where nothing in it takes the press, the sidebar moves the window, as
-	// the title bar it reaches up into would.
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 12, 14), s.Gap(4)).DragWindow().Children(func() {
+	return iconNote
+}
+func (a *app) sidebar() {
+	p := a.pal
+	top := float32(10)
+	if ui.Current().TitleBar().Get().Left > 0 {
+		top = topBar()
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 12, 10, 12), s.Gap(8)).DragWindow().Children(func() {
 		a.sidebarBrand()
-		a.sourceSwitcher(left)
-		if a.can("search") {
-			a.searchField()
-		}
-		a.recognitionEntry()
-
-		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(4)).Children(func() {
-			for _, n := range a.sidebarItems() {
-				a.navItem(n.icon, n.label, n.route)
-			}
-			// 聚合漫游横跨所有来源，不随当前来源的导航变化；没有可漫游的来源时不出入口。
-			// 图标用跨来源的地球，避免和单源「私人漫游」的声波图标重合。
+		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
+			a.navItem(iconHome, T("Home"), route{page: pageHome})
+			a.navItem(iconHistory, T("Recently Played"), route{page: pageRecent})
+			a.navItem(iconDownload, T("Downloads"), route{page: pageDownloads})
 			if len(a.roamSources()) > 0 {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
-			if a.searched.query != "" && a.searched.src == a.id {
+			if a.searched.query != "" {
 				a.navItem(iconSearch, T("Search Results"), a.searched)
 			}
-			a.navItem(iconDownload, T("Downloads"), route{page: pageDownloads})
-			a.navItem(iconCharts, T("Listening Stats"), route{page: pagePlayStats})
-			if a.can("playlists") {
-				a.myPlaylists(T("My Playlists"), a.mine, true, &a.mineCollapsed)
-				a.myPlaylists(T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
-			}
 		})
-
-		// The plugins others made are the app's, whichever source is active.
-		a.navItem(iconPlug, T("Plugins"), route{page: pagePlugins})
-		a.accountRow()
+		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Margin(4, 0, 2, 10), s.Align(s.Center)).Children(func() {
+				ui.Text(T("My Sources")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
+				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
+					a.open(route{page: pagePlugins})
+				})
+			})
+			a.sourceList()
+		})
+		ui.Column().Style(s.NoShrink(true), s.Gap(1)).Children(func() {
+			a.navItem(iconPlus, T("Add Source"), route{page: pagePlugins, id: communityTab})
+			a.navButton(iconSettings, T("Settings"), false).OnClick(a.openSettings)
+		})
 	})
 }
 
 func (a *app) navItem(icon *ui.SVG, label string, r route) {
+	selected := a.route.page == r.page && a.route.id == r.id
+	a.navButton(icon, label, selected).OnClick(func() { a.open(r) })
+}
+
+func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
 	p := a.pal
-	selected := a.route.page == r.page && (r.page != pageBrowse || a.route.id == r.id)
-	b := ui.ButtonBase().Key(label).Style(s.Height(34), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false)
+	height := float32(34)
+	if ui.Current().Size().Get().Height < 680 {
+		height = 29
+	}
+	b := ui.ButtonBase().Key(label).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)
 	color := p.text
 	if selected {
-		color = p.bg
-		b.Style(s.Background(p.text))
+		color = p.accent
+		b.Style(s.Background(p.accent.Alpha(0.13)))
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
 		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(color))
-		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color))
-		if selected {
-			ui.Spacer()
-			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Hex("#f36847")))
-		}
+		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
-	b.OnClick(func() {
-		a.open(r)
-	})
+	return b
 }
 
 // clearSearch empties the field and forgets the search last shown, which
@@ -445,6 +443,8 @@ func (a *app) clearSearch() {
 	a.dismissSuggestions()
 	if a.route.page == pageSearch && !a.nowPlaying.Get() {
 		a.open(route{page: pageHome})
+	} else {
+		bump(a.pageRev)
 	}
 }
 
@@ -487,9 +487,9 @@ func topBar() float32 {
 }
 
 // topBarHeight is the least height of the strip along the top.
-const topBarHeight = 40
+const topBarHeight = 48
 
-// shellGlass 为悬浮玻璃侧栏、顶部导航胶囊与底部播放胶囊提供一致的浅/深色调色参数。
+// shellGlass 为封面上的浮动控件提供深浅色调。
 func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, border, shade s.Color }) {
 	if dark {
 		res.tint = s.RGBA(26, 26, 32, darkAlpha)
@@ -503,31 +503,47 @@ func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, bor
 	return res
 }
 
-// pageTop is the strip over the top of a page, frosting what scrolls under
-// it as macOS 26's scroll edge does, with a floating glass capsule for back/forward.
+// 顶栏在滚动区之上独占一行，窗口按钮保留自己的可点击区域。
 func (a *app) pageTop() {
+	p, c := a.pal, ui.Current()
 	top, _ := a.insets()
-	// 顶部条只负责拖动窗口，不画材质——浅色主题下的实心白条会盖住封面氛围。
-	ui.Box().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top)).DragWindow()
-	if len(a.history) > 0 || len(a.forward) > 0 {
-		g := shellGlass(a.pal.dark, 0.50, 0.54)
-		pill := ui.Row().Key("nav-pill").Style(s.Position(s.Absolute), s.Top(10), s.Left(16), s.Height(34), s.Padding(0, 6, 0, 6), s.Gap(2), s.Radius(999), s.Align(s.Center), s.BorderWidth(1), s.BorderColor(g.border), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: g.shade})).Material(glass.Glass{Style: glass.Regular, Clarity: 0.74, Tint: g.tint})
-
-		pill.Children(func() {
-			back := iconButton(iconBack, 17, a.pal.text.Alpha(0.75), T("Back")).Key("back").Disabled(len(a.history) == 0)
-			if len(a.history) == 0 {
-				back.Style(ui.LiveOpacity(0.35))
-			}
-			back.OnClick(func() {
-				a.back()
-			})
-			if len(a.forward) > 0 {
-				iconButton(iconForward, 17, a.pal.text.Alpha(0.75), T("Forward")).Key("forward").OnClick(func() {
-					a.goForward()
-				})
+	right := func() float32 { return max(20, c.TitleBar().Get().Right+8) }
+	ui.Row().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top), s.Padding(0, 0, 0, 18), s.PaddingEnd(right), s.Gap(4), s.Align(s.Center), s.Background(p.bg)).DragWindow().Children(func() {
+		ui.DynamicOn(a.pageRev.Get, func(int) {
+			for _, action := range []struct {
+				icon     *ui.SVG
+				label    string
+				disabled bool
+				click    func()
+			}{
+				{iconBack, T("Back"), len(a.history) == 0, a.back},
+				{iconForward, T("Forward"), len(a.forward) == 0, a.goForward},
+			} {
+				b := iconButton(action.icon, 16, p.text, action.label).Disabled(action.disabled).OnClick(action.click)
+				if action.disabled {
+					b.Style(s.Opacity(0.3))
+				}
 			}
 		})
-	}
+		// 加载歌单、账号和推荐时不销毁输入框，避免中文输入被后台结果打断。
+		ui.DynamicOn(func() route { a.pageRev.Get(); return a.route }, func(route) {
+			a.searchField()
+		})
+		ui.Spacer()
+		a.recognitionEntry()
+		iconButton(iconCharts, 16, p.muted, T("Listening Stats")).Tooltip(T("Listening Stats")).OnClick(func() {
+			a.open(route{page: pagePlayStats})
+		})
+		mode, icon := "light", iconSun
+		if !p.dark {
+			mode, icon = "dark", iconSleep
+		}
+		iconButton(icon, 16, p.muted, T("Switch Theme")).Tooltip(T("Switch Theme")).OnClick(func() {
+			a.settings.Appearance = mode
+			a.changed()
+		})
+		ui.DynamicOn(a.pageRev.Get, func(int) { a.accountRow() })
+	})
 }
 
 func (a *app) content() {
@@ -543,7 +559,11 @@ func (a *app) content() {
 	})
 	switch a.route.page {
 	case pageHome:
-		a.homePage()
+		ui.Dynamic(a.homePage)
+	case pageRecent:
+		a.recentPage()
+	case pagePlaylists:
+		a.allPlaylistsPage()
 	case pagePlaylist:
 		ui.Dynamic(a.playlistPage)
 	case pageSearch:
@@ -852,63 +872,60 @@ func (a *app) builtinTitle(name string) string {
 	return T(builtinPages[name].label)
 }
 
-// sourceSwitcher chooses the active source, once there is another. It takes no
-// room of its own: beside the window buttons where they sit over the sidebar, in
-// the strip they leave empty, and elsewhere just a line of text atop it. It
-// drops down a list of the sources, in the colors of the account menu, with a
-// check by the active one.
-func (a *app) sourceSwitcher(left float32) {
-	if len(a.libs) < 2 {
-		return
-	}
+// 每个音源都能直接到达。展开项只加载自己的导航与歌单，不改变当前队列。
+func (a *app) sourceList() {
 	p := a.pal
-	const height = 24
-	chosen := ui.NewSignal(a.library.id)
-	sel := ui.SelectBase(chosen)
-	b := sel.Trigger.Key("source").Style(s.Height(height), s.PaddingX(7), s.Gap(4), s.Radius(7), s.Align(s.Center)).
-		FocusRing(false).Label(T("Plugin"))
-	if left > 0 {
-		// 侧栏贴齐窗口上沿，来源选择器与窗口按钮在同一条水平线上。
-		b.Style(s.Position(s.Absolute), s.Top(max(4, (topBar()-height)/2)), s.Left(max(4, left+2)), s.MaxWidth(sidebarWidth-left-26))
-	} else {
-		b.Style(s.AlignSelf(s.Start), s.Margin(0, 0, 4, 0), s.MaxWidth(sidebarWidth-32))
-	}
-	hot := ui.NewSignal(false)
-	b.OnHover(hot.Set)
-	b.Style(s.Background(func() s.Color {
-		if hot.Get() || sel.Open() {
-			return p.hover
-		}
-		return s.Transparent
-	}))
-	b.Children(func() {
-		ui.Text(a.name()).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(func() s.Color {
-			if hot.Get() || sel.Open() {
-				return p.text
+	buttons := make([]ui.Element, len(a.libs))
+	for i, lib := range a.libs {
+		expanded := ui.NewSignal(a.library == lib && !a.sourceCollapsed)
+		b := a.navButton(iconForSource(lib), lib.name(), false).Key(lib.id).Role(ui.RoleDisclosure).Expanded(expanded.Get)
+		buttons[i] = b
+		b.OnClick(func() {
+			if a.library != lib {
+				a.switchSource(lib.id)
+				return
 			}
-			return p.muted
-		}), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-		ui.Icon(iconUpDown).Style(s.Width(11), s.Height(11), s.TextColor(p.faint))
-	})
-	pop := popoverColors(p.dark)
-	sel.Popup(func(panel ui.Element) {
-		panel.Style(s.Margin(6, 0, 0, 0), s.Padding(5), s.Gap(1), s.MinWidth(180), s.MaxWidth(sidebarWidth+60),
-			s.Radius(12), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge),
-			s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: s.RGBA(0, 0, 0, 0.2)}))
-		for _, lib := range a.libs {
-			name := lib.name()
-			item := sel.Item(lib.id).Label(name).Style(s.Height(30), s.PaddingX(8), s.Gap(8), s.Radius(7), s.Align(s.Center),
-				s.Hover(s.Background(p.press)), s.FocusVisible(s.Background(p.press)))
-			item.Children(func() {
-				ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.text), s.NoShrink(true), s.Opacity(func() float32 {
-					if chosen.Get() == lib.id {
-						return 1
-					}
-					return 0
-				}))
-				ui.Text(name).Style(s.FontSize(13), s.TextColor(p.text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			})
+			a.sourceCollapsed = !a.sourceCollapsed
+			expanded.Set(!a.sourceCollapsed)
+			b.Focus()
+		}).OnKey(func(e ui.KeyEvent) bool {
+			switch e.Key {
+			case ui.KeyDown:
+				buttons[(i+1)%len(buttons)].Focus()
+			case ui.KeyUp:
+				buttons[(i+len(buttons)-1)%len(buttons)].Focus()
+			default:
+				return false
+			}
+			return true
+		})
+		b.Children(func() {
+			ui.Spacer()
+			if lib.accountFailed || lib.needsSignIn || lib.needsSetup {
+				ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Hex("#d99a54")))
+			}
+			ui.Icon(func() *ui.SVG {
+				if expanded.Get() {
+					return iconDown
+				}
+				return iconForward
+			}).Style(s.Width(11), s.Height(11), s.TextColor(p.faint))
+		})
+		if a.library != lib {
+			continue
 		}
-	})
-	b.OnChange(func() { a.switchSource(chosen.Peek()) })
+		ui.Show(expanded.Get, func() {
+			ui.Column().Key("source-items").Style(s.Padding(0, 0, 3, 12), s.Gap(1)).Children(func() {
+				for _, n := range a.sidebarItems() {
+					if n.route.page != pageHome {
+						a.navItem(n.icon, n.label, n.route)
+					}
+				}
+				if a.can("playlists") {
+					a.myPlaylists(T("My Playlists"), a.mine, true, &a.mineCollapsed)
+					a.myPlaylists(T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
+				}
+			})
+		})
+	}
 }

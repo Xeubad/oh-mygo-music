@@ -9,12 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
-	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 	"mygo-music/internal/player"
 )
 
-const pagePad = 40
+const pagePad = 32
 
 func wideTrackLayout() bool {
 	return ui.Current().Size().Get().Width-sidebarWidth > 820
@@ -46,70 +45,6 @@ func (a *app) section(title string) ui.Element {
 	return ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3), style.Margin(34, 0, 14, 0))
 }
 
-// homeHello is the heading of Home: a greeting, to whoever is signed in, and
-// the day.
-func (a *app) homeHello(now time.Time) {
-	hello := greeting(now)
-	if a.account != nil && a.account.Name != "" {
-		hello = Tf("%s, %s", hello, a.account.Name)
-	}
-	ui.Row().Style(style.Align(style.Center), style.Gap(18), style.Margin(0, 0, 22, 0)).Children(func() {
-		ui.Text(hello).Style(style.FontSize(30), style.FontWeight(750), style.LetterSpacing(-0.6), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-		ui.Text(i18n.Today(now)).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(a.pal.muted), style.NoShrink(true))
-	})
-}
-
-// homePage is what the source makes up itself, if it does; else what it played
-// lately and its playlists; else, with nothing yet, a way to get started.
-func (a *app) homePage() {
-	c := ui.Current()
-	now := c.Now()
-	lib := a.library
-	if lib.home != nil && len(lib.home.Sections) > 0 {
-		a.browseRows(lib.home, "", func() { a.homeHello(now) })
-		return
-	}
-	cached := len(lib.recent) > 0 || len(lib.mine) > 0 || len(lib.saved) > 0
-	loading := lib.homeLoading || !lib.started || (lib.accountUnknown() && !lib.accountFailed && !cached)
-	// 账号查询只影响个人操作；已有缓存先展示，空白首屏仍等待账号结果再决定空状态。
-	nothing := !cached || lib.can("home") && loading
-	if nothing && !loading {
-		if lib.homeErr != "" {
-			a.centered(lib.homeErr, func() { a.loadHome(lib) })
-			return
-		}
-		a.emptyHome()
-		return
-	}
-	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+48, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
-		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.homeHello(now) })
-		if nothing {
-			a.homeSkeleton(a.pageShimmer(), lib.can("home"))
-			return
-		}
-		if len(lib.recent) > 0 {
-			ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.section(T("Recently Played")).Style(style.Margin(0, 0, 8, 0)) })
-			recent := lib.recent[:min(len(lib.recent), 8)]
-			a.trackListSelection(recent)
-			for i := range recent {
-				a.trackRow(recent, i, true, "")
-			}
-		}
-		lists := append(append([]music.Playlist(nil), lib.mine...), lib.saved...)
-		if len(lists) > 0 {
-			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
-				a.section(T("Playlists"))
-				ui.Box().Style(style.Columns(style.Repeat(a.columns(168), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
-					for i := range lists {
-						a.playlistCard(&lists[i])
-					}
-				})
-			})
-		}
-	})
-}
-
 // pickFolders asks the listener for folders with a native dialog, on a
 // goroutine, for it blocks; tests replace it.
 var pickFolders = func(a *app, got func([]string)) {
@@ -126,43 +61,6 @@ func (a *app) addMusicFolder() {
 	pickFolders(a, func(paths []string) {
 		if a.local != nil {
 			a.local.AddFolders(paths...)
-		}
-	})
-}
-
-// emptyHome invites the listener to do what gets the source going.
-func (a *app) emptyHome() {
-	p := a.pal
-	lib := a.library
-	top, bottom := a.insets()
-	ui.Column().Key("empty-home").Style(style.Grow(1), style.Padding(top, 40, bottom, 40), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
-		ui.Box().Style(style.Width(108), style.Height(108), style.Margin(0, 0, 14, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
-			drawRecord(p, r, nil, 0)
-		})
-		switch {
-		case lib.id == local.ID && a.local != nil && a.local.Scanning():
-			ui.Text(T("Looking for music…")).Style(style.FontSize(22), style.FontWeight(700), style.LetterSpacing(-0.3))
-			ui.Text(T("Songs will show here as they're found.")).Style(style.FontSize(13.5), style.TextColor(p.muted), style.TextAlign(style.Center))
-		case lib.id == local.ID:
-			title, sub := T("Add a music folder"), T("Choose where your music lives, and it will all be here: MP3, FLAC, Ogg, WAV and M4A files, with their tags, covers and lyrics.")
-			if a.local != nil && len(a.local.Folders()) > 0 {
-				title, sub = T("No music found"), T("There are no music files in the folders you chose. Try another.")
-			}
-			ui.Text(title).Style(style.FontSize(22), style.FontWeight(700), style.LetterSpacing(-0.3))
-			ui.Text(sub).Style(style.FontSize(13.5), style.TextColor(p.muted), style.TextAlign(style.Center), style.MaxWidth(420), style.LineHeight(1.45))
-			pillButton(iconPlus, T("Add a Music Folder"), p.accent, p.onAccent).Key("add-folder").Style(style.Margin(10, 0, 0, 0)).OnClick(func() {
-				a.addMusicFolder()
-			})
-		case lib.signedOut():
-			ui.Text(Tf("Sign in to %s", lib.name())).Style(style.FontSize(22), style.FontWeight(700), style.LetterSpacing(-0.3))
-			pillButton(iconUser, T("Sign In"), p.accent, p.onAccent).Key("sign-in").Style(style.Margin(10, 0, 0, 0)).OnClick(func() {
-				a.promptSignIn(lib)
-			})
-		default:
-			ui.Text(T("Nothing here yet")).Style(style.FontSize(22), style.FontWeight(700), style.LetterSpacing(-0.3))
-			if a.can("search") {
-				ui.Text(T("Search for something to play.")).Style(style.FontSize(13.5), style.TextColor(p.muted))
-			}
 		}
 	})
 }
@@ -231,7 +129,7 @@ func (a *app) coverCardWith(name, cover string, icon *ui.SVG, sub string, play f
 				a.coverPlayButton(hovered, play)
 			}
 		})
-		ui.Text(name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
+		ui.Text(name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.LineHeight(1.35))
 		if sub != "" {
 			ui.Text(sub).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 		}
@@ -752,7 +650,6 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 		row.Style(ui.LiveOpacity(0.42))
 	}
 	a.wantLike(tr)
-	var cover ui.Element
 	row.Children(func() {
 		fadeLayer(p.accent.Alpha(0.12), selectedLayer, 10)
 		fadeLayer(p.accent.Alpha(0.09), playingLayer, 10)
@@ -778,7 +675,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 			})
 		})
 		if covers {
-			cover = a.cover(tr.Album.ImageURL, 96, 38, 6)
+			a.cover(tr.Album.ImageURL, 96, 38, 6)
 		}
 		ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
 			name := func() style.Color {
@@ -835,11 +732,6 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 		if selecting {
 			a.toggleTrackSelected(tr)
 		} else if !tr.Unavailable {
-			// 播放栏的封面从这一行飞过去，行与栏之间连起来。
-			if covers {
-				// 事件触发时布局才可用，同一首歌出现多次也会从实际点击的行起飞。
-				a.startCoverFlight(tr.Album.ImageURL, cover.LayoutBounds(), a.barCover.LayoutBounds())
-			}
 			play()
 		}
 	})

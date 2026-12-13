@@ -317,76 +317,31 @@ func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	}
 }
 
-// accountRow sits at the foot of the sidebar: who is signed in to the source,
-// with a dropdown of the settings and signing out; or a way to sign in, if it
-// has accounts; or else the way to the settings.
+// 顶栏只显示当前音源的账号操作，设置入口固定在侧栏底部。
 func (a *app) accountRow() {
-	p := a.pal
-	lib := a.library
-	// As tall as what takes its place, and no way to sign in to whoever may be.
-	if lib.account == nil && lib.accountUnknown() && (!lib.accountFailed || lib.accountBusy) {
-		s := a.pageShimmer()
-		ui.Row().Key("account-unknown").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Align(style.Center)).Children(func() {
-			s.bone(13).Style(style.Width(26), style.Height(26))
-			s.text(13, 1.3).Style(style.Width(96))
-		})
-		return
-	}
-	b := ui.ButtonBase().Key("account").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Radius(10), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
-	b.Style(style.Background(func() style.Color {
-		if a.accountOpen.Get() && lib.account != nil {
-			return p.hover
-		}
-		return style.Transparent
-	}), style.Hover(style.Background(p.hover)))
+	lib, p := a.library, a.pal
 	if lib.account == nil {
-		if lib.accountUnknown() {
+		switch {
+		case lib.accountUnknown() && (!lib.accountFailed || lib.accountBusy):
+			a.pageShimmer().bone(14).Style(style.Width(28), style.Height(28))
+		case lib.accountUnknown():
 			label := T("Recheck account")
-			b.Label(label).OnClick(func() { a.loadAccount(lib) }).Children(func() {
-				ui.Icon(iconRefresh).Style(style.Width(16), style.Height(16), style.TextColor(p.muted))
-				ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.text))
-			})
-			return
-		}
-		if lib.can("signIn") {
+			iconButton(iconRefresh, 16, p.accent, label).Tooltip(label).OnClick(func() { a.loadAccount(lib) })
+		case lib.can("signIn"):
 			label := Tf("Sign in to %s", lib.name())
-			b.Label(label).Children(func() {
-				ui.Box().Style(style.Width(26), style.Height(26), style.Radius(13), style.Background(p.press), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					ui.Icon(iconUser).Style(style.Width(14), style.Height(14), style.TextColor(p.muted))
-				})
-				ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-			})
-			b.OnClick(func() {
-				a.promptSignIn(lib)
-			})
-			return
+			iconButton(iconUser, 16, p.muted, label).Tooltip(label).OnClick(func() { a.promptSignIn(lib) })
 		}
-		b.Label(T("Settings")).Children(func() {
-			ui.Box().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Icon(iconSettings).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
-			})
-			ui.Text(T("Settings")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(p.muted))
-		})
-		b.OnClick(func() {
-			a.openSettings()
-		})
 		return
 	}
 	acc := lib.account
-	b.Label(acc.Name).Expanded(a.accountOpen.Peek()).Children(func() {
-		a.avatar(acc.ImageURL, 26, p.press)
-		ui.Text(acc.Name).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
-		ui.Icon(iconUpDown).Style(style.Width(13), style.Height(13), style.TextColor(p.faint))
-	})
-	b.OnClick(func() {
-		a.accountOpen.Set(!a.accountOpen.Peek())
-	})
+	b := ui.ButtonBase().Key("account").Label(acc.Name).Tooltip(acc.Name).Expanded(a.accountOpen.Peek()).
+		Style(style.Width(32), style.Height(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(p.hover)))
+	b.Children(func() { a.avatar(acc.ImageURL, 28, p.press) })
+	b.OnClick(func() { a.accountOpen.Set(!a.accountOpen.Peek()) })
 	a.accountMenu(b)
 }
 
-// accountMenu drops up from the account row, as wide as it, in the colors
-// of the volume popover: the listener's own page, if the source has one, and
-// the settings, then signing out.
+// 菜单从头像下方展开，固定宽度以容纳账号名和快捷键。
 func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
 	ui.PopoverBase(row, a.accountOpen, func(panel ui.Element) {
@@ -394,8 +349,9 @@ func (a *app) accountMenu(row ui.Element) {
 			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
 			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
 		).Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
-		if w := row.Bounds().W; w > 0 {
-			panel.Style(style.Width(w))
+		panel.Style(style.Width(192))
+		if acc := a.library.account; acc != nil {
+			ui.Text(acc.Name).Style(style.Margin(5, 9), style.TextColor(a.pal.muted), style.FontSize(13), style.SingleLine(true))
 		}
 		shortcut := "Ctrl+,"
 		if runtime.GOOS == "darwin" {
@@ -423,7 +379,7 @@ func (a *app) accountMenu(row ui.Element) {
 			a.signOut(a.library)
 		})
 		panel.Key("account-menu")
-	}, popoverPlace(ui.SideTop, style.Start))
+	}, popoverPlace(ui.SideBottom, style.End))
 
 }
 
@@ -468,6 +424,7 @@ func (a *app) avatar(url string, size float32, empty style.Color) {
 // myPlaylists lists the listener's playlists under a header that opens
 // and closes them: those they made, if mine, with a button to make one
 // and a menu to rename them, or else with a menu to unsave them.
+
 func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, collapsed *bool) {
 	canCreate := mine && a.can("createPlaylist")
 	if len(lists) == 0 && !canCreate {
@@ -476,7 +433,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	p := a.pal
 	// 折叠只更换下方的列表，标题保留焦点，回车可以再次展开。
 	expanded := ui.NewSignal(!*collapsed)
-	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(18, 4, 6, 6)).Children(func() {
+	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(4, 2, 2, 6)).Children(func() {
 		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
 		b.OnClick(func() {
 			*collapsed = !*collapsed

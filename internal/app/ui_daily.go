@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -15,28 +14,14 @@ import (
 	"mygo-music/internal/player"
 )
 
-// featureCard leads a source's Home: the songs of its first section, in the
-// colors of their first cover, the day's date set huge and faint behind them.
-// The first cover is a sleeve with its record peeking out, the next two behind
-// it; on wide pages the first picks are listed between. Under the pointer the
-// covers fan and the record slides out, turning; while its songs play it turns
-// on, and grooves ripple out from it across the card. A click opens all of them.
-func (a *app) featureCard(sec *music.Section, pageID string, at int, now time.Time) {
-	c := ui.Current()
+// 续播区已有一张大封面，推荐区只保留选歌、播放和进入详情所需的内容。
+func (a *app) featureCard(sec *music.Section, pageID string, at int) {
 	songs := sec.Tracks
 	if len(songs) == 0 {
 		return
 	}
-	sz := c.Size()
-	hovered := ui.NewSignal(false)
-	artKey := sized(songs[0].Album.ImageURL, 600)
-	art := ui.NewMemo(func() *artwork {
-		if artKey == "" {
-			return nil
-		}
-		return a.art.watch(artKey, true)
-	})
-
+	p := a.pal
+	sz := ui.Current().Size()
 	ours := ui.NewMemo(func() bool {
 		a.ps.queueRev.Get()
 		a.ps.track.Get()
@@ -47,128 +32,33 @@ func (a *app) featureCard(sec *music.Section, pageID string, at int, now time.Ti
 		return ours.Get() && a.ps.playing.Get()
 	})
 
-	// The cover's colors, eased in as it loads.
-	fade := ui.Animation{Duration: 600 * time.Millisecond}
-	deep := ui.AnimateColorTo(func() style.Color {
-		d, _, _ := dailyColors(art.Get())
-		return d
-	}, fade)
-	rich := ui.AnimateColorTo(func() style.Color {
-		_, r, _ := dailyColors(art.Get())
-		return r
-	}, fade)
-	glow := ui.AnimateColorTo(func() style.Color {
-		_, _, g := dailyColors(art.Get())
-		return g
-	}, fade)
-
-	lift := ui.AnimateTo(func() float32 { return b2f(hovered.Get()) }, ui.Snappy)
-	sweep := ui.NewAnimated(0, ui.Animation{Duration: 1100 * time.Millisecond, Ease: ui.EaseInOut})
-	ui.Watch(func() bool {
-		return hovered.Get() && !c.Preferences().ReduceMotion
-	}, func(on, _ bool) {
-		if on {
-			sweep.Set(1)
-		} else {
-			sweep.Jump(0)
-		}
-	})
-
-	// The record: tucked in, out a little under the pointer, out while it plays.
-	out := ui.AnimateTo(func() float32 {
-		switch {
-		case ours.Get():
-			return 1
-		case hovered.Get():
-			return 0.6
-		}
-		return 0
-	}, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.25}})
-
-	showStack := ui.NewMemo(func() bool { return sz.Get().Width-sidebarWidth-2*pagePad >= 620 })
-	showPicks := ui.NewMemo(func() bool { return sz.Get().Width-sidebarWidth-2*pagePad >= 1040 })
-	showDay := ui.NewMemo(func() bool { return sz.Get().Width-sidebarWidth-2*pagePad >= 900 })
-
-	card := ui.ButtonBase().Key("daily").Style(
-		style.Height(dailyHeight), style.Radius(dailyRadius), style.TextColor(white),
-		style.Background(deep.Get),
-		style.Dynamic(func() style.Attr {
-			l := lift.Get()
-			return style.Shadow(style.BoxShadow{X: 0, Y: 14 + 8*l, Blur: 34 + 12*l, Spread: -14, Color: a.pal.cardShade})
-		}),
-	).FocusRing(false).Label(sec.Title)
-	card.OnHover(func(in bool) { hovered.Set(in) })
-
+	card := ui.ButtonBase().Key("daily").Label(sec.Title).Style(
+		style.Height(dailyHeight), style.Padding(0, 16), style.Gap(16), style.Radius(dailyRadius),
+		style.Align(style.Center), style.TextColor(p.text), style.Background(p.subtle), style.Hover(style.Background(p.hover)),
+	)
 	card.Children(func() {
-		bgBox := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
-			turn := 0.0
-			if !p.ReduceMotion() {
-				switch {
-				case playing.Peek():
-					turn = 1
-				case hovered.Peek():
-					turn = 0.12
-				}
-			}
-			spin := &a.dailySpin
-			if spin.step(p.Now(), turn) {
-				p.AnimationFrameRate(dailyRate)
-			}
-			// Where the record turns: at the right, in its sleeve's stack.
-			cx := r.X + r.W - dailyPadX - 120
-			if showStack.Peek() {
-				cx = r.X + r.W - dailyPadX - stackWidth + sleeveLeft + sleeveSize/2 + recordOut(out.Peek())
-			}
-			drawDailyBackdrop(p, r, backdrop(art.Peek()), deep.Peek(), rich.Peek(), glow.Peek(), cx, float32(spin.ripple), sweep.Peek())
-			// The day, set huge and faint after the words, cut off by the
-			// foot, where the covers leave it room.
-			if showDay.Peek() {
-				day := ui.Span{Text: fmt.Sprint(now.Day()), Style: style.Of(style.FontSize(240), style.FontWeight(800), style.LetterSpacing(-12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.055)))}
-				p.Clip(r, dailyRadius, func() { p.RichText(r.X+dailyPadX+300, r.Y+r.H*0.22, 0, day) })
-			}
-		})
-		ui.Effect(func() {
-			art.Get()
-			deep.Get()
-			rich.Get()
-			glow.Get()
-			out.Get()
-			sweep.Get()
-			playing.Get()
-			hovered.Get()
-			showStack.Get()
-			showDay.Get()
-			bgBox.Repaint()
-		})
-
-		ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Padding(0, dailyPadX), style.Gap(28), style.Align(style.Center)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(9)).Children(func() {
-					ui.Box().Style(style.Width(24), style.Height(3), style.Radius(2), style.Background(style.Hex("#ff7658")))
-					ui.Text(a.library.name()).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(white.Alpha(0.78)), style.MaxLines(1))
-				})
-				ui.Text(sec.Title).Style(style.FontSize(34), style.FontWeight(750), style.LetterSpacing(-0.8), style.LineHeight(1.15), style.MaxLines(1))
-				ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(white.Alpha(0.8)), style.MaxLines(1))
-				ui.Row().Style(style.Gap(10), style.Margin(12, 0, 0, 0)).Children(func() {
-					a.dailyPlayButton(sec.Title, songs, ours, playing)
-					pillButton(iconWall, T("Browse as Wall"), white.Alpha(0.16), white).Key("browse-wall").OnClick(func() { a.browseWall(sec.Title, songs) })
-					lib := a.library
-					ui.Show(func() bool {
-						a.settingsRev.Get()
-						return lib.signedOut()
-					}, func() {
-						pillButton(iconUser, T("Sign In"), white.Alpha(0.16), white).Key("daily-signin").OnClick(func() {
-							a.promptSignIn(lib)
-						})
+		cover := ui.Box().Style(style.Width(88), style.Height(88), style.NoShrink(true))
+		cover.Label(Tf("%s cover", songs[0].Name)).ContextMenu(a.songItems(&songs[0], ""))
+		cover.Children(func() { a.coverFill(songs[0].Album.ImageURL, 160, 6) })
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text(sec.Title).Style(style.FontSize(18), style.FontWeight(650), style.SingleLine(true))
+			ui.Text(dailyArtists(songs)).Style(style.FontSize(13), style.TextColor(p.muted), style.MaxLines(1))
+			ui.Row().Style(style.Gap(10), style.Margin(4, 0, 0, 0)).Children(func() {
+				a.dailyPlayButton(sec.Title, songs, ours, playing)
+				pillButton(iconWall, T("Browse as Wall"), p.press.Over(p.bg), p.text).Key("browse-wall").OnClick(func() { a.browseWall(sec.Title, songs) })
+				lib := a.library
+				ui.Show(func() bool {
+					a.settingsRev.Get()
+					return lib.signedOut()
+				}, func() {
+					pillButton(iconUser, T("Sign In"), p.press.Over(p.bg), p.text).Key("daily-signin").OnClick(func() {
+						a.promptSignIn(lib)
 					})
 				})
 			})
-			ui.Show(showPicks, func() {
-				a.dailyPicks(sec.Title, songs, ours)
-			})
-			ui.Show(showStack, func() {
-				a.dailyStack(songs, hovered, playing, out)
-			})
+		})
+		ui.Show(func() bool { return sz.Get().Width-sidebarWidth-2*pagePad >= 900 }, func() {
+			a.dailyPicks(sec.Title, songs, ours)
 		})
 	})
 	card.OnClick(func() {
@@ -196,11 +86,11 @@ func (a *app) dayCover(songs []music.Track, now time.Time) {
 	})
 	fade := ui.Animation{Duration: 600 * time.Millisecond}
 	deep := ui.AnimateColorTo(func() style.Color {
-		d, _, _ := dailyColors(art.Get())
+		d, _ := dailyColors(art.Get())
 		return d
 	}, fade)
 	rich := ui.AnimateColorTo(func() style.Color {
-		_, r, _ := dailyColors(art.Get())
+		_, r := dailyColors(art.Get())
 		return r
 	}, fade)
 	box := ui.Box().Style(
@@ -230,101 +120,38 @@ func (a *app) dayCover(songs []music.Track, now time.Time) {
 	})
 }
 
-// The daily card's measures; the stack of covers is laid out by hand.
 const (
-	dailyHeight = 224
-	dailyRadius = 14
-	dailyPadX   = 32
-	stackWidth  = 312
-	sleeveLeft  = 64 // where the first cover's sleeve is in the stack
-	sleeveSize  = 164
-	recordSize  = 156
+	dailyHeight = 124
+	dailyRadius = 9
+	dailyRate   = 30
 )
-
-// dailyRate is how many frames a second the daily card draws what moves
-// on it, its record turning and the bars on its play button: every frame
-// of a 120 Hz display, it redrew the whole card 120 times a second, for
-// motion that looks as smooth at half of that; at a quarter, the record's
-// label steps.
-const dailyRate = 60
-
-// recordOut is how far right of its sleeve's middle the record's is, as
-// far out as out.
-func recordOut(out float32) float32 { return 56 + 34*out }
 
 // dailyPlaying reports whether songs are what plays, and whether they play now
 // rather than paused.
 func (a *app) dailyPlaying(songs []music.Track) (ours, playing bool) {
 	q, cur := a.pl.Queue(), a.pl.Current()
-	if cur == nil || len(q) != len(songs) || len(q) == 0 || q[0].ID != songs[0].ID || q[len(q)-1].ID != songs[len(q)-1].ID {
+	if cur == nil || len(q) != len(songs) || len(q) == 0 {
 		return false, false
+	}
+	for i := range q {
+		if !sameTrack(&q[i], &songs[i]) {
+			return false, false
+		}
 	}
 	return true, a.pl.Playing()
 }
 
-// dailyColors returns the card's colors for the first cover: a deep
-// and a rich shade of its hue, a little turned, and a bright one to glow,
-// at depths that white reads over whatever the cover. A gray cover, or one
-// still loading, takes the app's red.
-func dailyColors(art *artwork) (deep, rich, glow style.Color) {
-	h, s := 356.0, 0.74
+// 深底用于浅色标题，灰度封面默认取蓝灰色。
+func dailyColors(art *artwork) (deep, rich style.Color) {
+	h, s := 214.0, 0.5
 	if art != nil && !art.failed {
 		th, ts, _ := hsv(float64(art.tint.R)/255, float64(art.tint.G)/255, float64(art.tint.B)/255)
 		if ts > 0.15 {
 			h, s = th, min(max(ts*1.2, 0.5), 0.78)
 		}
 	}
-	// 文字区以墨色为底，封面的颜色只在唱片一侧展开。
-	ink := style.Hex("#18201e")
-	return ink.Mix(hsvColor(h, s, 0.26), 0.24), ink.Mix(hsvColor(h, s, 0.55), 0.54), hsvColor(h, s*0.5, 1)
-}
-
-// drawDailyBackdrop paints the daily card in r: a gradient of the cover's
-// colors, the cover itself blurred faintly through it, a glow where the
-// record turns at cx, and grooves rippling out from it, ripple points
-// past where they start; and, as sweep goes from 0 to 1, a sheen crossing
-// it.
-func drawDailyBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich, glow style.Color, cx, ripple, sweep float32) {
-	cy := r.Y + r.H/2
-	p.Clip(r, dailyRadius, func() {
-		p.FillGradient(r, ui.LinearGradient{Angle: 100, Oklab: true, Stops: []ui.GradientStop{
-			{Color: deep, At: 0.1}, {Color: rich, At: 0.85}, {Color: rich.Mix(deep, 0.3), At: 1},
-		}}, 0)
-		if blurred != nil {
-			p.ImageRegion(blurred, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.15)})
-		}
-		// Deeper behind the words, at the left.
-		p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-			{Color: deep.Alpha(0.85), At: 0}, {Color: deep.Alpha(0), At: 0.6},
-		}}, 0)
-		// The glow behind the record, and light from above.
-		p.Shadow(ui.Rect{X: cx - 60, Y: cy - 60, W: 120, H: 120}, 60, 0, 0, 140, 30, glow.Alpha(0.32))
-		p.Shadow(ui.Rect{X: r.X + r.W*0.3, Y: r.Y - 80, W: r.W * 0.4, H: 40}, 20, 0, 0, 120, 0, white.Alpha(0.08))
-		// Grooves rippling out, fainter as they go, by whole points: the
-		// card around the record is drawn again only as they move one, not
-		// for each frame the record turns.
-		off := float32(math.Floor(float64(ripple)))
-		const gap = rippleGap
-		for rr := float32(recordSize/2+6) + off; rr < r.W; rr += gap {
-			a := 0.11 * (1 - (rr-recordSize/2)/(r.H*1.6))
-			if a <= 0.004 {
-				break
-			}
-			// Faded in as each leaves the record.
-			a *= min(1, (rr-recordSize/2-6)/gap)
-			p.Border(ui.Rect{X: cx - rr, Y: cy - rr, W: 2 * rr, H: 2 * rr}, white.Alpha(a), 1, rr)
-		}
-		if sweep > 0 && sweep < 1 {
-			at := -0.25 + 1.5*sweep
-			p.FillGradient(r, ui.LinearGradient{Angle: 110, Stops: []ui.GradientStop{
-				{Color: white.Alpha(0), At: clamp01(at - 0.12)},
-				{Color: white.Alpha(0.13 * (1 - sweep*0.5)), At: clamp01(at)},
-				{Color: white.Alpha(0), At: clamp01(at + 0.12)},
-			}}, 0)
-		}
-	})
-	// A hairline of light around its edge, as on glass.
-	p.Border(r, white.Alpha(0.1), 1, dailyRadius)
+	ink := style.Hex("#151920")
+	return ink.Mix(hsvColor(h, s, 0.26), 0.24), ink.Mix(hsvColor(h, s, 0.55), 0.54)
 }
 
 func b2f(b bool) float32 {
@@ -332,44 +159,6 @@ func b2f(b bool) float32 {
 		return 1
 	}
 	return 0
-}
-
-// spinState turns the daily card's record: its angle, in degrees, how far
-// the grooves around it have rippled out, up to a groove, and how fast it
-// turns, as a part of a turntable's speed, which eases up and glides to a
-// stop.
-type spinState struct {
-	angle, ripple, speed float64
-	last                 time.Time
-}
-
-// The grooves around the record are rippleGap apart, and ripple out a
-// groove every ripplePeriod at a turntable's speed. Each step they take
-// redraws most of the card, in each of the window's buffers in turn: at a
-// groove a turn, 1.8 seconds, by pixels of a Retina display, they took 20
-// steps a second while the card's songs played; by points, a groove in 6
-// seconds, they take 3.
-const (
-	rippleGap    = 18
-	ripplePeriod = 6.0 // seconds
-)
-
-// step turns the record on to now, its speed easing to to, and reports
-// whether it still turns.
-func (s *spinState) step(now time.Time, to float64) bool {
-	dt := now.Sub(s.last).Seconds()
-	if s.last.IsZero() || dt > 0.2 {
-		dt = 1.0 / 60
-	}
-	s.last = now
-	s.speed += (to - s.speed) * min(1, 2.2*dt)
-	if math.Abs(to-s.speed) < 0.002 {
-		s.speed = to
-	}
-	// 33⅓ turns a minute.
-	s.angle = math.Mod(s.angle+s.speed*dt*200, 360)
-	s.ripple = math.Mod(s.ripple+s.speed*dt*rippleGap/ripplePeriod, rippleGap)
-	return s.speed > 0
 }
 
 // dailyArtists names the first few singers of songs, and how many songs.
@@ -462,116 +251,28 @@ func (a *app) dailyPicks(title string, songs []music.Track, ours *ui.Memo[bool])
 	ui.Column().Key("picks").Style(style.Width(236), style.NoShrink(true), style.Gap(2)).Children(func() {
 		for i := range min(3, len(songs)) {
 			tr := &songs[i]
-			row := ui.ButtonBase().Key(tr.ID).Style(style.Direction(style.Horizontal), style.Gap(12), style.Padding(7, 12), style.Radius(12), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
+			row := ui.ButtonBase().Key(tr.ID).Style(style.Direction(style.Horizontal), style.Gap(12), style.Padding(2, 12), style.Radius(12), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 				ContextMenu(a.songItems(tr, ""))
-			row.Style(style.Background(white.Alpha(0)), style.Hover(style.Background(white.Alpha(0.1))),
+			row.Style(style.Background(white.Alpha(0)), style.Hover(style.Background(a.pal.hover)),
 				ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 			current := func() bool { return ours.Get() && sameTrack(a.ps.track.Get(), tr) }
 			row.Children(func() {
 				ui.Box().Style(style.Width(18), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 					ui.Show(current, func() {
-						ui.Icon(iconPlay).Style(style.Width(11), style.Height(11), style.TextColor(white))
+						ui.Icon(iconPlay).Style(style.Width(11), style.Height(11), style.TextColor(a.pal.accent))
 					}, func() {
-						ui.Textf("%02d", i+1).Style(style.FontSize(12), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.45)))
+						ui.Textf("%02d", i+1).Style(style.FontSize(12), style.FontWeight(700), style.FontFeatures("tnum"), style.TextColor(a.pal.faint))
 					})
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 					ui.Text(tr.Name).Style(style.FontSize(13), style.FontWeight(600), style.MaxLines(1))
-					a.artistLinks(tr, white.Alpha(0.6), white).Style(style.FontSize(11.5), style.MaxLines(1))
+					a.artistLinks(tr, a.pal.muted, a.pal.text).Style(style.FontSize(11.5), style.MaxLines(1))
 				})
 			})
 			row.OnClick(func() {
 				a.playTrackFrom(title, songs, i)
 			})
 		}
-	})
-}
-
-// dailyStack is the first cover, as a sleeve with its record out as
-// far as out, the two covers after it behind; fanned, they spread.
-var stackSpring = ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.3}}, Pose: true})
-
-// dailyStack is the first cover, as a sleeve with its record out as
-// far as out, the two covers after it behind; fanned, they spread.
-func (a *app) dailyStack(songs []music.Track, hovered *ui.Signal[bool], playing *ui.Memo[bool], out *ui.Animated) {
-	c := ui.Current()
-	fanned := ui.NewMemo(func() bool {
-		return hovered.Get() && !c.Preferences().ReduceMotion
-	})
-	ui.Box().Key("stack").Style(style.Width(stackWidth), style.Height(sleeveSize), style.NoShrink(true)).Children(func() {
-		// The covers behind, the farthest first.
-		for i := min(2, len(songs)-1); i >= 1; i-- {
-			i := i
-			size := float32(sleeveSize - 18*i)
-			cov := ui.Box().Key(i).Style(
-				style.Position(style.Absolute),
-				style.Left(sleeveLeft-30*float32(i)), style.Top((sleeveSize-size)/2),
-				style.Width(size), style.Height(size),
-				style.Radius(10), style.Opacity(1-0.12*float32(i)),
-				style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 22, Spread: -6, Color: style.RGBA(0, 0, 0, 0.45)}),
-				style.Dynamic(func() style.Attr {
-					if fanned.Get() {
-						return style.Pose(style.Transform{Rotate: -9 * float32(i), X: -10 * float32(i), Y: -2})
-					}
-					return style.Pose(style.Transform{Rotate: -5 * float32(i), Y: 2})
-				}),
-				stackSpring,
-			)
-			cov.Label(Tf("%s cover", songs[i].Name)).ContextMenu(a.songItems(&songs[i], ""))
-			cov.Children(func() { a.coverFill(songs[i].Album.ImageURL, 240, 10) })
-		}
-		// The record, behind its sleeve.
-		mid := float32(sleeveLeft + sleeveSize/2)
-		recArtKey := sized(songs[0].Album.ImageURL, 240)
-		recArt := ui.NewMemo(func() *artwork {
-			if recArtKey == "" {
-				return nil
-			}
-			return a.art.watch(recArtKey, false)
-		})
-		rec := ui.Box().Key("record").Style(
-			style.Position(style.Absolute),
-			style.Left(mid-recordSize/2), style.Top((sleeveSize-recordSize)/2),
-			style.Width(recordSize), style.Height(recordSize),
-			style.Radius(recordSize/2),
-			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 20, Spread: -4, Color: style.RGBA(0, 0, 0, 0.5)}),
-			ui.LivePose(func() style.Transform {
-				return style.Transform{X: recordOut(out.Get())}
-			}),
-		).Draw(func(p *ui.Painter, r ui.Rect) {
-			drawRecord(p, r, bitmap(recArt.Peek()), float32(a.dailySpin.angle))
-			if a.dailySpin.speed > 0 {
-				p.AnimationFrameRate(dailyRate)
-			}
-		})
-		ui.Effect(func() {
-			recArt.Get()
-			playing.Get()
-			hovered.Get()
-			out.Get()
-			rec.Repaint()
-		})
-
-		// The sleeve.
-		sleeve := ui.Box().Key("sleeve").Style(
-			style.Position(style.Absolute), style.Left(sleeveLeft), style.Top(0),
-			style.Width(sleeveSize), style.Height(sleeveSize),
-			style.Radius(12), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 30, Spread: -8, Color: style.RGBA(0, 0, 0, 0.5)}),
-			style.Dynamic(func() style.Attr {
-				f := b2f(fanned.Get())
-				return style.Pose(style.Transform{Rotate: -2 * f, Y: -3 * f})
-			}),
-			stackSpring,
-		)
-		sleeve.Label(Tf("%s cover", songs[0].Name)).ContextMenu(a.songItems(&songs[0], ""))
-		sleeve.Children(func() {
-			a.coverFill(songs[0].Album.ImageURL, 400, 12)
-			// Light on its gloss, and its edge.
-			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(12), style.BorderWidth(1), style.BorderColor(white.Alpha(0.14)), ui.GradientFill(ui.LinearGradient{Angle: 145, Stops: []ui.GradientStop{
-				{Color: white.Alpha(0.22), At: 0}, {Color: white.Alpha(0), At: 0.42},
-				{Color: style.RGBA(0, 0, 0, 0), At: 0.7}, {Color: style.RGBA(0, 0, 0, 0.18), At: 1},
-			}})).PassThrough(true)
-		})
 	})
 }
 

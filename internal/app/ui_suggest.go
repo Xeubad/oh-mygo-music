@@ -97,20 +97,18 @@ func (a *app) loadHotSearches() {
 	}()
 }
 
-// searchField is the search field atop the sidebar, which suggests what
-// its query may be after as it is typed, and, empty, lists the searches
-// before.
+// searchField 在顶栏显示搜索建议和最近的搜索记录。
 func (a *app) searchField() {
 	p := a.pal
 	rev := ensureSignal(&a.suggestRev)
 	query := ui.NewSignal(a.query)
 	focus := ui.NewSignal(false)
-	field := ui.Row().Style(style.Height(34), style.Radius(9), style.Align(style.Stretch), style.Margin(0, 0, 14, 0),
-		style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
+	field := ui.Row().Style(style.Height(34), style.Width(366), style.MinWidth(135), style.Shrink(1), style.Radius(9), style.Align(style.Stretch), style.Margin(0, 6, 0, 12),
+		style.Background(p.subtle), style.BorderWidth(1), style.BorderColor(p.hairline),
 		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.15)})))
 	field.Children(func() {
 		cb := ui.ComboboxBase(query)
-		cb.Input.Placeholder(T("Search")).OnChange(func() { a.query = query.Peek() }).OnSubmit(func() {
+		cb.Input.Placeholder(T("Songs, artists, albums")).OnChange(func() { a.query = query.Peek() }).OnSubmit(func() {
 			if q := strings.TrimSpace(query.Peek()); q != "" {
 				cb.Close()
 				a.search(q)
@@ -142,7 +140,7 @@ func (a *app) searchField() {
 		})
 		pop := popoverColors(p.dark)
 		cb.Popup(func(panel ui.Element) {
-			panel.Style(style.Margin(6, 0, 0, 0), style.Padding(5), style.Gap(1), style.MinWidth(field.Bounds().W), style.MaxWidth(sidebarWidth+60),
+			panel.Style(style.Margin(6, 0, 0, 0), style.Padding(5), style.Gap(1), style.MinWidth(field.Bounds().W), style.MaxWidth(420),
 				style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
 				style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}))
 			header := func(label string) {
