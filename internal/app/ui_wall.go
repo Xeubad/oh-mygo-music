@@ -1552,16 +1552,6 @@ func (a *app) browseWall(title string, tracks []music.Track) {
 	a.npPane.Set(paneWall)
 }
 
-// wallBrowseButton 是「以墙浏览」入口：把一份列表铺到墙上。
-func (a *app) wallBrowseButton(title string, tracks []music.Track) ui.Element {
-	p := a.pal
-	b := ui.ButtonBase().Key("browse-wall").Style(style.Direction(style.Horizontal), style.Gap(7), style.Padding(7, 12), style.Radius(9), style.Background(p.hover), style.Align(style.Center)).FocusRing(false).Label(T("Browse as Wall"))
-	b.Children(func() {
-		ui.Icon(iconWall).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
-		ui.Text(T("Browse as Wall")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(p.text), style.SingleLine(true))
-	})
-	return b
-}
 
 // wallPosterScrim 和 wallPreviewScrim 是底部压暗：普通卡从四成高度开始，
 // 预览大卡从四成二开始，越往下越暗，文字压在任何封面上都读得清。

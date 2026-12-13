@@ -19,9 +19,9 @@ func (a *ahead) is(t music.Track, quality string) bool {
 	return a.source == t.Source && a.id == t.ID && a.quality == quality
 }
 
-// upNext is the track that plays when the current one ends, if one does by
+// UpNext is the track that plays when the current one ends, if one does by
 // itself: not a radio's next, which its feed may not have given yet.
-func (p *Player) upNext() (music.Track, bool) {
+func (p *Player) UpNext() (music.Track, bool) {
 	if p.at < 0 || p.at >= len(p.order) || p.repeat == RepeatOne {
 		return music.Track{}, false
 	}
@@ -42,7 +42,7 @@ func (p *Player) upNext() (music.Track, bool) {
 // already or its source plays it elsewhere. What was asked for before that
 // isn't next any more is let go.
 func (p *Player) getAhead(quality string) {
-	t, ok := p.upNext()
+	t, ok := p.UpNext()
 	if a := p.ahead; a != nil {
 		if ok && a.is(t, quality) {
 			return

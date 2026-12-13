@@ -15,6 +15,8 @@ import (
 
 const pagePad = 32
 
+const artistColumnWidth = 132
+
 func wideTrackLayout() bool {
 	return ui.Current().Size().Get().Width-sidebarWidth > 820
 }
@@ -241,14 +243,14 @@ func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track) {
 		}
 	}
 	ui.DynamicOn(compactCollection, func(compact bool) {
-		size, title, gap := float32(136), float32(30), float32(22)
+		size, title, gap := float32(146), float32(35), float32(22)
 		if compact {
-			size, title, gap = 92, 22, 14
+			size, title, gap = 92, 23, 12
 		}
 		ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(0, 12, gap, 12)).Children(func() {
 			a.cover(pl.ImageURL, 600, size, 10).Style(style.NoShrink(true), style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: p.cardShade}))
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(5)).Children(func() {
-				ui.Text(pl.Name).Style(style.FontSize(title), style.FontWeight(750), style.LetterSpacing(-0.5), style.SingleLine(true)).Tooltip(pl.Name)
+				ui.Text(pl.Name).Style(style.Font(titleFont), style.FontSize(title), style.FontWeight(600), style.LetterSpacing(-0.5), style.SingleLine(true)).Tooltip(pl.Name)
 				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
 				if d := strings.TrimSpace(pl.Description); d != "" && !compact {
 					ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(d)
@@ -277,7 +279,7 @@ func (a *app) collectionAction(icon *ui.SVG, label string) ui.Element {
 	if a.route.orderedCollection() && compactCollection() {
 		return iconButton(icon, 16, p.text, label).Tooltip(label)
 	}
-	return pillButton(icon, label, p.hover.Over(p.bg), p.text)
+	return pillButton(icon, label, style.Transparent, p.muted).Style(style.Padding(0, 10))
 }
 
 // playButtons are the buttons of a page that play what it lists, in order or
@@ -295,14 +297,16 @@ func (a *app) playButtons(tracks []music.Track) {
 	}
 	if selecting || a.insertOnPick() || a.route.page == pagePlaylist && a.playlists[a.route.id].TrackCount > len(tracks) {
 		label = Tf("Play %s", i18n.Songs(len(tracks)))
+	} else if a.route.page == pagePlaylist {
+		label = T("Play All")
 	}
-	pillButton(iconPlay, label, p.accent, p.onAccent).Key("play").Disabled(len(tracks) == 0).OnClick(func() {
+	pillButton(iconPlay, label, p.text, p.bg).Style(style.Radius(18), style.Padding(0, 20)).Key("play").Disabled(len(tracks) == 0).OnClick(func() {
 		if a.pl.Shuffle() && !a.route.orderedCollection() {
 			a.pl.ToggleShuffle()
 		}
 		a.playQueueFrom(a.playSourceName(), tracks, firstPlayable(tracks))
 	})
-	pillButton(iconShuffle, T("Shuffle"), p.hover.Over(p.bg), p.text).Key("shuffle").Disabled(len(tracks) == 0).OnClick(func() {
+	pillButton(iconShuffle, T("Shuffle"), style.Transparent, p.muted).Style(style.Padding(0, 10)).Key("shuffle").Disabled(len(tracks) == 0).OnClick(func() {
 		a.playSource = &playSource{title: a.playSourceName(), r: a.route}
 		a.pl.PlayShuffled(tracks)
 	})
@@ -336,7 +340,7 @@ func (a *app) trackSelectButton() {
 	if a.trackSelectActive() {
 		label, icon = T("Done"), iconX
 	}
-	pillButton(icon, label, a.pal.hover.Over(a.pal.bg), a.pal.text).Key("select-tracks").OnClick(func() {
+	pillButton(icon, label, style.Transparent, a.pal.muted).Style(style.Padding(0, 7), style.Height(30)).Key("select-tracks").OnClick(func() {
 		if a.trackSelectActive() {
 			a.exitTrackSelect()
 		} else {
@@ -393,7 +397,7 @@ func (a *app) likedPage() {
 				Children(func() { ui.Icon(iconHeartFill).Style(style.Width(84), style.Height(84)) })
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 				ui.Text(T("Playlist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-				ui.Text(a.builtinTitle("liked")).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
+				ui.Text(a.builtinTitle("liked")).Style(style.Font(titleFont), style.FontSize(30), style.FontWeight(600), style.SingleLine(true), style.LetterSpacing(-0.6))
 				if lib.likedPaged.loaded {
 					ui.Text(i18n.Songs(len(lib.likedList))).Style(style.FontSize(13), style.TextColor(p.muted))
 				}
@@ -587,6 +591,7 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 								ui.Box().Style(style.Width(38))
 							}
 							ui.Text(T("Songs")).Style(style.Grow(3), style.Basis(0), style.MinWidth(0))
+							ui.Text(T("Artist")).Style(style.Width(artistColumnWidth))
 							ui.Text(T("Album")).Style(style.Grow(2), style.Basis(0), style.MinWidth(0))
 							if a.route.page == pageSearch {
 								ui.Text(T("Source")).Style(style.Width(86))
@@ -677,7 +682,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	a.wantLike(tr)
 	row.Children(func() {
 		fadeLayer(p.accent.Alpha(0.12), selectedLayer, 10)
-		fadeLayer(p.accent.Alpha(0.09), playingLayer, 10)
+		fadeLayer(p.accent.Alpha(0.055), playingLayer, 10)
 		fadeLayer(p.hover, hoverLayer, 10)
 		ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Dynamic(func() {
@@ -717,17 +722,20 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 				ui.Text(title).Style(style.FontSize(14), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
 					style.TextColor(name), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 				if version != "" {
-					ui.Text(version).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(p.accent), style.Padding(1, 5), style.Radius(4), style.Background(p.accent.Alpha(0.11)), style.NoShrink(true))
+					ui.Text(version).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(p.muted), style.Padding(1, 5), style.Radius(4), style.Background(p.hover), style.NoShrink(true))
 				}
 			})
 			// 音源给的副标题优先，比如续播卡的「上次听到 3:52」。
 			if tr.Description != "" {
 				ui.Text(tr.Description).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.TextColor(p.muted))
 			} else {
-				a.artistLinks(tr, p.muted, p.text).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				ui.Show(func() bool { return !a.showAlbumColumn() }, func() {
+					a.artistLinks(tr, p.muted, p.text).Style(style.FontSize(12.5), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				})
 			}
 		})
 		ui.Show(a.showAlbumColumn, func() {
+			a.artistLinks(tr, p.muted, p.text).Style(style.Width(artistColumnWidth), style.FontSize(13), style.SingleLine(true))
 			if tr.Album.ID == "" || !a.trackLib(tr).can("album") {
 				ui.Text(tr.Album.Name).Style(style.Grow(2), style.Basis(0), style.MinWidth(0), style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true))
 			} else {

@@ -552,6 +552,9 @@ func TestPlayInsertedResumesShuffledQueue(t *testing.T) {
 	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}})
 	p.order, p.shuffle = []int{0, 2, 1}, true
 	next := p.QueueEntryID(2)
+	if shown, ok := p.UpNext(); !ok || shown.ID != "c" {
+		t.Fatalf("插播前预告的下一首没有遵循随机顺序：%v", shown)
+	}
 	p.PlayInserted(music.Track{ID: "c", PlaybackID: "old", StartAt: 1200})
 	if p.Current().ID != "c" || p.Current().PlaybackID != "" || p.Position() != 1200*time.Millisecond || p.QueueEntryID(p.order[p.at]) == next {
 		t.Fatalf("插播位置或续播点错误：%+v", p.Current())

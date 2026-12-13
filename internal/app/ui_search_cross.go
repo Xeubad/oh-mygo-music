@@ -154,8 +154,8 @@ func (a *app) crossSearchPage() {
 		}
 	}
 	a.trackRows(tracks, true, func() {
-		a.searchHeading(i18n.Songs(len(tracks)))
-		a.crossSourceChips(cs)
+		a.searchHeading(i18n.Songs(len(tracks)), len(tracks) > 0)
+		a.searchTools(tracks, func() { a.crossSourceChips(cs) })
 		// 失败入口放在结果之前，避免被其它来源的长列表挤到屏幕外。
 		pending := false
 		for _, g := range groups {
@@ -164,11 +164,9 @@ func (a *app) crossSearchPage() {
 				a.crossGroupStatus(g)
 			}
 		}
-		if len(tracks) > 0 {
-			a.searchActions(tracks)
-		} else if len(groups) == 0 {
+		if len(groups) == 0 {
 			a.empty(T("No source can search for songs. Add or enable one first."))
-		} else if !pending {
+		} else if len(tracks) == 0 && !pending {
 			a.empty(T("Nothing found"))
 		}
 	}, func() {
@@ -183,16 +181,22 @@ func (a *app) crossSearchPage() {
 // crossSourceChips 在“全部来源”的结果里按来源筛选；切换只影响显示，
 // 已经拿到的结果和分页状态都保留，不会重新请求。
 func (a *app) crossSourceChips(cs *crossSearch) {
-	ui.Row().Style(s.Wrap(true), s.Gap(8), s.Margin(0, 12, 12, 12)).Children(func() {
-		a.crossChip(cs, "", T("All"))
-		for _, g := range cs.groups {
-			a.crossChip(cs, g.lib.id, g.lib.name())
-		}
-	})
+	a.crossChip(cs, "", T("All"))
+	for _, g := range cs.groups {
+		a.crossChip(cs, g.lib.id, g.lib.name())
+	}
 }
 
 func (a *app) crossChip(cs *crossSearch, id, label string) {
-	chip := a.sourceChip("cross-filter:"+id, label, cs.filter == id)
+	ink, bg := a.pal.muted, s.Transparent
+	if cs.filter == id {
+		ink, bg = a.pal.accent, a.pal.accent.Alpha(0.10)
+	}
+	chip := ui.ButtonBase().Key("cross-filter:" + id).Label(label).Style(s.Height(30), s.Padding(0, 10), s.Radius(6),
+		s.Align(s.Center), s.Background(bg), s.Hover(s.Background(a.pal.hover)))
+	chip.Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(150)).Tooltip(label)
+	})
 	if id != "" {
 		// 同一平台在侧栏是切换音源，在结果里只筛选本次搜索。
 		chip.Label(Tf("Filter by source: %s", label))

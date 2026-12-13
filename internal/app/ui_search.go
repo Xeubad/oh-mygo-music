@@ -194,33 +194,63 @@ func (a *app) searchEmpty(d *searchData) {
 	}
 }
 
-func (a *app) searchHeading(sub string) {
-	ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Margin(0, 12, 14, 12)).Children(func() {
-		ui.Text(a.route.query).Style(style.FontSize(26), style.FontWeight(750), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
-		ui.Text(sub).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.SingleLine(true))
-		ui.Spacer()
-		a.searchScopeControl()
+func (a *app) searchHeading(sub string, hasSongs bool) {
+	ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Margin(0, 12, 12, 12)).Children(func() {
+		ui.Text(a.route.query).Style(style.Font(titleFont), style.FontSize(30), style.FontWeight(600), style.MaxWidth(300), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
+		ui.Text(sub).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.SingleLine(true), style.MaxWidth(148), style.NoShrink(true)).Tooltip(sub)
+		if hasSongs && !a.trackSelectActive() {
+			ui.DynamicOn(a.searchPlayHint, func(hint string) {
+				ui.Text(hint).Style(style.FontSize(12), style.TextColor(a.pal.muted), style.SingleLine(true), style.Grow(1), style.Basis(0), style.MinWidth(122)).Tooltip(hint)
+			})
+		} else {
+			ui.Spacer()
+		}
+		ui.Row().Style(style.NoShrink(true)).Children(a.searchScopeControl)
 	})
 }
 
-func (a *app) searchActions(tracks []music.Track) {
-	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8), style.Margin(0, 12, 10, 12)).Children(func() {
-		a.batchDownloadButtons(tracks)
-		a.wallBrowseButton(T("Search Results"), tracks).OnClick(func() {
-			a.browseWall(T("Search Results"), tracks)
-		})
+// 插播保留当前歌曲之后的顺序。未确定下一首时不预告具体歌名。
+func (a *app) searchPlayHint() string {
+	a.ps.queueRev.Get()
+	a.ps.repeat.Get()
+	ensureSignal(&a.sleep.rev).Get()
+	if a.ps.track.Get() != nil && !a.pl.StopAfterTrack() {
+		if next, ok := a.pl.UpNext(); ok && !next.Unavailable && next.Name != "" {
+			return Tf("Insert a song, then play “%s”", next.Name)
+		}
+	}
+	return T("Play one song")
+}
+
+func (a *app) searchTools(tracks []music.Track, filters func()) {
+	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8), style.Margin(0, 12, 8, 12)).Children(func() {
+		filters()
+		if len(tracks) == 0 {
+			return
+		}
 		ui.Spacer()
-		ui.Text(T("Play one song, then resume the queue")).Style(style.FontSize(12), style.TextColor(a.pal.muted))
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			a.trackSelectButton()
+			iconButton(iconMore, 17, a.pal.muted, T("More search actions")).Key("more-search").Menu(func(m *ui.Menu) {
+				m.Item(T("Browse as Wall")).OnClick(func() {
+					a.browseWall(T("Search Results"), tracks)
+				})
+			})
+		})
 	})
 }
 
 func (a *app) searchHeader(d *searchData) {
 	r := a.route
 	sub := a.library.name()
-	if d.page.loaded && r.kind == music.SearchTracks {
-		sub += " · " + i18n.Songs(len(d.res.Tracks))
+	var tracks []music.Track
+	if r.kind == music.SearchTracks {
+		tracks = d.res.Tracks
+		if d.page.loaded {
+			sub += " · " + i18n.Songs(len(tracks))
+		}
 	}
-	a.searchHeading(sub)
+	a.searchHeading(sub, len(tracks) > 0)
 	var kinds []music.SearchKind
 	var labels []string
 	at := 0
@@ -233,18 +263,17 @@ func (a *app) searchHeader(d *searchData) {
 			labels = append(labels, T(k.label))
 		}
 	}
-	if len(kinds) >= 2 {
-		ui.Row().Style(style.Margin(0, 12, 12, 12)).Children(func() {
-			segmented(&at, func(i int) {
-				at = i
-				r.kind = kinds[at]
-				a.resetPagePosition(r)
-				a.show(r)
-			}, labels...).Key("kind")
+	if len(kinds) >= 2 || len(tracks) != 0 {
+		a.searchTools(tracks, func() {
+			if len(kinds) >= 2 {
+				segmented(&at, func(i int) {
+					at = i
+					r.kind = kinds[at]
+					a.resetPagePosition(r)
+					a.show(r)
+				}, labels...).Key("kind")
+			}
 		})
-	}
-	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
-		a.searchActions(d.res.Tracks)
 	}
 }
 

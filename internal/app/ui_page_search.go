@@ -176,7 +176,7 @@ func (a *app) playlistTools(pl *music.Playlist, s *localSearchState, matches int
 	p := a.pal
 	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(10), style.Margin(0, 12, 10, 12)).Children(func() {
 		if !filtered && checked >= pl.TrackCount {
-			ui.Text(T("Songs")).Style(style.FontSize(16), style.FontWeight(700))
+			ui.Text(T("Songs")).Style(style.FontSize(17), style.FontWeight(600))
 		} else {
 			ui.Text(Tf("Checked %d / %d · %d matches", checked, max(checked, pl.TrackCount), matches)).Style(style.FontSize(12.5), style.FontWeight(600))
 		}
@@ -201,7 +201,13 @@ func (a *app) playlistTools(pl *music.Playlist, s *localSearchState, matches int
 		}
 		ui.Spacer()
 		if !s.open.Peek() {
-			pillButton(iconSearch, T("Search Songs"), p.hover.Over(p.bg), p.muted).Key("search-songs").OnClick(a.toggleLocalSearch)
+			label := Tf("Find in “%s”", pl.Name)
+			// 长歌单名不把选择入口挤到下一行。
+			if pl.Name == "" || ui.ShapeText(label, style.FontSize(14), 0).Width > 190 {
+				label = T("Search in This Playlist")
+			}
+			pillButton(iconSearch, label, p.hover.Over(p.bg), p.muted).Key("search-songs").Label(T("Search Songs")).
+				Style(style.Height(30), style.Padding(0, 16)).OnClick(a.toggleLocalSearch)
 		}
 		a.trackSelectButton()
 	})

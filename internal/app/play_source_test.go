@@ -61,7 +61,7 @@ func TestPlayQueueFromRecordsPage(t *testing.T) {
 	a, pl := sourceApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	if err := tt.Click(T("Play")); err != nil {
+	if err := tt.Click(T("Play All")); err != nil {
 		t.Fatal(err)
 	}
 	if src := a.playSource; src == nil || src.title != pl.Name || src.r.page != pagePlaylist {

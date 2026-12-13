@@ -41,7 +41,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	}
 }
 
-// 搜索结果可以一键以墙浏览，且不改变正在播放的歌。
+// 从搜索结果的更多菜单打开封面墙，不改变当前播放。
 func TestSearchBrowseWallEntry(t *testing.T) {
 	a := newTestApp()
 	tracks := []music.Track{song("1", "甲"), song("2", "乙")}
@@ -50,7 +50,10 @@ func TestSearchBrowseWallEntry(t *testing.T) {
 	a.route = r
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	if err := tt.Click(T("Browse as Wall")); err != nil {
+	if err := tt.Click(T("More search actions")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem(T("Browse as Wall")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
