@@ -539,7 +539,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 		bloom.Style(ui.LiveOpacity(func() float32 {
 			opacity := float32(1)
 			if regular {
-				opacity = 0.24
+				opacity = 0.36
 			}
 			if a.npStill.Get() {
 				return opacity
@@ -594,7 +594,7 @@ func (a *app) nowPlayingView(pane int, video bool) {
 			}
 			// MV 已经是背景了，封面背景不再画，免得把视频盖住。
 			if !video {
-				a.backdrop(shown, tint, useMaterial)
+				a.backdrop(shown, tint, useMaterial, regular)
 			}
 			style := a.settings.CoverBackdropStyle
 			if a.settings.Fog {
@@ -777,9 +777,8 @@ func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork
 }
 
 func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32) {
-	coverVisible := func() bool { return w >= 720 && h >= 310 && (w >= 1050 || a.npDrawer.Get() == 0) }
-	pad := max(24, w*0.09)
-	coverSize := min(w*0.26, h*0.47, 340)
+	// 右栏占 350 像素，优先给歌词留足一行，特别窄时隐藏封面。
+	coverVisible := func(drawer bool) bool { return w >= 720 && h >= 310 && (!drawer || w >= 1100) }
 	top := max(topBar(), 62)
 	bar := ui.Current().TitleBar()
 	left := func() float32 { return max(20, bar.Get().Left+12) }
@@ -804,11 +803,10 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			if tab.pane == paneQueue || tab.pane == paneComments || tab.pane == paneLyrics && tr.ShowID == "" {
 				continue
 			}
-			pillButton(nil, tab.label, white.Alpha(0.08), white.Alpha(0.88)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
+			pillButton(nil, tab.label, mygostyle.Transparent, white.Alpha(0.86)).Style(mygostyle.Padding(0, 8)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
 		}
 		if bodyPane == paneLyrics {
 			a.lyricDisplayButton(tr)
-			a.lyricTimingButton(tr)
 		}
 		if a.trackLib(tr).can("comments") {
 			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
@@ -816,7 +814,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 				if drawer == paneComments {
 					ink = darkPalette.accent
 				}
-				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.Width(80), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
+				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
 				comments.Children(func() {
 					ui.Icon(iconComment).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
 					a.commentBadge(ink)
@@ -826,8 +824,17 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 		}
 	})
 	ui.Row().Key("np-reading").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		ui.Show(coverVisible, func() {
-			ui.Column().Key("np-cover-column").Style(mygostyle.Width(w*0.35), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 40, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
+		ui.DynamicOn(func() bool { return a.npDrawer.Get() != 0 }, func(drawer bool) {
+			if !coverVisible(drawer) {
+				return
+			}
+			pad := max(24, w*0.09)
+			coverSize := min(w*0.26, h*0.47, 340)
+			if drawer {
+				pad = max(32, w*0.05)
+				coverSize = min(coverSize, w*0.21)
+			}
+			ui.Column().Key("np-cover-column").Style(mygostyle.Width(coverSize+pad), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 40, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
 				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize))).Children(func() {
 					a.npCover(func() *artwork { return art }, func() float32 { return coverSize }, func() mygostyle.Color { return accent })
 				})
@@ -846,16 +853,17 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			})
 		})
 		content := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip), mygostyle.Padding(0, 16, 0, 0), mygostyle.PaddingLeft(func() float32 {
-			if coverVisible() {
-				if a.npDrawer.Get() != 0 {
-					return 32
+			drawer := a.npDrawer.Get() != 0
+			if coverVisible(drawer) {
+				if drawer {
+					return 46
 				}
 				return w * 0.085
 			}
 			return 20
 		}))
 		a.npRise(content, 2).Children(func() {
-			ui.Show(func() bool { return !coverVisible() }, func() {
+			ui.Show(func() bool { return !coverVisible(a.npDrawer.Get() != 0) }, func() {
 				ui.DynamicOn(a.ps.radio.Get, func(r string) {
 					if r != "" {
 						a.radioChip(r)

@@ -95,8 +95,9 @@ func (a *app) lyricScriptItems(menu *ui.Menu, track *music.Track, changed func()
 }
 
 func (a *app) lyricDisplayButton(track *music.Track) {
-	button := npGlassControl(ui.ButtonBase().Key("lyrics-display").Style(s.Padding(6, 12)).FocusRing(false).Label(T("Lyrics Display")).Tooltip(T("Lyrics Display")))
-	button.Style(s.TextColor(white.Alpha(0.84)), s.Hover(s.TextColor(white)))
+	button := iconButton(iconSettings, 17, white.Alpha(0.84), T("Lyrics Display")).Key("lyrics-display").
+		Tooltip(T("Lyrics Display") + " · " + T("Lyric Timing"))
+	timing := ui.NewSignal(false)
 	// 原生菜单在按下时就清除按钮的 Pressed 状态，指针松开前仍应显示反馈。
 	pressed := ui.NewSignal(false)
 	button.OnPointer(func(ev ui.PointerEvent) {
@@ -108,9 +109,6 @@ func (a *app) lyricDisplayButton(track *music.Track) {
 		}
 	})
 	button.Style(s.Scale(func() float32 { return 1 - 0.03*b2f(pressed.Get()) }), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
-	button.Children(func() {
-		ui.Text(T("Lyrics Display")).Style(s.FontSize(12), s.FontWeight(600))
-	})
 	button.Menu(func(menu *ui.Menu) {
 		lines, _ := a.pl.Lyrics()
 		available := hasTranslation(lines)
@@ -124,5 +122,8 @@ func (a *app) lyricDisplayButton(track *music.Track) {
 		})
 		menu.Separator()
 		a.lyricScriptItems(menu, track, nil)
+		menu.Separator()
+		menu.Item(T("Lyric Timing")).OnClick(func() { timing.Set(true) })
 	})
+	a.lyricTimingPopover(track, button, timing)
 }

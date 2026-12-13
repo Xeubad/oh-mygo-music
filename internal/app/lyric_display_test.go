@@ -12,8 +12,8 @@ import (
 	"mygo-music/internal/music"
 )
 
-// 歌词显示胶囊与律动胶囊同样有悬停与按压反馈，且结束后不会持续请求重绘。
-func TestLyricDisplayGlassPillFeedbackSettles(t *testing.T) {
+// 歌词选项的图标保留悬停、按压和菜单反馈，松开后不持续重绘。
+func TestLyricDisplayButtonFeedbackSettles(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]one line", "[00:01]一行译文"))
 	a.nowPlaying.Set(true)

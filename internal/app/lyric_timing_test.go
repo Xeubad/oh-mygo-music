@@ -166,6 +166,22 @@ func TestLyricTimingPendingRecordingBecomesSpecific(t *testing.T) {
 	}
 }
 
+func openLyricTiming(t *testing.T, tester *ui.Tester, pane int) {
+	t.Helper()
+	if pane == paneStage {
+		if err := tester.Click(T("Lyric Timing")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := tester.Click(T("Lyrics Display")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem(T("Lyric Timing")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // 暂停时调整偏移立即预览，点击歌词时才反向换算定位。
 func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
@@ -183,9 +199,7 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			settled(tester)
 			tester.MoveTo(ui.Point{X: 600, Y: 400}) // 律动的校准入口随播控在鼠标移动后出现。
 			tester.Advance(250 * time.Millisecond)
-			if err := tester.Click("Lyric Timing"); err != nil {
-				t.Fatal(err)
-			}
+			openLyricTiming(t, tester, pane)
 			tester.Frame()
 			if err := tester.Click("Earlier 100 ms"); err != nil {
 				t.Fatal(err)
@@ -221,9 +235,7 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			// 旧版舞台的歌词不接点击跳转，只有歌词页验证点句定位。
 			if pane == paneLyrics {
 				a.setLyricOffset(a.pl.Current(), 500, false, false)
-				if err := tester.Click("Lyric Timing"); err != nil {
-					t.Fatal(err)
-				}
+				tester.Key(0, ui.KeyEscape)
 				settled(tester)
 				if err := tester.Click("second line"); err != nil {
 					t.Fatal(err)
@@ -459,9 +471,7 @@ func TestLyricTimingFrames(t *testing.T) {
 				tester.MoveTo(ui.Point{X: float32(size.w) / 2, Y: float32(size.h) / 2})
 				tester.Advance(250 * time.Millisecond)
 			}
-			if err := tester.Click(T("Lyric Timing")); err != nil {
-				t.Fatal(err)
-			}
+			openLyricTiming(t, tester, pane)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("lyric-timing-%s-%d.png", size.name, pane), tester.Image())
 		}

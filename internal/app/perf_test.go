@@ -198,9 +198,7 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	// 暂停前的逐字帧可能仍在队列中，先推进一个周期清空再测稳定预算。
 	tt.Advance(time.Second)
 	tt.Frame()
-	if err := tt.Click("Lyric Timing"); err != nil {
-		t.Fatal(err)
-	}
+	openLyricTiming(t, tt, paneLyrics)
 	settled(tt)
 	if err := tt.Click("Earlier 100 ms"); err != nil {
 		t.Fatal(err)

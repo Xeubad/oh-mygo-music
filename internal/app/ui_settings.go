@@ -595,7 +595,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			})
 		})
 		appearance(row)
-		row(T("Cover Backdrop"), T("Add a cover glow to browsing and show the full cover behind Now Playing"), func() {
+		row(T("Cover Backdrop"), T("Use cover colors in the header and behind Now Playing"), func() {
 			switchSetting(&s.CoverBackdrop, "", func() {
 				a.changed()
 			}).Label(T("Cover Backdrop")).Key("cover-backdrop")

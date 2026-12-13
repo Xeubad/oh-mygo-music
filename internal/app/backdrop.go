@@ -117,7 +117,8 @@ type backdropCache struct {
 	art     *artwork
 	tint    mygostyle.Color
 	fog     bool
-	hasBmp  bool // 当前画布是否显示清晰封面，用于在封面就绪或开关变化后重绘。
+	hasBmp  bool // 当前画布是否已取得封面。
+	reading bool // 普通歌词用局部取色，不能复用律动或封面墙的整张背景。
 	soft    float32
 	shade   float32
 	at      time.Time // when it was painted
@@ -201,7 +202,7 @@ func drawBrowseWash(p *ui.Painter, r ui.Rect, art *artwork, alpha float32) {
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.
-func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur bool) {
+func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur, reading bool) {
 	c := ui.Current()
 	pl := a.pl
 	fog, still := a.settings.Fog, c.Preferences().ReduceMotion
@@ -222,7 +223,7 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur bool) {
 		div := float32(8)
 		if fog && gpu {
 			div = 2
-		} else if hasBmp {
+		} else if hasBmp && (!reading || soft < 0.7) {
 			div = 1
 		}
 		cw, ch := max(1, int(r.W/div)+1), max(1, int(r.H/div)+1)
@@ -242,17 +243,27 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur bool) {
 		moved := bd.step(now, pl.Playing() && moving, lv, live && moving)
 		due := now.Sub(bd.at) >= backdropFrame-2*time.Millisecond
 		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.hasBmp != hasBmp ||
-			bd.soft != soft || bd.shade != shade || moved && due {
+			bd.reading != reading || bd.soft != soft || bd.shade != shade || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
 			bd.art, bd.tint, bd.fog, bd.hasBmp, bd.at = art, tint, fog, hasBmp, now
-			bd.soft, bd.shade = soft, shade
+			bd.soft, bd.shade, bd.reading = soft, shade, reading
 			bass := bd.level.group(0, 6)
 			bd.canvas.Draw(p, func(cp *ui.Painter) {
 				box := ui.Rect{W: float32(cw), H: float32(ch)}
 				if fog {
 					drawFog(cp, box, tint, float32(bd.drift), bass)
+				} else if reading && hasBmp {
+					// 默认模糊度只保留左侧色彩。主动调低模糊时才逐渐显露封面细节。
+					base := darkPalette.bg
+					left := tint.Mix(base, 0.28+0.2*soft)
+					cp.FillGradient(box, ui.LinearGradient{Angle: 90, From: left, To: base}, 0)
+					if soft < 0.7 {
+						bw, bh := art.bmp.Size()
+						cp.ImageRegion(art.bmp, ui.Rect{}, coverRect(box, float32(bw), float32(bh)), ui.ImageOptions{Tint: white.Alpha(1 - soft/0.7)})
+					}
+					cp.Fill(box, mygostyle.RGBA(0, 0, 0, 0.58*max(0, shade-0.45)), 0)
 				} else {
 					drawBackdrop(cp, box, art, tint, hasBmp, soft, shade)
 				}

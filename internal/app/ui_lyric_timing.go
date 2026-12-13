@@ -55,7 +55,6 @@ func (a *app) lyricTimingButton(track *music.Track) {
 		ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color { return a.npStageControlText(hot) }))
 	})
 	open := ui.NewSignal(false)
-	key := a.lyricTimingKey(track)
 	button.OnClick(func() { open.Set(!open.Peek()) })
 	// 换歌会卸载弹层，旧的校正弹层不能让下一首的播控一直悬停。
 	if a.npPane.Peek() == paneStage {
@@ -70,6 +69,11 @@ func (a *app) lyricTimingButton(track *music.Track) {
 			}
 		})
 	}
+	a.lyricTimingPopover(track, button, open)
+}
+
+func (a *app) lyricTimingPopover(track *music.Track, button ui.Element, open *ui.Signal[bool]) {
+	key := a.lyricTimingKey(track)
 	pop := popoverColors(true)
 	ui.PopoverBase(button, open, func(panel ui.Element) {
 		panel.Key("lyric-timing-popover").Style(s.Margin(8, 0, 0, 0), s.Width(360), s.Padding(14), s.Gap(10), s.Radius(12),
@@ -96,5 +100,4 @@ func (a *app) lyricTimingButton(track *music.Track) {
 		ui.Text(T("BetterLyrics receives this timing; keep its extra offset at zero.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		ui.Text(T("Exports and shared audio keep the original timestamps.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 	}, popoverPlace(ui.SideBottom, s.End))
-
 }

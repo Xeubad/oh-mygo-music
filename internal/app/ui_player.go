@@ -655,7 +655,10 @@ func playbackTitle(name string) (string, string) {
 func playbackTitleRow(title string, size float32, lines int, ink style.Color, p palette) {
 	name, version := playbackTitle(title)
 	ui.Row().Style(style.Align(style.Center), style.Gap(4), style.MinWidth(0)).Tooltip(title).Children(func() {
-		ui.Text(name).Style(style.FontSize(size), style.FontWeight(650), style.TextColor(ink), style.SingleLine(lines == 1), style.MaxLines(lines), style.MinWidth(0), style.Shrink(1))
+		label := ui.Text(name).Style(style.FontSize(size), style.FontWeight(600), style.TextColor(ink), style.SingleLine(lines == 1), style.MaxLines(lines), style.MinWidth(0), style.Shrink(1))
+		if lines > 1 {
+			label.Style(style.Font(titleFont))
+		}
 		if version != "" {
 			ui.Text(version).Tooltip(version).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true), style.MaxWidth(68), style.NoShrink(true), style.Padding(0, 3), style.BorderWidth(1), style.BorderColor(p.hairline), style.Radius(3))
 		}

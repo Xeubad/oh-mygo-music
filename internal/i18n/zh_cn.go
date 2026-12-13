@@ -1475,7 +1475,7 @@ var zhCN = map[string]string{
 	"Application":                                                   "应用管理",
 	"Language and Appearance":                                       "语言与外观",
 	"Cover Backdrop":                                                "封面背景",
-	"Add a cover glow to browsing and show the full cover behind Now Playing": "浏览时显示封面氛围色，正在播放页使用全屏封面背景",
+	"Use cover colors in the header and behind Now Playing": "在顶栏和播放页显示封面色",
 	"Backdrop Presets":                          "背景预设",
 	"For Now Playing":                           "仅用于正在播放页",
 	"Turn off Fog Backdrop to adjust the cover": "关闭烟雾背景后可调节封面",
