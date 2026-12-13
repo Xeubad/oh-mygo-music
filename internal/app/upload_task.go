@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/upload"
 )
 
 // uploadAsk 是一次等用户确认公开投稿的上传；确认后才真正开始。
@@ -78,10 +79,15 @@ func (a *app) uploadFieldsFor(platform string, tr music.Track) uploadPostFields 
 	if preset == nil {
 		preset = &uploadPreset{}
 	}
+	tags := uploadPresetTags(uploadPresetText(preset.Tags, "", tr))
+	// B 站需要至少一个标签，预览与提交共用同一份默认值。
+	if platform == "bilibili" && len(tags) == 0 {
+		tags = []string{upload.BilibiliMusicTag}
+	}
 	return uploadPostFields{
 		title:       uploadPresetText(preset.Title, stageVideoUploadTitle(tr), tr),
 		description: uploadPresetText(preset.Description, "", tr),
-		tags:        uploadPresetTags(uploadPresetText(preset.Tags, "", tr)),
+		tags:        tags,
 	}
 }
 

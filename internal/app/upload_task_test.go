@@ -97,7 +97,10 @@ func TestUploadPresetFallsBackToTheTrackTitle(t *testing.T) {
 	if fields.title != "甲" {
 		t.Fatalf("默认标题不对: %q", fields.title)
 	}
-	if len(fields.tags) != 0 || fields.description != "" {
-		t.Fatalf("空预设不该带内容: %+v", fields)
+	if len(fields.tags) != 1 || fields.tags[0] != "音乐" || fields.description != "" {
+		t.Fatalf("B 站缺少默认音乐标签: %+v", fields)
+	}
+	if other := a.uploadFieldsFor("douyin", song("1", "甲")); len(other.tags) != 0 {
+		t.Fatalf("抖音不应补 B 站标签: %+v", other)
 	}
 }

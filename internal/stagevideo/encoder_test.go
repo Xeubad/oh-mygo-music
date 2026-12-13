@@ -62,6 +62,13 @@ func TestEncoderWritesMP4(t *testing.T) {
 	if err != nil || info.Size() == 0 {
 		t.Fatalf("output: %v, size %d", err, info.Size())
 	}
+	cover, err := CoverFrame(t.Context(), ffmpeg, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(cover)); err != nil || cfg.Width != 640 || cfg.Height != 360 {
+		t.Fatalf("exported cover = %+v, %v", cfg, err)
+	}
 	// 让 ffmpeg 自己解一遍，确认容器和两条轨道都完整。
 	check := exec.Command(ffmpeg, "-hide_banner", "-nostats", "-i", out, "-f", "null", "-")
 	data, err := check.CombinedOutput()

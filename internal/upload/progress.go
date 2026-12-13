@@ -153,8 +153,14 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 		const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
 		el.dispatchEvent(new Event('input', {bubbles:true}));
+		// B 站标题只触发 input 时会保留原文件名，需在焦点内提交 change。
+		if (%t) {
+			el.focus();
+			el.dispatchEvent(new Event('change', {bubbles:true}));
+			el.blur();
+		}
 		return el.value === text;
-	})()`, jsString(selector), jsString(value)))
+	})()`, jsString(selector), jsString(value), selector == bilibiliTitle))
 	v, err := w.Page().EvalContext(ctx, script)
 	if err != nil || v == true {
 		return err
@@ -180,6 +186,48 @@ func clickSubmit(ctx context.Context, w *mygo.Window, script string) error {
 	return errors.New("upload: no submission result")
 }
 
+// 投稿成功后 B 站会停在投递页，抖音则可能仍显示上传前的列表。
+// 只有平台明确报成功或已看到本次作品时才能离开原页，否则会打断后台上传。
+func publicationReadyJS(manageURL, record string) string {
+	return guardedPageJS(`(() => {
+		const url = location.origin + location.pathname;
+		const lines = document.body.innerText.split('\n').map(s => s.trim());
+		const manage = ` + jsString(manageURL) + `;
+		if (manage === ` + jsString(DouyinManageURL) + `) {
+			if (url !== manage || lines.some(s => s.includes('作品上传中'))) return false;
+			if (lines.includes('发布成功')) return true;
+		} else if (url === ` + jsString(BilibiliUploadURL) + ` && lines.includes('稿件投递成功')) {
+			return true;
+		}
+		return ` + record + `;
+	})()`)
+}
+
+func waitPublished(ctx context.Context, w *mygo.Window, manageURL, title string, since time.Time, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	record := recordJS(manageURL, []string{title}, false, since)
+	if err := waitJS(ctx, w, publicationReadyJS(manageURL, record), timeout); err != nil || title == "" {
+		return err
+	}
+	// 管理页可能晚几秒才收录，只重读列表，绝不重试提交。
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if w.IsDestroyed() {
+			return ErrWindowClosed
+		}
+		if err := w.Page().LoadURL(manageURL); err != nil {
+			return err
+		}
+		err := waitJS(ctx, w, record, 20*time.Second)
+		if !errors.Is(err, context.DeadlineExceeded) || attempt == 2 {
+			return err
+		}
+	}
+}
+
 // 管理页可能已经有同名作品。只认同一条记录里不早于这次提交的时间；
 // 抖音只展示到分钟，B 站草稿有秒。无法核对时保留待核对状态。
 func recordJS(manageURL string, titles []string, draft bool, since time.Time) string {
@@ -197,6 +245,10 @@ func recordJS(manageURL string, titles []string, draft bool, since time.Time) st
 		if (location.origin === 'https://creator.douyin.com') {
 			if (lines.some(s => s.includes('作品上传中'))) return false;
 			if (!titles[0]) return lines.includes('发布成功');
+			const cards = [...document.querySelectorAll('article[class*="creator-work-card"]')];
+			if (cards.length) return cards.some(card => visible(card) &&
+				card.querySelector('[class*="creator-work-card__title"]')?.innerText.trim() === titles[0] &&
+				recent(card.querySelector('[class*="creator-work-card__publish"]')?.innerText.trim()));
 			return lines.some((s, i) => {
 				if (s !== titles[0] || lines[i+1] !== '编辑作品') return false;
 				let j = i+2;
@@ -204,6 +256,15 @@ func recordJS(manageURL string, titles []string, draft bool, since time.Time) st
 				return recent(lines[j]);
 			});
 		}
+		// B 站正式稿用卡片状态样式表示审核结果，标题旁往往只有日期，没有「已发布」文字。
+		const cards = [...document.querySelectorAll('.article-card')];
+		if (!draft && cards.length) return cards.some(card => {
+			const name = card.querySelector('.meta-title a.name');
+			const date = card.querySelector('.pubdate .date');
+			return visible(card) && name && date && titles.includes(name.innerText.trim()) &&
+				!card.querySelector('.pubdate.is-error') && !/^(未通过|已退回|审核失败|投稿失败)/m.test(card.innerText) &&
+				recent(date.innerText.trim());
+		});
 		const status = line => line === '已发布' || line === '审核中';
 		if (draft && !lines.some(s => /^草稿(?:\s+\d+)?$/.test(s))) return false;
 		return lines.some((s, i) => {

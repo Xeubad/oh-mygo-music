@@ -159,31 +159,37 @@ func TestBilibiliCoverCompletion(t *testing.T) {
 <body class="risk-captcha-adapt">
 <button id="unrelated">完成</button>
 <div class="cover-editor" hidden>
-  <input type="file" accept="image/*"><div class="crop-box-fixed"></div><div class="cover-phone-view-home-video-img"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E"></div>
+  <input type="file" accept="image/*" onchange="actions.push('unrelated')">
+  <div class="cover-editor-panel-canvas-empty ratio_4_3"><input type="file" accept="image/*"></div>
+  <div class="cover-editor-panel-canvas-empty ratio_16_9"><input type="file" accept="image/*"></div>
   <div class="cover-editor-button"><div class="button cancel">取消</div><div class="button submit">完成</div></div>
 </div>
 <script>
 const slot = document.querySelector('.cover-slot');
 const editor = document.querySelector('.cover-editor');
-let preview;
-let coverFile;
 window.actions = [];
 slot.onclick = () => { editor.hidden = false; };
 document.querySelector('#unrelated').onclick = () => actions.push('unrelated');
-// 线上 16:9 预览只在点「个人空间」后创建，而且节点在编辑器之外。
-editor.querySelector('input').onchange = event => {
-  coverFile = event.target.files[0];
-  preview = editor.querySelector('.cover-phone-view-home-video-img img');
-  preview.src = URL.createObjectURL(coverFile);
-};
-// 线上 16:9 槽位无法通过脚本填充，点「完成」不关闭编辑器时必须走取消，且不许报错。
+for (const ratio of ['4_3', '16_9']) {
+  const box = editor.querySelector('.ratio_' + ratio);
+  box.querySelector('input').onchange = event => {
+    const file = event.target.files[0];
+    setTimeout(() => {
+      actions.push(ratio + '/' + file.name);
+      box.className = 'editor_' + ratio;
+      box.innerHTML = '<canvas class="lower-canvas"></canvas>';
+    }, 50);
+  };
+}
 editor.querySelector('.cancel').onclick = () => {
   actions.push('cancel');
   editor.hidden = true;
 };
 editor.querySelector('.submit').onclick = () => {
   actions.push('cover');
-  if (!preview?.naturalWidth) return;
+  if (editor.querySelectorAll('canvas').length !== 2) return;
+  slot.innerHTML = '<div class="cover-img" style="width:60px;height:45px;background-image:url(about:blank)"></div>';
+  editor.hidden = true;
 };
 </script>`, "")
 	if err := waitJS(ctx, w, `!!window.actions && !!document.querySelector('.cover-slot')`, 25*time.Second); err != nil {
@@ -193,15 +199,14 @@ editor.querySelector('.submit').onclick = () => {
 	if err := setBilibiliCover(ctx, w, cover, func(step Step) error { fallback = step == DefaultCover; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if !fallback {
-		t.Fatal("the default cover was not reported")
+	if fallback {
+		t.Fatal("the double cover was discarded")
 	}
-	// 完成被拒后必须自动取消，且不把这次封面当成成功。
-	if v, err := w.Page().Eval(`JSON.stringify(actions)`); err != nil || v != `["cover","cancel"]` {
+	if v, err := w.Page().Eval(`JSON.stringify(actions)`); err != nil || v != `["4_3/cover.svg","16_9/cover.svg","cover"]` {
 		t.Fatalf("cover completion actions = %v, %v", v, err)
 	}
 	if v, err := w.Page().Eval(`!!document.querySelector('.cover-editor')?.offsetHeight`); err != nil || v != false {
-		t.Fatalf("cover editor still open after cancel: %v, %v", v, err)
+		t.Fatalf("cover editor still open after completion: %v, %v", v, err)
 	}
 	if _, err := w.Page().Eval(`document.body.insertAdjacentHTML('beforeend', '<section id="queue"><p>本地浏览器存在30个未提交的视频</p><button>继续编辑</button><button>不用了</button></section><div id="hidden-captcha" class="risk-captcha-adapt" style="display:none;width:100px;height:100px"></div>')`); err != nil {
 		t.Fatal(err)
@@ -272,6 +277,34 @@ func TestSubmissionReceipt(t *testing.T) {
 			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
 		}
 	}
+
+	// 平台成功提示只是离开原页的信号，重新打开管理页后仍须匹配同一张卡片。
+	const bili = `<div class="article-card"><div class="meta-title"><a class="name">Live</a></div><div class="pubdate is-success"><span class="date">` + fresh + `</span></div></div>`
+	const douyin = `<article class="creator-work-card-abc"><button class="creator-work-card__title-def">Live</button><div class="creator-work-card__publish-ghi">2025年03月04日 18:02</div></article>`
+	for _, tc := range []struct {
+		name, page, body string
+		ready, matched   bool
+	}{
+		{"bili success page", BilibiliUploadURL, "稿件投递成功", true, false},
+		{"bili card", BilibiliManageURL, bili, true, true},
+		{"bili rejected", BilibiliManageURL, strings.Replace(bili, "is-success", "is-error", 1), false, false},
+		{"bili adjacent", BilibiliManageURL, strings.Replace(bili, fresh, old, 1) + strings.Replace(bili, "Live", "Other", 1), false, false},
+		{"douyin stale list", DouyinManageURL, "<div>发布成功</div>" + strings.Replace(douyin, "18:02", "18:01", 1), true, false},
+		{"douyin background transfer", DouyinManageURL, "<div>发布成功</div><div>作品上传中</div>" + douyin, false, false},
+		{"douyin card", DouyinManageURL, douyin, true, true},
+	} {
+		url := BilibiliManageURL
+		if tc.page == DouyinManageURL {
+			url = DouyinManageURL
+		}
+		record := recordJS(url, []string{"Live"}, false, since)
+		for script, want := range map[string]bool{publicationReadyJS(url, record): tc.ready, record: tc.matched} {
+			got, err := w.Page().EvalContext(ctx, "document.body.innerHTML = "+jsString(tc.body)+"; return "+localCreatorPage(tc.page, script))
+			if err != nil || got != want {
+				t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, want)
+			}
+		}
+	}
 }
 
 // 抖音重绘时可能把描述重置为标题，点击前要确保署名和话题仍在。
@@ -284,6 +317,7 @@ func TestDouyinFormRedraw(t *testing.T) {
 	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
 	defer w.Destroy()
 	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live">
+<div id="stage">文件解析中，请稍等...</div>
 <div hidden><div class="zone-container editor-kit-container editor" contenteditable="true"></div></div>
 <div id="desc" class="zone-container editor-kit-container editor" contenteditable="true"></div>
 <button onclick="window.clicks++">发布</button><script>window.clicks = 0;</script>`, "")
@@ -293,6 +327,12 @@ func TestDouyinFormRedraw(t *testing.T) {
 	post := Post{Title: "Live", Description: "Artist\nCredits", Tags: []string{"Music"}}
 	script := func(click bool) string { return localCreatorPage(douyinUploadURL, douyinButtonJS(post, click)) }
 	if err := fillPostField(ctx, w, douyinDescription, douyinDescriptionText(post)); err != nil {
+		t.Fatal(err)
+	}
+	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) {
+		t.Fatalf("published before the editor was ready: %v", err)
+	}
+	if _, err := w.Page().EvalContext(ctx, `document.querySelector('#stage').innerText = '选择封面'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
@@ -321,12 +361,23 @@ func TestBilibiliSaveDraftButton(t *testing.T) {
 	w.Page().LoadHTML(`<body>
 <div id="state">上传中...</div><div>基本设置</div>
 <div hidden><input placeholder="请输入稿件标题"><div class="ql-editor" contenteditable="true"></div></div>
-<input id="title" placeholder="请输入稿件标题">
+<div class="video-title-content"><input id="title" placeholder="请输入稿件标题" value="export"><span id="count">6/80</span></div>
+<div class="statement-main"><input class="bcc-select-input-inner" value="内容无需标注"></div>
+<div class="cover-slot"><img class="add-icon"></div>
+<button onclick="window.published++">立即投稿</button>
 <div class="video-human-type"><div class="select-controller">音乐</div></div>
 <div>标签</div><div id="selected">律动视频</div><div>还可以添加6个标签</div><div>推荐标签：</div><div>律动视频</div>
 <div>简介</div><textarea maxlength="2000"></textarea>
 <div>不需等待上传完成哦</div><div class="btn"><span>存草稿</span></div>
-<script>window.clicks = 0; document.querySelector('.btn').onclick = () => window.clicks++;</script>`, "")
+<script>
+window.clicks = window.published = 0;
+document.querySelector('.btn').onclick = () => window.clicks++;
+const title = document.querySelector('#title');
+// 无焦点的隐藏窗口可能不派发 blur，平台用 change 落盘并刷新计数。
+title.onchange = () => {
+  if (document.activeElement === title) document.querySelector('#count').innerText = title.value.length + '/80';
+};
+</script>`, "")
 	if err := waitJS(ctx, w, `window.clicks === 0`, 25*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +402,29 @@ func TestBilibiliSaveDraftButton(t *testing.T) {
 	}
 	if err := clickSubmit(ctx, w, script(true)); err != nil {
 		t.Fatal(err)
+	}
+	// 只有加号图标的空封面能存草稿，不能公开。完成后还要防止声明或标题计数被重绘重置。
+	publish := localCreatorPage(BilibiliUploadURL, bilibiliButtonJS(post, "立即投稿", true))
+	for _, change := range []string{
+		``,
+		`document.querySelector('.add-icon').outerHTML = '<div class="cover-img" style="height:40px;background-image:url(about:blank)"></div>'; document.querySelector('.bcc-select-input-inner').value = ''`,
+		`document.querySelector('.bcc-select-input-inner').value = '内容无需标注'; document.querySelector('#count').innerText = '6/80'`,
+	} {
+		if _, err := w.Page().EvalContext(ctx, change+"; true"); err != nil {
+			t.Fatal(err)
+		}
+		if err := clickSubmit(ctx, w, publish); !errors.Is(err, ErrNotClicked) {
+			t.Fatalf("invalid post accepted after %q: %v", change, err)
+		}
+	}
+	if err := fillPostField(ctx, w, bilibiliTitle, post.Title); err != nil {
+		t.Fatal(err)
+	}
+	if err := clickSubmit(ctx, w, publish); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Page().EvalContext(ctx, `window.published`); err != nil || n != float64(1) {
+		t.Fatalf("publish clicks = %v, %v", n, err)
 	}
 	for _, change := range []string{
 		`document.querySelector('#title').value = 'file'`,
