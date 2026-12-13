@@ -50,6 +50,21 @@ func stageVideoFilter(width, height int) string {
 		width, height, width, height, smallWidth, smallHeight, width, height, width)
 }
 
+// CoverFrame 从成片开头选一张代表帧。缺少专辑封面或重启后补投时不用重新录制。
+func CoverFrame(ctx context.Context, ffmpeg, video string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-threads", "2", "-i", video,
+		"-an", "-vf", "thumbnail=15", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "-")
+	hideWindow(cmd)
+	frame, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("extract video cover: %w", err)
+	}
+	if len(frame) == 0 {
+		return nil, fmt.Errorf("extract video cover: no video frame")
+	}
+	return frame, nil
+}
+
 // Encoder 把采样器写出的 JPEG 帧接给 ffmpeg，和音频一起封装成 MP4。
 type Encoder struct {
 	ctx    context.Context

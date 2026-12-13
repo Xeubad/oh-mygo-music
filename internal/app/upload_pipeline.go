@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/stagevideo"
 	"mygo-music/internal/upload"
 )
 
@@ -314,16 +315,29 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 		return fmt.Errorf("unknown upload platform %q", attempt.platform)
 	}
 	post := upload.BilibiliPost{Video: attempt.video, Title: fields.title, Tags: fields.tags, Description: fields.description, Progress: progress}
-	if len(attempt.cover) > 0 {
-		dir, err := os.MkdirTemp("", "mygo-upload-*")
+	// 重启后任务只保留成片路径，B 站公开投稿仍需两种比例的封面。
+	if len(attempt.cover) == 0 {
+		base, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(dir)
-		post.Cover = filepath.Join(dir, "cover.jpg")
-		if err := os.WriteFile(post.Cover, attempt.cover, 0600); err != nil {
+		ffmpeg, ok := stagevideo.FindFFmpeg(base)
+		if !ok {
+			return errors.New("upload: ffmpeg unavailable for video cover")
+		}
+		attempt.cover, err = stagevideo.CoverFrame(ctx, ffmpeg, attempt.video)
+		if err != nil {
 			return err
 		}
+	}
+	dir, err := os.MkdirTemp("", "mygo-upload-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	post.Cover = filepath.Join(dir, "cover.jpg")
+	if err := os.WriteFile(post.Cover, attempt.cover, 0600); err != nil {
+		return err
 	}
 	return upload.PublishBilibili(ctx, w, post)
 }
