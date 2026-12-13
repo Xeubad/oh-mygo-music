@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -82,13 +83,13 @@ func (a *app) playbackSwitchView() {
 						if !a.libraryCurrent(g.lib, g.epoch) {
 							continue
 						}
-						ui.Text(g.lib.name()).Key(g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
+						ui.Text(g.lib.name()).Key("source:"+g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
 						switch {
 						case g.page.loading:
 							searching = true
-							ui.Text(T("Searching…")).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
+							ui.Text(T("Searching…")).Style(s.FontSize(12), s.TextColor(p.muted))
 						case g.page.err != "":
-							ui.Text(g.page.err).Key(g.lib.id).Style(s.FontSize(12), s.TextColor(p.muted))
+							ui.Text(g.page.err).Style(s.FontSize(12), s.TextColor(p.muted))
 						}
 						for i, track := range g.res.Tracks {
 							if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
@@ -105,11 +106,11 @@ func (a *app) playbackSwitchView() {
 								meta = append(meta, clock(track.Length()))
 							}
 							label := strings.Join(meta, " · ")
-							row := ui.ButtonBase().Key(i).Style(s.Width(s.Fill), s.Height(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
+							row := ui.ButtonBase().Key(fmt.Sprintf("candidate:%s:%d", g.lib.id, i)).Style(s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
 							row.Style(s.Hover(s.Background(p.hover)))
 							row.Children(func() {
-								ui.Text(track.Name).Key(g.lib.id).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
-								ui.Text(label).Key(g.lib.id).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+								ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+								ui.Text(label).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
 							})
 							row.OnClick(func() {
 								if open.Peek() && a.pl.SwitchSource(d.failure, track, func(err error) {
