@@ -223,7 +223,13 @@ func (p *Player) ended() {
 		p.feedback = PlaybackFeedback{Stage: "resolving"}
 		// 失败的是尚未交接的下一首，提示不能作为当前曲的换源依据。
 		p.setFailure(source, failure, failureTarget{entry: p.QueueEntryID(preparation.index)})
+		if len(preparation.failed) >= maxConsecutiveFailures {
+			p.feedback.PausedAfter = len(preparation.failed)
+		}
 		p.playing = false
+		if p.playback != nil {
+			p.playback.completed = true
+		}
 		if p.Failed != nil && (errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup)) {
 			p.Failed(source, failure)
 		}
@@ -730,6 +736,13 @@ func (p *Player) next() {
 		return
 	}
 	at := p.at + 1
+	// 预加载失败时当前曲还是刚播完的歌。手动下一首接在失败段之后，插队则以新顺序为准。
+	if n := p.feedback.PausedAfter; n > 0 && p.feedback.FailedAhead() && len(p.order) > n && !p.reshufflesOnNext() {
+		last := (p.at + n) % len(p.order)
+		if p.QueueEntryID(p.order[last]) == p.feedback.target.entry {
+			at = last + 1
+		}
+	}
 	if at >= len(p.order) {
 		if p.feed != nil {
 			p.stopForFeed()
@@ -804,6 +817,10 @@ func (p *Player) Reload() {
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
 	p.commitTransitions()
+	if !p.playing && p.feedback.FailedAhead() {
+		p.RetryCurrent(p.gen)
+		return
+	}
 	if p.remote != nil && p.remote.started {
 		p.remoteToggle()
 		return
@@ -1514,6 +1531,9 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 	}()
 }
 
+// 普通连播和交叉淡化共用上限，避免音源异常时把整张歌单逐个试完。
+const maxConsecutiveFailures = 3
+
 // loadFailed says why the current track can't play, and skips it the way
 // dir goes, unless it stays, nothing in the queue can play, or the listener has
 // to do something first, which would stop the next track too.
@@ -1527,7 +1547,10 @@ func (p *Player) loadFailed(source string, err error, skipped, dir int) {
 		p.sync()
 		return
 	}
-	limit := len(p.order)
+	if dir != stay && skipped+1 >= maxConsecutiveFailures {
+		p.feedback.PausedAfter = skipped + 1
+	}
+	limit := min(len(p.order), maxConsecutiveFailures)
 	if dir != stay && skipped+1 < limit {
 		failed := p.playback.failed
 		if failed == nil {

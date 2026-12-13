@@ -803,6 +803,34 @@ func TestTransitionPlayerPauseFreezesBothSongs(t *testing.T) {
 	})
 }
 
+// 交叉淡化准备连续三项失败后，当前歌曲仍播到曲尾，第四项等用户决定。
+func TestTransitionPlayerStopsAfterConsecutiveFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		current, posted, source := transitionPlayerFixture(t)
+		source.fail = "b"
+		b := music.Track{ID: "b", Source: "test"}
+		current.PlayQueue([]music.Track{{ID: "a", Source: "test"}, b, b, b, {ID: "c", Source: "test"}}, 0)
+		for step := 0; step < 440; step++ {
+			synctest.Wait()
+			pumpTransitionPosts(posted)
+			advanceTransitionPlayer(current, posted, 480)
+			if step == 100 && (!current.Playing() || current.Current().ID != "a") {
+				t.Fatal("failed preparation interrupted the playing track")
+			}
+		}
+		if current.Playing() || current.Current().ID != "a" || current.Err() == "" || current.Feedback().PausedAfter != 3 {
+			t.Fatalf("played past three failures: current=%+v err=%q", current.Current(), current.Err())
+		}
+		current.Next()
+		if current.Current().ID != "c" {
+			t.Fatal("next restarted the same failed entries")
+		}
+		current.stop()
+		time.Sleep(200 * time.Millisecond)
+		pumpTransitionPosts(posted)
+	})
+}
+
 // B 加载失败仍让 A 播到交接 C，历史只记录真正输出过的 A 和 C。
 func TestTransitionPlayerSkipsFailedPreparationWithoutReplacingCurrent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

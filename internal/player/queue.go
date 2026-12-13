@@ -61,6 +61,9 @@ func (p *Player) RemoveQueued(id uint64) {
 	current := position == p.at
 	p.cancelTransitionPreparation()
 	removed := p.QueueEntryID(index)
+	if p.feedback.FailedAhead() && p.feedback.target.entry == removed {
+		p.err, p.feedback = "", PlaybackFeedback{}
+	}
 	p.queue = slices.Delete(slices.Clone(p.queue), index, index+1)
 	p.queueIDs = slices.Delete(p.queueIDs, index, index+1)
 	delete(p.radioIDs, removed)

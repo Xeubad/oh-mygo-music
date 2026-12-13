@@ -260,7 +260,7 @@ func (p *Player) transitionPreparationFailed(preparation *transitionPreparation,
 		return
 	}
 	preparation.failed[preparation.index] = true
-	limit := len(p.order)
+	limit := min(len(p.order), maxConsecutiveFailures)
 	if len(preparation.failed) >= limit || p.repeat == RepeatOne {
 		preparation.blocked = failure
 		preparation.ready = false

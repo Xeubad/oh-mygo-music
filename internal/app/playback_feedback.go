@@ -16,6 +16,9 @@ import (
 // playbackStatusText 只根据脱敏阶段和失败分类生成安全提示，绝不直接输出原始插件错误。
 func (a *app) playbackStatusText(fb player.PlaybackFeedback) (text string, isErr bool) {
 	if fb.Failure != "" {
+		if fb.PausedAfter > 0 {
+			return Tf("Paused after %d failed tracks", fb.PausedAfter), true
+		}
 		return a.playbackFailureTitle(fb.Failure), true
 	}
 	switch fb.Stage {
@@ -245,7 +248,7 @@ func (a *app) playbackDiagnostics(fb player.PlaybackFeedback, tr *music.Track) s
 		category = "none"
 	}
 	st := (*music.Stream)(nil)
-	if a.pl != nil {
+	if a.pl != nil && !fb.FailedAhead() {
 		st = a.pl.Stream()
 	}
 	actualQuality := "none"
@@ -405,11 +408,11 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 
 	title := T("Playback details")
 	if fb.Failure != "" {
-		title = a.playbackFailureTitle(fb.Failure)
+		title, _ = a.playbackStatusText(fb)
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(700), s.TextColor(ink), s.Grow(1), s.Shrink(1), s.MinWidth(0))
-		if tr != nil {
+		if tr != nil && !fb.FailedAhead() {
 			ui.Text(tr.Name).Style(s.FontSize(11.5), s.TextColor(muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
@@ -419,7 +422,7 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 	}
 
 	st := (*music.Stream)(nil)
-	if a.pl != nil {
+	if a.pl != nil && !fb.FailedAhead() {
 		st = a.pl.Stream()
 	}
 	// 外部播放器不交出音频流，音质与缓存都无法确认，不能替它猜。
@@ -457,7 +460,7 @@ func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb playe
 		if fb.Tried > 0 {
 			ui.Text(Tf("Source attempts: %d", fb.Tried)).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		if a.pl != nil {
+		if a.pl != nil && !fb.FailedAhead() {
 			if steps := a.pl.PlaybackTrace(); len(steps) > 0 {
 				ui.Text(T("This play")).Style(s.FontSize(11), s.FontWeight(700), s.TextColor(muted), s.Margin(4, 0, 0, 0))
 				for i, step := range steps {

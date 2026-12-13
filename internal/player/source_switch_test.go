@@ -218,6 +218,11 @@ func TestSwitchSourceRejectsNextTrackFailure(t *testing.T) {
 			p.QueueEntryID(0) != ids[0] || p.QueueEntryID(1) != ids[1] {
 			t.Fatalf("下一首失败改写了当前曲或队列: current=%+v queue=%+v", p.Current(), q)
 		}
+		// 失败的是下一首：点重试必须指向 B，不能重播已经播完的 A。
+		p.RetryCurrent(p.Feedback().Attempt)
+		if p.Current().ID != "b" || p.QueueEntryID(p.order[p.at]) != ids[1] {
+			t.Fatal("重试未指向原失败位置")
+		}
 		p.stop()
 		time.Sleep(200 * time.Millisecond)
 		pumpTransitionPosts(posted)

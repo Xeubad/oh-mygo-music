@@ -1572,6 +1572,7 @@ var zhCN = map[string]string{
 	"Playback blocked":                                      "播放受限",
 	"Source unavailable":                                    "音源不可用",
 	"Song unavailable":                                      "歌曲不可用",
+	"Paused after %d failed tracks":                         "连续 %d 首播放失败，已暂停",
 	"Playback link expired":                                 "播放链接已过期",
 	"Playback timed out":                                    "播放超时",
 	"Playing elsewhere":                                     "正在其他设备播放",
