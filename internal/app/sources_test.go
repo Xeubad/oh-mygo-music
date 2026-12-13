@@ -345,6 +345,7 @@ func TestPlaylistMenuGoesWithoutCapability(t *testing.T) {
 		t.Fatalf("the menu is %q", items)
 	}
 	without(a, "renamePlaylist")
+	tt.Frame()
 	if err := tt.RightClick("睡前"); err != nil {
 		t.Fatal(err)
 	}

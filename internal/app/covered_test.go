@@ -20,10 +20,7 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 	}
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: tracks}
 	// Home, which scrolls otherwise than a list does.
-	for i := range 40 {
-		a.mine = append(a.mine, music.Playlist{ID: fmt.Sprint(100 + i), Name: fmt.Sprintf("歌单%d", i+1), Mine: true})
-	}
-	a.mineCollapsed = true
+	longHome(a)
 	a.pl.Cue([]music.Track{{ID: "9999", Name: "一张相片"}})
 	tt := ui.NewTester(a.view, 1200, 800)
 

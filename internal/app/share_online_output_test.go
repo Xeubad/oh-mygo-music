@@ -368,12 +368,7 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	copyImage = func(data []byte) error { copied <- data; return nil }
 	defer func() { copyImage = previous }()
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
-	if err := tester.Click("Card Link"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Original Song Page"); err != nil {
-		t.Fatal(err)
-	}
+	chooseShareMenuItem(t, tester, "Card Link", "Original Song Page")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
@@ -383,12 +378,7 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	if uploads.Load() != 0 {
 		t.Fatal("original-song card uploaded audio")
 	}
-	if err := tester.Click("Card Link"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Online Listening Link"); err != nil {
-		t.Fatal(err)
-	}
+	chooseShareMenuItem(t, tester, "Card Link", "Online Listening Link")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
@@ -400,12 +390,7 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	if err := tester.Click("Open task: Online card"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Audio Quality"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Lossless"); err != nil {
-		t.Fatal(err)
-	}
+	chooseShareMenuItem(t, tester, "Audio Quality", "Lossless")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 && !a.sharing.rendering })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
@@ -755,4 +740,20 @@ func TestShareClipTimelineRealFrame(t *testing.T) {
 	draft.status = T("Online link ready")
 	tester.Frame()
 	saveFrame(t, directory, "share-clip-real-published.png", tester.Image())
+}
+
+// chooseShareMenuItem picks an item of a share dialog menu, which opens in the
+// window rather than as the system's menu.
+func chooseShareMenuItem(t *testing.T, tester *ui.Tester, field string, path ...string) {
+	t.Helper()
+	if err := tester.Click(field); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	for _, label := range path {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+	}
 }

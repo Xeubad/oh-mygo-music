@@ -13,12 +13,23 @@ import (
 	"mygo-music/internal/music"
 )
 
-// longHome gives the app enough playlists for its Home to scroll.
+// longHome gives the app enough sections for its Home to scroll.
 func longHome(a *app) {
-	for i := range 40 {
-		a.mine = append(a.mine, music.Playlist{ID: fmt.Sprint(i + 1), Name: "歌单", Mine: true})
+	for i := range 12 {
+		var tracks []music.Track
+		for j := range 5 {
+			tracks = append(tracks, music.Track{ID: fmt.Sprintf("%d-%d", i, j), Name: fmt.Sprintf("曲目%d-%d", i, j)})
+		}
+		a.libs[0].home = &music.Browse{Sections: append(sections(a.libs[0].home), music.Section{Title: fmt.Sprintf("区块%d", i+1), Tracks: tracks})}
 	}
-	a.mineCollapsed = true
+}
+
+// sections is the sections a home has so far.
+func sections(home *music.Browse) []music.Section {
+	if home == nil {
+		return nil
+	}
+	return home.Sections
 }
 
 // The edges over a page show while content is under them: at the foot of a
