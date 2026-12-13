@@ -43,7 +43,7 @@ func (a *app) uploadAskDialog() {
 			panel.Style(s.Width(min(510, width-32)), s.Padding(18, 20), s.Gap(12), s.Radius(16), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.TextColor(p.text))
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Review public posts")).Style(s.FontSize(18), s.FontWeight(700), s.Grow(1))
-				ui.Button(T("Accounts & Upload")).Key("presets").Style(s.FontSize(12)).OnClick(func() {
+				ui.Button(T("Publishing Settings")).Key("presets").Style(s.FontSize(12)).OnClick(func() {
 					// 设置现已在主窗口内，离开预览即撤销本次公开确认。
 					open.Set(false)
 					a.uploadAsk = nil
@@ -97,7 +97,7 @@ func (a *app) uploadAskDialog() {
 									}
 								})
 								if strings.TrimSpace(fields.title) == "" {
-									ui.Text(T("Set a title in Accounts & Upload")).Style(s.FontSize(13), s.TextColor(p.accent))
+									ui.Text(T("Set a title in Video Publishing")).Style(s.FontSize(13), s.TextColor(p.accent))
 								} else {
 									ui.Text(fields.title).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.4))
 								}

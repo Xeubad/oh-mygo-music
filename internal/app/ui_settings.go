@@ -172,10 +172,11 @@ type settingsSection struct {
 	build     func(row settingsRow, block settingsBlock)
 }
 
-// settingsMatch reports whether a search, lower case, finds any of the texts.
+// 设置标题为中英文之间留了空格，搜索「B站」和「B 站」应当得到相同的账号入口。
 func settingsMatch(query string, texts ...string) bool {
+	query = strings.ReplaceAll(query, " ", "")
 	for _, t := range texts {
-		if strings.Contains(strings.ToLower(t), query) {
+		if strings.Contains(strings.ReplaceAll(strings.ToLower(t), " ", ""), query) {
 			return true
 		}
 	}
@@ -276,6 +277,9 @@ func (a *app) settingsContent(p palette) {
 				}
 			}
 			query := strings.ToLower(strings.TrimSpace(a.settingsQuery))
+			if query == "bilibili" {
+				query = strings.ToLower(T("Bilibili"))
+			}
 			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(20, 24, 32, 24)).Children(func() {
 				title := current.title
 				if query != "" {
@@ -287,24 +291,32 @@ func (a *app) settingsContent(p palette) {
 					return
 				}
 				found := false
+				// 先放音源账号，避免被同平台的长投稿模板挤出首屏。
+				for _, lib := range a.allLibs {
+					desc := T("Sources and Plugins")
+					if (lib.can("stream") || lib.src.Info().Playback == music.PlaybackRemote) && (lib.can("account") || lib.can("signIn")) {
+						desc = T("Music account")
+					}
+					if lib.account != nil {
+						desc += " · " + lib.account.Name
+					}
+					alias := ""
+					if lib.id == "bilibili" {
+						alias = T("Bilibili")
+					}
+					if !settingsMatch(query, lib.name(), lib.id, alias, desc) {
+						continue
+					}
+					found = true
+					settingsRowView(p, lib.name(), desc, func() {
+						ui.Button(T("Manage")).Label(Tf("Manage %s", lib.name())).OnClick(func() { a.openPluginDetails(lib) })
+					})
+				}
 				for _, sec := range sections {
 					if sec.id != "common" && a.settingsFinds(sec, query) {
 						found = true
 						a.settingsGroup(p, sec, sec.title, query)
 					}
-				}
-				for _, lib := range a.allLibs {
-					account := ""
-					if lib.account != nil {
-						account = lib.account.Name
-					}
-					if !settingsMatch(query, lib.name(), account) {
-						continue
-					}
-					found = true
-					settingsRowView(p, lib.name(), T("Sources and Plugins"), func() {
-						ui.Button(T("Manage")).Label(Tf("Manage %s", lib.name())).OnClick(func() { a.openPluginDetails(lib) })
-					})
 				}
 				if !found {
 					ui.Text(T("No settings found")).Style(mygostyle.FontSize(13), mygostyle.TextColor(p.muted))
@@ -820,7 +832,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		}
 		row(T("Bilibili Account"), account, func() {
 			if a.mvCredential != "" {
-				pillButton(nil, T("Sign Out"), p.hover.Over(p.bg), p.text).Key("mv-account-out").OnClick(func() {
+				pillButton(nil, a.mvSignOutLabel(), p.hover.Over(p.bg), p.text).Key("mv-account-out").OnClick(func() {
 					a.signOutMV()
 				})
 				return
@@ -959,7 +971,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		settingsHeading(block, T("Online Sharing"), iconLink)
 		a.onlineShareSettings(p, row, block)
 	})
-	add("upload", T("Accounts & Upload"), iconVideo, 1, func(row settingsRow, block settingsBlock) {
+	add("upload", T("Video Publishing"), iconVideo, 1, func(row settingsRow, block settingsBlock) {
 		a.uploadSettings(p, row, block)
 	})
 	if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && a.globalShortcuts != nil {

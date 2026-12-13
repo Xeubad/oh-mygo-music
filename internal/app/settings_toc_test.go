@@ -123,6 +123,46 @@ func TestSettingsFiltersAndAccountSearch(t *testing.T) {
 	}
 }
 
+// 搜「B站」时三个用途都能操作，复用和停止复用仅影响 MV，旧版还会显示上一次的按钮。
+func TestSettingsBilibiliAccountActions(t *testing.T) {
+	defer i18n.SetLanguage(i18n.Language())
+	i18n.SetLanguage(i18n.Chinese)
+	withPluginData(t, `{"cookie":"SESSDATA=synthetic"}`)
+	a := newTestApp()
+	src := addFake(a, newFakeSource("bilibili"))
+	src.account = &music.Account{ID: "music", Name: "Listener"}
+	a.settings.UploadSignedIn = map[string]bool{"bilibili": true}
+	a.mvPluginAvailable = true
+	a.openSettings()
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("B站")
+	settled(tt)
+	clickShortcut(t, tt, T("Use the plugin's sign-in"))
+	if !a.mvFromPlugin || !a.settings.MVUsePluginLogin {
+		t.Fatal("MV did not reuse the music sign-in")
+	}
+	clickShortcut(t, tt, T("Stop using plugin login"))
+	if a.mvFromPlugin || a.mvCredential != "" || a.settings.MVUsePluginLogin || src.account == nil || !a.settings.UploadSignedIn["bilibili"] {
+		t.Fatal("stopping MV sign-in affected another account")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Bilibili")
+	settled(tt)
+	old := uploadSignedInFunc
+	uploadSignedInFunc = func(platform string) (bool, error) { return false, nil }
+	defer func() { uploadSignedInFunc = old }()
+	ch := posts(a)
+	clickSettingRole(t, tt, ui.RoleButton, T("Check"))
+	until(t, ch, func() bool { return !a.settings.UploadSignedIn["bilibili"] })
+	settled(tt)
+	clickShortcut(t, tt, Tf("Manage %s", src.name()))
+	if a.route.id != sourcePrefix+src.id || src.account == nil || !a.mvPluginAvailable {
+		t.Fatal("music account or MV reuse entry lost after checking upload")
+	}
+}
+
 // 内嵌设置与添加音源在桌面和紧凑宽度留出整窗底栏。
 func TestSettingsV2Frames(t *testing.T) {
 	dir := framesDir(t)
@@ -159,5 +199,14 @@ func TestSettingsV2Frames(t *testing.T) {
 		clickShortcut(t, tt, T("Add Source"))
 		settled(tt)
 		saveFrame(t, dir, "add-source-v2-"+size.name+".png", tt.Image())
+
+		bili := addFake(a, newFakeSource("bilibili"))
+		bili.account = &music.Account{ID: "music", Name: "Listener"}
+		a.mvCredential, a.mvFromPlugin = "SESSDATA=synthetic", true
+		a.settings.UploadSignedIn = map[string]bool{"bilibili": true}
+		tt.Key(ui.Cmd, ui.KeyF)
+		tt.Type("B站")
+		settled(tt)
+		saveFrame(t, dir, "account-search-v2-"+size.name+".png", tt.Image())
 	}
 }

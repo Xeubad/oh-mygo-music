@@ -42,7 +42,7 @@ func pinyinContains(text, word string) bool {
 }
 
 func playlistMatch(query, name string) bool {
-	if settingsMatch(query, name) {
+	if strings.Contains(strings.ToLower(name), query) {
 		return true
 	}
 	q := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(query), " ", ""))

@@ -31,7 +31,7 @@ func (a *app) openMVLogin() {
 	a.beginMVLogin()
 }
 
-// openMVLoginInline 在设置页展开登录内容；设置是独立窗口，主窗口的弹窗在那里看不到。
+// 登录表单在当前设置分类内展开，避免同时出现弹窗。
 func (a *app) openMVLoginInline() {
 	a.mvLogin.inline = true
 	a.beginMVLogin()
@@ -221,6 +221,13 @@ func (a *app) saveMVLogin(cookie string, account mv.Account) {
 	a.closeMV()
 }
 
+func (a *app) mvSignOutLabel() string {
+	if a.mvFromPlugin {
+		return T("Stop using plugin login")
+	}
+	return T("Sign Out")
+}
+
 func (a *app) signOutMV() {
 	if a.mvLogin.cancel != nil {
 		a.mvLogin.cancel()
@@ -233,6 +240,7 @@ func (a *app) signOutMV() {
 		// 插件的数据不归 MV 管，只停止复用；记得的选择也一并清掉，
 		// 否则下次启动又会自动读回来。
 		a.mvCredential, a.mvAccount, a.mvFromPlugin = "", "", false
+		a.mvPluginAvailable = true // 再次选择时会重新核对插件的登录状态。
 		a.settings.MVUsePluginLogin = false
 		a.settings.save()
 		a.closeMV()
@@ -280,7 +288,7 @@ func (a *app) mvLoginBody(p palette, closeLabel string, close func()) {
 			ui.Text(T("Bilibili signed in.")).Style(s.FontSize(13), s.TextColor(p.muted))
 		}
 		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
-			pillButton(nil, T("Sign Out"), p.hover.Over(p.bg), p.text).Key("mv-login-out").OnClick(func() {
+			pillButton(nil, a.mvSignOutLabel(), p.hover.Over(p.bg), p.text).Key("mv-login-out").OnClick(func() {
 				a.signOutMV()
 			})
 			pillButton(nil, closeLabel, p.hover.Over(p.bg), p.text).Key("mv-login-close").OnClick(func() {

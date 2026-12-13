@@ -281,7 +281,7 @@ func (a *app) mvDialogView() {
 							label = Tf("Signed in as %s", a.mvAccount)
 						}
 						ui.Text(label).Style(style.FontSize(11), style.TextColor(p.muted), style.SingleLine(true))
-						pillButton(nil, T("Sign Out"), p.hover.Over(p.bg), p.text).Key("mv-login-out").OnClick(func() {
+						pillButton(nil, a.mvSignOutLabel(), p.hover.Over(p.bg), p.text).Key("mv-login-out").OnClick(func() {
 							a.signOutMV()
 						})
 					} else {

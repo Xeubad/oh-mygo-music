@@ -55,7 +55,7 @@ func (a *app) uploadCard(u *videoUpload) {
 		}
 		a.backgroundTaskMore(task, []backgroundTaskAction{
 			{label: T("Show in Folder"), run: task.open},
-			{label: T("Accounts & Upload"), run: a.openUploadSettings},
+			{label: T("Publishing Settings"), run: a.openUploadSettings},
 		})
 	})
 }

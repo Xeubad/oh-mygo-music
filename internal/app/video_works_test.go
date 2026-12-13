@@ -220,7 +220,7 @@ func TestVideoWorkPublicConfirmation(t *testing.T) {
 		t.Fatal("取消确认改变了投稿状态")
 	}
 	click(label)
-	click(T("Accounts & Upload"))
+	click(T("Publishing Settings"))
 	if a.uploadAsk != nil || a.route.page != pageSettings || a.settingsPage != "upload" {
 		t.Fatal("upload confirmation blocked the settings page")
 	}

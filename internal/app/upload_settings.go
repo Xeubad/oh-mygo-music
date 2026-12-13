@@ -171,7 +171,7 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 	settingsHeading(block, T("Upload Accounts"), iconSettings)
 	for _, platform := range uploadPlatforms {
 		acc := a.uploadAccount(platform.id)
-		row(T(platform.name), a.uploadAccountStatus(platform.id, acc), func() {
+		row(Tf("%s publishing account", T(platform.name)), a.uploadAccountStatus(platform.id, acc), func() {
 			ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 				ui.Button(T("Check")).Key("upload-check-" + platform.id).Disabled(acc.checking).OnClick(func() {
 					a.checkUploadAccount(platform.id)
