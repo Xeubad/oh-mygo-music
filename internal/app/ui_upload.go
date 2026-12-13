@@ -29,11 +29,13 @@ func (a *app) uploadAskDialog() {
 	}
 	p := a.pal
 	changed := ui.NewSignal(0)
+	agree := ui.NewSignal(false)
 	scroll := ui.NewScrollState()
 	c := ui.Current()
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		ui.Dynamic(func() {
 			changed.Get()
+			agreed := agree.Get()
 			a.settingsRev.Get()
 			sz := c.Size().Get()
 			width, height := sz.Width, sz.Height
@@ -42,6 +44,9 @@ func (a *app) uploadAskDialog() {
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Review public posts")).Style(s.FontSize(18), s.FontWeight(700), s.Grow(1))
 				ui.Button(T("Accounts & Upload")).Key("presets").Style(s.FontSize(12)).OnClick(func() {
+					// 设置现已在主窗口内，离开预览即撤销本次公开确认。
+					open.Set(false)
+					a.uploadAsk = nil
 					a.openUploadSettings()
 				})
 			})
@@ -66,8 +71,12 @@ func (a *app) uploadAskDialog() {
 				ui.Text(T("Choose where to publish")).Style(s.FontSize(13), s.TextColor(p.muted))
 			} else {
 				posts := a.uploadPostsFor(ask.track, ask.targets)
+				if ask.post != nil {
+					posts[ask.targets[0]] = ask.post.fields()
+					ui.Text(ask.version).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
+				}
 				// 预设可能有多行简介，固定底部操作并让正文单独滚动。
-				ui.ScrollView().Key("preview").TrackScroll(scroll).Style(s.MaxHeight(max(86, height-270))).Children(func() {
+				ui.ScrollView().Key("preview").TrackScroll(scroll).Style(s.MaxHeight(max(86, height-330))).Children(func() {
 					ui.Column().Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
 						for _, id := range ask.targets {
 							fields := posts[id]
@@ -78,6 +87,14 @@ func (a *app) uploadAskDialog() {
 								ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 									ui.Text(T(platformName(id))).Style(s.FontSize(13), s.FontWeight(600))
 									ui.Text(a.uploadAccountStatus(id, a.uploadAccount(id))).Style(s.FontSize(11.5), s.TextColor(p.muted))
+									if ask.post != nil {
+										ui.Spacer()
+										for _, platform := range uploadPlatforms {
+											if platform.id == id {
+												ui.Button(T("Creator Center")).Style(s.FontSize(12)).OnClick(func() { a.openCreatorPage(platform, platform.manageURL) })
+											}
+										}
+									}
 								})
 								if strings.TrimSpace(fields.title) == "" {
 									ui.Text(T("Set a title in Accounts & Upload")).Style(s.FontSize(13), s.TextColor(p.accent))
@@ -95,9 +112,9 @@ func (a *app) uploadAskDialog() {
 					})
 				})
 			}
-			if ask.canRemember {
-				remember := ui.NewSignal(ask.remember)
-				ui.Checkbox(remember, T("Don't ask again")).Key("upload-ask-remember").Style(s.FontSize(12.5)).OnChange(func() { ask.remember = remember.Peek() })
+			if ask.post != nil {
+				ui.Checkbox(agree, T("I checked the account, video, cover and attribution")).Key("upload-agree")
+				valid = valid && agreed
 			}
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				ui.Button(T("Cancel")).Key("upload-ask-cancel").OnClick(func() {
@@ -105,7 +122,7 @@ func (a *app) uploadAskDialog() {
 				})
 				ui.Box().Style(s.Grow(1))
 				label := T("Publish publicly")
-				if ask.upload == nil {
+				if ask.upload == nil && ask.post == nil {
 					label = T("Export and publish")
 					ui.Button(T("Export only")).Key("export-only").OnClick(func() {
 						ask.run(nil)
@@ -118,10 +135,6 @@ func (a *app) uploadAskDialog() {
 						return
 					}
 					open.Set(false)
-					if ask.remember {
-						a.settings.UploadSkipPublicConfirm = true
-						a.changed()
-					}
 					ask.run(ask.targets)
 				})
 			})

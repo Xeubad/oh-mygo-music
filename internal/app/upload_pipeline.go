@@ -43,6 +43,7 @@ func (r *uploadResult) retryable() bool {
 
 // 任务卡拥有导出文件和平台结果。窗口、定时器和录制用的大块数据不跟随卡片。
 type videoUpload struct {
+	work           *videoWork
 	task           *backgroundTask
 	track          music.Track
 	video          string
@@ -67,7 +68,11 @@ func (a *app) attachVideoUpload(task *backgroundTask, tr music.Track, path strin
 
 func (u *videoUpload) canUpload() bool {
 	for _, p := range uploadPlatforms {
-		if r := u.results[p.id]; r == nil || r.retryable() {
+		r := u.results[p.id]
+		if u.work != nil {
+			r = u.work.Results[p.id]
+		}
+		if r == nil || r.retryable() {
 			return true
 		}
 	}
@@ -91,7 +96,15 @@ func (a *app) queueUpload(u *videoUpload, targets []string, fields map[string]up
 		if r := u.results[p.id]; r != nil && !r.retryable() {
 			continue
 		}
+		if u.work != nil {
+			if existing := u.work.Results[p.id]; existing != nil && !existing.retryable() {
+				continue
+			}
+		}
 		u.results[p.id] = &uploadResult{State: uploadQueued, Title: fields[p.id].title}
+		if u.work != nil {
+			u.work.Results[p.id] = u.results[p.id]
+		}
 		queued = true
 	}
 	if !queued {
@@ -103,7 +116,7 @@ func (a *app) queueUpload(u *videoUpload, targets []string, fields map[string]up
 	task.retry, task.failureAction, task.progress = nil, nil, nil
 	task.cancel = func() { a.cancelUpload(u) }
 	a.uploadQueue = append(a.uploadQueue, u)
-	a.saveUploads()
+	a.saveUploadState(u)
 	if len(a.uploadQueue) == 1 {
 		a.nextUpload(u)
 	}
@@ -175,7 +188,7 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 			if step == upload.DefaultCover {
 				r.DefaultCover = true
 			}
-			if step == upload.Submitting && !a.saveUploads() {
+			if step == upload.Submitting && !a.saveUploadState(u) {
 				r.Step = previous
 				ack <- errUploadCheckpoint
 				return
@@ -224,7 +237,7 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		} else if err == nil {
 			a.setUploadSignedIn(id, true)
 		}
-		a.saveUploads()
+		a.saveUploadState(u)
 		a.nextUpload(u)
 	})
 }
@@ -236,7 +249,7 @@ func (a *app) finishUpload(u *videoUpload) {
 	}
 	u.posts = nil
 	a.setUploadOutcome(u)
-	a.saveUploads()
+	a.saveUploadState(u)
 	if idx == 0 && len(a.uploadQueue) > 0 {
 		a.nextUpload(a.uploadQueue[0])
 	}

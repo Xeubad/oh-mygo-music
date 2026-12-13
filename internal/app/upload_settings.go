@@ -186,13 +186,6 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 		})
 	}
 	settingsHeading(block, T("Publishing"), iconQueue)
-	row(T("Ask Before Publishing Publicly"), T("Preview each post before export. Manual uploads and retries always ask."), func() {
-		ask := ui.NewSignal(!a.settings.UploadSkipPublicConfirm)
-		ui.Switch(ask, "").Label(T("Ask Before Publishing Publicly")).Key("upload-ask-public").OnChange(func() {
-			a.settings.UploadSkipPublicConfirm = !ask.Peek()
-			a.changed()
-		})
-	})
 	row(T("Show upload window"), T("Watch the platform page during submission. It closes when the attempt ends."), func() {
 		switchSetting(&a.settings.UploadShowWindow, "", a.changed).Label(T("Show upload window")).Key("upload-visible")
 	})

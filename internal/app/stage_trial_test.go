@@ -53,6 +53,28 @@ func TestStageTrialApplyAndDiscard(t *testing.T) {
 	}
 }
 
+// 从试用面板进入制作页时，必须在收起面板前把当前画面交给作品，不改听歌设置。
+func TestStageTrialOpensVideoEditor(t *testing.T) {
+	a, tt, _ := playingApp()
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Advance(time.Second)
+	for _, label := range []string{"Stage Style", "Hanabi", "Create Video"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if a.nowPlaying.Get() || a.route.page != pageVideoEditor || len(a.videoWorks) != 1 {
+		t.Fatalf("expected editor, got %v", a.route)
+	}
+	if a.stageVideoDraft.style != "hanabi" || a.videoWorks[0].draft(true).style != "hanabi" || a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
+		t.Fatal("trial did not stay exclusive to the video project")
+	}
+}
+
 // 切歌后旧草稿不能影响新歌或写入新歌设置。
 func TestStageTrialDoesNotCrossSongs(t *testing.T) {
 	a := newTestApp()

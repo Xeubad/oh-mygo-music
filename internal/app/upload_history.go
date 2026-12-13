@@ -30,7 +30,7 @@ func (a *app) saveUploads() bool {
 	pending := []pendingUpload{}
 	for _, task := range a.backgroundTasks {
 		u := task.upload
-		if u == nil || task.removed || len(u.results) == 0 || task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled {
+		if u == nil || u.work != nil || task.removed || len(u.results) == 0 || task.state == backgroundTaskSucceeded || task.state == backgroundTaskCanceled {
 			continue
 		}
 		pending = append(pending, pendingUpload{Video: u.video, Size: u.size, Modified: u.modified,
@@ -74,17 +74,9 @@ func (a *app) restoreUploads(path string) {
 				continue
 			}
 			results[p.id] = r
-			if r.State == uploadConfirmed {
-				continue
-			}
-			incomplete = true
-			switch {
-			case r.State == uploadUncertain || r.Step == upload.Submitting || r.Step == upload.Verifying:
-				r.State = uploadUncertain
-			case r.State == uploadQueued || r.State == uploadActive || r.retryable():
-				r.State, r.problem = uploadFailed, errUploadInterrupted
-			default:
-				r.State = uploadUncertain
+			restoreUploadResult(r)
+			if r.State != uploadConfirmed {
+				incomplete = true
 			}
 		}
 		if !incomplete {
@@ -99,4 +91,26 @@ func (a *app) restoreUploads(path string) {
 		u.results, u.size, u.modified = results, record.Size, record.Modified
 		a.setUploadOutcome(u)
 	}
+}
+
+// 作品与旧任务使用相同的恢复边界，提交后没有明确回执只能先核对。
+func restoreUploadResult(r *uploadResult) {
+	switch {
+	case r.State == uploadConfirmed:
+		return
+	case r.State == uploadUncertain || r.Step == upload.Submitting || r.Step == upload.Verifying:
+		r.State = uploadUncertain
+	case r.State == uploadQueued || r.State == uploadActive || r.retryable():
+		r.State, r.problem = uploadFailed, errUploadInterrupted
+	default:
+		r.State = uploadUncertain
+	}
+}
+
+// 每次提交只依赖一份磁盘记录，删除任务卡不能解锁作品上的平台。
+func (a *app) saveUploadState(u *videoUpload) bool {
+	if u.work != nil {
+		return a.saveVideoWorks()
+	}
+	return a.saveUploads()
 }

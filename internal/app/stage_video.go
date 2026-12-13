@@ -42,19 +42,24 @@ type stageVideoOptions struct {
 	targets []string
 	posts   map[string]uploadPostFields // 保存确认时的标题和署名，避免录制期间被设置页修改。
 	// portrait 为真时输出竖屏 9:16：舞台仍按横屏渲染，编码时上下补虚化背景。
-	portrait bool
+	portrait           bool
+	clipStart, clipEnd time.Duration
+	coverAt            time.Duration
+	cover              string
+	work               *videoWork
 }
 
 // stageVideoLook 是导出启动时固定的舞台外观：之后舞台怎么改都不影响这次
 // 导出。参数与配色都和主舞台同一套。
 type stageVideoLook struct {
-	style, bg, url      string
-	language, intensity string
-	fontScale           float32
-	tuning, bgTuning    string
-	seed                string
-	entry               songStagePalette
-	light               bool
+	Style, Background        string
+	FontScale                float32
+	Tuning, BackgroundTuning string
+	Seed                     string
+	Entry                    songStagePalette
+	Light                    bool
+	// 网页地址可能含有临时凭证，不随作品落盘。语言和强度由各版单独保存。
+	url, language, intensity string
 }
 
 // stageVideoJob 是一次后台舞台视频导出。它有自己的隐藏窗口、协议令牌和
@@ -120,6 +125,9 @@ func stageVideoToken() (string, error) {
 func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVideoOptions) (*stageVideoJob, error) {
 	if a.stageVideo != nil {
 		return nil, errors.New("stage video export is already running")
+	}
+	if tr.Source != "" && a.libOf(tr.Source) == nil {
+		return nil, errors.New("stage video source unavailable")
 	}
 	if !mygo.WebViewAvailable() {
 		return nil, errors.New("the stage renderer is unavailable")
@@ -285,7 +293,7 @@ func (a *app) stageVideoTrack(tr *music.Track) *music.Track {
 // 确认保存位置、等待编码器或重试期间切歌，都不能改变已选的试用画面。
 func (a *app) stageVideoLookFor(tr music.Track, options stageVideoOptions) stageVideoLook {
 	look := options.snapshot
-	if look.style == "" {
+	if look.Style == "" {
 		track := a.stageVideoTrack(&tr)
 		song := a.stageSong(track)
 		current := a.stageLookFor(track)
@@ -297,20 +305,21 @@ func (a *app) stageVideoLookFor(tr music.Track, options stageVideoOptions) stage
 		if seed == "" {
 			seed = tr.Name + "|" + tr.ArtistNames()
 		}
+		entry.Tunings = nil
 		look = stageVideoLook{
-			style: current.Style, bg: current.Background, url: a.stageBackgroundURL(song),
-			fontScale: current.FontScale, seed: seed, entry: entry, light: stageWebLight(current.Style, a.pal.dark),
-			tuning: string(a.stageTuning(current, current.Style)), bgTuning: string(a.stageTuning(current, "bg:"+current.Background)),
+			Style: current.Style, Background: current.Background, url: a.stageBackgroundURL(song),
+			FontScale: current.FontScale, Seed: seed, Entry: entry, Light: stageWebLight(current.Style, a.pal.dark),
+			Tuning: string(a.stageTuning(current, current.Style)), BackgroundTuning: string(a.stageTuning(current, "bg:"+current.Background)),
 		}
 	}
 	// 导出面板另选了样式或背景时，只替换该项的参数。
-	if options.style != "" && options.style != look.style {
-		look.style, look.light = options.style, stageWebLight(options.style, a.pal.dark)
-		look.tuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), options.style))
+	if options.style != "" && options.style != look.Style {
+		look.Style, look.Light = options.style, stageWebLight(options.style, a.pal.dark)
+		look.Tuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), options.style))
 	}
-	if options.bg != "" && options.bg != look.bg {
-		look.bg = options.bg
-		look.bgTuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), "bg:"+options.bg))
+	if options.bg != "" && options.bg != look.Background {
+		look.Background = options.bg
+		look.BackgroundTuning = string(a.stageTuning(a.stageLookFor(a.stageVideoTrack(&tr)), "bg:"+options.bg))
 	}
 	look.language, look.intensity = options.language, options.intensity
 	return look
@@ -327,23 +336,23 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 	}
 	lines = a.stageLyricsWith(&tr, lines, look.language)
 	key := stageWebKey{
-		style: look.style, bg: look.bg, url: look.url,
+		style: look.Style, bg: look.Background, url: look.url,
 		language: look.language, intensity: look.intensity,
-		tuning: look.tuning, bgTuning: look.bgTuning, locale: i18n.Language(),
-		theme: look.entry.Theme, colors: look.entry.Colors, loaded: loaded,
+		tuning: look.Tuning, bgTuning: look.BackgroundTuning, locale: i18n.Language(),
+		theme: look.Entry.Theme, colors: look.Entry.Colors, loaded: loaded,
 		duration: tr.Length(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name,
-		fontScale: look.fontScale, light: look.light,
+		fontScale: look.FontScale, light: look.Light,
 	}
 	cover := ""
 	if len(job.cover) > 0 {
 		cover = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(job.cover)
 	}
 	scene := map[string]any{
-		"epoch": job.epoch, "seed": look.seed, "mode": look.style, "bg": look.bg,
+		"epoch": job.epoch, "seed": look.Seed, "mode": look.Style, "bg": look.Background,
 		"url": key.url, "lang": key.locale, "cover": cover,
 		"title": key.title, "artist": key.artist, "album": key.album,
 		"duration": key.duration.Seconds(), "reduced": false,
-		"theme": a.webStageTheme(key, look.entry), "light": key.light,
+		"theme": a.webStageTheme(key, look.Entry), "light": key.light,
 		"subtitle": key.language == "", "fontScale": key.fontScale, "loading": !loaded,
 		"controls": false, "awaitingFirstFrame": true, "settings": false,
 		"settingsAccent": stageCSSColor(a.pal.accent),
@@ -391,10 +400,11 @@ func (a *app) pushStageVideoScene(job *stageVideoJob) {
 
 // 导出页保持动画运行，但令 Rate 为零，只按成片帧号推进。准备、分析和编码等待都不计入歌词与节拍时间。
 func (job *stageVideoJob) frameClock(frame int) stageWebClock {
-	pos := float64(frame) / stageVideoFPS
+	pos := job.options.clipStart.Seconds() + float64(frame)/stageVideoFPS
 	clock := stageWebClock{Epoch: job.epoch, Pos: pos, Media: pos, Playing: true}
-	if frame < len(job.levels) {
-		clock.Levels = job.levels[frame][:]
+	levelFrame := frame + int(job.options.clipStart.Seconds()*stageVideoFPS)
+	if levelFrame >= 0 && levelFrame < len(job.levels) {
+		clock.Levels = job.levels[levelFrame][:]
 	}
 	return clock
 }
@@ -492,7 +502,7 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 			lines, loaded = lyrics.FromSource(answer), true
 		}
 	}
-	cover := a.loadStageVideoCover(ctx, job.track)
+	cover := a.loadStageVideoCover(ctx, job.track, job.options.work)
 	wg.Wait()
 	a.post(func() {
 		if a.stageVideo != job {
@@ -502,6 +512,9 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 		job.dir = dir
 		job.audioPath = audioPath
 		job.levels, job.cover = levels, cover
+		if w := job.options.work; w != nil {
+			a.saveVideoAlbum(w, cover)
+		}
 		job.ffmpegPath = ffmpegPath
 		// 当前播放歌的歌词已经在启动时快照过，不能用准备阶段取回的空值覆盖。
 		if !job.linesLoaded && loaded {
@@ -517,12 +530,26 @@ func (a *app) prepareStageVideo(job *stageVideoJob, canLyrics bool) {
 }
 
 // loadStageVideoCover 取封面的小图给舞台；失败不阻止导出，页面会退回默认配色。
-func (a *app) loadStageVideoCover(ctx context.Context, track music.Track) []byte {
+func (a *app) loadStageVideoCover(ctx context.Context, track music.Track, work *videoWork) []byte {
 	address := track.Album.ImageURL
 	if address == "" {
 		return nil
 	}
-	data, err := music.FetchImageContext(ctx, address, 8<<20)
+	var data []byte
+	var err error
+	if path, ok := music.PathOf(address); ok {
+		// 只信任作品自己保存的封面，不把音源提供的任意本地路径送进成片。
+		if work == nil || a.videoWorkPath == "" || filepath.Clean(path) != filepath.Clean(a.videoAlbumPath(work)) {
+			return nil
+		}
+		info, statErr := os.Stat(path)
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
+			return nil
+		}
+		data, err = os.ReadFile(path)
+	} else {
+		data, err = music.FetchImageContext(ctx, music.SizedImage(address, 640), 8<<20)
+	}
 	if err != nil {
 		return nil
 	}
@@ -619,12 +646,21 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 		a.finishStageVideoRecording(job, errors.New("the video encoder is unavailable"))
 		return
 	}
-	encoder, err := stagevideo.StartEncoder(job.ctx, job.ffmpegPath, job.audioPath, job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames())
+	end := job.options.clipEnd
+	if end == 0 {
+		end = job.duration
+	}
+	if job.options.clipStart < 0 || end <= job.options.clipStart || end > job.duration {
+		a.finishStageVideoRecording(job, errors.New("invalid stage video time range"))
+		return
+	}
+	clipDuration := end - job.options.clipStart
+	encoder, err := stagevideo.StartEncoderRange(job.ctx, job.ffmpegPath, job.audioPath, job.outputPath, job.outWidth, job.outHeight, stageVideoFPS, job.track.Name, job.track.ArtistNames(), job.options.clipStart, clipDuration)
 	if err != nil {
 		a.finishStageVideoRecording(job, err)
 		return
 	}
-	sampler := stagevideo.NewSampler(stageVideoFPS, job.duration, encoder.Write)
+	sampler := stagevideo.NewSampler(stageVideoFPS, clipDuration, encoder.Write)
 	job.recording = true
 	if err := job.win.StartScreencast(85, job.width, job.height, func(jpeg []byte) {
 		sampler.Push(jpeg, 0)
@@ -651,11 +687,13 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 			if done == total {
 				job.task.progress = nil
 				job.task.status = T("Saving video…")
+				bump(a.tasksRev)
 				return
 			}
 			value := float64(done) / float64(total)
 			job.task.progress = &value
 			job.task.status = Tf("Recording %d%%", done*100/total)
+			bump(a.tasksRev)
 		})
 	}
 	win := job.win
@@ -670,7 +708,27 @@ func (a *app) startStageVideoRecording(job *stageVideoJob) {
 		} else if closeErr := encoder.Close(); closeErr != nil {
 			runErr = closeErr
 		}
-		a.post(func() { a.finishStageVideoRecording(job, runErr) })
+		// 截帧与录制共用取消信号。成片已经写入成功，封面失败不能把它报成导出失败。
+		cover := job.cover
+		if runErr == nil && job.options.work != nil && job.options.cover != "album" {
+			var coverErr error
+			if job.options.cover == "frame" {
+				at := job.options.coverAt - job.options.clipStart
+				cover, coverErr = stagevideo.CoverFrameAt(job.ctx, job.ffmpegPath, job.outputPath, at)
+			} else {
+				cover, coverErr = stagevideo.CoverFrame(job.ctx, job.ffmpegPath, job.outputPath)
+			}
+			if coverErr != nil {
+				log.Printf("stage video: cover: %v", coverErr)
+			}
+		}
+		a.post(func() {
+			if a.stageVideo != job {
+				return
+			}
+			job.cover = cover
+			a.finishStageVideoRecording(job, runErr)
+		})
 	}()
 }
 
@@ -696,6 +754,7 @@ func (a *app) finishStageVideoRecording(job *stageVideoJob, err error) {
 	// 导出结束就把隐藏窗口和槽位放掉，否则之后再导出会一直说「已有一个律动
 	// 视频正在导出」，重试也一样被挡住。上传不碰窗口，停在这里不影响它。
 	a.stopStageVideo(job)
+	a.startNextStageVideo()
 }
 
 // saveStageVideoAs 可被测试替换，避免真的弹保存对话框。
@@ -712,10 +771,20 @@ var saveStageVideoAs = func(a *app, name, directory string) (string, error) {
 }
 
 // pickStageVideoOutput 让听众选保存位置，并记住这次选的目录。
-func (a *app) pickStageVideoOutput(track music.Track) (string, error) {
-	path, err := saveStageVideoAs(a, songFileName(&track, "mp4"), a.settings.StageVideoDirectory)
+func (a *app) pickStageVideoOutput(track music.Track, shape string) (string, error) {
+	name := songFileName(&track, "mp4")
+	if shape != "" {
+		name = strings.TrimSuffix(name, ".mp4") + " - " + shape + ".mp4"
+	}
+	path, err := saveStageVideoAs(a, name, a.settings.StageVideoDirectory)
 	if err != nil || path == "" {
 		return path, err
+	}
+	if filepath.Ext(path) == "" {
+		path += ".mp4"
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".mp4") {
+		return "", errors.New("expected an MP4 file")
 	}
 	a.settings.StageVideoDirectory = filepath.Dir(path)
 	if saveErr := a.settings.save(); saveErr != nil {

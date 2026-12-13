@@ -94,7 +94,7 @@ func (a *app) mainView() {
 					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Stretch)).Children(func() {
 						ui.Show(func() bool {
 							a.pageRev.Get()
-							return !a.inSettings()
+							return !a.inSettings() && a.route.page != pageVideoEditor && a.route.page != pageVideoPublish
 						}, func() {
 							side := ui.Column().Key("sidebar").Style(s.Width(sidebarWidth), s.Margin(0, 0, playerBarHeight, 0), s.NoShrink(true), s.Overflow(s.Clip))
 							if !mode.vibrancy {
@@ -143,9 +143,8 @@ func (a *app) mainView() {
 	a.mvLoginDialog()
 	a.deletePlaylistDialog()
 	a.stagePanel()
-	// 导出、下载编码器和公开确认共用一个切换点，任务进度不能重置弹窗内的选择。
+	// 任务进度不能重置编码器下载或公开投稿的确认。
 	ui.DynamicOn(a.exportRev.Get, func(int) {
-		a.stageVideoDialog()
 		a.stageVideoDownloadDialog()
 		a.uploadAskDialog()
 	})
@@ -426,6 +425,7 @@ func (a *app) sidebar() {
 			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
 				OnClick(func() { a.open(route{page: pageDownloads}) }).
 				Children(func() { ui.Dynamic(a.downloadIndicator) })
+			a.navItem(iconVideo, T("Video Projects"), route{page: pageVideoWorks})
 			if len(a.roamSources()) > 0 {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
@@ -451,6 +451,9 @@ func (a *app) sidebar() {
 
 func (a *app) navItem(icon *ui.SVG, label string, r route) {
 	selected := a.route.page == r.page && a.route.id == r.id
+	if r.page == pageVideoWorks && (a.route.page == pageVideoEditor || a.route.page == pageVideoPublish) {
+		selected = true
+	}
 	a.navButton(icon, label, selected).OnClick(func() { a.open(r) })
 }
 
@@ -642,6 +645,12 @@ func (a *app) content() {
 		a.playStatsPage()
 	case pageStatsRecap:
 		a.statsRecapPage()
+	case pageVideoWorks:
+		a.videoWorksPage()
+	case pageVideoEditor:
+		a.videoEditorPage()
+	case pageVideoPublish:
+		a.videoPublishPage()
 	}
 	// 从队列的「播放自」回来：列表已经建好，滚到当前歌。
 	if loc := a.locate; loc != nil && loc.r == a.route {

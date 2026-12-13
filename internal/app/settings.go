@@ -123,11 +123,10 @@ type settings struct {
 	CardTemplate            string          `json:"cardTemplate,omitempty"`
 	CardSquare              bool            `json:"cardSquare,omitempty"`
 	CardDirectory           string          `json:"cardDirectory,omitempty"`
-	// UploadTargets 记住上次勾选的投稿平台（逗号分隔），导出面板据此预选。
-	UploadTargets string `json:"uploadTargets,omitempty"`
-	// UploadSkipPublicConfirm 关掉后不再每次公开投稿前确认；默认每次先问。
-	UploadSkipPublicConfirm bool `json:"uploadSkipPublicConfirm,omitempty"`
-	UploadShowWindow        bool `json:"uploadShowWindow,omitempty"`
+	// 旧版平台与免确认设置仅保留兼容，不能授权公开投稿。
+	UploadTargets           string `json:"uploadTargets,omitempty"`
+	UploadSkipPublicConfirm bool   `json:"uploadSkipPublicConfirm,omitempty"`
+	UploadShowWindow        bool   `json:"uploadShowWindow,omitempty"`
 	// UploadPresets 是各平台的投稿预设，按平台 id 存。
 	UploadPresets map[string]*uploadPreset `json:"uploadPresets,omitempty"`
 	// UploadSignedIn 记录上次检查到的平台登录态，只用于设置页显示。

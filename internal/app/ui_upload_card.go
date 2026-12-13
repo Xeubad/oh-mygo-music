@@ -119,7 +119,7 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 // 结果未知时必须先由用户核对。即使确认平台没有收到，也只解锁重试，不在这里投稿。
 func (a *app) resolveUpload(u *videoUpload, id string, found bool) {
 	task, r := u.task, u.results[id]
-	if task.removed || task.state == backgroundTaskRunning || r == nil || r.State != uploadUncertain {
+	if task.removed || task.state == backgroundTaskRunning || r == nil || r.State != uploadUncertain || u.work != nil && u.work.Results[id] != r {
 		return
 	}
 	r.Step = ""
@@ -130,7 +130,7 @@ func (a *app) resolveUpload(u *videoUpload, id string, found bool) {
 	}
 	task.state = backgroundTaskRunning
 	a.setUploadOutcome(u)
-	if !a.saveUploads() {
+	if !a.saveUploadState(u) {
 		a.toast = T("Cannot save progress · check disk space")
 	}
 }

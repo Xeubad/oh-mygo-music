@@ -11,13 +11,13 @@ import (
 
 // uploadAsk 是一次等用户确认公开投稿的上传；确认后才真正开始。
 type uploadAsk struct {
-	track       music.Track
-	targets     []string
-	canRemember bool
-	remember    bool
-	review      *uploadPlatform
-	upload      *videoUpload
-	run         func(targets []string)
+	track   music.Track
+	targets []string
+	post    *videoWorkPost
+	version string
+	review  *uploadPlatform
+	upload  *videoUpload
+	run     func(targets []string)
 }
 
 // uploadPreset 是一个平台写死在设置里的投稿预设：标题模板、简介、标签。
@@ -98,23 +98,6 @@ type uploadPostFields struct {
 	tags        []string
 }
 
-// uploadTargets 读出上次勾选的平台；没记录时退回已登录的平台。
-func (a *app) uploadTargets() []string {
-	stored := strings.TrimSpace(a.settings.UploadTargets)
-	// 「none」表示用户明确选了不投稿，和从未选过区分开。
-	if stored == "none" {
-		return nil
-	}
-	selected := strings.Split(stored, ",")
-	var ids []string
-	for _, platform := range uploadPlatforms {
-		if stored != "" && slices.Contains(selected, platform.id) || stored == "" && a.settings.UploadSignedIn[platform.id] {
-			ids = append(ids, platform.id)
-		}
-	}
-	return ids
-}
-
 // uploadTargetChosen 报告某个平台在这轮导出里是否被勾选。
 func uploadTargetChosen(ids []string, id string) bool {
 	for _, have := range ids {
@@ -138,18 +121,6 @@ func toggleUploadTarget(ids []string, id string) []string {
 		}
 	}
 	return out
-}
-
-func (a *app) setUploadTargets(ids []string) {
-	value := strings.Join(ids, ",")
-	if value == "" {
-		value = "none"
-	}
-	if a.settings.UploadTargets == value {
-		return
-	}
-	a.settings.UploadTargets = value
-	a.changed()
 }
 
 // uploadHeadful 报告是否显示投稿窗口。调试自动化时设 MYGO_UPLOAD_HEADFUL=1，
@@ -183,6 +154,10 @@ func platformNames(ids []string) string {
 // 补投和失败重试都明确选择平台。已提交或待核对的目标不能再次提交。
 func (a *app) requestStageVideoUpload(u *videoUpload) {
 	if u.task.removed || u.task.state == backgroundTaskRunning || a.uploadAsk != nil {
+		return
+	}
+	if u.work != nil {
+		a.openVideoPublish(u.work)
 		return
 	}
 	var targets []string

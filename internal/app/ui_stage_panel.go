@@ -98,6 +98,11 @@ func (a *app) stagePanel() {
 						a.stageOption(label, func() bool { return tab.Get() == i }).OnClick(func() { tab.Set(i) })
 					}
 					ui.Spacer()
+					iconButton(iconVideo, 16, p.text, T("Create Video")).Tooltip(T("Create Video")).OnClick(func() {
+						if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
+							a.openStageVideoExport(*tr)
+						}
+					})
 					iconButton(iconX, 16, p.muted, T("Discard trial")).Tooltip(T("Discard trial")).OnClick(func() { a.stagePanelOpen.Set(false) })
 				})
 				ui.DynamicOn(tab.Get, func(current int) {

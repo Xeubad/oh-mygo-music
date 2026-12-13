@@ -153,6 +153,7 @@ func (a *app) stopBackgroundTasks() {
 	a.downloads.history = false
 	// 退出后不再启动下一项，磁盘保留最后一次提交前的记录。
 	a.uploadQueue = nil
+	a.stageVideoQueue, a.stageVideoDownload = nil, nil
 	a.downloads.pending = nil
 	for _, task := range a.backgroundTasks {
 		task.removed = true

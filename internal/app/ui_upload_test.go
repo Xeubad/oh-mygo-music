@@ -14,7 +14,7 @@ import (
 	"mygo-music/internal/upload"
 )
 
-// 在公开确认页改成仅导出，不能夹带平台、预设或顺手关掉下次确认。
+// 旧版记住的平台和免确认设置不能让制作页在本地导出后自动投稿。
 func TestUploadConfirmExportOnly(t *testing.T) {
 	a := newTestApp()
 	previousSave, previousStart, previousFind := saveStageVideoAs, startStageVideoFunc, findStageVideoFFmpeg
@@ -29,17 +29,17 @@ func TestUploadConfirmExportOnly(t *testing.T) {
 		return &stageVideoJob{track: tr, outputPath: path, options: options, recordDone: make(chan struct{})}, nil
 	}
 	a.settings.UploadTargets = "bilibili,douyin"
+	a.settings.UploadSkipPublicConfirm = true
 	a.openStageVideoExport(stageVideoTestTrack())
 	tt := ui.NewTester(a.view, 960, 680)
 	settled(tt)
-	for _, label := range []string{T("Continue"), T("Don't ask again"), T("Export only")} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		settled(tt)
+	if err := tt.Click(Tf("Export %s", videoShape(false))); err != nil {
+		t.Fatal(err)
 	}
-	if a.uploadAsk != nil || len(a.backgroundTasks) != 1 || len(started.targets) != 0 || len(started.posts) != 0 || a.settings.UploadSkipPublicConfirm || a.settings.UploadTargets != "none" {
-		t.Fatal("local export still scheduled a public post or changed the confirmation preference")
+	settled(tt)
+	a.finishStageVideoRecording(a.stageVideo, nil)
+	if a.uploadAsk != nil || len(a.backgroundTasks) != 1 || len(started.targets) != 0 || len(started.posts) != 0 || len(a.uploadQueue) != 0 || len(a.backgroundTasks[0].upload.results) != 0 {
+		t.Fatal("本地导出继承了公开投稿目标")
 	}
 }
 
@@ -154,7 +154,10 @@ func TestUploadPipelineFrames(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 760)
 	a.openStageVideoExport(tracks[0])
 	frame("export", tt)
-	a.beginStageVideoExport(a.stageVideoDraft)
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, false)
+	a.openVideoPublish(w)
+	a.confirmVideoWorkUpload(w, uploadPlatforms[0])
 	frame("confirm", tt)
 	frame("confirm-small", ui.NewTester(a.view, 740, 480))
 	a.uploadAsk = nil

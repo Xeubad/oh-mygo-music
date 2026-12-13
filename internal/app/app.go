@@ -284,6 +284,9 @@ const (
 	pagePlugins    // 音源列表、详情与添加页
 	pagePlayStats  // 本机听歌统计，与来源无关
 	pageStatsRecap // 年度/周期回顾，独立深色故事页
+	pageVideoWorks
+	pageVideoEditor
+	pageVideoPublish
 )
 
 type route struct {
@@ -451,8 +454,12 @@ type app struct {
 	stagePalette    stagePaletteState
 	stageWeb        stageWebHost
 	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	stageVideoQueue []stageVideoPending
 	exportRev       *ui.Signal[int]
 	stageVideoDraft stageVideoDraft
+	videoWorks      []*videoWork
+	videoWorkPath   string
+	nextVideoWork   uint64
 	sharing         *shareDraft
 	queueOpen       *ui.Signal[bool]
 	queueButton     ui.Element
@@ -818,6 +825,7 @@ func Run() error {
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
 		a.restoreUploads(userDataDir("pending-uploads.json"))
+		a.restoreVideoWorks(userDataDir("video-works.json"))
 		a.pl.Changed = func() {
 			// 同步直接操作产生的状态变化，后台回调另由 post 包装同步。
 			a.syncPlayer()
