@@ -18,37 +18,54 @@ type forcedGlass struct {
 	dark bool
 }
 
-// forcedGlassKey 区分按压与悬停动画的键，避免与 MyGo 内部动画串扰。
+// 材质按按钮保留进度，直接读绘制状态，避免覆盖按钮给文字变色绑定的 OnHover。
 type forcedGlassState struct {
 	forcedGlass
-	grow, hover *ui.Animated
+	grow, hover glassTween
 }
 
-func (g forcedGlass) BuildMaterial(e ui.Element) ui.Material {
+func (g forcedGlass) AttachMaterial(ui.Element) ui.Material {
 	if !g.interactive {
 		return g
 	}
-	press, hover := ui.NewSignal(false), ui.NewSignal(false)
-	e.OnPress(press.Set).OnHover(hover.Set)
-	grow := ui.AnimateTo(func() float32 { return b2f(press.Get()) }, ui.Animation{Duration: 150 * time.Millisecond})
-	light := ui.AnimateTo(func() float32 { return b2f(hover.Get()) }, ui.Animation{Duration: 120 * time.Millisecond})
-	ui.Effect(func() { grow.Get(); light.Get(); e.Repaint() })
-	return forcedGlassState{forcedGlass: g, grow: grow, hover: light}
+	return &forcedGlassState{forcedGlass: g}
+}
+
+type glassTween struct {
+	from, value, target float32
+	start               time.Time
+}
+
+func (v *glassTween) step(p *ui.Painter, active bool, duration time.Duration) float32 {
+	now := p.Now()
+	if target := b2f(active); target != v.target {
+		v.from, v.target, v.start = v.value, target, now
+	}
+	elapsed := now.Sub(v.start)
+	if p.Preferences().ReduceMotion || elapsed >= duration {
+		v.value = v.target
+	} else if v.value != v.target {
+		v.value = lerp(v.from, v.target, ui.EaseOut(float32(elapsed)/float32(duration)))
+		p.RepaintNext()
+	}
+	return v.value
 }
 
 func (g forcedGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	g.paint(p, box, radii, 0)
 }
 
-func (g forcedGlassState) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
-	dx, dy := 1.1*g.grow.Peek(), 0.45*g.grow.Peek()
+func (g *forcedGlassState) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	grow := g.grow.step(p, p.Pressed(), 150*time.Millisecond)
+	hover := g.hover.step(p, p.Hovered(), 120*time.Millisecond)
+	dx, dy := 1.1*grow, 0.45*grow
 	box = ui.Rect{X: box.X - dx, Y: box.Y - dy, W: box.W + 2*dx, H: box.H + 2*dy}
 	for i := range radii {
 		if radii[i] > 0 {
 			radii[i] += dy
 		}
 	}
-	g.forcedGlass.paint(p, box, radii, g.hover.Peek())
+	g.forcedGlass.paint(p, box, radii, hover)
 }
 
 // paint 画半透明填充与高光边，透出背后的封面；hover 越高，底和边越亮。

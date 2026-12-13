@@ -24,8 +24,7 @@ func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 	a.npPane.Set(paneStage)
 	settled(tester)
 	for _, label := range []string{"Stage Style", "Stage Language"} {
-		hoverChangesGlass(t, tester, label)
-		pressThenSettle(t, a, tester, label)
+		checkGlassPill(t, a, tester, label, true)
 	}
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("idle stage glass controls requested %d frames per second after hover/press", count)
@@ -40,34 +39,27 @@ func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
-	hoverChangesGlass(t, tester, "Stage Style")
-	pressThenSettle(t, a, tester, "Stage Style")
+	checkGlassPill(t, a, tester, "Stage Style", true)
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("reduced-motion stage glass requested %d frames per second at rest", count)
 	}
 }
 
-// 减少透明度下玻璃走不透明绘制：悬停不再有亮边，但按压仍靠外扩可见。
+// 减少透明度时不依赖悬停亮边，按压仍应有可见反馈，松开后能正常收起。
 func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
 	a.nowPlaying.Set(true)
 	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
-	tester.MoveTo(ui.Point{X: 4, Y: 4})
-	settled(tester)
-	pressThenSettle(t, a, tester, "Stage Style")
+	checkGlassPill(t, a, tester, "Stage Style", false)
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("opaque stage glass requested %d frames per second at rest", count)
 	}
 }
 
-// hoverChangesGlass moves the pointer onto a glass control from rest and checks
-// the material itself responds: efab7b1 replaced the hover colour with a
-// Background that Material paints over, so the glass stopped responding and only
-// the label's own colour changed. The strip compared holds no text, so a pass
-// cannot come from the label turning white.
-func hoverChangesGlass(t *testing.T, tester *ui.Tester, label string) {
+// 曾经只有文字变色，材质没有反馈。只比较没有文字的边缘，按下后还要能打开对应面板。
+func checkGlassPill(t *testing.T, a *app, tester *ui.Tester, label string, checkHover bool) {
 	t.Helper()
 	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
@@ -76,37 +68,34 @@ func hoverChangesGlass(t *testing.T, tester *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("%s glass control was not rendered", label)
 	}
-	tester.MoveTo(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
+	// 悬停后提示和按钮同名，沿用提示出现前的按钮位置按下和松手。
+	center := box.Center()
+	tester.MoveTo(center)
 	settled(tester)
-	// A hover highlight changes much of the strip; a tooltip or a caret moves a
-	// few pixels, so a bare "something changed" would pass without the glass.
-	if changed := changedPixels(rest, tester.Image(), glassOnly(box)); changed < 40 {
-		t.Fatalf("hovering %s changed only %d pixels of glass, so the material did not respond", label, changed)
+	edge := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
+	if changed := changedPixels(rest, tester.Image(), edge); checkHover && changed < 40 {
+		t.Fatalf("hovering %s changed only %d pixels of glass", label, changed)
 	}
-}
-
-// glassOnly is a vertical strip inside a pill's left padding: glass, no glyphs.
-func glassOnly(box ui.Rect) ui.Rect {
-	return ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
-}
-
-// 两个胶囊都能打开各自的界面，退出后材质不再连续请求帧。
-func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
-	t.Helper()
-	box, ok := tester.Find(T(label))
-	if !ok {
-		t.Fatalf("%s glass control was not rendered", label)
+	hover := cloneRGBA(tester.Image())
+	tester.Press(center, 0)
+	tester.Advance(200 * time.Millisecond)
+	if !imagesDifferWithin(hover, tester.Image(), edge) {
+		t.Fatalf("pressing %s did not change its glass edge", label)
 	}
-	tester.MoveTo(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
-	settled(tester)
-	tester.Press(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0)
-	tester.Release(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
-	if label == "Stage Style" {
+	tester.Release(center)
+	switch label {
+	case "Stage Style":
 		if !a.stagePanelOpen.Get() {
 			t.Fatal("style pill did not open the panel")
 		}
 		tester.Key(0, ui.KeyEscape)
-	} else {
+	case "Stage Language":
+		// 律动语言用窗口内菜单，普通歌词显示仍使用系统菜单。
+		if _, ok := tester.Find(T("Original Lyrics")); !ok {
+			t.Fatal("language pill did not open the lyrics menu")
+		}
+		tester.Key(0, ui.KeyEscape)
+	default:
 		if len(tester.Menu()) == 0 {
 			t.Fatalf("pressing %s opened no menu", label)
 		}
@@ -115,6 +104,14 @@ func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
 	settled(tester)
 	if tester.FrameRequested() {
 		t.Fatalf("%s kept asking for frames after the press ended", label)
+	}
+	if a.npPane.Peek() == paneStage {
+		// 先检查菜单关闭后的反馈，再等播控自动淡出，空闲预算不应计入退场动画。
+		tester.MoveTo(ui.Point{X: 500, Y: 300})
+		tester.Advance(stageControlsDelay + 250*time.Millisecond)
+		if _, ok := tester.Find(T("Progress")); ok {
+			t.Fatal("stage controls stayed open after the pointer left")
+		}
 	}
 }
 

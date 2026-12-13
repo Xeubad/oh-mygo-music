@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -355,7 +356,8 @@ func TestStageFrames(t *testing.T) {
 	for _, s := range stageStyles {
 		name := "stage.png"
 		if s.id != "" {
-			name = "stage-" + s.id + ".png"
+			// 模组 ID 的冒号在 Windows 文件名中无效，渲染仍使用原始 ID。
+			name = "stage-" + strings.ReplaceAll(s.id, ":", "-") + ".png"
 		}
 		stageFrames(t, s.id, filepath.Join(dir, name))
 	}
