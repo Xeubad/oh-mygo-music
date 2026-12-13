@@ -540,13 +540,9 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 		guardedOff.perms.Network = []string{"cdn.example.com"}
 		offLib := newLibrary(guardedOff)
 
-		tt := ui.NewTester(func() {
-			c := ui.Current()
-			a.pal = paletteFor(c.Theme())
-			a.pluginCard(onLib, a.pal)
-			a.pluginCard(remoteLib, a.pal)
-			a.pluginCard(offLib, a.pal)
-		}, 760, 720)
+		// 复用主窗口的主题切换，避免仅控件跟随深色而卡片仍使用初始浅色。
+		a.allLibs = append(a.allLibs, offLib)
+		tt := pluginsView(a, 900)
 		tt.SetDark(dark)
 		settled(tt)
 		name := "p0-source-settings-light.png"

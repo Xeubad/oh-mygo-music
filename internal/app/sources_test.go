@@ -998,6 +998,8 @@ func TestSetLanguage(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
+	settings := ui.NewTester(a.settingsView, 780, 800)
+	settings.Frame()
 
 	onMainThread(func() { a.setLanguage(i18n.Chinese) })
 	if i18n.Language() != i18n.Chinese || a.settings.Language != i18n.Chinese {
@@ -1006,6 +1008,16 @@ func TestSetLanguage(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find(T("Liked Songs")); !ok {
 		t.Errorf("no %q in %q", T("Liked Songs"), tt.Texts())
+	}
+	// 设置窗口已在切换前打开，切换后要能从新语言的入口连续输入。
+	settings.Frame()
+	if err := settings.Click(T("Search Settings")); err != nil {
+		t.Fatal(err)
+	}
+	settings.Type("m")
+	settings.Type("v")
+	if a.settingsQuery != "mv" || !settings.Focused(T("Search Settings")) {
+		t.Fatal("editing settings interrupted after switching languages")
 	}
 
 	onMainThread(func() { a.setLanguage(i18n.English) })

@@ -166,6 +166,12 @@ func (a *app) setLanguage(code string) {
 	}
 }
 
+// 两个窗口都按实际显示语言刷新，跟随系统时设置值本身不能代表语言。
+func (a *app) viewLanguage() string {
+	a.settingsRev.Get()
+	return i18n.Language()
+}
+
 // choice is a select of labels, to translate, reporting the index of the one
 // chosen once it changes.
 func choice(key, label string, labels []string, at int, apply func(int)) {
@@ -232,6 +238,11 @@ func (a *app) settingsView() {
 		}
 
 	})
+	ui.DynamicOn(a.viewLanguage, func(string) { a.settingsContent(p) })
+}
+
+func (a *app) settingsContent(p palette) {
+	c := ui.Current()
 	sections := a.settingsSections(p)
 	pad := max(24, topBar()+6)
 	headings := make(map[string]ui.Element)

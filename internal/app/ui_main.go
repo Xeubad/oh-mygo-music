@@ -16,8 +16,10 @@ const sidebarWidth = 232
 func (a *app) view() {
 	c := ui.Current()
 	c.SetThemes(appThemes())
-	// 画布、封面氛围和弹层都按当前明暗取色，只在主题切换时重新挂载。
-	ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.mainView() })
+	// 控件文字和主题色在创建时确定，其他设置变化不应打断正在进行的输入。
+	ui.DynamicOn(a.viewLanguage, func(string) {
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.mainView() })
+	})
 }
 
 func (a *app) mainView() {
