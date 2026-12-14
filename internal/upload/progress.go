@@ -111,7 +111,12 @@ func guardedPageJS(expr string) string {
 		const matchesDescription = (selector, text) => {
 			if (!text) return true;
 			const el = field(selector);
-			return !!el && (el.value ?? el.innerText).trim() === text.replace(/\r\n/g, '\n').trim();
+			if (!el) return false;
+			const expected = text.replace(/\r\n?/g, '\n').trim();
+			if (!el.isContentEditable) return el.value?.trim() === expected;
+			// 段落和空行里的 br 会让 innerText 重复计入换行。只在比对时合并，保留行界和行内空格。
+			const lines = s => s.replace(/\n+/g, '\n');
+			return lines(el.innerText.trim()) === lines(expected);
 		};
 		if (!document.body) return false;
 		if (location.hostname === 'passport.bilibili.com' || [...document.querySelectorAll('input[placeholder="请输入手机号"]')].some(visible)) return 'login';
@@ -141,14 +146,14 @@ func pageProblem(v any) error {
 // 投稿页的受控输入必须触发原生 input；隐藏或重复的编辑器不能作为填写目标。
 func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) error {
 	script := guardedPageJS(fmt.Sprintf(`(() => {
-		const el = field(%s);
+		const selector = %s, el = field(selector);
 		if (!el) return 'form';
-		const text = %s.replace(/\r\n/g, '\n');
+		const text = %s.replace(/\r\n?/g, '\n');
 		if (el.isContentEditable) {
 			el.focus();
 			window.getSelection().selectAllChildren(el);
 			if (!document.execCommand('insertText', false, text)) return 'form';
-			return el.innerText.trim() === text.trim();
+			return matchesDescription(selector, text);
 		}
 		const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);

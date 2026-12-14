@@ -403,6 +403,29 @@ title.onchange = () => {
 	if err := clickSubmit(ctx, w, script(true)); err != nil {
 		t.Fatal(err)
 	}
+	// 富文本把空行表示为独立段落，innerText 会多算换行。填入和提交前都要核对实际正文。
+	post.Description = "Artist - Song\r\n\r\n舞台制作\r\n\r\nCredits A\r\nCredits B"
+	const rich = `document.querySelector('textarea').outerHTML = '<div id="desc" class="ql-editor" contenteditable="true"><p><br></p></div>'`
+	if _, err := w.Page().EvalContext(ctx, rich); err != nil {
+		t.Fatal(err)
+	}
+	if err := fillPostField(ctx, w, bilibiliDescription, post.Description); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range []string{"Artist - Song\n\n舞台制作\n\nCredits A", "Artist - Song\n\n舞台制作\n\nCredits A Credits B"} {
+		if _, err := w.Page().EvalContext(ctx, `document.querySelector('#desc').innerText = `+jsString(changed)); err != nil {
+			t.Fatal(err)
+		}
+		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, ErrForm) {
+			t.Fatalf("changed credits accepted: %v", err)
+		}
+	}
+	if err := fillPostField(ctx, w, bilibiliDescription, post.Description); err != nil {
+		t.Fatal(err)
+	}
 	// 只有加号图标的空封面能存草稿，不能公开。完成后还要防止声明或标题计数被重绘重置。
 	publish := localCreatorPage(BilibiliUploadURL, bilibiliButtonJS(post, "立即投稿", true))
 	for _, change := range []string{
