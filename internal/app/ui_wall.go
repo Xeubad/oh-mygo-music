@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -328,17 +330,13 @@ func (ws *wallState) syncCells(n int, camX, camY float64, viewW, viewH, p, gap f
 	if len(ws.cells) >= n {
 		return
 	}
-	pool := ws.viewGaps(camX, camY, viewW, viewH, p, gap)
-	for len(ws.cells) < n {
-		if len(pool) > 0 {
-			ws.place(pool[0])
-			pool = pool[1:]
-			continue
+	for _, ref := range ws.viewGaps(camX, camY, viewW, viewH, p, gap) {
+		ws.place(ref)
+		if len(ws.cells) == n {
+			return
 		}
-		// shortcut: 每首从视野中心重新找起，队列上万首时偏慢；到那时再改成
-		// 从上一格接着往外找。
-		ws.place(ws.nearGap(camX, camY, viewW, viewH, p, gap))
 	}
+	ws.fillOuterRings(n, camX+float64(viewW)/2, camY+float64(viewH)/2, p, gap)
 }
 
 // viewGaps 是视野（四周留一格余量）里还没坐歌的格子：先给和视口有面积重叠
@@ -396,15 +394,17 @@ func beforeGap(seen []bool, dist []float64, i, j int) bool {
 	return dist[i] < dist[j]
 }
 
-// nearGap 是视野外最近的空槽：从视野中心那一块起一圈圈往外找，第一圈找得到
-// 就在那一圈里挑最近的。视野里坐满、四周也坐满时继续往外，总能落到空处。
-func (ws *wallState) nearGap(camX, camY float64, viewW, viewH, p, gap float32) wallRef {
-	cx, cy := camX+float64(viewW)/2, camY+float64(viewH)/2
+// 每次打开都按当前歌曲铺墙。逐圈排好空位，避免为每首歌重新扫描已填满的内圈。
+func (ws *wallState) fillOuterRings(n int, cx, cy float64, p, gap float32) {
 	bw, bh := float64(wallBlockW)*float64(p), float64(wallBlockH)*float64(p)
 	bx0, by0 := int(math.Floor(cx/bw)), int(math.Floor(cy/bh))
-	var best wallRef
-	bestD := math.Inf(1)
-	for r := 0; ; r++ {
+	type slot struct {
+		ref  wallRef
+		dist float64
+	}
+	var ring []slot
+	for r := 0; len(ws.cells) < n; r++ {
+		ring = ring[:0]
 		for by := by0 - r; by <= by0+r; by++ {
 			for bx := bx0 - r; bx <= bx0+r; bx++ {
 				if max(abs(bx-bx0), abs(by-by0)) != r {
@@ -417,14 +417,14 @@ func (ws *wallState) nearGap(camX, camY float64, viewW, viewH, p, gap float32) w
 					}
 					world := wallWorld(bx, by, c, p, gap)
 					dx, dy := float64(world.centerX())-cx, float64(world.centerY())-cy
-					if d := dx*dx + dy*dy; d < bestD {
-						best, bestD = ref, d
-					}
+					ring = append(ring, slot{ref, dx*dx + dy*dy})
 				}
 			}
 		}
-		if best.ok {
-			return best
+		// 等距时沿用模板的遍历顺序，分批追加和一次铺完的结果相同。
+		slices.SortStableFunc(ring, func(a, b slot) int { return cmp.Compare(a.dist, b.dist) })
+		for _, s := range ring[:min(len(ring), n-len(ws.cells))] {
+			ws.place(s.ref)
 		}
 	}
 }
