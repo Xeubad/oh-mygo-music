@@ -62,6 +62,53 @@ func TestDetailTitleHoverAndPick(t *testing.T) {
 	}
 }
 
+// 推荐曾按整窗宽度翻页，缩窄后右栏最末的卡片会跑出视野。
+func TestDetailRelatedAfterResize(t *testing.T) {
+	a, pl := sourceApp(t)
+	pl.ImageURL = framesTracks(a)[0].Album.ImageURL
+	var related []music.Playlist
+	for _, id := range []string{"A", "B", "C", "D"} {
+		related = append(related, music.Playlist{ID: id, Name: "Related " + id})
+	}
+	pl.Sections = []music.Section{{Title: "Related", Pager: true, Playlists: related}}
+	a.playlists["D"] = &related[3]
+	tt := ui.NewTester(a.view, 2560, 1392)
+	settled(tt)
+	tt.Resize(1240, 800)
+	settled(tt)
+	tt.Key(0, ui.KeyRight)
+	settled(tt)
+	clickShortcut(t, tt, "Related D")
+	if a.route.page != pagePlaylist || a.route.id != "D" {
+		t.Fatalf("opened %+v after resize", a.route)
+	}
+}
+
+// 歌手从副标题移入独立列后，点击仍应打开歌手，不能落到歌曲行而开始播放。
+func TestDetailArtistAfterResize(t *testing.T) {
+	a, pl := sourceApp(t)
+	pl.ImageURL = framesTracks(a)[0].Album.ImageURL
+	artist := music.Artist{ID: "duet", Name: "Artist in row"}
+	pl.Tracks[1].Artists = []music.Artist{artist}
+	a.artists[artist.ID] = &artistData{page: &music.ArtistPage{Artist: artist}}
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	for _, w := range []float32{1240, 1600, 1320, 2560} {
+		tt.Resize(w, 800)
+		settled(tt)
+	}
+	column, ok := tt.Find(T("Artist"))
+	row, visible := tt.AccessByRole(ui.RoleGroup, pl.Tracks[1].Name)
+	if !ok || !visible || row.Offscreen {
+		t.Fatal("song or artist column missing after resize")
+	}
+	// 按表头与曲目行的交点点击，歌手仍留在副标题或与表头错位时能复现误播。
+	tt.ClickAt(ui.Point{X: column.X + 5, Y: row.Bounds.Center().Y})
+	if a.route.page != pageArtist || a.route.id != artist.ID || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	}
+}
+
 // 缺页和未知时长不能给出误导性的合计。
 func TestDetailDuration(t *testing.T) {
 	tracks := []music.Track{{Duration: 180000}, {Duration: 240000}}

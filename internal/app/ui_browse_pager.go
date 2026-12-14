@@ -170,7 +170,7 @@ func (a *app) pagerOf(lib *library, pageID string, section, capacity int, sec *m
 		store[section] = ps
 	}
 	// 外层按窗口宽度计算列数并更新列表，虚拟行只取这一轮的宽度。
-	ps.reflow(ui.Untrack(a.pageWidth), capacity)
+	ps.reflow(ui.Untrack(a.listWidth), capacity)
 	return ps
 }
 
