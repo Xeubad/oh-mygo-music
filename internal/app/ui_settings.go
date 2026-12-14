@@ -211,7 +211,7 @@ func (a *app) settingsLayout(p palette, body func()) {
 	c := ui.Current()
 	sections := a.settingsSections(p)
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		width := float32(sidebarWidth)
+		width := float32(narrowNavWidth)
 		if i18n.Language() == i18n.English {
 			width = 218
 		}

@@ -351,6 +351,8 @@ type app struct {
 	shareRev, candidatesRev, tasksRev *ui.Signal[int]
 	taskScroll                        *ui.ScrollState
 
+	revealPlaylist bool // 只在打开歌单时定位一次，刷新不能覆盖手动滚动。
+
 	route   route
 	history []route
 	forward []route // the pages gone back from, the last first to go to

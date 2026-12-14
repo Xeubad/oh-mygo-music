@@ -764,7 +764,7 @@ func (a *app) settingColumns() int {
 	c := ui.Current()
 	sz := c.Size().Get()
 	w, _ := sz.Width, sz.Height
-	inner := w - sidebarWidth - 2*pagePad - (16 + pluginTileSize + 12) - 16
+	inner := w - narrowNavWidth - 2*pagePad - (16 + pluginTileSize + 12) - 16
 	if inner >= 2*320+24 {
 		return 2
 	}

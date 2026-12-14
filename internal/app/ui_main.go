@@ -12,13 +12,14 @@ import (
 )
 
 const (
-	sidebarWidth    = 188
+	sidebarWidth    = 232
+	narrowNavWidth  = 188
 	sidebarIconSize = 17
 )
 
 // 窄窗侧栏让出的宽度也要算进翻页距离和网格列宽。
 func navWidth(w float32) float32 {
-	return min(sidebarWidth, max(166, w-812))
+	return min(sidebarWidth, max(narrowNavWidth, w-812))
 }
 
 func (a *app) view() {
@@ -320,6 +321,7 @@ func (a *app) show(r route) {
 		// 每次进统计页重新读一次记录，播放中新写的条目也能看到。
 		a.statsPage.loaded = false
 	}
+	a.revealPlaylist = r.page == pagePlaylist && r != a.route
 	a.route = r
 	if r.page == pageSettings {
 		a.settingsPage, a.settingsQuery = r.id, r.query
@@ -433,6 +435,13 @@ func (a *app) sourceIcon(lib *library, color s.Color) {
 }
 
 func (a *app) sidebar() {
+	size := ui.Current().Size()
+	gap := func() float32 {
+		if size.Get().Height < 800 {
+			return 2
+		}
+		return 4
+	}
 	p := a.pal
 	top := float32(5)
 	if ui.Current().TitleBar().Get().Left > 0 {
@@ -441,7 +450,8 @@ func (a *app) sidebar() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 10, 8, 10), s.Gap(5)).DragWindow().Children(func() {
 		a.sidebarBrand()
 		a.sourceSwitcher()
-		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
+		// 导航和歌单一起滚动，小窗也能留出一整段空间浏览封面。
+		ui.ScrollView().Key(a.id).TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(gap), s.Margin(0, -6), s.Padding(0, 6)).Children(func() {
 			a.navItem(iconHome, a.builtinTitle("home"), route{page: pageHome})
 			a.navItem(iconHistory, T("Recently Played"), route{page: pageRecent})
 			if a.can("search") {
@@ -462,17 +472,6 @@ func (a *app) sidebar() {
 			if len(a.roamSources()) > 0 {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
-		})
-		ui.ScrollView().Key(a.id).TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
-			ui.Row().Style(s.Margin(6, 0, 1, 10), s.Align(s.Center)).Children(func() {
-				ui.Text(T("My Music")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
-				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
-					a.open(route{page: pagePlugins})
-				})
-				iconButton(iconPlus, 15, p.muted, T("Add Source")).Tooltip(T("Add Source")).OnClick(func() {
-					a.open(route{page: pagePlugins, id: communityTab})
-				})
-			})
 			for _, n := range a.sidebarItems() {
 				if n.route.page != pageHome {
 					a.navItem(n.icon, n.label, n.route)
@@ -483,12 +482,20 @@ func (a *app) sidebar() {
 				a.myPlaylists(T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
 			}
 		})
-		ui.Column().Style(s.NoShrink(true), s.Gap(1), s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.hairline)).Children(func() {
+		ui.Column().Style(s.NoShrink(true), s.Gap(2), s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.hairline)).Children(func() {
 			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
 				OnClick(func() { a.open(route{page: pageDownloads}) }).
 				Children(func() { ui.Dynamic(a.downloadIndicator) })
 			a.navItem(iconVideo, T("Video Projects"), route{page: pageVideoWorks})
-			a.navButton(iconSettings, T("Settings"), false).OnClick(a.openSettings)
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				a.navButton(iconSettings, T("Settings"), false).Style(s.Grow(1), s.MinWidth(0)).OnClick(a.openSettings)
+				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
+					a.open(route{page: pagePlugins})
+				})
+				iconButton(iconPlus, 15, p.muted, T("Add Source")).Tooltip(T("Add Source")).OnClick(func() {
+					a.open(route{page: pagePlugins, id: communityTab})
+				})
+			})
 		})
 	})
 }
@@ -515,15 +522,15 @@ func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)
-	color, iconColor := p.muted, p.muted
+	color, iconColor := p.text, p.muted
 	if selected {
-		color, iconColor = p.text, p.accent
+		color, iconColor = p.accent, p.accent
 		b.Style(s.Background(p.hover), s.FontWeight(600))
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
 		ui.Icon(icon).Style(s.Width(sidebarIconSize), s.Height(sidebarIconSize), s.TextColor(iconColor))
-		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(14), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
 	return b
 }

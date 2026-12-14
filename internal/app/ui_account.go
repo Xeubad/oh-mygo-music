@@ -433,7 +433,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	p := a.pal
 	// 折叠只更换下方的列表，标题保留焦点，回车可以再次展开。
 	expanded := ui.NewSignal(!*collapsed)
-	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(4, 2, 2, 6)).Children(func() {
+	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(10, 2, 4, 6)).Children(func() {
 		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
 		b.OnClick(func() {
 			*collapsed = !*collapsed
@@ -442,7 +442,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		b.Expanded(expanded)
 		b.Style(style.Hover(style.Background(p.hover)))
 		b.Children(func() {
-			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
+			ui.Text(title).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
 			ui.Icon(func() *ui.SVG {
 				if expanded.Get() {
 					return iconDown
@@ -460,13 +460,23 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 		for i := range lists {
 			pl := &lists[i]
 			selected := a.route.page == pagePlaylist && a.route.id == pl.ID
-			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(27), style.Padding(0, 10), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name)
+			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8), style.Gap(10), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name).TooltipTruncated()
 			if selected {
-				b.Style(style.Background(p.hover), style.TextColor(p.text), style.FontWeight(600))
+				b.Style(style.Background(p.hover), style.TextColor(p.accent), style.FontWeight(600))
+				if a.revealPlaylist {
+					a.revealPlaylist = false
+					b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
 			} else {
-				b.Style(style.TextColor(p.muted), style.Hover(style.Background(p.hover), style.TextColor(p.text)))
+				b.Style(style.TextColor(p.text), style.Hover(style.Background(p.hover)))
 			}
 			b.Children(func() {
+				// 只预取视口附近的封面，避免切换音源就请求整份收藏。
+				slot := ui.Box().Style(style.Width(22), style.Height(22), style.NoShrink(true))
+				near := slot.InView(ui.InViewOptions{Margin: style.Pad(200, 0, 200, 0)})
+				slot.Children(func() {
+					ui.Show(near.Get, func() { a.cover(pl.ImageURL, 80, 22, 5) })
+				})
 				ui.Text(pl.Name).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
 			switch {
