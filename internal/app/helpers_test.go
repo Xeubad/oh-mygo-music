@@ -472,13 +472,19 @@ func posts(a *app) chan func() {
 	return ch
 }
 
+// waitForPosted is how long a test waits for the app to post work to the main
+// thread before failing. Slow CI runners (Windows, while many packages build in
+// parallel) can take several seconds to schedule one render callback, so keep
+// this generous rather than tripping on scheduling jitter.
+const waitForPosted = 15 * time.Second
+
 // runPost runs the next thing posted, waiting for it.
 func runPost(t *testing.T, ch chan func()) {
 	t.Helper()
 	select {
 	case fn := <-ch:
 		fn()
-	case <-time.After(2 * time.Second):
+	case <-time.After(waitForPosted):
 		t.Fatal("nothing was posted")
 	}
 }
@@ -497,7 +503,7 @@ func wait[T any](t *testing.T, ch chan T, what string) T {
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(2 * time.Second):
+	case <-time.After(waitForPosted):
 		t.Fatalf("%s wasn't asked for", what)
 		panic("unreachable")
 	}
