@@ -35,3 +35,43 @@ func TestRecordYearWheel(t *testing.T) {
 		t.Fatalf("unexpected album %+v", a.route)
 	}
 }
+
+// 之前切换主题或加载下一页会把唱片架重置为第一张，回车打开了别的专辑。
+func TestRecordSelectionAfterRefresh(t *testing.T) {
+	a := newTestApp()
+	a.savedAlbums = []music.Album{
+		{ID: "1", Name: "A", Released: "2024"},
+		{ID: "2", Name: "B", Released: "2022"},
+		{ID: "3", Name: "C", Released: "2023"},
+	}
+	a.savedAlbumsPaged = paged{loaded: true}
+	a.open(route{page: pageSavedAlbums})
+	tt := ui.NewTester(a.view, 1240, 760)
+	tt.SetDark(true)
+	settled(tt)
+	clickDownloadUI(t, tt, T("Record shelf"))
+	clickDownloadUI(t, tt, T("By year"))
+	settled(tt)
+	tt.Key(0, ui.KeyRight) // A → C
+	settled(tt)
+	tt.Resize(880, 580)
+	tt.SetDark(false)
+	settled(tt)
+	a.savedAlbums = append(a.savedAlbums, music.Album{ID: "4", Name: "D", Released: "2025"})
+	bump(a.pageRev)
+	settled(tt)
+	tt.Key(0, ui.KeyEnter)
+	settled(tt)
+	if a.route.page != pageAlbum || a.route.id != "3" {
+		t.Fatalf("refresh moved off C: %+v", a.route)
+	}
+	a.back()
+	settled(tt)
+	tt.Key(0, ui.KeyRight) // 按年份 C 的下一张仍是 B
+	settled(tt)
+	tt.Key(0, ui.KeyEnter)
+	settled(tt)
+	if a.route.page != pageAlbum || a.route.id != "2" {
+		t.Fatalf("lost selection or year order on return: %+v", a.route)
+	}
+}

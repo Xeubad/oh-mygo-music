@@ -16,6 +16,10 @@ import (
 
 type recordView struct {
 	mode *ui.Signal[int]
+	// 刷新、切换主题和返回时按当前来源下的作品恢复，不能沿用旧列表下标。
+	page route
+	id   string
+	by   int
 }
 
 func (v *recordView) switcher(first string) {
@@ -47,7 +51,7 @@ func (a *app) localRecordPage(pl *music.Playlist) bool {
 				a.noMatchNote()
 				return
 			}
-			a.trackRecords(pl.Name, tracks, mode)
+			a.trackRecords(&a.localRecords, pl.Name, tracks, mode)
 		})
 	})
 	return true
@@ -63,17 +67,17 @@ func (a *app) savedRecordViews(lib *library) {
 		return
 	}
 	albums := lib.savedAlbums
-	a.records(mode, len(albums), func(i int) music.Album { return albums[i] }, func(i int) {
+	a.records(&lib.savedRecords, mode, len(albums), func(i int) music.Album { return albums[i] }, func(i int) {
 		if a.can("album") && albums[i].ID != "" {
 			a.open(route{page: pageAlbum, id: albums[i].ID, src: lib.id})
 		}
 	})
 }
 
-func (a *app) trackRecords(title string, tracks []music.Track, mode int) {
-	a.records(mode, len(tracks), func(i int) music.Album {
+func (a *app) trackRecords(v *recordView, title string, tracks []music.Track, mode int) {
+	a.records(v, mode, len(tracks), func(i int) music.Album {
 		tr := &tracks[i]
-		return music.Album{Name: tr.Name, Artists: tr.Artists, ImageURL: tr.Album.ImageURL, Released: tr.Album.Released}
+		return music.Album{ID: tr.ID, Name: tr.Name, Artists: tr.Artists, ImageURL: tr.Album.ImageURL, Released: tr.Album.Released}
 	}, func(i int) { a.playQueueFrom(title, tracks, i) })
 }
 
@@ -88,19 +92,47 @@ func recordYear(date string) string {
 }
 
 // 排序只移动索引，播放沿用筛选后的原始队列和来源。
-func (a *app) records(mode, count int, item func(int) music.Album, activate func(int)) {
+func (a *app) records(v *recordView, mode, count int, item func(int) music.Album, activate func(int)) {
 	if count == 0 {
 		return
 	}
 	lib, r := a.library, a.route
 	order := make([]int, count)
+	selected := 0
 	var years bool
 	for i := range order {
 		order[i] = i
-		years = years || recordYear(item(i).Released) != ""
+		al := item(i)
+		years = years || recordYear(al.Released) != ""
+		if v.page == r && v.id != "" && v.id == al.ID {
+			selected = i
+		}
 	}
-	at := ui.NewSignal(0)
-	selectAt := func(i int) { at.Set(max(0, min(count-1, i))) }
+	sortBy := func(by int) {
+		slices.SortFunc(order, func(i, j int) int {
+			x, y := item(i), item(j)
+			if by == 1 {
+				if c := cmp.Compare(recordYear(y.Released), recordYear(x.Released)); c != 0 {
+					return c
+				}
+			}
+			return cmp.Or(cmp.Compare(x.Name, y.Name), cmp.Compare(i, j))
+		})
+	}
+	by := 0
+	if mode == 1 {
+		if years {
+			by = v.by
+		}
+		sortBy(by)
+	}
+	at := ui.NewSignal(slices.Index(order, selected))
+	sorted := ui.NewSignal(by)
+	selectAt := func(i int) {
+		i = max(0, min(count-1, i))
+		v.page, v.id = r, item(order[i]).ID
+		at.Set(i)
+	}
 	turn := func(delta int) { selectAt(at.Peek() + delta) }
 	open := func() {
 		if a.library == lib && a.route == r {
@@ -110,34 +142,19 @@ func (a *app) records(mode, count int, item func(int) music.Album, activate func
 	ui.Shortcut(0, ui.KeyLeft, func() { turn(-1) })
 	ui.Shortcut(0, ui.KeyRight, func() { turn(1) })
 	ui.Shortcut(0, ui.KeyEnter, open)
-	sorted := ui.NewSignal(0)
-	if mode == 1 {
-		sortBy := func(by int) {
-			selected := order[at.Peek()]
-			slices.SortFunc(order, func(i, j int) int {
-				x, y := item(i), item(j)
-				if by == 1 {
-					if c := cmp.Compare(recordYear(y.Released), recordYear(x.Released)); c != 0 {
-						return c
-					}
-				}
-				return cmp.Or(cmp.Compare(x.Name, y.Name), cmp.Compare(i, j))
-			})
-			at.Set(slices.Index(order, selected))
-			sorted.Set(by)
-		}
-		sortBy(0)
-		if years {
-			by := 0
-			row := ui.Row().Style(s.AlignSelf(s.Center)).Focusable()
-			row.Children(func() {
-				segmented(&by, func(i int) {
-					sortBy(i)
-					// 排序完成后，方向键继续翻唱片。
-					row.Focus()
-				}, T("By title"), T("By year")).Key("record-sort")
-			})
-		}
+	if mode == 1 && years {
+		row := ui.Row().Style(s.AlignSelf(s.Center)).Focusable()
+		row.Children(func() {
+			segmented(&by, func(i int) {
+				current := order[at.Peek()]
+				v.by = i
+				sortBy(i)
+				selectAt(slices.Index(order, current))
+				sorted.Set(i)
+				// 排序完成后，方向键继续翻唱片。
+				row.Focus()
+			}, T("By title"), T("By year")).Key("record-sort")
+		})
 	}
 	p := a.pal
 	var wheel float32

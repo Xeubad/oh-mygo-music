@@ -32,6 +32,7 @@ type downloadCenter struct {
 	history      bool
 	grouping     bool // 批量修改结束后只写一次历史，避免每加一首都重写整份歌单。
 	groupBy      int
+	records      recordView
 	tab          int
 	filter       int
 	query        string

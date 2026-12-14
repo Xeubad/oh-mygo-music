@@ -321,7 +321,7 @@ func (a *app) downloadedPage() {
 			return
 		}
 		if a.downloads.groupBy >= 2 {
-			a.trackRecords(T("Downloaded"), tracks, a.downloads.groupBy-1)
+			a.trackRecords(&a.downloads.records, T("Downloaded"), tracks, a.downloads.groupBy-1)
 			return
 		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Margin(2, 0, 6, 0)).Children(func() {
