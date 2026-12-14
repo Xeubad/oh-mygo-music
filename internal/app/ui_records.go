@@ -172,10 +172,11 @@ func (a *app) records(v *recordView, mode, count int, item func(int) music.Album
 	ui.Dynamic(func() {
 		sorted.Get()
 		pos := at.Get()
-		w := a.pageWidth()
-		size := min(w*.36, max(130, min(350, (ui.Current().Size().Get().Height-372)*.76)))
+		w := min(1440, a.pageWidth())
+		h := ui.Current().Size().Get().Height
+		size := min(w*.38, max(130, min(520, (h-382)*.8)))
 		height := size + 42
-		area := ui.Box().Key("records").Style(s.Width(w), s.Height(height), s.Overflow(s.Clip))
+		area := ui.Box().Key("records").Style(s.Width(w), s.Height(height), s.AlignSelf(s.Center), s.MarginTop(max(0, min(110, (h-height-370)*.28))), s.Overflow(s.Clip))
 		area.OnScroll(func(ev ui.ScrollEvent) bool {
 			delta := ev.DY
 			if ev.DX*ev.DX > delta*delta {
@@ -259,10 +260,10 @@ func (a *app) records(v *recordView, mode, count int, item func(int) music.Album
 		al := item(order[pos])
 		ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
 			iconButton(iconBack, 16, p.muted, T("Previous record")).OnClick(func() { turn(-1) })
-			ui.Column().Style(s.Width(w*.64), s.Align(s.Center), s.Gap(3)).Children(func() {
-				ui.Text(al.Name).Style(s.MaxWidth(w*.64), s.FontWeight(600), s.FontSize(16), s.SingleLine(true))
+			ui.Column().Style(s.Width(min(580, w*.64)), s.Align(s.Center), s.Gap(3)).Children(func() {
+				ui.Text(al.Name).Style(s.MaxWidth(min(580, w*.64)), s.FontWeight(600), s.FontSize(16), s.SingleLine(true))
 				meta := []string{artistNames(al.Artists), recordYear(al.Released), fmt.Sprintf("%d / %d", pos+1, count)}
-				ui.Text(strings.Join(slices.DeleteFunc(meta, func(v string) bool { return v == "" }), " · ")).Style(s.MaxWidth(w*.64), s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
+				ui.Text(strings.Join(slices.DeleteFunc(meta, func(v string) bool { return v == "" }), " · ")).Style(s.MaxWidth(min(580, w*.64)), s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
 			})
 			iconButton(iconForward, 16, p.muted, T("Next record")).OnClick(func() { turn(1) })
 		})

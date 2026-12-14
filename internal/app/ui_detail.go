@@ -73,21 +73,49 @@ func (a *app) detailPage(panel func(), content func(bool)) {
 	})
 }
 
+// 横向页头同时受可见高度和正文宽度限制，避免小窗只剩两行歌曲。
+func collectionArtSize() float32 {
+	size := ui.Current().Size().Get()
+	return max(94, min(208, (size.Width-navWidth(size.Width))*.16, (size.Height-240)*.28))
+}
+
+func collectionInfoGap() float32 {
+	if compactCollection() {
+		return 4
+	}
+	return 10
+}
+
 // 封面取色时沿用播放页的深底和浅色文字，白色封面也不会冲淡按钮。
 func (a *app) collectionPalette() palette {
-	if a.route.page == pagePlaylist && a.settings.CoverBackdrop {
-		if pl := a.playlists[a.route.id]; pl != nil && pl.ImageURL != "" {
-			p := darkPalette
-			p.muted = p.text.Alpha(0.82)
-			return p
+	if !a.settings.CoverBackdrop {
+		return a.pal
+	}
+	var url string
+	switch a.route.page {
+	case pagePlaylist:
+		if pl := a.playlists[a.route.id]; pl != nil {
+			url = pl.ImageURL
 		}
+	case pageAlbum:
+		if d := a.albums[a.route.id]; d != nil && d.album != nil {
+			url = d.album.Album.ImageURL
+		}
+	case pageArtist:
+		if d := a.artists[a.route.id]; d != nil && d.page != nil {
+			url = d.page.Artist.ImageURL
+		}
+	}
+	if url != "" {
+		p := darkPalette
+		p.muted = p.text.Alpha(0.82)
+		return p
 	}
 	return a.pal
 }
 
 func (a *app) detailColor(url string) func() style.Color {
 	p := a.collectionPalette()
-	playlist := a.route.page == pagePlaylist
 	return func() style.Color {
 		if url == "" || !a.settings.CoverBackdrop {
 			return p.subtle
@@ -96,14 +124,8 @@ func (a *app) detailColor(url string) func() style.Color {
 		if art == nil || art.failed {
 			return p.hover.Over(p.bg)
 		}
-		if playlist {
-			deep, _ := backdropColors(art.tint)
-			return deep
-		}
-		if p.dark {
-			return p.bg.Mix(art.tint, 0.38)
-		}
-		return p.bg.Mix(art.tint, 0.28)
+		deep, _ := backdropColors(art.tint)
+		return deep
 	}
 }
 

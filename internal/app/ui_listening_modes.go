@@ -49,7 +49,7 @@ func (a *app) listeningModes(d *browseData) bool {
 			topGap, bottomGap = 0, 0
 		}
 		// 极矮窗口改为纵向滚动，裁切边界始终在播放栏上方。
-		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(topGap, pagePad-12, bottomGap, pagePad-12)).Children(func() {
+		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), a.pagePadding(topGap, pagePad-12, bottomGap)).Children(func() {
 			heading := ui.Column().Style(s.NoShrink(true))
 			if explore >= 0 {
 				// 测量内容高度而不是屏幕 Y，滚动不会额外增加页容量。尺寸稳定后不再请求帧。

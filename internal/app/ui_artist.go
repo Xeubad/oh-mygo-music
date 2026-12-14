@@ -220,7 +220,7 @@ func (a *app) artistPage() {
 func (a *app) scrollPage(content func()) {
 	a.rowKeys = trackRowKeys{}
 	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(content)
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), a.pagePadding(top+pageGap, pagePad-12, bottom+32)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(content)
 }
 
 // empty says a list has nothing in it.
@@ -228,21 +228,19 @@ func (a *app) empty(msg string) {
 	ui.Text(msg).Style(style.FontSize(13), style.TextColor(a.pal.muted), style.Padding(40, 0), style.AlignSelf(style.Center))
 }
 
-// artistPhotoSize is the width of an artist's round photo on their page.
-const artistPhotoSize = 140
-
 func (a *app) artistHeader(d *artistData) {
-	p := a.pal
+	p := a.collectionPalette()
 	ar := &d.page.Artist
 	songs := d.page.Tracks
 	lib := a.library
-	ui.Row().Style(style.Gap(24), style.Align(style.Center), style.Padding(20), style.Radius(22), style.Background(a.detailColor(ar.ImageURL))).Children(func() {
-		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize), style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
-			a.coverFill(ar.ImageURL, 600, artistPhotoSize/2)
+	size := collectionArtSize
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(10, 18), style.Radius(20), style.TextColor(p.text), style.Background(a.detailColor(ar.ImageURL)), hoverColor120).Children(func() {
+		ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(999), style.Shadow(style.BoxShadow{Y: 9, Blur: 24, Spread: -6, Color: p.cardShade})).Children(func() {
+			a.coverFill(ar.ImageURL, 600, 999)
 		})
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			ui.Text(lib.name()+" · "+T("Artist")).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
-			ui.Text(ar.Name).Style(style.FontSize(38), style.Font(titleFont), style.FontWeight(700), style.LetterSpacing(-0.8), style.MaxLines(2), style.LineHeight(1.15)).Tooltip(ar.Name)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(lib.name()+" · "+T("Artist")).Style(style.FontSize(12), style.TextColor(p.muted), style.FontWeight(600), style.SingleLine(true))
+			ui.Text(ar.Name).Style(style.FontSize(func() float32 { return min(44, size()*.21+5) }), style.FontWeight(700), style.LetterSpacing(-0.6), style.SingleLine(true)).TooltipTruncated()
 			var meta []string
 			if len(songs) > 0 {
 				meta = append(meta, i18n.Songs(len(songs)))
@@ -253,21 +251,23 @@ func (a *app) artistHeader(d *artistData) {
 				meta = append(meta, Tf("%d albums", n))
 			}
 			if len(meta) > 0 {
-				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13))
+				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
 			}
-			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
-				if len(songs) > 0 {
-					a.playButtons(songs)
-				}
-				if a.can("followArtist") {
-					icon, label := iconPlus, T("Follow")
-					if ar.Following {
-						icon, label = iconCheck, T("Following")
+			ui.DynamicOn(compactCollection, func(bool) {
+				ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(6), style.MarginTop(4)).Children(func() {
+					if len(songs) > 0 {
+						a.playButtons(songs)
 					}
-					pillButton(icon, label, p.hover.Over(p.bg), p.text).Key("follow").OnClick(func() {
-						a.toggleFollow(lib, d)
-					})
-				}
+					if a.can("followArtist") {
+						icon, label := iconPlus, T("Follow")
+						if ar.Following {
+							icon, label = iconCheck, T("Following")
+						}
+						pillButton(icon, label, p.text.Alpha(.12), p.text).Style(style.Radius(999), style.Hover(style.Background(p.text.Alpha(.2)))).Key("follow").OnClick(func() {
+							a.toggleFollow(lib, d)
+						})
+					}
+				})
 			})
 		})
 	})
@@ -275,7 +275,7 @@ func (a *app) artistHeader(d *artistData) {
 	if d.tab == artistAlbums || len(songs) == 0 {
 		title = T("Albums")
 	}
-	ui.Row().Style(style.Align(style.Center), style.Margin(18, 0, 12, 0)).Children(func() {
+	ui.Row().Style(style.Align(style.Center), style.Margin(10, 0, 6, 0)).Children(func() {
 		ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
 		ui.Spacer()
 		if len(songs) > 0 && len(d.page.Albums) > 0 {
@@ -288,17 +288,13 @@ func (a *app) artistHeader(d *artistData) {
 }
 
 func (a *app) artistHeaderSkeleton(s shimmer) {
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
-		s.bone(artistPhotoSize/2).Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize))
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(10, 18)).Children(func() {
+		s.bone(999).Style(style.Width(collectionArtSize), style.Height(collectionArtSize))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
 			s.text(12, 1.3).Style(style.Width(24))
 			s.text(30, 1.2).Style(style.Width(style.Percent(32)))
 			s.text(13, 1.3).Style(style.Width(160))
-			ui.Column().Style(style.Margin(2, 0, 0, 0)).Children(func() {
-				s.text(12.5, 1.45).Style(style.Width(style.Percent(78)))
-				s.text(12.5, 1.45).Style(style.Width(style.Percent(52)))
-			})
-			ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.MarginTop(4)).Children(func() {
 				s.bone(18).Style(style.Width(92), style.Height(36))
 				s.bone(18).Style(style.Width(120), style.Height(36))
 			})

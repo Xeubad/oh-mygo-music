@@ -94,7 +94,7 @@ func (a *app) dayCover(songs []music.Track, now time.Time) {
 		return r
 	}, fade)
 	box := ui.Box().Style(
-		style.Width(212), style.Height(212), style.Radius(14),
+		style.Width(collectionArtSize), style.Height(collectionArtSize), style.NoShrink(true), style.Radius(14),
 		style.Align(style.Center), style.Justify(style.Center),
 		style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: a.pal.cardShade}),
 	)
@@ -110,7 +110,7 @@ func (a *app) dayCover(songs []music.Track, now time.Time) {
 		})
 		p.Border(r, white.Alpha(0.1), 1, 14)
 	}).Children(func() {
-		ui.Text(fmt.Sprint(now.Day())).Style(style.FontSize(112), style.FontWeight(800), style.LetterSpacing(-5), style.TextColor(white), style.LineHeight(1))
+		ui.Text(fmt.Sprint(now.Day())).Style(style.FontSize(func() float32 { return collectionArtSize() * .53 }), style.FontWeight(800), style.LetterSpacing(-5), style.TextColor(white), style.LineHeight(1))
 	})
 	ui.Effect(func() {
 		art.Get()

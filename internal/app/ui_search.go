@@ -165,7 +165,7 @@ func (a *app) searchPage() {
 		res := &d.res
 		switch r.kind {
 		case music.SearchArtists:
-			ui.Box().Style(style.Columns(style.Repeat(a.columns(artistCardMinWidth), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
+			ui.Box().Style(a.cardGrid(len(res.Artists), artistCardMinWidth), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Artists {
 					a.artistCard(&res.Artists[i])
 				}
@@ -173,7 +173,7 @@ func (a *app) searchPage() {
 		case music.SearchAlbums:
 			a.albumGrid(res.Albums)
 		case music.SearchPlaylists:
-			ui.Box().Style(style.Columns(style.Repeat(a.columns(156), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
+			ui.Box().Style(a.cardGrid(len(res.Playlists), 156), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Playlists {
 					a.playlistCard(&res.Playlists[i])
 				}

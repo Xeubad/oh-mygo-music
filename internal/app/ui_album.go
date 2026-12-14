@@ -74,7 +74,7 @@ func (a *app) albumPage() {
 }
 
 func (a *app) albumHeader(d *albumData, split bool) {
-	p := a.pal
+	p := a.collectionPalette()
 	al := &d.album.Album
 	tracks := d.album.Tracks
 	info := func() {
@@ -99,7 +99,7 @@ func (a *app) albumHeader(d *albumData, split bool) {
 		if duration := detailDuration(len(tracks), tracks); duration != "" {
 			meta = append(meta, duration)
 		}
-		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.MaxLines(2))
+		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted), style.MaxLines(2))
 	}
 	actions := func() {
 		a.playButtons(tracks)
@@ -118,15 +118,14 @@ func (a *app) albumHeader(d *albumData, split bool) {
 		a.detailPanel(al.ImageURL, a.library.name()+" · "+T("Album"), al.Name, info, actions)
 		return
 	}
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 12, 0)).Children(func() {
-		ui.Box().Style(style.Width(140), style.Height(140), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
-			a.coverFill(al.ImageURL, 600, 14)
-		})
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			ui.Text(T("Album")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(al.Name).Style(style.FontSize(30), style.Font(titleFont), style.FontWeight(600), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+	size, gap := playlistCoverLayout(ui.Untrack(compactCollection))
+	ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(8, 14), style.Margin(0, 12, 6, 12),
+		style.Radius(16), style.TextColor(p.text), style.Background(a.detailColor(al.ImageURL)), hoverColor120).Children(func() {
+		a.cover(al.ImageURL, 600, size, 9).Style(style.NoShrink(true), style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: p.cardShade}))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(al.Name).Style(style.FontSize(24), style.FontWeight(700), style.LetterSpacing(-0.4), style.SingleLine(true)).TooltipTruncated()
 			info()
-			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(actions)
+			ui.Row().Style(style.Wrap(true), style.Gap(6), style.Align(style.Center), style.MarginTop(2)).Children(actions)
 		})
 	})
 }
@@ -208,7 +207,7 @@ func (a *app) savedAlbumsPage() {
 
 // albumGrid shows albums as cards, each opening its page.
 func (a *app) albumGrid(albums []music.Album) {
-	ui.Box().Style(style.Columns(style.Repeat(a.columns(156), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
+	ui.Box().Style(a.cardGrid(len(albums), 156), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range albums {
 			a.albumCard(&albums[i])
 		}

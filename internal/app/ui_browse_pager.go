@@ -127,15 +127,6 @@ func pagerSnap(width float32, pages int) func(ui.Point) ui.Point {
 	return ui.Nearest(points...)
 }
 
-// pageWidth is how wide a pager's page is: the row's cards across, from edge to
-// edge of the page.
-// pageWidth 在窗口刚创建、尺寸还没测出来时会是负数；取正值，
-// 否则分页器的可拖动范围会得到负宽度而 panic。
-func (a *app) pageWidth() float32 {
-	w := ui.Current().Size().Get().Width
-	return max(1, w-navWidth(w)-2*pagePad)
-}
-
 // pagerStores is where a page's pagers keep their places, made as it shows.
 func (a *app) pagerStores(lib *library, pageID string) map[int]*pagerState {
 	if lib == nil {

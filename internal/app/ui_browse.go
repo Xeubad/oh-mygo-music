@@ -124,9 +124,9 @@ func (a *app) browseHeader(page *music.Browse) {
 	}
 	// As far below as an artist's sections are, as its first title keeps
 	// none of its own.
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Margin(0, 0, 34, 0)).Children(func() {
-		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize), style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
-			a.coverFill(page.ImageURL, 600, artistPhotoSize/2)
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Margin(0, 0, 24, 0)).Children(func() {
+		ui.Box().Style(style.Width(collectionArtSize), style.Height(collectionArtSize), style.NoShrink(true), style.Radius(999), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+			a.coverFill(page.ImageURL, 600, 999)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			if page.Subtitle != "" {
@@ -356,7 +356,7 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		}
 	})
 	list.Key(a.route).
-		Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+		Style(style.Grow(1), a.pagePadding(top+pageGap, pagePad-12, bottom+32)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 	list.TrackScroll(a.pageScroll)
 	a.trackList = list
 }
@@ -656,13 +656,13 @@ func (a *app) sectionPage() {
 		about += " · " + sec.Subtitle
 	}
 	a.trackRows(sec.Tracks, true, func() {
-		ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
+		ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(0, 12, 14, 12)).Children(func() {
 			a.dayCover(sec.Tracks, now)
-			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(collectionInfoGap)).Children(func() {
 				ui.Text(i18n.Today(now)).Style(style.FontSize(12), style.FontWeight(600), style.LetterSpacing(0.3), style.TextColor(p.muted), style.MaxLines(1))
 				ui.Text(title).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 				ui.Text(about).Style(style.FontSize(13), style.TextColor(p.muted), style.MaxLines(2))
-				ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(8, 0, 0, 0)).Children(func() { a.playButtons(sec.Tracks) })
+				ui.Row().Style(style.Wrap(true), style.Gap(10)).Children(func() { a.playButtons(sec.Tracks) })
 			})
 		})
 	})

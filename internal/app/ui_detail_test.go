@@ -109,6 +109,55 @@ func TestDetailArtistAfterResize(t *testing.T) {
 	}
 }
 
+// 歌手页操作曾换行撑出首屏，缩回小窗后仍应能直接点到第五首。
+func TestArtistPickAfterResize(t *testing.T) {
+	a := newTestApp()
+	tracks := framesTracks(a)
+	artist := tracks[0].Artists[0]
+	artist.ImageURL = tracks[0].Album.ImageURL
+	a.artists[artist.ID] = &artistData{page: &music.ArtistPage{Artist: artist, Tracks: tracks, Albums: []music.Album{tracks[0].Album}}}
+	a.open(route{page: pageArtist, id: artist.ID})
+	tt := ui.NewTester(a.view, 2560, 1392)
+	settled(tt)
+	tt.Resize(880, 580)
+	settled(tt)
+	row, ok := tt.AccessByRole(ui.RoleGroup, tracks[4].Name)
+	if !ok || row.Offscreen || row.Bounds.Y+row.Bounds.H > 580-playerBarHeight {
+		t.Fatalf("fifth song obscured by player bar: %+v", row.Bounds)
+	}
+	tt.ClickAt(row.Bounds.Center())
+	if tr := a.pl.Current(); tr == nil || tr.ID != tracks[4].ID {
+		t.Fatalf("picked the fifth song, playing %+v", tr)
+	}
+}
+
+// 从小窗放大后，搜索网格曾沿用原列数，末张专辑仍留在可见区域之外。
+func TestAlbumSearchPickAfterResize(t *testing.T) {
+	a := newTestApp()
+	var albums []music.Album
+	for i := range 12 {
+		al := music.Album{ID: fmt.Sprint(i), Name: fmt.Sprintf("Album %02d", i)}
+		albums = append(albums, al)
+		a.albums[al.ID] = &albumData{album: &music.AlbumPage{Album: al}}
+	}
+	r := route{page: pageSearch, src: a.id, query: "Album", kind: music.SearchAlbums}
+	a.searches[r] = &searchData{res: music.SearchResult{Albums: albums}, page: paged{loaded: true}}
+	a.open(r)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	tt.Resize(2560, 1392)
+	settled(tt)
+	last := albums[len(albums)-1]
+	card := find(t, tt, last.Name)
+	if card.Y+card.H > 1392-playerBarHeight {
+		t.Fatalf("last album outside the enlarged viewport: %+v", card)
+	}
+	tt.ClickAt(card.Center())
+	if a.route.page != pageAlbum || a.route.id != last.ID {
+		t.Fatalf("opened %+v from the last album", a.route)
+	}
+}
+
 // 缺页和未知时长不能给出误导性的合计。
 func TestDetailDuration(t *testing.T) {
 	tracks := []music.Track{{Duration: 180000}, {Duration: 240000}}

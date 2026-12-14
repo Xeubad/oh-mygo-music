@@ -247,9 +247,10 @@ func (a *app) playlistShelf(lists []music.Playlist, cols int, width float32) {
 
 func (a *app) allPlaylistsPage() {
 	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), a.pagePadding(top+pageGap, pagePad, bottom+32)).Children(func() {
 		a.heading(T("Your Playlists"), "")
-		a.playlistShelf(slices.Concat(a.mine, a.saved), a.columns(132), a.pageWidth())
+		lists := slices.Concat(a.mine, a.saved)
+		a.playlistShelf(lists, a.cardColumns(len(lists), 156), a.pageWidth())
 	})
 }
 

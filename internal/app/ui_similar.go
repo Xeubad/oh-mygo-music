@@ -107,8 +107,8 @@ func (a *app) similarPage() {
 
 func (a *app) similarHeader(d *similarData) {
 	p := a.pal
-	ui.Row().Style(style.Gap(24), style.Align(style.End), style.Padding(0, 0, 24, 0)).Children(func() {
-		ui.Box().Style(style.Width(128), style.Height(128), style.Radius(12), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(0, 0, 24, 0)).Children(func() {
+		ui.Box().Style(style.Width(collectionArtSize), style.Height(collectionArtSize), style.NoShrink(true), style.Radius(12), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(d.seed.Album.ImageURL, 400, 12)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {

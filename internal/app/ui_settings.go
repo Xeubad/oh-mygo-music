@@ -208,15 +208,19 @@ func (a *app) settingsPageView() {
 	ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(playerBarHeight)).Children(a.settingsView)
 }
 
+func settingsNavWidth() float32 {
+	if i18n.Language() == i18n.English {
+		return 218
+	}
+	return narrowNavWidth
+}
+
 // 分类栏和搜索框在设置与音源管理间共用。
 func (a *app) settingsLayout(p palette, body func()) {
 	c := ui.Current()
 	sections := a.settingsSections(p)
 	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		width := float32(narrowNavWidth)
-		if i18n.Language() == i18n.English {
-			width = 218
-		}
+		width := settingsNavWidth()
 		ui.Column().Style(mygostyle.Width(width), mygostyle.NoShrink(true), mygostyle.Padding(10, 12), mygostyle.Gap(8), mygostyle.Background(p.sidebar)).Children(func() {
 			ui.Box().Style(mygostyle.PaddingTop(func() float32 {
 				if c.TitleBar().Get().Left > 0 {
@@ -285,7 +289,7 @@ func (a *app) settingsContent(p palette) {
 			if query == "bilibili" {
 				query = strings.ToLower(T("Bilibili"))
 			}
-			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.Padding(pageGap, 24, 32, 24)).Children(func() {
+			ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(a.pageScroll).Style(mygostyle.Grow(1), mygostyle.MinHeight(0), a.pagePadding(pageGap, 24, 32)).Children(func() {
 				title := current.title
 				if query != "" {
 					title = T("Search Results")

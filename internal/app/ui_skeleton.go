@@ -115,7 +115,7 @@ func (a *app) homeSkeleton(s shimmer, feature bool) {
 // playlistCardsSkeleton is n of playlistCard's cards, in columns at least
 // min DIPs wide, with a line for how often they update if freq.
 func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
-	ui.Box().Style(style.Columns(style.Repeat(a.columns(min), style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
+	ui.Box().Style(a.cardGrid(0, min), style.GapX(20), style.GapY(28)).Children(func() {
 		for i := range n {
 			ui.Column().Key(i).Style(style.Gap(10), style.Align(style.Stretch)).Children(func() {
 				s.bone(10).Style(style.AspectRatio(1))
@@ -135,7 +135,7 @@ func (a *app) playlistCardsSkeleton(s shimmer, n int, min float32, freq bool) {
 // the header, which may hold blocks of its own.
 func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 	top, bottom := a.insets()
-	ui.Column().Key("skeleton").Style(style.Grow(1), style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)).Children(func() {
+	ui.Column().Key("skeleton").Style(style.Grow(1), a.pagePadding(top+pageGap, pagePad-12, bottom+32)).Children(func() {
 		ui.Dynamic(header)
 		// 拖动窗口只在行数或分栏发生变化时重建占位行。
 		type layout struct {
@@ -143,13 +143,13 @@ func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 			wide bool
 		}
 		ui.DynamicOn(func() layout {
-			return layout{max(8, int(s.size.Get().Height/trackRowHeight)), a.showTrackColumns()}
+			return layout{max(8, int(s.size.Get().Height/a.trackHeight())), a.showTrackColumns()}
 		}, func(grid layout) {
 			for i := range grid.rows {
-				ui.Row().Key(i).Style(style.Height(trackRowHeight), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(trackColumnGap), style.Align(style.Center)).Children(func() {
+				ui.Row().Key(i).Style(style.Height(a.trackHeight), style.NoShrink(true), style.Padding(0, 12, 0, 12), style.Gap(trackColumnGap), style.Align(style.Center)).Children(func() {
 					ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() { s.text(13, 1.3).Style(style.Width(12)) })
 					if covers {
-						s.bone(5).Style(style.Width(trackArtSize), style.Height(trackArtSize))
+						s.bone(5).Style(style.Width(a.trackCoverSize), style.Height(a.trackCoverSize))
 					}
 					ui.Column().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
 						s.text(14, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.8)))

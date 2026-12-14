@@ -122,7 +122,7 @@ func (a *app) pluginsPage() {
 	p := a.pal
 	ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight)).Children(func() {
 		a.settingsLayout(p, func() {
-			ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.MinHeight(0), style.Padding(pageGap, 24, 32, 24)).Children(func() {
+			ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.MinHeight(0), a.pagePadding(pageGap, 24, 32)).Children(func() {
 				var detail *library
 				if id, ok := strings.CutPrefix(a.route.id, sourcePrefix); ok {
 					for _, lib := range a.allLibs {
@@ -215,11 +215,10 @@ func (a *app) communityPlugins(p palette) {
 
 func (a *app) communityResults(p palette) {
 	d := &a.community
-	cols := a.columns(260)
 	switch {
 	case !d.paged.loaded && d.paged.loading:
 		s := a.pageShimmer()
-		ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(16), style.GapY(16)).Children(func() {
+		ui.Box().Style(a.cardGrid(0, 260), style.GapX(16), style.GapY(16)).Children(func() {
 			for range 6 {
 				s.bone(14).Style(style.Height(150))
 			}
@@ -238,7 +237,7 @@ func (a *app) communityResults(p palette) {
 		a.empty(T("No plugins yet"))
 	default:
 		installed := a.installedRepos()
-		ui.Box().Key(d.gen).Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(16), style.GapY(16)).Children(func() {
+		ui.Box().Key(d.gen).Style(a.cardGrid(0, 260), style.GapX(16), style.GapY(16)).Children(func() {
 			for i := range d.list {
 				l := &d.list[i]
 				a.listingCard(l, installed[strings.ToLower(l.Repo)])
