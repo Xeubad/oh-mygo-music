@@ -821,7 +821,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 				if drawer == paneComments {
 					ink = darkPalette.accent
 				}
-				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
+				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
 				comments.Children(func() {
 					ui.Icon(iconComment).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
 					a.commentBadge(ink)
@@ -881,7 +881,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			case paneShow:
 				a.showPane(tr)
 			case paneCaptions:
-				a.captionsPane(tr)
+				a.captionsPane(tr, h-top)
 			default:
 				a.lyricsPane(tr, h-top)
 			}
@@ -1496,7 +1496,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 	}
 	defer a.quietCard(dim, h*0.18)
 	font := min(float32(32), max(22, ui.Current().Size().Get().Width*0.026))
-	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{size: font, weight: 700, lineHeight: 1.25, shadow: a.mvShown(), lyricTiming: true, interlude: interlude, reading: reading}, func() bool { return quiet }, nil)
+	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{height: h, size: font, weight: 700, lineHeight: 1.25, shadow: a.mvShown(), lyricTiming: true, interlude: interlude, reading: reading}, func() bool { return quiet }, nil)
 	ui.Show(reading.Get, func() {
 		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(16), mygostyle.Left(18)).Children(func() {
 			label := T("Back to Current Line")
@@ -1508,6 +1508,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 // linesStyle is how timedLines sets its lines: the size, weight and
 // leading of their type; quiet nearly hides them, under a hot comment.
 type linesStyle struct {
+	height      float32
 	size        float32
 	weight      int
 	lineHeight  float32
@@ -1518,17 +1519,48 @@ type linesStyle struct {
 	reading     *ui.Signal[bool]
 }
 
+// 只有当前句跟随右栏宽度变化。手动翻词时移除定位点，保留阅读位置。
+func (a *app) followTimedLine(scroll, line ui.Element, index int, h float32) {
+	const fraction = 0.355
+	ui.DynamicOn(func() bool { return a.npDrawer.Get() != 0 }, func(bool) {
+		smooth := a.lyricAt >= 0 && a.lyricAt != index
+		a.lyricAt = index
+		// 入场时 ScrollIntoView 会算上整页的位移，改用首帧排版后不含动画的坐标。
+		if !ui.Untrack(func() bool { return a.npAtRest(true) }) || a.npPane.Peek() == paneMV {
+			loop := ui.OnFrame(func(ui.Frame) bool {
+				box, lb := scroll.LayoutBounds(), line.LayoutBounds()
+				if box.H <= 0 || lb.H <= 0 {
+					return true
+				}
+				target := lb.Y + lb.H/2 - box.Y + a.lyricScroll.Y() - box.H*fraction
+				if smooth {
+					a.lyricScroll.ScrollTo(0, target, ui.Smooth)
+				} else {
+					a.lyricScroll.ScrollTo(0, target)
+				}
+				return false
+			})
+			ui.OnCleanup(loop.Stop)
+			return
+		}
+		// 锚点从本句中线向下延伸，居中时歌词落在视口的 35.5%。换行后、绘制前即可对齐。
+		anchor := ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(mygostyle.Percent(50)),
+			mygostyle.Height(h*(1-2*fraction))).PassThrough(true)
+		opts := ui.ScrollIntoViewOptions{Align: mygostyle.Center}
+		if smooth {
+			opts.Animation = &ui.Smooth
+		}
+		anchor.ScrollIntoView(opts)
+	})
+}
+
 // timedLines fills scroll with lines that follow the track playing at
 // pos: the line at cur lit, and brought to a third of the way down once
 // it changes, but none with cur -1 before the first; a click on one seeks
-// to it. The lines are held back by lag, how far the glide to the line
-// lit has still to go (lyricGlide). foot, if set, follows the lines.
+// to it. foot, if set, follows the lines.
 func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn func() int, st linesStyle, quietFn func() bool, foot func()) {
 	c := ui.Current()
 	pl := a.pl
-	lineEls := map[int]*ui.Element{}
-	var scrollRef ui.Element
-	scroll.Ref(&scrollRef)
 
 	indices := ui.NewMemoFunc(func() []int {
 		n := len(linesFn())
@@ -1539,45 +1571,16 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 		return out
 	}, slices.Equal)
 
-	// Scroll active line to a third of the way down when cur changes.
-	scrollToCur := func(cur int) bool {
-		box := scrollRef.LayoutBounds()
-		if box.H <= 0 {
-			return false
+	follow := ui.NewMemo(func() int {
+		if st.reading != nil && st.reading.Get() {
+			return -2
 		}
-		target := float32(0)
-		if cur >= 0 {
-			el := lineEls[cur]
-			if el == nil || !el.Valid() {
-				return false
-			}
-			lb := el.LayoutBounds()
-			if lb.H <= 0 {
-				return false
-			}
-			y := ui.Untrack(a.lyricScroll.Y)
-			target = lb.Y + lb.H/2 - box.Y + y - box.H*0.355
-		}
-		maxY := ui.Untrack(a.lyricScroll.MaxY)
-		target = min(max(0, target), maxY)
-		a.lyricAt = cur
-		a.lyricScroll.ScrollTo(0, target, ui.Smooth)
-		return true
-	}
-
-	type readingPosition struct {
-		cur, count, drawer int
-		reading            bool
-	}
-	ui.Watch(func() readingPosition {
-		return readingPosition{curFn(), len(linesFn()), a.npDrawer.Get(), st.reading != nil && st.reading.Get()}
-	}, func(next, prev readingPosition) {
-		if next.reading || next.cur == a.lyricAt && next.drawer == prev.drawer {
-			return
-		}
-		if !scrollToCur(next.cur) {
-			loop := ui.OnFrame(func(ui.Frame) bool { return !scrollToCur(next.cur) })
-			ui.OnCleanup(loop.Stop)
+		return curFn()
+	})
+	ui.Watch(follow.Get, func(i, _ int) {
+		if i == -1 {
+			a.lyricAt = -1
+			a.lyricScroll.ScrollTo(0, 0)
 		}
 	})
 
@@ -1634,12 +1637,11 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					mygostyle.Origin(0, 0.5),
 					ui.LivePose(ui.AnimatedPose{Scale: scale}),
 				).FocusRing(false).Label(l.Text).OnHover(func(in bool) { hovered.Set(in) })
-				el := new(ui.Element)
-				line.Ref(el)
-				lineEls[i] = el
-				ui.OnCleanup(func() { delete(lineEls, i) })
 
 				line.Children(func() {
+					ui.Show(func() bool { return follow.Get() == i }, func() {
+						a.followTimedLine(scroll, line, i, st.height)
+					})
 					if st.lyricTiming && !st.interlude {
 						ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(16), mygostyle.Width(3), mygostyle.Height(25), mygostyle.Radius(2), mygostyle.Background(darkPalette.accent), ui.LiveOpacity(func() float32 { return b2f(on.Get()) * alpha.Get() })).PassThrough(true)
 					}

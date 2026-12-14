@@ -1414,6 +1414,8 @@ var zhCN = map[string]string{
 	"Unlike":                                                          "取消喜欢",
 	"Unsubscribed":                                                    "已取消订阅",
 	"Up Next":                                                         "待播清单",
+	"%s remaining":                                                    "接下来 %s",
+	"End of queue":                                                    "已到队尾",
 	"Updates":                                                         "更新",
 	"Various Artists":                                                 "群星",
 	"View Comments":                                                   "查看评论",

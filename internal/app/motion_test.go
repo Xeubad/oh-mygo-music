@@ -7,19 +7,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 窗格切换有入场动画，结束后不再请求帧。
+// 点底栏打开待播时，检查右栏自身的位移，避免把歌词跟随请求的帧误当成入场动画。
 func TestPaneEntranceSettles(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.nowPlaying.Set(true)
 	a.npPane.Set(paneLyrics)
 	settled(tester)
 
-	a.npPane.Set(paneQueue)
-	tester.Frame()
-	if !tester.FrameRequested() {
-		t.Fatal("switching panes asked for no frame, so the pane swapped at once")
+	if err := tester.Click("Queue"); err != nil {
+		t.Fatal(err)
+	}
+	first, ok := tester.Find("Close Queue")
+	if !ok || !tester.FrameRequested() {
+		t.Fatal("queue drawer did not start its entrance")
 	}
 	settled(tester)
+	if last, ok := tester.Find("Close Queue"); !ok || last.X >= first.X {
+		t.Fatal("queue drawer did not slide in from the right")
+	}
 	if tester.FrameRequested() {
 		t.Fatal("the pane entrance kept asking for frames after it ended")
 	}
@@ -33,13 +38,15 @@ func TestPaneSwitchUnderReduceMotionShowsItsResultAtOnce(t *testing.T) {
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 
-	a.npPane.Set(paneQueue)
-	tester.Frame()
+	if err := tester.Click("Queue"); err != nil {
+		t.Fatal(err)
+	}
 	first := cloneRGBA(tester.Image())
 	settled(tester)
 	bounds := first.Bounds()
-	whole := ui.Rect{X: float32(bounds.Min.X), Y: float32(bounds.Min.Y), W: float32(bounds.Dx()), H: float32(bounds.Dy())}
-	if changedPixels(first, tester.Image(), whole) != 0 {
+	// 底栏按钮有独立的按下反馈，只对比播放正文和右栏。
+	body := ui.Rect{W: float32(bounds.Dx()), H: float32(bounds.Dy()) - playerBarHeight}
+	if imagesDifferWithin(first, tester.Image(), body) {
 		t.Fatal("reduce motion still eased the pane into place")
 	}
 }

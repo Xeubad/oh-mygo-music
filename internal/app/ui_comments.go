@@ -223,6 +223,12 @@ func (a *app) commentBox(cs *commentState) {
 		in := ui.TextInput(draft).OnChange(func() { cs.draft = draft.Peek() })
 		ui.Watch(ensureSignal(&cs.rev).Get, func(_, _ int) { draft.Set(cs.draft) })
 		in.Placeholder(T("Write a comment…")).Key("draft").Label(T("Write a comment…")).Style(style.FontSize(13.5), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+		// 歌曲评论始终在深色播放页，资源评论仍跟随曲库主题。
+		if cs.kind == "" {
+			p := darkPalette
+			in.Style(style.Background(p.subtle), style.TextColor(p.text), style.PlaceholderColor(p.muted), style.CaretColor(p.accent),
+				style.BorderColor(p.hairline), style.Hover(style.BorderColor(p.muted)), style.Focused(style.BorderColor(p.accent)))
+		}
 		send := pillButton(nil, T("Post"), bg, fg).Key("send")
 		send.Disabled(func() bool { cs.rev.Get(); return strings.TrimSpace(draft.Get()) == "" || cs.posting })
 		send.OnClick(func() { a.postComment(cs) })
@@ -281,7 +287,9 @@ func (a *app) commentRow(cs *commentState, cm *music.Comment, now time.Time) {
 		text, muted = a.pal.text, a.pal.muted
 	}
 	ui.Row().Style(style.Padding(12), style.Gap(12), style.Radius(12), style.Align(style.Start)).Children(func() {
-		a.avatar(cm.AvatarURL, 34, white.Alpha(0.1))
+		if cm.AvatarURL != "" {
+			a.avatar(cm.AvatarURL, 34, white.Alpha(0.1))
+		}
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(cm.Author).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))

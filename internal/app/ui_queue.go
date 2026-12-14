@@ -4,6 +4,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -88,6 +89,7 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	}
 	drawer := ui.Column().Key("np-drawer").Style(s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
 		s.Background(s.Hex("#1c1e22")), s.Padding(8, 14), s.Gap(8), s.TextColor(white))
+	drawer.Style(s.Enter(s.X(8)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Smooth}))
 	if a.npPane.Peek() == paneStage {
 		drawer.Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0), s.Width(stageSideWidth(w)))
 	} else {
@@ -124,18 +126,64 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 }
 
 func (a *app) queueDrawerContents(state *queueViewState, ink s.Color, wall bool) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
+	order, at := a.pl.PlayOrder()
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(0, 0, 0, 8)).Children(func() {
+		tr := a.pl.Current()
+		if tr != nil {
+			// 按本轮播放顺序统计，插播和随机播放时原始队列下标并不代表进度。
+			n := len(order) - at - 1
+			left := i18n.Songs(n)
+			if tr.ShowID != "" {
+				left = episodeCount(n)
+			}
+			label := Tf("%s remaining", left)
+			if n == 0 {
+				label = T("End of queue")
+			}
+			ui.Text(label).Style(s.FontSize(12.5), s.TextColor(ink.Alpha(0.7)), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+		}
+		ui.Spacer()
 		label := T("Locate Current Track")
-		pillButton(iconTarget, label, ink.Alpha(0.08), ink).Label(label).Key("locate-current").Style(s.Padding(0, 6)).Disabled(a.pl.Current() == nil).OnClick(func() {
+		iconButton(iconTarget, 16, ink.Alpha(0.8), label).Key("locate-current").Tooltip(label).Disabled(tr == nil).OnClick(func() {
 			state.current = 0
 			bump(a.ps.queueRev)
 		})
-		if tr := a.pl.Current(); wall && tr != nil && tr.ShowID == "" {
+		if wall && tr != nil && tr.ShowID == "" {
 			label := T("Open Cover Wall")
-			pillButton(iconWall, label, s.Transparent, ink.Alpha(0.85)).Key("open-cover-wall").Label(label).Style(s.Padding(0, 6)).OnClick(a.openQueueWall)
+			iconButton(iconWall, 16, ink.Alpha(0.8), label).Key("open-cover-wall").Tooltip(label).OnClick(a.openQueueWall)
 		}
 	})
 	a.queueRows(state, ink)
+}
+
+func (a *app) queuePlaybackStatus() string {
+	switch {
+	case a.ps.loading.Get():
+		return T("Loading…")
+	case a.ps.err.Get() != "":
+		return T("Failed")
+	case a.ps.playing.Get():
+		return T("Now Playing")
+	default:
+		return T("Paused")
+	}
+}
+
+func (a *app) queueTrackDetail(tr *music.Track, current bool) string {
+	artist, extra := tr.ArtistNames(), ""
+	// 同名现场版要看场次才能分清，其他歌曲在当前行标出实际音源。
+	if tr.Album.Name != "" && (versionMarker.MatchString(tr.Name) || versionMarker.MatchString(tr.Album.Name)) {
+		extra = tr.Album.Name
+	} else if current {
+		extra = a.actualPlaybackSourceName(tr, a.ps.stream.Get(), a.pl.Feedback())
+	}
+	if artist == "" {
+		return extra
+	}
+	if extra == "" || artist == extra {
+		return artist
+	}
+	return artist + " · " + extra
 }
 
 func (a *app) queueRows(state *queueViewState, ink s.Color) {
@@ -153,13 +201,13 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		return
 	}
 	list := ui.List(order, pl.QueueEntryID, func(index int, item ui.ListRow) {
-		rowIndex := item.Index()
+		playingRow := item.Index() == at
 		entryID := pl.QueueEntryID(index)
 		track := pl.Queue()[index]
 		row := ui.Row().Key(entryID).Style(s.Height(58), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
 			ContextMenu(a.songItems(&track, ""))
-		if rowIndex == at {
-			row.Style(s.Background(ink.Alpha(0.09)))
+		if playingRow {
+			row.Style(s.Background(p.accent.Alpha(0.11)))
 		} else {
 			row.Style(s.Hover(s.Background(ink.Alpha(0.05))))
 		}
@@ -168,10 +216,19 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 			play.Children(func() {
 				a.cover(track.Album.ImageURL, 96, 38, 6)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-					playbackTitleRow(track.Name, 13, 1, ink, p)
-					ui.Text(track.ArtistNames()).Style(s.FontSize(11.5), s.SingleLine(true), s.TextColor(ink.Alpha(0.55)))
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						playbackTitleRow(track.Name, 13, 1, ink, p)
+						if playingRow {
+							ui.Spacer()
+							ui.Text(a.queuePlaybackStatus).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(p.accent), s.NoShrink(true))
+						}
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Text(func() string { return a.queueTrackDetail(&track, playingRow) }).
+							Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontSize(12), s.SingleLine(true), s.TextColor(ink.Alpha(0.65)))
+						ui.Text(clock(track.Length())).Style(s.NoShrink(true), s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(ink.Alpha(0.56)))
+					})
 				})
-				ui.Text(clock(track.Length())).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(ink.Alpha(0.45)))
 			})
 			play.OnClick(func() { pl.JumpQueued(entryID) })
 			iconButton(iconX, 14, ink.Alpha(0.5), Tf("Remove from Queue: %s", track.Name)).Key("remove").

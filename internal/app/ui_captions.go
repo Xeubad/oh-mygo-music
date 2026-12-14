@@ -15,7 +15,7 @@ import (
 // captionsPane shows the episode playing's captions as lyrics show, in
 // Now Playing: written down on the device as it plays. Without the model,
 // it offers to download it.
-func (a *app) captionsPane(tr *music.Track) {
+func (a *app) captionsPane(tr *music.Track, h float32) {
 	c := ui.Current()
 	size := c.Size()
 	cs := &a.captions
@@ -94,7 +94,7 @@ func (a *app) captionsPane(tr *music.Track) {
 				style.PaddingLeft(0),
 				style.PaddingBottom(func() float32 { return size.Get().Height * 0.5 }),
 			).TrackScroll(a.lyricScroll)
-			a.timedLines(scroll, linesFn, cur.Get, linesStyle{size: 24, weight: 700, lineHeight: 1.4}, nil, func() {
+			a.timedLines(scroll, linesFn, cur.Get, linesStyle{height: h, size: 24, weight: 700, lineHeight: 1.4}, nil, func() {
 				ui.Show(func() bool {
 					if cs.rev != nil {
 						cs.rev.Get()

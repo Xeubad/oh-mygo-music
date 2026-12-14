@@ -442,6 +442,66 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	}
 }
 
+// 展开右栏后前面的长句会换行，暂停时也要按新行高对齐当前句，不等下一句才纠正。
+func TestLyricsStayAlignedAcrossDrawers(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "歌曲")})
+	lines := make([]lyrics.Line, 12)
+	for i := range lines {
+		at := time.Duration(i) * 5 * time.Second
+		lines[i] = lyrics.Line{At: at, End: at + 5*time.Second, Text: fmt.Sprintf("第%d行歌词很长需要随着可用宽度自动换行", i)}
+	}
+	lines[6].Text = "当前一句"
+	a.pl.SetLyrics(lines)
+	a.pl.Seek(31 * time.Second)
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	if err := tt.Click("Open Now Playing"); err != nil {
+		t.Fatal(err)
+	}
+	currentY := func() float32 {
+		r, ok := tt.Find(lines[6].Text)
+		if !ok {
+			t.Fatalf("current lyric not visible: drawer=%d, at=%d, pos=%v, offset=%v", a.npDrawer.Peek(), a.lyricAt, a.pl.Position(), a.lyricScroll.Y())
+		}
+		return r.Y + r.H/2
+	}
+	settled(tt)
+	start := currentY()
+	if pane, ok := tt.Find("Lyrics"); !ok || start < pane.Y || start > pane.Y+pane.H {
+		t.Fatalf("current line at %.1f outside pane after opening: %+v", start, pane)
+	}
+	for _, button := range []string{"Queue", "Comments", "Close Comments"} {
+		if err := tt.Click(button); err != nil {
+			t.Fatal(err)
+		}
+		if got := currentY(); abs32(got-start) > 2 {
+			t.Errorf("%s moved current lyric on first frame from %.1f to %.1f", button, start, got)
+		}
+		settled(tt)
+		if got := currentY(); abs32(got-start) > 2 {
+			t.Errorf("%s left current lyric at %.1f, want %.1f", button, got, start)
+		}
+	}
+	// 用户暂停后主动翻词，展开右栏不应抢回当前句。
+	r, ok := tt.Find("Lyrics")
+	if !ok {
+		t.Fatal("missing lyrics pane")
+	}
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 100)
+	settled(tt)
+	before := a.lyricScroll.Y()
+	clickPlaying(t, tt, "Queue")
+	settled(tt)
+	if !a.lyricReading.Peek() || abs32(a.lyricScroll.Y()-before) > 2 {
+		t.Fatalf("queue interrupted manual reading: offset %.1f -> %.1f", before, a.lyricScroll.Y())
+	}
+	clickPlaying(t, tt, "Back to Current Line")
+	if got := currentY(); abs32(got-start) > 2 {
+		t.Fatalf("return from manual reading placed the line at %.1f, want %.1f", got, start)
+	}
+}
+
 // 从待播栏切进沉浸墙，拖动后选择可见卡片，再切回待播检查当前曲目。
 func TestUpNextModesRoundTrip(t *testing.T) {
 	a := newTestApp()

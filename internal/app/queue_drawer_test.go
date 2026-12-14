@@ -214,3 +214,27 @@ func TestQueueDrawerRespectsManualScrolling(t *testing.T) {
 		t.Fatal("locating current did not return to the playing position")
 	}
 }
+
+// 两场同名现场版只能靠专辑分辨，点场次要播放对应的队列项，切歌后仍能选回另一场。
+func TestQueueDrawerChoosesLiveRecording(t *testing.T) {
+	a := newTestApp()
+	tracks := []music.Track{song("a", "同一首歌 (Live)"), song("b", "同一首歌 (Live)")}
+	tracks[0].Album.Name = "第一场演唱会"
+	tracks[1].Album.Name = "第二场演唱会"
+	a.pl.Cue(tracks)
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	for _, i := range []int{1, 0} {
+		row, ok := tt.Find(tracks[i].Album.Name)
+		if !ok {
+			t.Fatalf("cannot distinguish recording %s in queue", tracks[i].ID)
+		}
+		tt.ClickAt(row.Center())
+		settled(tt)
+		if got := a.pl.Current(); got == nil || got.ID != tracks[i].ID {
+			t.Fatalf("selected %s, playing %+v", tracks[i].ID, got)
+		}
+	}
+}
