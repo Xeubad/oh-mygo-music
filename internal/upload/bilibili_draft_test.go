@@ -436,7 +436,7 @@ title.onchange = () => {
 		t.Fatal(err)
 	}
 	// 富文本把空行表示为独立段落，innerText 会多算换行。填入和提交前都要核对实际正文。
-	post.Description = "Artist - Song\r\n\r\n舞台制作\r\n\r\nCredits A\r\nCredits B"
+	post.Description = "Artist  (Song)\r\n\r\n舞台制作\r\n\r\nCredits A\r\nCredits B"
 	const rich = `document.querySelector('textarea').outerHTML = '<div id="desc" class="ql-editor" contenteditable="true"><p><br></p></div>'`
 	if _, err := w.Page().EvalContext(ctx, rich); err != nil {
 		t.Fatal(err)
@@ -447,7 +447,11 @@ title.onchange = () => {
 	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	for _, changed := range []string{"Artist - Song\n\n舞台制作\n\nCredits A", "Artist - Song\n\n舞台制作\n\nCredits A Credits B"} {
+	for _, changed := range []string{
+		"Artist  (Song)\n\n舞台制作\n\nCredits A",
+		"Artist  (Song)\n\n舞台制作\n\nCredits A Credits B",
+		"Artist (Song)\n\n舞台制作\n\nCredits A\nCredits B",
+	} {
 		if _, err := w.Page().EvalContext(ctx, `document.querySelector('#desc').innerText = `+jsString(changed)); err != nil {
 			t.Fatal(err)
 		}

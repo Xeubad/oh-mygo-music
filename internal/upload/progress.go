@@ -131,9 +131,11 @@ func guardedPageJS(expr string) string {
 			if (!el || !(el.isContentEditable || el instanceof HTMLTextAreaElement)) return 'description-editor';
 			const expected = text.replace(/\r\n?/g, '\n').trim();
 			if (!el.isContentEditable) return el.value.trim() === expected || 'description';
-			// 段落和空行里的 br 会让 innerText 重复计入换行。只在比对时合并，保留行界和行内空格。
-			const lines = s => s.replace(/\n+/g, '\n');
-			return lines(el.innerText.trim()) === lines(expected) || 'description';
+			// innerText 保留段落边界，但会多算空行、合并空格。再用原始文本核对行内空格和署名。
+			const lines = s => s.trim().replace(/[ \u00a0]+/g, ' ').replace(/\n+/g, '\n');
+			const body = s => s.trim().replace(/\u00a0/g, ' ').replace(/[\r\n]/g, '');
+			if (lines(el.innerText) !== lines(expected)) return 'description';
+			return body(el.textContent) === body(expected) || 'description';
 		};
 		if (!document.body) return false;
 		if (location.hostname === 'passport.bilibili.com' || [...document.querySelectorAll('input[placeholder="请输入手机号"]')].some(visible)) return 'login';
