@@ -177,7 +177,10 @@ func (a *app) stationsPage() {
 			a.empty(T("No stations yet"))
 			return
 		}
-		compact := ui.NewMemo(compactCollection)
+		compact := ui.NewMemo(func() bool {
+			// 下方还有选台区时，先为整排封面和台名留出空间。
+			return compactCollection() || len(lib.stations) > maxSwitchedStations && ui.Current().Size().Get().Height < 860
+		})
 		ui.Dynamic(func() {
 			if src, _, _ := radioParts(a.ps.radio.Get()); src == lib.id {
 				a.ps.track.Get()
@@ -189,12 +192,8 @@ func (a *app) stationsPage() {
 		if len(lib.stations) <= maxSwitchedStations {
 			return
 		}
-		a.section(T("Stations"))
-		ui.Box().Style(a.cardGrid(len(lib.stations), 156), s.GapX(20), s.GapY(28)).Children(func() {
-			for i := range lib.stations {
-				a.stationCard(&lib.stations[i])
-			}
-		})
+		ui.Box().Style(s.Height(20))
+		a.stationGrid(lib)
 	})
 }
 
@@ -229,6 +228,28 @@ func (a *app) stationSwitch(lib *library) {
 	})
 }
 
+// 矮窗把站名移到封面旁边，保留整行可点的切台入口。
+func (a *app) stationGrid(lib *library) {
+	ui.DynamicOn(func() bool { return ui.Current().Size().Get().Height < 780 }, func(short bool) {
+		width, gap := float32(156), float32(20)
+		if short {
+			width, gap = 184, 10
+		}
+		ui.Box().Style(a.cardGrid(len(lib.stations), width), s.Gap(gap)).Children(func() {
+			for i := range lib.stations {
+				st := &lib.stations[i]
+				if !short {
+					a.stationCardFor(lib, st)
+					continue
+				}
+				a.coverChoice(a.pal, iconRadio, st.ImageURL, st.Name, st.Description).
+					Key(st.ID).Style(s.Background(a.pal.subtle), s.Hover(s.Background(a.pal.hover)), hoverColor120).
+					OnClick(func() { a.playStation(lib, st) })
+			}
+		})
+	})
+}
+
 // stationCard is a station's cover over its name: a click plays it.
 func (a *app) stationCard(st *music.Station) {
 	a.stationCardFor(a.library, st)
@@ -257,8 +278,10 @@ func (a *app) radioCard(lib *library, compact bool) {
 		return backdrop(a.art.watch(sized(tr.Album.ImageURL, 600), true))
 	})
 	size, pad, height := float32(232), float32(40), float32(320)
+	titleSize, controlsGap := float32(30), float32(18)
 	if compact {
-		size, pad, height = 148, 24, 224
+		size, pad, height = 148, 16, 196
+		titleSize, controlsGap = 24, 6
 	}
 	first := &lib.stations[min(a.stationAt, len(lib.stations)-1)]
 	card := ui.Box().Key("radio-card").Style(s.Height(height), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}))
@@ -284,11 +307,11 @@ func (a *app) radioCard(lib *library, compact bool) {
 					ui.Text(label).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(white.Alpha(0.75)))
 				})
 				if tr == nil {
-					pageTitle(T("Hear something new"))
+					pageTitle(T("Hear something new")).Style(s.FontSize(titleSize), s.SingleLine(true))
 					if first.Description != "" {
 						ui.Text(first.Description).Style(s.FontSize(13.5), s.TextColor(white.Alpha(0.75)), s.MaxLines(2))
 					}
-					ui.Row().Style(s.Margin(18, 0, 0, 0)).Children(func() {
+					ui.Row().Style(s.Margin(controlsGap, 0, 0, 0)).Children(func() {
 						label := T("Start Listening")
 						if a.radioStarting != "" {
 							label = T("Tuning in…")
@@ -300,7 +323,7 @@ func (a *app) radioCard(lib *library, compact bool) {
 					return
 				}
 				// 菜单绑定展示的单曲，沿用重复入队约定，不重新请求或替换整批漫游。
-				pageTitle(tr.Name).Style(s.MaxLines(2), s.LineHeight(1.2)).ContextMenu(a.songItems(tr, ""))
+				pageTitle(tr.Name).Style(s.FontSize(titleSize), s.MaxLines(2), s.LineHeight(1.2)).ContextMenu(a.songItems(tr, ""))
 				if sub, isErr := a.playbackStatusText(pl.Feedback()); sub != "" {
 					color := white.Alpha(0.7)
 					if isErr {
@@ -310,7 +333,7 @@ func (a *app) radioCard(lib *library, compact bool) {
 				} else {
 					a.artistLinks(tr, white.Alpha(0.7), white, true).Style(s.FontSize(14), s.SingleLine(true))
 				}
-				ui.Row().Style(s.Gap(14), s.Align(s.Center), s.Margin(20, 0, 0, -8)).Children(func() {
+				ui.Row().Style(s.Gap(14), s.Align(s.Center), s.Margin(controlsGap, 0, 0, -8)).Children(func() {
 					a.likeButton(tr, 20, white.Alpha(0.8))
 					play := ui.ButtonBase().Key("play").Style(s.Width(56), s.Height(56), s.Align(s.Center), s.Justify(s.Center), s.Radius(999), s.Background(white), s.TextColor(s.Hex("#1d1d1f"))).Label(T("Play/Pause"))
 					play.Style(s.Pressed(s.Scale(0.92)), s.Hover(s.Scale(1.05)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))

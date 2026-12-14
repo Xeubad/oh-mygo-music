@@ -182,17 +182,26 @@ func (a *app) playlistPickView() {
 // playlistPickRow draws one choice of the dialog; it reports a click on one
 // the songs aren't in yet. A playlist shows its cover, the row taller for it.
 func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, label, note string, added bool) ui.Element {
-	b := ui.ButtonBase().Key("pick-"+key).Style(s.Height(56), s.Radius(10), s.Padding(0, 12, 0, 12), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(label).Disabled(added)
-	if !added {
+	b := a.coverChoice(p, glyph, imageURL, label, note).Key("pick-" + key).FocusRing(false).Disabled(added)
+	if added {
+		b.Children(func() {
+			ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.accent))
+			ui.Text(T("Added")).Style(s.FontSize(11.5), s.TextColor(p.accent))
+		})
+	} else {
 		b.Style(s.Hover(s.Background(p.hover)))
 	}
-	color := p.muted
+	return b
+}
+
+func (a *app) coverChoice(p palette, glyph *ui.SVG, imageURL, label, note string) ui.Element {
+	b := ui.ButtonBase().Style(s.Height(56), s.Radius(10), s.Padding(0, 12), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).Label(label)
 	b.Children(func() {
 		if imageURL != "" {
 			a.cover(imageURL, 96, 40, 8).Style(s.NoShrink(true))
 		} else {
 			ui.Box().Style(s.Width(40), s.Height(40), s.Radius(8), s.Background(p.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Icon(glyph).Style(s.Width(16), s.Height(16), s.TextColor(color))
+				ui.Icon(glyph).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
 			})
 		}
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -201,10 +210,6 @@ func (a *app) playlistPickRow(p palette, key string, glyph *ui.SVG, imageURL, la
 				ui.Text(note).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
 			}
 		})
-		if added {
-			ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.accent))
-			ui.Text(T("Added")).Style(s.FontSize(11.5), s.TextColor(p.accent))
-		}
 	})
 	return b
 }

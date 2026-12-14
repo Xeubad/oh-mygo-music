@@ -157,7 +157,10 @@ func (a *app) roamStatus() string {
 func (a *app) roamPage() {
 	a.ensureRoam()
 	a.scrollPage(func() {
-		a.heading(T("Mixed Radio"), T("Blend your sources into one endless station"))
+		// 矮窗直接用状态卡上的页名，避免重复标题挤掉首屏的选台入口。
+		ui.Show(func() bool { return ui.Current().Size().Get().Height >= 780 }, func() {
+			a.heading(T("Mixed Radio"), T("Blend your sources into one endless station"))
+		})
 		a.roamCard()
 		a.roamPlatforms()
 	})
@@ -266,11 +269,7 @@ func (a *app) roamPlatforms() {
 		})
 		switch {
 		case len(lib.stations) > 0:
-			ui.Box().Style(a.cardGrid(len(lib.stations), 156), s.GapX(20), s.GapY(20)).Children(func() {
-				for i := range lib.stations {
-					a.stationCardFor(lib, &lib.stations[i])
-				}
-			})
+			a.stationGrid(lib)
 			ui.Box().Style(s.Height(18))
 		case lib.stationsErr != "":
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {

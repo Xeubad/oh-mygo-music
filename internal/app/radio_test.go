@@ -145,6 +145,35 @@ func TestRadioName(t *testing.T) {
 	}
 }
 
+// 矮窗的电台入口曾只露出封面顶端，从大屏缩小后仍应能看清并直接选播第一个备选台。
+func TestStationGridAfterResize(t *testing.T) {
+	for _, page := range []pageKind{pageStations, pageRoam} {
+		a, ch := radioApp()
+		for _, name := range []string{"Morning", "Noon", "Sunset", "Evening", "Midnight"} {
+			a.stations = append(a.stations, music.Station{ID: name, Name: name, Description: "A daily mix"})
+		}
+		fake(a).stationNext = func(id string) ([]music.Track, error) {
+			return sourced(song(id, "Selected"), song("2", "Next"), song("3", "Later")), nil
+		}
+		a.open(route{page: page, src: "fake"})
+		tt := ui.NewTester(a.view, 2560, 1392)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		settled(tt)
+		tt.Resize(880, 580)
+		settled(tt)
+		button := find(t, tt, "Morning")
+		if button.Y+button.H > 580-playerBarHeight {
+			t.Errorf("page %v hides the station below the controls: %+v", page, button)
+			continue
+		}
+		clickPlaying(t, tt, "Morning")
+		until(t, ch, func() bool { return a.pl.Radio() != "" })
+		if a.pl.Current().ID != "Morning" || a.pl.Radio() != radioName("fake", &a.stations[1]) {
+			t.Fatalf("page %v played station %q", page, a.pl.Radio())
+		}
+	}
+}
+
 // 电台列表异步到达后，首次收听和播放中切台都要用最新选择，曾经只更新了选中标记。
 func TestStationSwitch(t *testing.T) {
 	asked := make(chan string, 4)
