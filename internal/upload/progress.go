@@ -33,6 +33,23 @@ var (
 	ErrRejected      = errors.New("upload: the platform rejected the video")
 )
 
+// FormError 只携带固定的字段类别，恢复任务时不保存网页内容或用户输入。
+type FormError string
+
+const (
+	FormTitle             FormError = "title"
+	FormDescriptionEditor FormError = "description-editor"
+	FormDescriptionInput  FormError = "description-input"
+	FormDescription       FormError = "description"
+	FormTags              FormError = "tags"
+	FormCover             FormError = "cover"
+	FormCategory          FormError = "category"
+	FormStatement         FormError = "statement"
+)
+
+func (e FormError) Error() string { return ErrForm.Error() + ": " + string(e) }
+func (FormError) Unwrap() error   { return ErrForm }
+
 // Progress 在提交前同步通知调用方，取消或无法保存提交记录时必须停止。
 type Progress func(Step) error
 
@@ -108,15 +125,15 @@ func guardedPageJS(expr string) string {
 			const matches = [...document.querySelectorAll(selector)].filter(visible);
 			return matches.length === 1 ? matches[0] : null;
 		};
-		const matchesDescription = (selector, text) => {
+		const checkDescription = (selector, text) => {
 			if (!text) return true;
 			const el = field(selector);
-			if (!el) return false;
+			if (!el || !(el.isContentEditable || el instanceof HTMLTextAreaElement)) return 'description-editor';
 			const expected = text.replace(/\r\n?/g, '\n').trim();
-			if (!el.isContentEditable) return el.value?.trim() === expected;
+			if (!el.isContentEditable) return el.value.trim() === expected || 'description';
 			// 段落和空行里的 br 会让 innerText 重复计入换行。只在比对时合并，保留行界和行内空格。
 			const lines = s => s.replace(/\n+/g, '\n');
-			return lines(el.innerText.trim()) === lines(expected);
+			return lines(el.innerText.trim()) === lines(expected) || 'description';
 		};
 		if (!document.body) return false;
 		if (location.hostname === 'passport.bilibili.com' || [...document.querySelectorAll('input[placeholder="请输入手机号"]')].some(visible)) return 'login';
@@ -140,6 +157,12 @@ func pageProblem(v any) error {
 	case "form":
 		return ErrForm
 	}
+	// 只识别脚本约定的字段，未知返回值不能解锁重投。
+	code, _ := v.(string)
+	switch field := FormError(code); field {
+	case FormTitle, FormDescriptionEditor, FormDescriptionInput, FormDescription, FormTags, FormCover, FormCategory, FormStatement:
+		return field
+	}
 	return nil
 }
 
@@ -147,13 +170,13 @@ func pageProblem(v any) error {
 func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) error {
 	script := guardedPageJS(fmt.Sprintf(`(() => {
 		const selector = %s, el = field(selector);
-		if (!el) return 'form';
+		if (!el || !(el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)) return 'missing';
 		const text = %s.replace(/\r\n?/g, '\n');
 		if (el.isContentEditable) {
 			el.focus();
 			window.getSelection().selectAllChildren(el);
-			if (!document.execCommand('insertText', false, text)) return 'form';
-			return matchesDescription(selector, text);
+			if (!document.execCommand('insertText', false, text)) return 'description-input';
+			return checkDescription(selector, text);
 		}
 		const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
@@ -172,6 +195,17 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 	}
 	if err := pageProblem(v); err != nil {
 		return err
+	}
+	switch selector {
+	case bilibiliTitle, douyinTitle:
+		return FormTitle
+	case bilibiliTag:
+		return FormTags
+	case bilibiliDescription, douyinDescription:
+		if v == "missing" {
+			return FormDescriptionEditor
+		}
+		return FormDescription
 	}
 	return ErrForm
 }

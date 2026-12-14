@@ -109,6 +109,9 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 		if err := setBilibiliCover(ctx, w, post.Cover, post.Progress); err != nil {
 			return fmt.Errorf("upload: bilibili cover: %w", err)
 		}
+		if err := post.Progress.advance(ctx, Editing); err != nil {
+			return err
+		}
 	}
 	if err := waitBilibiliNotChallenged(ctx, w); err != nil {
 		return err
@@ -195,7 +198,7 @@ func selectBilibiliMusic(ctx context.Context, w *mygo.Window) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("music category was not selected: %w", ErrForm)
+	return FormCategory
 }
 
 // 「添加封面」的加号也是 img，保存成功后槽位才会出现带背景图的 cover-img。
@@ -301,17 +304,22 @@ func bilibiliButtonJS(post BilibiliPost, action string, click bool) string {
 		const el = matches[0];
 		if (el.closest('[disabled],[aria-disabled=true],.disabled')) return false;
 		const title = field(%s);
-		if (!title || title.value !== %s || !matchesDescription(%s, %s)) return 'form';
+		if (!title || title.value !== %s) return 'title';
+		const description = checkDescription(%s, %s);
+		if (description !== true) return description;
 		// 只写 input.value 时页面仍可能保存文件名，标题区计数会停在旧值。
 		const count = title.closest('.video-title-content')?.innerText.match(/(\d+)\s*\/\s*80\b/);
-		if (count && Number(count[1]) !== title.value.length) return 'form';
-		if (%t && (!(%s) || field('.statement-main .bcc-select-input-inner')?.value.trim() !== %s)) return 'form';
-		if (field('.video-human-type .select-controller')?.innerText.trim() !== '音乐') return 'form';
+		if (count && Number(count[1]) !== title.value.length) return 'title';
+		if (%t) {
+			if (!(%s)) return 'cover';
+			if (field('.statement-main .bcc-select-input-inner')?.value.trim() !== %s) return 'statement';
+		}
+		if (field('.video-human-type .select-controller')?.innerText.trim() !== '音乐') return 'category';
 		// 推荐区也会展示同名标签，只有已选区的标签能证明回车生效。
 		const start = lines.indexOf('标签', settings);
 		const end = lines.findIndex((s, i) => i > start && /^(还可以添加|推荐标签|参与话题|简介$)/.test(s));
 		const selected = start >= 0 && end > start ? lines.slice(start + 1, end) : [];
-		if ((%s || []).some(tag => tag && !selected.includes(tag))) return 'form';
+		if ((%s || []).some(tag => tag && !selected.includes(tag))) return 'tags';
 		if (!%t) return true;
 		const rect = el.getBoundingClientRect();
 		const init = {bubbles:true, cancelable:true, view:window, button:0, buttons:1, clientX:rect.left + rect.width / 2, clientY:rect.top + rect.height / 2};
@@ -375,7 +383,7 @@ func addBilibiliTag(ctx context.Context, w *mygo.Window, tag string) error {
 		}
 		v, err := w.Page().EvalContext(ctx, guardedPageJS(fmt.Sprintf(`(() => {
 			const el = field(%s);
-			if (!el || el.value !== %s) return 'form';
+			if (!el || el.value !== %s) return 'tags';
 			const init = {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true};
 			for (const type of ['keydown', 'keypress', 'keyup']) {
 				const event = new KeyboardEvent(type, init);
@@ -392,13 +400,15 @@ func addBilibiliTag(ctx context.Context, w *mygo.Window, tag string) error {
 			return err
 		}
 		if v != true {
-			return fmt.Errorf("upload: bilibili tag submit: %w", ErrForm)
+			return FormTags
 		}
 		if err := waitJS(ctx, w, bilibiliTagChosenJS(tag), 5*time.Second); err == nil {
 			return nil
+		} else if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return err
 		}
 	}
-	return fmt.Errorf("upload: bilibili tag %q was not added", tag)
+	return FormTags
 }
 
 // bilibiliTagChosenJS 只看标签区的已选项；推荐区会出现同名标签，不能算数。
@@ -425,17 +435,24 @@ func selectBilibiliStatement(ctx context.Context, w *mygo.Window) error {
 		return err
 	}
 	if v != "" {
-		return ErrForm
+		return FormStatement
 	}
 	if err := clickBilibiliElement(ctx, w, ".statement-main .bcc-select"); err != nil {
 		return err
 	}
 	option := `[...document.querySelectorAll('.statement-main .bcc-option')].find(e => visible(e) && e.innerText.trim() === ` + jsString(bilibiliStatement) + `)`
-	if err := waitJS(ctx, w, guardedPageJS(`!!`+option), 5*time.Second); err != nil {
+	wait := func(condition string) error {
+		err := waitJS(ctx, w, guardedPageJS(condition), 5*time.Second)
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return FormStatement
+		}
+		return err
+	}
+	if err := wait(`!!` + option); err != nil {
 		return err
 	}
 	if _, err := w.Page().EvalContext(ctx, guardedPageJS(option+`.click()`)); err != nil {
 		return err
 	}
-	return waitJS(ctx, w, guardedPageJS(input+`?.value.trim() === `+jsString(bilibiliStatement)), 5*time.Second)
+	return wait(input + `?.value.trim() === ` + jsString(bilibiliStatement))
 }

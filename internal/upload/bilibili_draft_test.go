@@ -341,11 +341,43 @@ func TestDouyinFormRedraw(t *testing.T) {
 	if _, err := w.Page().EvalContext(ctx, `document.querySelector('#desc').innerText = 'Live'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, ErrForm) {
+	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, FormDescription) {
 		t.Fatalf("missing description: %v", err)
 	}
 	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(0) {
 		t.Fatalf("published after a redraw: %v, %v", n, err)
+	}
+}
+
+// 投稿前要区分无法唯一定位的简介框、拒绝输入和内容被改写，不能向两个编辑器试填。
+func TestBilibiliDescriptionEditor(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<textarea maxlength="2000" oninput="this.value='truncated'"></textarea>
+<div class="ql-editor" contenteditable="true">Unchanged</div>
+<script>document.execCommand = () => false; window.ready = true;</script>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change string
+		want   FormError
+	}{
+		{`true`, FormDescriptionEditor},
+		{`document.querySelector('textarea').hidden = true`, FormDescriptionInput},
+		{`document.querySelector('textarea').hidden = false; document.querySelector('.ql-editor').hidden = true`, FormDescription},
+	} {
+		if _, err := w.Page().EvalContext(ctx, tc.change); err != nil {
+			t.Fatal(err)
+		}
+		if err := fillPostField(ctx, w, bilibiliDescription, "Music\n\nCredits"); !errors.Is(err, tc.want) || !errors.Is(err, ErrForm) {
+			t.Fatalf("expected %v, got %v", tc.want, err)
+		}
 	}
 }
 
@@ -419,7 +451,7 @@ title.onchange = () => {
 		if _, err := w.Page().EvalContext(ctx, `document.querySelector('#desc').innerText = `+jsString(changed)); err != nil {
 			t.Fatal(err)
 		}
-		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, ErrForm) {
+		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, FormDescription) {
 			t.Fatalf("changed credits accepted: %v", err)
 		}
 	}
@@ -428,16 +460,19 @@ title.onchange = () => {
 	}
 	// 只有加号图标的空封面能存草稿，不能公开。完成后还要防止声明或标题计数被重绘重置。
 	publish := localCreatorPage(BilibiliUploadURL, bilibiliButtonJS(post, "立即投稿", true))
-	for _, change := range []string{
-		``,
-		`document.querySelector('.add-icon').outerHTML = '<div class="cover-img" style="height:40px;background-image:url(about:blank)"></div>'; document.querySelector('.bcc-select-input-inner').value = ''`,
-		`document.querySelector('.bcc-select-input-inner').value = '内容无需标注'; document.querySelector('#count').innerText = '6/80'`,
+	for _, tc := range []struct {
+		change string
+		want   FormError
+	}{
+		{"", FormCover},
+		{`document.querySelector('.add-icon').outerHTML = '<div class="cover-img" style="height:40px;background-image:url(about:blank)"></div>'; document.querySelector('.bcc-select-input-inner').value = ''`, FormStatement},
+		{`document.querySelector('.bcc-select-input-inner').value = '内容无需标注'; document.querySelector('#count').innerText = '6/80'`, FormTitle},
 	} {
-		if _, err := w.Page().EvalContext(ctx, change+"; true"); err != nil {
+		if _, err := w.Page().EvalContext(ctx, tc.change+"; true"); err != nil {
 			t.Fatal(err)
 		}
-		if err := clickSubmit(ctx, w, publish); !errors.Is(err, ErrNotClicked) {
-			t.Fatalf("invalid post accepted after %q: %v", change, err)
+		if err := clickSubmit(ctx, w, publish); !errors.Is(err, ErrNotClicked) || !errors.Is(err, tc.want) {
+			t.Fatalf("wanted %v before clicking, got %v", tc.want, err)
 		}
 	}
 	if err := fillPostField(ctx, w, bilibiliTitle, post.Title); err != nil {
@@ -449,16 +484,19 @@ title.onchange = () => {
 	if n, err := w.Page().EvalContext(ctx, `window.published`); err != nil || n != float64(1) {
 		t.Fatalf("publish clicks = %v, %v", n, err)
 	}
-	for _, change := range []string{
-		`document.querySelector('#title').value = 'file'`,
-		`document.querySelector('#title').value = 'Title'; document.querySelector('#selected').remove()`,
-		`document.querySelector('.btn').setAttribute('aria-disabled', 'true')`,
+	for _, tc := range []struct {
+		change string
+		want   error
+	}{
+		{`document.querySelector('#title').value = 'file'`, FormTitle},
+		{`document.querySelector('#title').value = 'Title'; document.querySelector('#selected').remove()`, FormTags},
+		{`document.querySelector('.btn').setAttribute('aria-disabled', 'true')`, ErrForm},
 	} {
-		if _, err := w.Page().EvalContext(ctx, change); err != nil {
+		if _, err := w.Page().EvalContext(ctx, tc.change); err != nil {
 			t.Fatal(err)
 		}
-		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) {
-			t.Fatalf("changed form %q: %v", change, err)
+		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, tc.want) {
+			t.Fatalf("wanted %v before clicking, got %v", tc.want, err)
 		}
 	}
 	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(1) {

@@ -54,8 +54,24 @@ func uploadProblem(err error, step upload.Step) string {
 		return T("Video missing or changed · export again")
 	case errors.Is(err, errUploadCheckpoint):
 		return T("Cannot save progress · check disk space")
+	case errors.Is(err, upload.FormTitle):
+		return T("Could not verify the post title")
+	case errors.Is(err, upload.FormDescriptionEditor):
+		return T("Could not locate the description editor")
+	case errors.Is(err, upload.FormDescriptionInput):
+		return T("The editor did not accept the description")
+	case errors.Is(err, upload.FormDescription):
+		return T("Description differs from your draft")
+	case errors.Is(err, upload.FormTags):
+		return T("Could not verify the tags")
+	case errors.Is(err, upload.FormCover):
+		return T("Could not verify the cover")
+	case errors.Is(err, upload.FormCategory):
+		return T("Could not select the Music category")
+	case errors.Is(err, upload.FormStatement):
+		return T("Could not verify the content declaration")
 	case errors.Is(err, upload.ErrForm):
-		return T("Check the title, description and tags")
+		return T("Post form not ready · try again")
 	case errors.Is(err, context.DeadlineExceeded):
 		return Tf("Timed out · %s", uploadStepText(step))
 	default:

@@ -338,9 +338,28 @@ func (v *videoWorkVersion) fileReady() bool {
 }
 
 func (a *app) openVideoPublish(w *videoWork) {
+	// 从作品列表进入时先核对可能已提交的稿件，其次优先显示失败的平台。
+	platform := ""
+	for _, p := range uploadPlatforms {
+		r := w.Results[p.id]
+		if r == nil {
+			continue
+		}
+		if r.State == uploadUncertain {
+			platform = p.id
+			break
+		}
+		if platform == "" && r.State == uploadFailed {
+			platform = p.id
+		}
+	}
+	a.openVideoPost(w, platform)
+}
+
+func (a *app) openVideoPost(w *videoWork, platform string) {
 	a.backgroundTasksOpen = false
 	bump(a.tasksRev)
-	a.open(route{page: pageVideoPublish, id: w.id()})
+	a.open(route{page: pageVideoPublish, id: w.id(), query: platform})
 }
 
 func (a *app) videoWorkCover(w *videoWork, portrait bool) []byte {

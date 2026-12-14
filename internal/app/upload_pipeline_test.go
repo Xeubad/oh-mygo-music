@@ -174,7 +174,7 @@ func TestUploadBlockedBeforeClick(t *testing.T) {
 		if err := progress(upload.Submitting); err != nil {
 			return err
 		}
-		return errors.Join(upload.ErrNotClicked, upload.ErrForm)
+		return errors.Join(upload.ErrNotClicked, upload.FormDescription)
 	})
 	a.queueUpload(u, []string{"bilibili"}, nil)
 	until(t, ch, func() bool { return len(a.uploadQueue) == 0 })
@@ -185,6 +185,9 @@ func TestUploadBlockedBeforeClick(t *testing.T) {
 	b.restoreUploads(path)
 	if len(b.backgroundTasks) != 1 || b.backgroundTasks[0].retry == nil || len(b.uploadQueue) != 0 {
 		t.Fatal("restart did not keep a manual retry")
+	}
+	if r := b.backgroundTasks[0].upload.results["bilibili"]; r == nil || !errors.Is(r.problem, upload.FormDescription) {
+		t.Fatal("restart lost the failed field")
 	}
 }
 

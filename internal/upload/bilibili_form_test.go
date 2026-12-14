@@ -4,6 +4,7 @@ package upload
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -187,8 +188,8 @@ func TestBilibiliTagNeedsKeyCode(t *testing.T) {
 	if _, err := w.Page().Eval(`window.swallow = true`); err != nil {
 		t.Fatal(err)
 	}
-	if err := addBilibiliTag(ctx, w, "歌词视频"); err == nil {
-		t.Fatal("a swallowed tag submit was reported as success")
+	if err := addBilibiliTag(ctx, w, "歌词视频"); !errors.Is(err, FormTags) {
+		t.Fatalf("expected a tag error after swallowed input, got %v", err)
 	}
 }
 
@@ -235,7 +236,7 @@ func TestBilibiliStatementIsSelected(t *testing.T) {
 	})()`); err != nil {
 		t.Fatal(err)
 	}
-	if err := selectBilibiliStatement(ctx, w); err == nil {
-		t.Fatal("a missing statement option was reported as selected")
+	if err := selectBilibiliStatement(ctx, w); !errors.Is(err, FormStatement) {
+		t.Fatalf("expected a declaration error after missing option, got %v", err)
 	}
 }

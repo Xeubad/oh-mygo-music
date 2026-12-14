@@ -124,6 +124,39 @@ func TestUploadReviewDoesNotSubmit(t *testing.T) {
 	}
 }
 
+// 从任务卡编辑投稿应打开原作品的失败平台，其他平台的核对状态和全局投稿模板保持不变。
+func TestUploadEditFailedPost(t *testing.T) {
+	a := newTestApp()
+	a.openStageVideoExport(stageVideoTestTrack())
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, false)
+	a.open(route{page: pageVideoWorks})
+	w.Results["bilibili"] = &uploadResult{State: uploadUncertain}
+	u := a.attachVideoUpload(a.newBackgroundTask(w.Track.Name, T("Stage video")), w.Track, w.Versions[0].Output, nil)
+	u.work = w
+	u.results["douyin"] = &uploadResult{State: uploadFailed, problem: upload.FormDescription}
+	w.Results["douyin"] = u.results["douyin"]
+	a.setUploadOutcome(u)
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	if err := tt.Click(Tf("Edit %s post", T(platformName("douyin")))); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click(T("Description")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Revised credits")
+	settled(tt)
+	if w.Posts["douyin"].Description != "Revised credits" || w.Posts["bilibili"].Description == "Revised credits" || a.settings.UploadPresets["douyin"] != nil {
+		t.Fatal("editing the failed post changed another draft or preset")
+	}
+	if a.uploadAsk != nil || len(a.uploadQueue) != 0 || w.Results["bilibili"].State != uploadUncertain {
+		t.Fatal("editing started a submission or unlocked another platform")
+	}
+}
+
 // 用实际弹窗和任务中心检查多平台、长简介和小窗口下的排版，不访问创作中心。
 func TestUploadPipelineFrames(t *testing.T) {
 	dir := framesDir(t)

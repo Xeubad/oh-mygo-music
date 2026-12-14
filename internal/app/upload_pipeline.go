@@ -19,10 +19,11 @@ import (
 
 // 结果按平台保留。提交与回执之间退出，也必须先核对平台，不能把它当成普通失败。
 type uploadResult struct {
-	State        string      `json:"state"`
-	Step         upload.Step `json:"step,omitempty"`
-	Title        string      `json:"title,omitempty"` // 重启后核对原稿，不能用后来修改的模板重算。
-	DefaultCover bool        `json:"defaultCover,omitempty"`
+	State        string           `json:"state"`
+	Step         upload.Step      `json:"step,omitempty"`
+	Title        string           `json:"title,omitempty"` // 重启后核对原稿，不能用后来修改的模板重算。
+	DefaultCover bool             `json:"defaultCover,omitempty"`
+	FormError    upload.FormError `json:"formError,omitempty"`
 	started      time.Time
 	elapsed      time.Duration
 	problem      error // 运行时据此提供对应操作，不把页面错误写入恢复记录。
@@ -232,6 +233,9 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		default:
 			r.State, r.problem = uploadFailed, err
 		}
+		if r.State == uploadFailed {
+			errors.As(r.problem, &r.FormError)
+		}
 		if errors.Is(err, upload.ErrSignInRequired) || errors.Is(err, upload.ErrBilibiliSignInRequired) {
 			a.setUploadSignedIn(id, false)
 		} else if err == nil {
@@ -316,7 +320,7 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 	}
 	fields := attempt.fields
 	if fields.title == "" {
-		return upload.ErrForm
+		return upload.FormTitle
 	}
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Hidden: !attempt.show, Width: 1180, Height: 900, UseContentSize: true,

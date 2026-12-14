@@ -102,7 +102,11 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 				}
 				a.openCreatorPage(p, url)
 			})
-		case errors.Is(r.problem, upload.ErrForm):
+		case errors.Is(r.problem, upload.ErrForm) && u.work != nil && u.work.Results[p.id] == r:
+			ui.Button(T("Edit")).Key("fix-"+p.id).Style(s.FontSize(12), s.Padding(3, 9)).Label(Tf("Edit %s post", T(p.name))).OnClick(func() {
+				a.openVideoPost(u.work, p.id)
+			})
+		case errors.Is(r.problem, upload.ErrForm) && u.work == nil:
 			ui.Button(T("Settings")).Key("fix-"+p.id).Style(s.FontSize(12), s.Padding(3, 9)).OnClick(func() {
 				a.openUploadSettings()
 			})

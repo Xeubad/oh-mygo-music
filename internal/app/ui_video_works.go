@@ -424,15 +424,7 @@ func videoSelect(label, value string, options []string, choose func(int)) {
 
 func (a *app) videoPublishPage() {
 	w := a.findVideoWork(a.route.id)
-	index := 0
-	if w != nil {
-		for i, p := range uploadPlatforms {
-			if r := w.Results[p.id]; r != nil && r.State == uploadUncertain {
-				index = i
-				break
-			}
-		}
-	}
+	index := max(0, slices.IndexFunc(uploadPlatforms, func(p uploadPlatform) bool { return p.id == a.route.query }))
 	choices := ui.NewSignal(0)
 	p := a.pal
 	a.videoWorkspace(w, T("Post Preview"), choices, func(width, height float32) {
@@ -464,7 +456,11 @@ func (a *app) videoPublishPage() {
 			})
 		})
 		ui.Column().Style(s.Width(panel), s.Padding(15), s.Radius(12), s.Background(p.sidebar), s.Gap(12)).Children(func() {
-			segmented(&index, func(i int) { index = i; bump(choices) }, T(uploadPlatforms[0].name), T(uploadPlatforms[1].name)).Style(s.AlignSelf(s.Start))
+			segmented(&index, func(i int) {
+				index = i
+				a.route.query = uploadPlatforms[i].id
+				bump(choices)
+			}, T(uploadPlatforms[0].name), T(uploadPlatforms[1].name)).Style(s.AlignSelf(s.Start))
 			ui.ScrollView().Key(platform.id).Style(s.Grow(1), s.MinHeight(0), s.Gap(10), s.Padding(0, 10, 4, 0)).Children(func() {
 				ui.DynamicOn(a.settingsRev.Get, func(int) {
 					acc := a.uploadAccount(platform.id)
@@ -524,8 +520,12 @@ func (a *app) videoPublishPage() {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
 				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.text, p.bg).Key("confirm").Disabled(w.busy() || !ready).OnClick(func() {
-					if strings.TrimSpace(post.Title) == "" || platform.id == "bilibili" && len(uploadPresetTags(post.Tags)) == 0 {
-						a.toast = T("Check the title, description and tags")
+					if strings.TrimSpace(post.Title) == "" {
+						a.toast = T("Enter a post title")
+						return
+					}
+					if platform.id == "bilibili" && len(uploadPresetTags(post.Tags)) == 0 {
+						a.toast = T("Add at least one tag")
 						return
 					}
 					a.confirmVideoWorkUpload(w, platform)

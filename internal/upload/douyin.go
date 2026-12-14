@@ -114,7 +114,9 @@ func douyinButtonJS(post Post, click bool) string {
 		const buttons = [...document.querySelectorAll('button')].filter(b => visible(b) && b.innerText.trim() === '发布');
 		if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
 		const title = field(%s), expected = %s;
-		if (!title || (expected && title.value !== expected) || !matchesDescription(%s, %s)) return 'form';
+		if (!title || (expected && title.value !== expected)) return 'title';
+		const description = checkDescription(%s, %s);
+		if (description !== true) return description;
 		if (%t) buttons[0].click();
 		return true;
 	})()`, jsString(douyinTitle), jsString(post.Title), jsString(douyinDescription), jsString(douyinDescriptionText(post)), click))
