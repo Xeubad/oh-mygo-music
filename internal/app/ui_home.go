@@ -29,17 +29,20 @@ func (a *app) homePlaylists() []homePlaylist {
 
 func (a *app) homePage() {
 	lib := a.library
-	compact := ui.Current().Size().Get().Height < 680
+	top, bottom := a.insets()
+	w := a.pageWidth()
+	// 扣掉顶栏和底栏，在可用高度 430 到 630 之间调整两列，避免窗口放大后反而少显示两首。
+	h := ui.Current().Size().Get().Height - top - bottom - pageGap
+	scale := max(0, min(1, (h-430)/200))
 	if lib.home != nil && len(lib.home.Sections) > 0 {
 		a.browseRows(lib.home, "", func() {
-			a.homeOverview(compact)
+			a.homeOverview(w, scale)
 			ui.Text(lib.name()).Style(s.FontSize(18), s.FontWeight(600), s.Margin(0, 0, 10, 0))
 		})
 		return
 	}
-	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.homeOverview(compact)
+		a.homeOverview(w, scale)
 		if lib.homeErr != "" {
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Text(lib.homeErr).Style(s.FontSize(13), s.TextColor(a.pal.muted), s.Shrink(1))
@@ -52,54 +55,53 @@ func (a *app) homePage() {
 	})
 }
 
-func (a *app) homeOverview(compact bool) {
+func (a *app) homeOverview(w, scale float32) {
 	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
 		if tr != nil {
-			a.continueListening(tr, compact)
+			a.continueListening(tr, scale)
 		} else {
-			a.welcome(compact)
+			a.welcome(scale)
 		}
 	})
 	lists, recent := a.homePlaylists(), a.listeningHistory()
-	w := a.pageWidth()
+	lists = lists[:min(6, len(lists))]
 	split := len(lists) > 0 && len(recent) > 0 && w >= 600
 	gap := min(44, w*0.045)
 	ui.Row().Style(s.Gap(gap), s.Align(s.Start)).Children(func() {
 		if len(lists) > 0 {
 			width, cols := w, 6
 			if split {
-				width, cols = min(w*0.455, 434), 3
-				if compact {
-					width = min(width, 294)
+				// 混合音源的卡片多一行来源，两排仍要与右侧六首歌等高。
+				limit := 294 + 140*scale
+				if mixedHomePlaylists(lists) {
+					limit -= 3 * homeSourceHeight
 				}
+				width, cols = min(w*0.455, limit), 3
 			}
 			ui.Column().Style(s.Width(width), s.NoShrink(true)).Children(func() {
-				a.homeHeading(T("Your Playlists"), pagePlaylists, compact)
-				a.playlistShelf(lists[:min(6, len(lists))], cols, width)
+				a.homeHeading(T("Your Playlists"), pagePlaylists, scale)
+				a.playlistShelf(lists, cols, width)
 			})
 		}
 		if split || len(lists) == 0 && len(recent) > 0 {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
-				a.homeRecent(recent, compact, split)
+				a.homeRecent(recent, scale, split)
 			})
 		}
 	})
 	if !split && len(lists) > 0 && len(recent) > 0 {
-		a.homeRecent(recent, compact, false)
+		a.homeRecent(recent, scale, false)
 	}
 	ui.Box().Style(s.Height(16))
 }
 
-func (a *app) homeRecent(recent []music.Track, compact, split bool) {
-	a.homeHeading(T("Recently Played"), pageRecent, compact)
+func (a *app) homeRecent(recent []music.Track, scale float32, split bool) {
+	a.homeHeading(T("Recently Played"), pageRecent, scale)
 	cols, limit := 2, 8
 	if split {
 		cols, limit = 1, 6
 	}
-	h, cover := float32(56), float32(42)
-	if compact {
-		h, cover = 41, 32
-	}
+	h, cover := 41+15*scale, 32+10*scale
 	// 只截短首页的展示，点歌后仍能顺着完整的最近播放列表听。
 	n := min(limit, len(recent))
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(24), s.Height(float32((n+cols-1)/cols)*h)).Children(func() {
@@ -124,11 +126,8 @@ func (a *app) homeRecent(recent []music.Track, compact, split bool) {
 	})
 }
 
-func (a *app) homeHeading(title string, page pageKind, compact bool) {
-	h := float32(56)
-	if compact {
-		h = 39
-	}
+func (a *app) homeHeading(title string, page pageKind, scale float32) {
+	h := 39 + 17*scale
 	ui.Row().Style(s.Height(h), s.Align(s.Center)).Children(func() {
 		ui.Text(title).Style(s.Grow(1), s.FontSize(18), s.FontWeight(600))
 		ui.ButtonBase().Label(title+" · "+T("See All")).Style(s.Height(30), s.Gap(4), s.Align(s.Center), s.TextColor(a.pal.faint), s.Hover(s.TextColor(a.pal.text))).OnClick(func() {
@@ -140,15 +139,15 @@ func (a *app) homeHeading(title string, page pageKind, compact bool) {
 	})
 }
 
+const homeSourceHeight = 16
+
+// homePlaylists 按音源连续追加，首尾相同即整组同源。
+func mixedHomePlaylists(lists []homePlaylist) bool {
+	return len(lists) > 1 && lists[0].lib != lists[len(lists)-1].lib
+}
+
 func (a *app) playlistShelf(lists []homePlaylist, cols int, width float32) {
-	// 同一组歌单只在来源混合时单列平台名，留足第二行，避免压到下一组。
-	mixed := false
-	for _, item := range lists {
-		if item.lib != lists[0].lib {
-			mixed = true
-			break
-		}
-	}
+	mixed := mixedHomePlaylists(lists)
 	gap := float32(16)
 	if width < 360 {
 		gap = 10
@@ -157,7 +156,7 @@ func (a *app) playlistShelf(lists []homePlaylist, cols int, width float32) {
 	w := max(0, (width-float32(cols-1)*gap)/float32(cols))
 	extra := float32(26)
 	if mixed {
-		extra = 50
+		extra += homeSourceHeight
 	}
 	height := max(0, float32(rows)*(w+extra+gap)-gap)
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap), s.Height(height)).Children(func() {
@@ -167,7 +166,7 @@ func (a *app) playlistShelf(lists []homePlaylist, cols int, width float32) {
 			play := func() { a.loadPlaylist(lib, pl.ID, true) }
 			var b ui.Element
 			if mixed {
-				b = a.coverCard(pl.Name, pl.ImageURL, lib.name(), play)
+				b = a.coverCard(pl.Name, pl.ImageURL, lib.name(), play).Style(s.Gap(6))
 			} else {
 				b = a.coverTile(pl.ImageURL, iconNote, play).Style(s.Gap(6)).Label(pl.Name)
 				b.Children(func() {
@@ -192,12 +191,11 @@ func (a *app) allPlaylistsPage() {
 	})
 }
 
-func (a *app) continueListening(tr *music.Track, compact bool) {
+func (a *app) continueListening(tr *music.Track, scale float32) {
 	p := a.pal
-	size, h, gap, font := float32(208), float32(232), float32(10), float32(50)
-	if compact {
-		size, h, gap, font = 132, 142, 4, 32
-	}
+	size, h := 132+76*scale, 142+90*scale
+	gap, font := 4+6*scale, 32+18*scale
+	compact := h < 194
 	out := size * 0.36
 	ui.Row().Key("resume").Style(s.Height(h), s.Align(s.Center), s.Gap(16), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.hairline)).Children(func() {
 		// 复用专辑封面的取色，只在唱片周围染色，进度变化不重新请求图片。
@@ -302,12 +300,9 @@ func (a *app) homeNext() {
 	})
 }
 
-func (a *app) welcome(compact bool) {
+func (a *app) welcome(scale float32) {
 	p, lib := a.pal, a.library
-	height := float32(210)
-	if compact {
-		height = 164
-	}
+	height := min(210, 142+90*scale)
 	title, sub := T("Start listening"), T("Search across your music and connected sources.")
 	switch {
 	case lib.id == local.ID && a.local != nil && a.local.Scanning():

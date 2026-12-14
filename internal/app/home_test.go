@@ -477,3 +477,42 @@ func TestHomeRecentKeepsTailAndOpensPlayer(t *testing.T) {
 		a.nowPlaying.Set(false)
 	}
 }
+
+// 缩放带推荐流的首页时，底栏曾挡住最后一首最近播放和第二个音源的末张歌单。
+func TestHomeOverviewResizeKeepsLastActions(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	lib := addFake(a, newFakeSource("second"))
+	a.mine = []music.Playlist{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙"}, {ID: "c", Name: "丙"}}
+	lib.mine = []music.Playlist{{ID: "x", Name: "丁"}, {ID: "y", Name: "戊"}, {ID: "z", Name: "末张歌单"}}
+	lib.playlists["z"] = &lib.mine[2]
+	for _, id := range []string{"A", "B", "C", "D", "E", "F"} {
+		tr := song(id, id)
+		tr.Source = a.id
+		a.recentTracks = append(a.recentTracks, tr)
+	}
+	a.home = &music.Browse{Sections: []music.Section{{Title: "推荐", Playlists: a.mine}}}
+	a.pl.Cue(a.recentTracks)
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	tt.Resize(1040, 690)
+	settled(tt)
+	if r, ok := tt.Find("F"); !ok || r.Y+r.H > 690-playerBarHeight {
+		t.Fatalf("last recent track behind player bar: %+v", r)
+	}
+	clickShortcut(t, tt, "F")
+	if tr := a.pl.Current(); tr == nil || tr.ID != "F" {
+		t.Fatal("player bar intercepted last recent track")
+	}
+	tt.Resize(880, 580)
+	settled(tt)
+	card, ok := tt.Find("末张歌单")
+	if !ok || card.Y+card.H > 580-playerBarHeight {
+		t.Fatalf("last playlist behind player bar: %+v", card)
+	}
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H - 10})
+	settled(tt)
+	if a.route.page != pagePlaylist || a.route.id != "z" || a.id != lib.id {
+		t.Fatalf("wrong playlist or source: %+v, %q", a.route, a.id)
+	}
+}
