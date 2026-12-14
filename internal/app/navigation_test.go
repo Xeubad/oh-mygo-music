@@ -37,7 +37,7 @@ func scrollNavigation(t *testing.T, tester *ui.Tester, tracks []music.Track) ui.
 	if !ok {
 		t.Fatal("first track is not available")
 	}
-	tester.Scroll(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + 20}, 0, 1100)
+	tester.Scroll(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + 20}, 0, bounds.Y+20*trackRowHeight-210)
 	settled(tester)
 	bounds, ok = tester.Find(tracks[20].Name)
 	if !ok || bounds.Y < 60 || bounds.Y+bounds.H > 700 {

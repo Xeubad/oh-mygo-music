@@ -64,13 +64,60 @@ func (a *app) albumPage() {
 		a.trackSkeleton(s, false, func() { a.playlistHeaderSkeleton(s) })
 		return
 	}
-	a.trackRows(d.album.Tracks, false, func() { a.albumHeader(d) })
+	a.detailPage(func() { a.albumHeader(d, true) }, func(split bool) {
+		a.trackRows(d.album.Tracks, false, func() {
+			if !split {
+				a.albumHeader(d, false)
+			}
+		})
+	})
 }
 
-func (a *app) albumHeader(d *albumData) {
+func (a *app) albumHeader(d *albumData, split bool) {
 	p := a.pal
 	al := &d.album.Album
 	tracks := d.album.Tracks
+	info := func() {
+		if len(al.Artists) > 0 {
+			ui.RichText(func() {
+				for i, ar := range al.Artists {
+					if i > 0 {
+						ui.Text(", ")
+					}
+					if ar.ID != "" && a.can("artist") {
+						a.link(ar.Name, p.text, p.muted, route{page: pageArtist, id: ar.ID})
+					} else {
+						ui.Text(ar.Name)
+					}
+				}
+			}).Style(style.FontSize(14), style.FontWeight(600), style.MaxLines(2)).Tooltip(artistNames(al.Artists))
+		}
+		meta := []string{i18n.Songs(len(tracks))}
+		if al.Released != "" {
+			meta = append([]string{al.Released}, meta...)
+		}
+		if duration := detailDuration(len(tracks), tracks); duration != "" {
+			meta = append(meta, duration)
+		}
+		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.MaxLines(2))
+	}
+	actions := func() {
+		a.playButtons(tracks)
+		a.resourceCommentsButton("album", al.ID, al.Name)
+		if a.can("saveAlbum") {
+			icon, label := iconPlus, TC("Save", "library")
+			if al.Saved {
+				icon, label = iconCheck, T("Saved")
+			}
+			a.collectionAction(icon, label).Key("save").OnClick(func() {
+				a.toggleAlbumSaved(a.library, d)
+			})
+		}
+	}
+	if split {
+		a.detailPanel(al.ImageURL, a.library.name()+" · "+T("Album"), al.Name, info, actions)
+		return
+	}
 	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 12, 0)).Children(func() {
 		ui.Box().Style(style.Width(140), style.Height(140), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(al.ImageURL, 600, 14)
@@ -78,40 +125,8 @@ func (a *app) albumHeader(d *albumData) {
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			ui.Text(T("Album")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
 			ui.Text(al.Name).Style(style.FontSize(30), style.Font(titleFont), style.FontWeight(600), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
-			ui.RichText(func() {
-				for i, ar := range al.Artists {
-					if i > 0 {
-						ui.Text(", ")
-					}
-					if ar.ID != "" && a.can("artist") {
-						a.link(ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
-					} else {
-						ui.Text(ar.Name)
-					}
-				}
-				meta := []string{i18n.Songs(len(tracks))}
-				if al.Released != "" {
-					meta = append([]string{al.Released}, meta...)
-				}
-				sep := ""
-				if len(al.Artists) > 0 {
-					sep = " · "
-				}
-				ui.Text(sep + strings.Join(meta, " · "))
-			}).Style(style.FontSize(13), style.TextColor(p.muted))
-			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
-				a.playButtons(tracks)
-				a.resourceCommentsButton("album", al.ID, al.Name)
-				if a.can("saveAlbum") {
-					icon, label := iconPlus, TC("Save", "library")
-					if al.Saved {
-						icon, label = iconCheck, T("Saved")
-					}
-					a.collectionAction(icon, label).Key("save").OnClick(func() {
-						a.toggleAlbumSaved(a.library, d)
-					})
-				}
-			})
+			info()
+			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(actions)
 		})
 	})
 }
