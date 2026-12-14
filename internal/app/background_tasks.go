@@ -207,15 +207,15 @@ func backgroundTaskStateLabel(state backgroundTaskState) string {
 	}
 }
 
-func (a *app) backgroundTaskCounts() [4]int {
-	var counts [4]int
+func (a *app) backgroundTaskCounts() (counts [4]int, total int) {
 	for _, task := range a.backgroundTasks {
 		if task.kind == backgroundTaskDownload {
 			continue
 		}
 		counts[task.state]++
+		total++
 	}
-	return counts
+	return counts, total
 }
 
 // backgroundTaskCountSummary 是收起胶囊第二行：只列出现的状态，避免四个零。
@@ -259,45 +259,50 @@ func (a *app) backgroundTaskRep() *backgroundTask {
 	return nil
 }
 
-func (a *app) backgroundTasksLayer() {
-	if a.taskScroll == nil {
-		a.taskScroll = ui.NewScrollState()
-	}
-	ui.Dynamic(func() { a.tasksRev.Get(); a.pageRev.Get(); a.backgroundTasksView() })
+func (a *app) toggleBackgroundTasks() {
+	a.backgroundTasksOpen = !a.backgroundTasksOpen
+	a.backgroundTasksPinned = !a.backgroundTasksOpen
+	bump(a.tasksRev)
 }
 
-func (a *app) backgroundTasksView() {
-	c := ui.Current()
-	// 下载由侧栏和下载页承载，混合任务时也不能把它算进浮窗或随其他任务清掉。
-	counts := a.backgroundTaskCounts()
-	total := 0
-	for _, count := range counts {
-		total += count
+func (a *app) backgroundTasksLayer() {
+	ui.Dynamic(func() {
+		a.pageRev.Get()
+		// 视频工作区自己承载任务，打开播放页后再切回全局浮窗。
+		if !a.nowPlaying.Get() && (a.route.page == pageVideoPublish || a.route.page == pageVideoEditor) && a.findVideoWork(a.route.id) != nil {
+			return
+		}
+		a.backgroundTasksView(false)
+	})
+}
+
+func (a *app) backgroundTasksView(inPreview bool) {
+	a.tasksRev.Get()
+	if inPreview && (!a.backgroundTasksOpen || a.nowPlaying.Get()) {
+		return
 	}
+	// 下载由侧栏和下载页承载，混合任务时也不能把它算进浮窗或随其他任务清掉。
+	counts, total := a.backgroundTaskCounts()
 	if total <= 0 {
 		return
 	}
-	sz := c.Size().Get()
-	width, height := sz.Width, sz.Height
-	panelWidth := min(float32(360), max(1, width-32))
-	if !a.backgroundTasksOpen {
-		panelWidth = min(float32(288), max(1, width-32))
+	if a.taskScroll == nil {
+		a.taskScroll = ui.NewScrollState()
 	}
+	sz := ui.Current().Size().Get()
+	panelWidth := min(float32(360), max(1, sz.Width-32))
 	bottom := float32(playerBarHeight + 18)
 	if a.nowPlaying.Get() {
 		// 播放页的浮动控制栏含内外留白，需要比普通页面多留出垂直空间。
 		bottom += 36
 	}
-	available := max(float32(44), height-bottom-topBar()-14)
+	available := max(float32(44), sz.Height-bottom-topBar()-14)
 	label := fmt.Sprintf("%s (%d)", T("Background Tasks"), total)
 	if !a.backgroundTasksOpen {
+		panelWidth = min(panelWidth, 288)
 		panelHeight := min(float32(60), available)
 		ui.ButtonBase().Key("background-task-toggle").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Padding(9, 14), s.Direction(s.Vertical), s.Justify(s.Center), s.Gap(4), s.Align(s.Stretch), s.Radius(20), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline)).Label(label).
-			OnClick(func() {
-				a.backgroundTasksOpen = true
-				a.backgroundTasksPinned = false
-				bump(a.tasksRev)
-			}).Children(func() {
+			OnClick(a.toggleBackgroundTasks).Children(func() {
 			a.backgroundTaskCollapsedPill(counts, total)
 		})
 		return
@@ -321,28 +326,35 @@ func (a *app) backgroundTasksView() {
 	// 没有可清理的记录或下载入口时，任务列表用满底部空间。
 	terminal := counts[backgroundTaskSucceeded] + counts[backgroundTaskCanceled]
 	showFooter := terminal > 0
-	fixedHeight := float32(47) // 标题和分隔线
+	fixedHeight := float32(0)
+	if !inPreview {
+		fixedHeight += 47 // 标题和分隔线
+	}
 	if showFooter {
 		fixedHeight += 41
 	}
-	panelHeight := min(float32(480), max(float32(120), contentHeight+fixedHeight))
-	panelHeight = min(panelHeight, available)
-	ui.Column().Key("background-tasks").Style(s.Position(s.Absolute), s.Right(18), s.Bottom(bottom), s.Width(panelWidth), s.Height(panelHeight), s.Align(s.Stretch), s.Radius(16), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline), s.Overflow(s.Clip)).Children(func() {
-		ui.ButtonBase().Key("background-task-toggle").Style(s.Height(46), s.Padding(0, 16, 0, 16), s.Align(s.Center), s.Gap(10)).Label(label).OnClick(func() {
-			a.backgroundTasksOpen = false
-			a.backgroundTasksPinned = true
-			bump(a.tasksRev)
-		}).Children(func() {
-			ui.Icon(iconQueue).Style(s.Width(15), s.Height(15), s.TextColor(a.pal.muted))
-			ui.Text(T("Background Tasks")).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(a.pal.text))
-			ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(fmt.Sprint(total)).Style(s.FontSize(11), s.TextColor(a.pal.muted))
+	panel := ui.Column().Key("background-tasks").Style(s.Position(s.Absolute), s.Align(s.Stretch), s.Radius(16), s.Background(a.pal.sidebar), s.BorderWidth(1), s.BorderColor(a.pal.hairline), s.Overflow(s.Clip))
+	if inPreview {
+		// 只占用预览画布，按画布实际高度滚动，避开状态行、时间轴和投稿表单。
+		panel.Style(s.Top(0), s.Right(0), s.MaxWidth(s.Fill), s.MaxHeight(s.Fill))
+	} else {
+		panel.Style(s.Right(18), s.Bottom(bottom))
+	}
+	panelHeight := min(available, 480, max(120, contentHeight+fixedHeight))
+	panel.Style(s.Width(panelWidth), s.Height(panelHeight)).Children(func() {
+		if !inPreview {
+			ui.ButtonBase().Key("background-task-toggle").Style(s.Height(46), s.Padding(0, 16, 0, 16), s.Align(s.Center), s.Gap(10)).Label(label).OnClick(a.toggleBackgroundTasks).Children(func() {
+				ui.Icon(iconQueue).Style(s.Width(15), s.Height(15), s.TextColor(a.pal.muted))
+				ui.Text(T("Background Tasks")).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(a.pal.text))
+				ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(a.pal.hover), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(fmt.Sprint(total)).Style(s.FontSize(11), s.TextColor(a.pal.muted))
+				})
+				ui.Box().Style(s.Grow(1))
+				ui.Icon(iconDown).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.muted))
 			})
-			ui.Box().Style(s.Grow(1))
-			ui.Icon(iconDown).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.muted))
-		})
-		ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
-		ui.ScrollView().Key("background-task-list").TrackScroll(a.taskScroll).Style(s.Height(max(0, panelHeight-fixedHeight))).Children(func() {
+			ui.Box().Style(s.Height(1), s.Background(a.pal.hairline))
+		}
+		ui.ScrollView().Key("background-task-list").TrackScroll(a.taskScroll).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			// 拉伸到面板宽度：进度条是没有内容宽度的盒子，父级不拉伸就会宽 0。
 			ui.Column().Style(s.Align(s.Stretch)).Children(func() {
 				for groupIndex, group := range groups {

@@ -183,6 +183,14 @@ func (a *app) openVideoFile(v videoWorkVersion) {
 	}
 }
 
+// 页头的任务开关与预览区右侧对齐，width 已扣除外边距和列间距。
+func (a *app) videoPanelWidth(width float32) float32 {
+	if a.route.page == pageVideoPublish {
+		return min(width*.54, max(390, min(width*.26, 496)))
+	}
+	return min(width*.51, max(352, min(width*.24, 448)))
+}
+
 // 两页共用预览区，窄窗口只滚动表单，导出和确认按钮始终可见。
 func (a *app) videoWorkspace(w *videoWork, title string, choices *ui.Signal[int], body func(float32, float32)) {
 	if w == nil {
@@ -192,10 +200,24 @@ func (a *app) videoWorkspace(w *videoWork, title string, choices *ui.Signal[int]
 	top, bottom := a.insets()
 	c := ui.Current()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top+pageGap, 18, bottom+16, 18), s.Gap(16)).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
 			ui.Text(title).Style(s.Font(titleFont), s.FontSize(26), s.FontWeight(600))
 			ui.Text(w.Track.Name+" · "+w.Track.ArtistNames()).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0), s.TextColor(a.pal.muted), s.SingleLine(true))
-			pillButton(iconVideo, T("View Projects"), s.Transparent, a.pal.muted).Key("works").OnClick(func() { a.open(route{page: pageVideoWorks}) })
+			ui.Dynamic(func() {
+				a.tasksRev.Get()
+				counts, total := a.backgroundTaskCounts()
+				if total > 0 {
+					bg, fg := s.Transparent, a.pal.muted
+					if a.backgroundTasksOpen {
+						bg, fg = a.pal.hover, a.pal.text
+					}
+					label := fmt.Sprintf("%s (%d)", T("Background Tasks"), total)
+					pillButton(iconQueue, label, bg, fg).Key("video-tasks").Tooltip(backgroundTaskCountSummary(counts)).OnClick(a.toggleBackgroundTasks)
+				}
+			})
+			ui.Row().Style(s.Width(func() float32 { return a.videoPanelWidth(c.Size().Get().Width - 52) }), s.Justify(s.End)).Children(func() {
+				pillButton(iconVideo, T("View Projects"), s.Transparent, a.pal.muted).Key("works").OnClick(func() { a.open(route{page: pageVideoWorks}) })
+			})
 		})
 		ui.Dynamic(func() {
 			choices.Get()
@@ -231,6 +253,7 @@ func (a *app) videoCanvas(w *videoWork, portrait bool, width, height float32, co
 				ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Height(s.Percent(22)), s.Width(s.Fill), s.Background(s.RGBA(0, 0, 0, .55)), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Text(T("Platform overlay")).Style(s.FontSize(11), s.TextColor(s.RGB(255, 255, 255))) })
 			}
 		})
+		ui.Dynamic(func() { a.backgroundTasksView(true) })
 	})
 }
 
@@ -252,7 +275,7 @@ func (a *app) videoEditorPage() {
 		p := a.pal
 		i := videoVersionIndex(d.portrait)
 		v := w.Versions[i]
-		panel := min(width*.51, max(352, min(width*.24, 448)))
+		panel := a.videoPanelWidth(width)
 		refresh := func() { a.saveVideoEditorDraft(d); bump(choices) }
 		ui.DynamicOn(rangeChange.Get, func(int) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
@@ -307,7 +330,6 @@ func (a *app) videoEditorPage() {
 							return videoShape(i == 1) + " · " + status
 						}).Style(s.FontSize(13))
 					}
-					ui.Button(T("Background Tasks")).OnClick(func() { a.backgroundTasksOpen = true; bump(a.tasksRev) })
 					return
 				}
 				ui.ScrollView().Key("video-controls").TrackScroll(scroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 12, 6, 0)).Children(func() {
@@ -432,7 +454,7 @@ func (a *app) videoPublishPage() {
 		post := w.Posts[platform.id]
 		portrait := post.Portrait
 		version := videoVersionIndex(portrait)
-		panel := min(width*.54, max(390, min(width*.26, 496)))
+		panel := a.videoPanelWidth(width)
 		ui.DynamicOn(func() videoWorkVersion { a.tasksRev.Get(); return w.Versions[version] }, func(v videoWorkVersion) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {

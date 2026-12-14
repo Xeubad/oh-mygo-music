@@ -163,6 +163,43 @@ func TestVideoWorkCancelDownload(t *testing.T) {
 	}
 }
 
+// 任务卡展开或收起时都不能截走右侧核对按钮的点击，取消核对不应上传或清理失败记录。
+func TestVideoWorkReviewWithBackgroundTasks(t *testing.T) {
+	a := newTestApp()
+	a.settings.UploadSignedIn = map[string]bool{"bilibili": true}
+	a.openStageVideoExport(stageVideoTestTrack())
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, false)
+	a.openVideoPublish(w)
+	u := a.attachVideoUpload(a.newBackgroundTask(w.Track.Name, T("Stage video")), w.Track, w.Versions[0].Output, nil)
+	u.work = w
+	r := &uploadResult{State: uploadFailed, problem: upload.FormDescription}
+	w.Results["bilibili"], u.results["bilibili"] = r, r
+	a.setUploadOutcome(u)
+	tt := ui.NewTester(a.view, 1180, 780)
+	for _, size := range [][2]float32{{1180, 780}, {880, 580}, {2560, 1392}} {
+		tt.Resize(size[0], size[1])
+		settled(tt)
+		for _, open := range []bool{true, false} {
+			if a.backgroundTasksOpen != open {
+				t.Fatal("task toggle did not change the panel")
+			}
+			if err := tt.Click(T("Review Post") + " · " + T(platformName("bilibili"))); err != nil || a.uploadAsk == nil {
+				t.Fatalf("%.0f px, tasks open=%t: review blocked (%v)", size[0], open, err)
+			}
+			settled(tt)
+			if err := tt.Click(T("Cancel")); err != nil || a.uploadAsk != nil || len(a.uploadQueue) != 0 || w.Results["bilibili"] != r {
+				t.Fatalf("cancel changed the failed post: %v", err)
+			}
+			settled(tt)
+			if err := tt.Click(T("Background Tasks") + " (1)"); err != nil {
+				t.Fatal(err)
+			}
+			settled(tt)
+		}
+	}
+}
+
 // 作品入口与任务卡共用平台锁，重启后必须先核对，确认未收到也不能自动再发。
 func TestVideoWorkPublicConfirmation(t *testing.T) {
 	a := newTestApp()
