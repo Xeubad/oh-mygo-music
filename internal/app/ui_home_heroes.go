@@ -11,7 +11,8 @@ import (
 	"mygo-music/internal/music"
 )
 
-func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, lists []music.Playlist, recent []music.Track, tr *music.Track) {
+func (a *app) homeHeroes(l homeLayout, feature *music.Section, picks []music.Link, lists []music.Playlist, recent []music.Track, tr *music.Track) {
+	w, scale, large := l.width, l.scale, l.stations
 	p, lib := a.pal, a.library
 	// 本地源的最近播放与个人历史共用一个入口。
 	if lib.id == local.ID && feature != nil && feature.MorePage == "" && len(recent) > 0 {
@@ -37,8 +38,11 @@ func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, l
 			pillButton(iconFolder, T("Add Local Music"), p.subtle, p.text).Label(T("Add a Music Folder")).Style(s.Height(29)).OnClick(a.addMusicFolder)
 		}
 	})
-	h := 108 + 66*scale
-	ui.Row().Style(s.Gap(12)).Children(func() {
+	h, gap := 108+66*scale, float32(12)
+	if w >= wideHome {
+		h, gap = h+38*scale, 20
+	}
+	ui.Row().Style(s.Gap(gap)).Children(func() {
 		switch {
 		case feature != nil:
 			songs := feature.Tracks
@@ -55,13 +59,25 @@ func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, l
 					a.dailyPlayButton(feature.Title, songs, ours, playing)
 				}
 			})
+		case len(picks) > 0:
+			daily := picks[0]
+			open := func() { a.open(route{page: pageBrowse, src: lib.id, id: daily.Page}) }
+			a.homePick(daily.Title, daily.Subtitle, addHomeCover(nil, daily.ImageURL, nil), h, w, open, func() {
+				pillButton(iconForward, T("Open"), p.text, p.bg).Style(s.Height(32)).OnClick(open)
+			})
+			if len(picks) > 1 {
+				a.homeLinks(picks[1:], h)
+			}
 		case len(lists) > 0:
 			var covers []homeCover
 			for _, pl := range lists {
 				covers = addHomeCover(covers, pl.ImageURL, nil)
 			}
-			a.homePick(T("Your Playlists"), T("Play")+" · "+lists[0].Name, covers, h, w, func() { a.open(route{page: pagePlaylists}) }, func() {
-				pillButton(iconPlay, T("Play"), p.text, p.bg).Style(s.Height(32)).OnClick(func() { a.loadPlaylist(lib, lists[0].ID, true) })
+			first := lists[0]
+			a.homePick(T("Start Listening"), first.Name, covers, h, w, func() {
+				a.open(route{page: pagePlaylist, src: lib.id, id: first.ID})
+			}, func() {
+				pillButton(iconPlay, T("Play"), p.text, p.bg).Style(s.Height(32)).OnClick(func() { a.loadPlaylist(lib, first.ID, true) })
 			})
 		case lib.home != nil && len(lib.home.Sections) > 0:
 			sec := lib.home.Sections[0]
@@ -144,15 +160,42 @@ func homeCovers(songs []music.Track, current *music.Track) []homeCover {
 	return covers
 }
 
+// 四个入口共用主卡的高度，缺封面也保留原位，避免单独掉到下一行。
+func (a *app) homeLinks(links []music.Link, h float32) {
+	p, lib := a.pal, a.library
+	size := min(76, (h-12)/2-16)
+	ui.Box().Style(s.Grow(1.32), s.Basis(0), s.MinWidth(0), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(12), s.Height(h)).Children(func() {
+		for _, link := range links {
+			b := ui.ButtonBase().Key(link.Page).Label(link.Title).Style(s.Align(s.Center), s.MinWidth(0), s.Gap(12), s.Radius(12), s.Padding(8, 12), s.Background(p.subtle), s.Hover(s.Background(p.hover)))
+			b.OnClick(func() { a.open(route{page: pageBrowse, src: lib.id, id: link.Page}) }).Children(func() {
+				a.cover(link.ImageURL, 160, size, 7).Style(s.NoShrink(true))
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+					ui.Text(link.Title).Style(s.FontSize(16), s.FontWeight(600), s.SingleLine(true))
+					if link.Subtitle != "" && size >= 48 {
+						ui.Text(link.Subtitle).Style(s.FontSize(12), s.TextColor(p.muted), s.MaxLines(2))
+					}
+				})
+				ui.Icon(iconForward).Style(s.Width(13), s.Height(13), s.TextColor(p.muted))
+			})
+		}
+	})
+}
+
 func (a *app) homePick(title, sub string, covers []homeCover, h, w float32, open, play func()) {
 	p := a.pal
 	ui.ButtonBase().Label(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h), s.Gap(8), s.Padding(0, 16), s.Background(p.subtle), s.Hover(s.Background(p.hover)), s.Radius(14), s.Align(s.Center)).OnClick(open).Children(func() {
+		if len(covers) > 0 && w >= wideHome {
+			a.homeTint(covers[0].url, 160)
+		}
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start), s.Gap((h-90)/7)).Children(func() {
 			ui.Text(title).Style(s.FontSize(h/9+9), s.FontWeight(700), s.SingleLine(true))
 			ui.Text(sub).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 			play()
 		})
 		size := min(h*.65, w*.122)
+		if w >= wideHome && len(covers) == 1 {
+			size = h * .76
+		}
 		n := len(covers)
 		if n == 0 {
 			return

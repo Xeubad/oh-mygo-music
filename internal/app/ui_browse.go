@@ -279,6 +279,19 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 	cols := a.columns(156)
 	artistCols := a.columns(artistCardMinWidth)
 	layout := browseLayout(page, pageID, cols, artistCols)
+	// 首页相邻的纯文字入口共用一行，保留分区编号、截断范围和原来的打开方式。
+	var shortcuts []browseRow
+	if pageID == "" && a.pageWidth() >= wideHome {
+		for len(layout) >= 2 && len(shortcuts) < 3 {
+			title, links := layout[0], layout[1]
+			if title.kind != rowTitle || links.kind != rowTextLinks || title.section != links.section ||
+				len(layout) > 2 && layout[2].section == links.section {
+				break
+			}
+			shortcuts = append(shortcuts, links)
+			layout = layout[2:]
+		}
+	}
 	top, bottom := a.insets()
 	rows := len(layout) + 1
 	keys := make([]any, rows)
@@ -302,6 +315,17 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 		if i == 0 {
 			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
 				header()
+				if len(shortcuts) > 0 {
+					ui.Box().Style(style.Columns(style.Repeat(len(shortcuts), style.Fr(1))), style.Margin(4, -12, 0, -12)).Children(func() {
+						for _, r := range shortcuts {
+							sec := &page.Sections[r.section]
+							ui.Column().Style(style.MinWidth(0)).Children(func() {
+								a.browseTitle("", r.section, cols, sec, true)
+								a.browseChips(sec.Links[r.from:r.to])
+							})
+						}
+					})
+				}
 				// 首页是推荐流，选择按钮没有明确对象；批量操作留给有曲目列表的页面。
 				if pageID != "" {
 					// 批量操作只包含实际渲染成行的曲目，不把推荐卡片里的隐藏曲目加入全选。

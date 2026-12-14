@@ -7,21 +7,27 @@ import (
 	"mygo-music/internal/music"
 )
 
+// 沿用卡片封面已请求的尺寸，取色不再另载一张大图。
+func (a *app) homeTint(url string, px int) {
+	if !a.settings.CoverBackdrop || url == "" {
+		return
+	}
+	ui.DynamicOn(func() *artwork { return a.art.watch(sized(url, px), false) }, func(art *artwork) {
+		if art == nil || art.failed {
+			return
+		}
+		tint := art.tint
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Left(0)).PassThrough(true).Draw(func(q *ui.Painter, r ui.Rect) {
+			q.FillRadialGradient(r, ui.RadialGradient{Center: ui.Point{X: .87, Y: .45}, Radius: max(r.H*1.4, r.W*.64), Stops: []ui.GradientStop{{Color: tint.Alpha(.4), At: .2}, {Color: tint.Alpha(0), At: 1}}}, 14)
+		})
+	})
+}
+
 func (a *app) homePlayback(tr *music.Track, h, w float32) {
 	p := a.pal
 	size := min(h*.64, w*.117)
 	ui.Column().Key("resume").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h), s.Padding(0, 12), s.Background(p.subtle), s.Radius(14), s.Justify(s.Center), s.Gap((h-108)/6)).Children(func() {
-		if a.settings.CoverBackdrop && tr.Album.ImageURL != "" {
-			ui.DynamicOn(func() *artwork { return a.art.watch(sized(tr.Album.ImageURL, 600), false) }, func(art *artwork) {
-				if art == nil || art.failed {
-					return
-				}
-				tint := art.tint
-				ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Left(0)).PassThrough(true).Draw(func(q *ui.Painter, r ui.Rect) {
-					q.FillRadialGradient(r, ui.RadialGradient{Center: ui.Point{X: .87, Y: .45}, Radius: h * 1.4, Stops: []ui.GradientStop{{Color: tint.Alpha(.4), At: .2}, {Color: tint.Alpha(0), At: 1}}}, 14)
-				})
-			})
-		}
+		a.homeTint(tr.Album.ImageURL, 600)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap((h-108)/12)).Children(func() {
 				ui.Row().Style(s.Height(24), s.Gap(5), s.Align(s.Center)).Children(func() {

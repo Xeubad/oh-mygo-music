@@ -102,3 +102,93 @@ func TestHomeHeroesFrames(t *testing.T) {
 		}
 	}
 }
+
+// 网易云的推荐是第二组页面链接，缺封面的末项也应在宽屏直接打开，来回缩放不能改写原数据。
+func TestHomeWideRecommendationLinks(t *testing.T) {
+	a, ch, asked := browseApp()
+	a.mine = []music.Playlist{{ID: "a", Name: "Morning"}}
+	tracks := framesTracks(a)
+	a.pl.Cue(tracks)
+	a.pl.Hold(31 * time.Second)
+	before, count := a.pl.Current().ID, len(a.pl.Queue())
+	a.recentTracks = a.pl.Queue()
+	links := []music.Link{
+		{Page: "daily", Title: "Daily", ImageURL: tracks[0].Album.ImageURL},
+		{Page: "radar", Title: "Radio picks", ImageURL: tracks[1].Album.ImageURL},
+		{Page: "sets", Title: "Mixes", ImageURL: tracks[2].Album.ImageURL},
+		{Page: "new", Title: "New", ImageURL: tracks[3].Album.ImageURL},
+		{Page: "following", Title: "Following"},
+	}
+	a.home = &music.Browse{Sections: []music.Section{
+		{Title: "Library", Links: []music.Link{{Page: "week", Title: "Week"}}},
+		{Title: "For you", Columns: 5, Links: links},
+		{Title: "Discover", Links: []music.Link{{Page: "newest", Title: "New Albums"}}},
+		{Title: "More", Links: []music.Link{{Page: "past", Title: "Previous picks"}}},
+	}}
+	tt := ui.NewTester(a.view, 2560, 1392)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	entry, ok := tt.Find(links[4].Title)
+	play, found := tt.Find(T("Open Now Playing") + " · " + a.pl.Current().Name)
+	if !ok || !found || entry.Y > play.Y+play.H {
+		t.Fatalf("missing cover sent the last shortcut below playback: %v, cover %v", entry, play)
+	}
+	for _, section := range a.home.Sections {
+		for _, link := range section.Links {
+			clickShortcut(t, tt, link.Title)
+			if page := wait(t, asked, "recommendation page"); page != link.Page || a.route.src != a.id {
+				t.Fatalf("opened %q via %+v", page, a.route)
+			}
+			runPost(t, ch)
+			tt.Key(0, ui.KeyBack)
+			settled(tt)
+			tt.Resize(880, 580)
+			settled(tt)
+			tt.Resize(2560, 1392)
+			settled(tt)
+		}
+	}
+	if len(a.home.Sections[1].Links) != 5 || a.home.Sections[1].Links[0].Page != "daily" ||
+		a.pl.Current().ID != before || a.ps.pos.Peek() != 31*time.Second || len(a.pl.Queue()) != count {
+		t.Fatal("opening links changed the source's home page or playback")
+	}
+}
+
+// 缩窗再展开后，点末排歌单和右列歌曲都应命中展示项，最近播放还要保留下一首。
+func TestHomeWideShelfAndHistory(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	a.mineCollapsed, a.savedCollapsed = true, true
+	for i := range 14 {
+		id := fmt.Sprint(i + 1)
+		a.mine = append(a.mine, music.Playlist{ID: id, Name: "List " + id, Mine: true})
+		tr := song(id, "Track "+id)
+		tr.Source = a.id
+		a.recentTracks = append(a.recentTracks, tr)
+	}
+	a.playlists["12"] = &a.mine[11]
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	tt.Resize(2560, 1392)
+	settled(tt)
+	clickShortcut(t, tt, "List 12")
+	if a.route.page != pagePlaylist || a.route.id != "12" {
+		t.Fatalf("opened %+v", a.route)
+	}
+	tt.Key(0, ui.KeyBack)
+	settled(tt)
+	tt.Resize(880, 580)
+	settled(tt)
+	clickShortcut(t, tt, "Track 6")
+	// 仅拉宽窗口时，过去按足高窗口排版，末行落到了底栏后面。
+	tt.Resize(2560, 780)
+	settled(tt)
+	if r, ok := tt.Find("Track 12"); !ok || r.Y+r.H > 780-playerBarHeight {
+		t.Fatalf("last recent track behind player bar: %+v", r)
+	}
+	clickShortcut(t, tt, "Track 12")
+	if next, ok := a.pl.UpNext(); !ok || next.ID != "13" || a.pl.Current().ID != "12" || len(a.pl.Queue()) != 14 {
+		t.Fatalf("lost history beyond the last cell: %+v", a.pl.Queue())
+	}
+}
