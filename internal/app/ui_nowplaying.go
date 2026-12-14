@@ -547,6 +547,9 @@ func (a *app) nowPlayingView(pane int, video bool) {
 			opacity := float32(1)
 			if regular {
 				opacity = 0.36
+				if a.settings.CoverBackdrop && !a.settings.Fog && shown != nil && !shown.failed {
+					opacity = 0.88
+				}
 			}
 			if a.npStill.Get() {
 				return opacity
@@ -887,32 +890,35 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 		bodyPane = a.songReadingPane(tr)
 	}
 	ui.Row().Key("np-reading").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Align(mygostyle.Stretch)).Children(func() {
-		ui.DynamicOn(func() bool { return a.npDrawer.Get() != 0 }, func(drawer bool) {
+		// 只有确认无词后才把曲目信息移到右侧。请求失败和间奏热评仍需要原来的歌词区。
+		recordOnly := ui.NewMemo(func() bool {
+			a.ps.lyricsRev.Get()
+			return bodyPane == paneLyrics && a.ps.noLyricsLayout && !a.settings.HotComments
+		})
+		type coverLayout struct{ drawer, record bool }
+		ui.DynamicOn(func() coverLayout { return coverLayout{a.npDrawer.Get() != 0, recordOnly.Get()} }, func(layout coverLayout) {
+			drawer := layout.drawer
 			if !coverVisible(drawer) {
 				return
 			}
-			pad := max(24, w*0.09)
-			coverSize := min(w*0.26, h*0.47, 340)
-			if drawer {
-				pad = max(32, w*0.05)
-				coverSize = min(coverSize, w*0.21)
+			pad := max(w*0.08, (w-npMaxWidth)/2)
+			coverSize := min(w*0.304, (h-top)*0.61, 454)
+			if layout.record {
+				coverSize = min(w*0.37, (h-top)*0.8, 512)
 			}
-			ui.Column().Key("np-cover-column").Style(mygostyle.Width(coverSize+pad), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 40, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
+			if drawer {
+				pad = w * 0.045
+				coverSize = min(coverSize, (w-queueDrawerWidth(w))*0.34)
+			}
+			ui.Column().Key("np-cover-column").Style(mygostyle.Width(coverSize+pad), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 20, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
 				a.npMorph(ui.Box().Key("cover-morph").Style(mygostyle.Width(coverSize), mygostyle.Height(coverSize))).Children(func() {
 					a.npCover(func() *artwork { return art }, func() float32 { return coverSize }, func() mygostyle.Color { return accent })
 				})
-				a.npRise(ui.Column().Key("np-credit").Style(mygostyle.Width(coverSize), mygostyle.Gap(4), mygostyle.Margin(18, 0, 0, 0)), 1).Children(func() {
-					ui.DynamicOn(a.ps.radio.Get, func(r string) {
-						if r != "" {
-							a.radioChip(r)
-						}
+				if !layout.record {
+					a.npRise(ui.Column().Key("np-credit").Style(mygostyle.Width(coverSize), mygostyle.Gap(4), mygostyle.Margin(20, 0, 0, 0)), 1).Children(func() {
+						a.playingCredits(tr, min(28, coverSize/11))
 					})
-					playbackTitleRow(tr.Name, min(24, coverSize/11), 2, white, darkPalette)
-					ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
-						a.artistLinks(tr, white.Alpha(0.75), white, true).Style(mygostyle.FontSize(13), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Grow(1), mygostyle.Shrink(1))
-						a.likeButton(tr, 19, white.Alpha(0.8)).Style(mygostyle.NoShrink(true))
-					})
-				})
+				}
 			})
 		})
 		content := ui.Column().Key("pane").Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip), mygostyle.Padding(0, 16, 0, 0), mygostyle.PaddingLeft(func() float32 {
@@ -921,12 +927,12 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 				if drawer {
 					return 46
 				}
-				return w * 0.085
+				return min(112, w*0.072)
 			}
 			return 20
 		}))
 		a.npRise(content, 2).Children(func() {
-			ui.Show(func() bool { return !coverVisible(a.npDrawer.Get() != 0) }, func() {
+			ui.Show(func() bool { return !recordOnly.Get() && !coverVisible(a.npDrawer.Get() != 0) }, func() {
 				ui.DynamicOn(a.ps.radio.Get, func(r string) {
 					if r != "" {
 						a.radioChip(r)
@@ -939,7 +945,20 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			case paneCaptions:
 				a.captionsPane(tr, h-top)
 			default:
-				a.lyricsPane(tr, h-top)
+				ui.DynamicOn(recordOnly.Get, func(record bool) {
+					if !record {
+						a.lyricsPane(tr, h-top)
+						return
+					}
+					ui.Column().Style(mygostyle.Grow(1), mygostyle.MaxWidth(480), mygostyle.Justify(mygostyle.Center), mygostyle.Gap(8), mygostyle.Padding(0, 24, 20, 0)).Children(func() {
+						a.playingCredits(tr, min(42, w*0.036))
+						ui.DynamicOn(a.ps.lyricsRev.Get, func(int) {
+							if _, loaded := a.pl.Lyrics(); loaded {
+								ui.Text(a.emptyLyricsLabel(tr)).Style(mygostyle.FontSize(14), mygostyle.TextColor(white.Alpha(0.65)), mygostyle.Margin(12, 0, 0, 0))
+							}
+						})
+					})
+				})
 			}
 		})
 		ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
@@ -949,6 +968,19 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 		})
 	})
 	a.nowPlayingTools(tr, bodyPane, false)
+}
+
+func (a *app) playingCredits(tr *music.Track, titleSize float32) {
+	ui.DynamicOn(a.ps.radio.Get, func(r string) {
+		if r != "" {
+			a.radioChip(r)
+		}
+	})
+	playbackTitleRow(tr.Name, titleSize, 2, white, darkPalette)
+	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
+		a.artistLinks(tr, white.Alpha(0.8), white, true).Style(mygostyle.FontSize(15), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Grow(1), mygostyle.Shrink(1))
+		a.likeButton(tr, 21, white.Alpha(0.86)).Style(mygostyle.NoShrink(true))
+	})
 }
 
 func (a *app) songReadingPane(tr *music.Track) int {
@@ -1447,7 +1479,7 @@ func (a *app) lyricsPaneView(tr *music.Track, h float32, tick *ui.Signal[int]) {
 		scroll.Style(mygostyle.Opacity(0)).IgnoreInput(true)
 	}
 	defer a.quietCard(dim, h*0.18)
-	font := min(float32(32), max(22, ui.Current().Size().Get().Width*0.026))
+	font := min(float32(36), max(24, ui.Current().Size().Get().Width*0.028))
 	a.timedLines(scroll, func() []lyrics.Line { return lines }, func() int { return cur }, linesStyle{height: h, size: font, weight: 700, lineHeight: 1.25, shadow: a.mvShown(), lyricTiming: true, interlude: interlude, reading: reading}, func() bool { return quiet }, nil)
 	ui.Show(reading.Get, func() {
 		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(16), mygostyle.Left(18)).Children(func() {
@@ -1556,6 +1588,9 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					if on.Get() {
 						return 1
 					}
+					if st.lyricTiming {
+						return 0.89
+					}
 					return 0.94
 				}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.1}})
 
@@ -1567,12 +1602,12 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 							al = 0.68
 						}
 					} else if hovered.Get() {
-						al = 0.55
+						al = 0.82
 					} else if distance := abs32(float32(curFn() - i)); curFn() >= 0 && distance <= 2 {
 						if distance == 1 {
-							al = 0.68
+							al = 0.58
 						} else {
-							al = 0.48
+							al = 0.44
 						}
 					}
 					if quietFn != nil && quietFn() {
@@ -1594,9 +1629,6 @@ func (a *app) timedLines(scroll ui.Element, linesFn func() []lyrics.Line, curFn 
 					ui.Show(func() bool { return follow.Get() == i }, func() {
 						a.followTimedLine(scroll, line, i, st.height)
 					})
-					if st.lyricTiming && !st.interlude {
-						ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(16), mygostyle.Width(3), mygostyle.Height(25), mygostyle.Radius(2), mygostyle.Background(darkPalette.accent), ui.LiveOpacity(func() float32 { return b2f(on.Get()) * alpha.Get() })).PassThrough(true)
-					}
 					// The line fades at paint time without rebuilding styles.
 					text := ui.Column().Style(
 						mygostyle.Align(mygostyle.Start), mygostyle.Gap(6),

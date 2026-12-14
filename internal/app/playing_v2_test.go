@@ -14,6 +14,37 @@ import (
 	"mygo-music/internal/music"
 )
 
+// 小窗右栏展开时，无词歌曲仍可打开专辑，补回歌词后可以原位跳到对应时间。
+func TestRecordCreditsWithDrawer(t *testing.T) {
+	a := newTestApp()
+	tr := song("1", "歌曲")
+	tr.Album = music.Album{ID: "album-1", Name: "原版专辑"}
+	a.albums[tr.Album.ID] = &albumData{album: &music.AlbumPage{Album: tr.Album, Tracks: []music.Track{tr}}}
+	a.pl.Cue([]music.Track{tr})
+	a.pl.SetLyrics(nil)
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	settled(tt)
+	a.pl.SetLyrics(lyrics.Build("[00:00]第一句\n[00:12]下一句", ""))
+	settled(tt)
+	if err := tt.Click("下一句"); err != nil {
+		t.Fatal(err)
+	}
+	if a.pl.Position() != 12*time.Second || a.npDrawer.Peek() != paneQueue {
+		t.Fatal("newly available lyrics did not seek in place")
+	}
+	a.pl.SetLyrics(nil)
+	settled(tt)
+	if err := tt.Click(tr.Album.Name); err != nil {
+		t.Fatal(err)
+	}
+	if a.route.page != pageAlbum || a.route.id != tr.Album.ID || a.nowPlaying.Peek() || a.pl.Position() != 12*time.Second {
+		t.Fatalf("album link changed playback or opened the wrong route: %+v", a.route)
+	}
+}
+
 // 手动滚动歌词后保持阅读位置，播放中停止操作五秒才恢复跟随。
 func TestLyricsReadingResumesFollowing(t *testing.T) {
 	a := newTestApp()

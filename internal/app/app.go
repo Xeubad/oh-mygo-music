@@ -129,6 +129,7 @@ type playerState struct {
 	lastLyricsLen    int
 	lastLyricsLoaded bool
 	lastLyricsFailed bool
+	noLyricsLayout   bool
 	lastLyricsPtr    *lyrics.Line
 	lastQueueLen     int
 	lastOrderLen     int
@@ -236,6 +237,10 @@ func (a *app) syncPlayer() {
 		lptr = &lines[0]
 	}
 	failed := pl.LyricsFailed()
+	// 切歌后先沿用原来的封面尺寸，歌词返回再决定是否腾出歌词栏，避免封面先缩再放。
+	if loaded || failed || tr == nil {
+		ps.noLyricsLayout = tr != nil && loaded && len(lines) == 0 && !failed
+	}
 	if len(lines) != ps.lastLyricsLen || loaded != ps.lastLyricsLoaded || failed != ps.lastLyricsFailed || lptr != ps.lastLyricsPtr {
 		ps.lastLyricsLen, ps.lastLyricsLoaded, ps.lastLyricsFailed, ps.lastLyricsPtr = len(lines), loaded, failed, lptr
 		bump(ps.lyricsRev)

@@ -255,15 +255,17 @@ func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur, reading
 				if fog {
 					drawFog(cp, box, tint, float32(bd.drift), bass)
 				} else if reading && hasBmp {
-					// 默认模糊度只保留左侧色彩。主动调低模糊时才逐渐显露封面细节。
-					base := darkPalette.bg
-					left := tint.Mix(base, 0.28+0.2*soft)
-					cp.FillGradient(box, ui.LinearGradient{Angle: 90, From: left, To: base}, 0)
+					// 用封面主色定明暗，再叠缓存的模糊图。歌词侧保留色调，亮封面也不会冲掉白字。
+					top, foot := backdropColors(tint)
+					cp.FillGradient(box, ui.LinearGradient{Angle: 120, From: top, To: foot.Mix(darkPalette.bg, 0.52)}, 0)
+					if art.backdrop != nil {
+						cp.ImageRegion(art.backdrop, ui.Rect{}, coverRect(box, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.38 - soft*0.2)})
+					}
 					if soft < 0.7 {
 						bw, bh := art.bmp.Size()
-						cp.ImageRegion(art.bmp, ui.Rect{}, coverRect(box, float32(bw), float32(bh)), ui.ImageOptions{Tint: white.Alpha(1 - soft/0.7)})
+						cp.ImageRegion(art.bmp, ui.Rect{}, coverRect(box, float32(bw), float32(bh)), ui.ImageOptions{Tint: white.Alpha(0.36 * (1 - soft/0.7))})
 					}
-					cp.Fill(box, mygostyle.RGBA(0, 0, 0, 0.58*max(0, shade-0.45)), 0)
+					cp.FillGradient(box, ui.LinearGradient{Angle: 165, From: mygostyle.RGBA(0, 0, 0, 0.12*shade), To: mygostyle.RGBA(0, 0, 0, 0.52*shade)}, 0)
 				} else {
 					drawBackdrop(cp, box, art, tint, hasBmp, soft, shade)
 				}
