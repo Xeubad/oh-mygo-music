@@ -59,12 +59,16 @@ func (a *app) searchFor(r route) {
 
 // loadSearch loads the first page of a search, unless it has, or again.
 func (a *app) loadSearch(r route, again bool) {
-	// 全部来源的歌曲搜索由页面并发发起，这里不再单独问当前来源。
-	if a.settings.SearchAll && r.kind == music.SearchTracks {
-		return
-	}
 	lib := a.libOf(r.src)
 	if lib == nil || lib.searches[r] != nil && !again {
+		return
+	}
+	// 识曲可能先向另一个平台发起搜索，再切过去。联搜页会自行取数，不能重复请求。
+	all := a.settings.SearchAll
+	if lib != a.library {
+		all = lib.lastSearchAll
+	}
+	if all && r.kind == music.SearchTracks {
 		return
 	}
 	d := &searchData{}

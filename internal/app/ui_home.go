@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -8,24 +10,6 @@ import (
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
 )
-
-// 首页只用已启动音源的缓存，不为填满卡片启动其他插件或触发登录。
-type homePlaylist struct {
-	lib *library
-	pl  *music.Playlist
-}
-
-func (a *app) homePlaylists() []homePlaylist {
-	var lists []homePlaylist
-	for _, lib := range a.libs {
-		for _, group := range [][]music.Playlist{lib.mine, lib.saved} {
-			for i := range group {
-				lists = append(lists, homePlaylist{lib, &group[i]})
-			}
-		}
-	}
-	return lists
-}
 
 func (a *app) homePage() {
 	lib := a.library
@@ -35,10 +19,7 @@ func (a *app) homePage() {
 	h := ui.Current().Size().Get().Height - top - bottom - pageGap
 	scale := max(0, min(1, (h-430)/200))
 	if lib.home != nil && len(lib.home.Sections) > 0 {
-		a.browseRows(lib.home, "", func() {
-			a.homeOverview(w, scale)
-			ui.Text(lib.name()).Style(s.FontSize(18), s.FontWeight(600), s.Margin(0, 0, 10, 0))
-		})
+		a.browseRows(lib.home, "", func() { a.homeOverview(w, scale) })
 		return
 	}
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
@@ -56,14 +37,24 @@ func (a *app) homePage() {
 }
 
 func (a *app) homeOverview(w, scale float32) {
+	lists, recent := slices.Concat(a.mine, a.saved), a.listeningHistory()
 	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
-		if tr != nil {
+		// 切换浏览音源不动底栏播放，首页只展示本平台的续播入口。
+		if tr != nil && (tr.Source == "" || tr.Source == a.id) {
 			a.continueListening(tr, scale)
+		} else if a.home != nil || len(lists)+len(recent) > 0 {
+			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
+				pageTitle(a.name()).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				if a.signedOut() {
+					pillButton(iconUser, T("Sign In"), a.pal.text, a.pal.bg).OnClick(func() { a.promptSignIn(a.library) })
+				} else if a.id == local.ID {
+					pillButton(iconFolder, T("Add Local Music"), a.pal.hover, a.pal.text).Label(T("Add a Music Folder")).OnClick(a.addMusicFolder)
+				}
+			})
 		} else {
 			a.welcome(scale)
 		}
 	})
-	lists, recent := a.homePlaylists(), a.listeningHistory()
 	lists = lists[:min(6, len(lists))]
 	split := len(lists) > 0 && len(recent) > 0 && w >= 600
 	gap := min(44, w*0.045)
@@ -71,12 +62,7 @@ func (a *app) homeOverview(w, scale float32) {
 		if len(lists) > 0 {
 			width, cols := w, 6
 			if split {
-				// 混合音源的卡片多一行来源，两排仍要与右侧六首歌等高。
-				limit := 294 + 140*scale
-				if mixedHomePlaylists(lists) {
-					limit -= 3 * homeSourceHeight
-				}
-				width, cols = min(w*0.455, limit), 3
+				width, cols = min(w*0.455, 294+140*scale), 3
 			}
 			ui.Column().Style(s.Width(width), s.NoShrink(true)).Children(func() {
 				a.homeHeading(T("Your Playlists"), pagePlaylists, scale)
@@ -139,45 +125,29 @@ func (a *app) homeHeading(title string, page pageKind, scale float32) {
 	})
 }
 
-const homeSourceHeight = 16
-
-// homePlaylists 按音源连续追加，首尾相同即整组同源。
-func mixedHomePlaylists(lists []homePlaylist) bool {
-	return len(lists) > 1 && lists[0].lib != lists[len(lists)-1].lib
-}
-
-func (a *app) playlistShelf(lists []homePlaylist, cols int, width float32) {
-	mixed := mixedHomePlaylists(lists)
+func (a *app) playlistShelf(lists []music.Playlist, cols int, width float32) {
+	lib := a.library
 	gap := float32(16)
 	if width < 360 {
 		gap = 10
 	}
 	rows := (len(lists) + cols - 1) / cols
 	w := max(0, (width-float32(cols-1)*gap)/float32(cols))
-	extra := float32(26)
-	if mixed {
-		extra += homeSourceHeight
-	}
-	height := max(0, float32(rows)*(w+extra+gap)-gap)
+	height := max(0, float32(rows)*(w+26+gap)-gap)
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap), s.Height(height)).Children(func() {
-		for _, item := range lists {
-			pl, lib := item.pl, item.lib
+		for i := range lists {
+			pl := &lists[i]
 			r := route{page: pagePlaylist, src: lib.id, id: pl.ID}
 			play := func() { a.loadPlaylist(lib, pl.ID, true) }
-			var b ui.Element
-			if mixed {
-				b = a.coverCard(pl.Name, pl.ImageURL, lib.name(), play).Style(s.Gap(6))
-			} else {
-				b = a.coverTile(pl.ImageURL, iconNote, play).Style(s.Gap(6)).Label(pl.Name)
-				b.Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Text(pl.Name).Style(s.FontSize(13.5), s.FontWeight(500), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
-						if pl.TrackCount > 0 && w >= 115 {
-							ui.Text(i18n.Songs(pl.TrackCount)).Style(s.FontSize(11), s.TextColor(a.pal.faint), s.SingleLine(true), s.NoShrink(true))
-						}
-					})
+			b := a.coverTile(pl.ImageURL, iconNote, play).Style(s.Gap(6)).Label(pl.Name)
+			b.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+					ui.Text(pl.Name).Style(s.FontSize(13.5), s.FontWeight(500), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+					if pl.TrackCount > 0 && w >= 115 {
+						ui.Text(i18n.Songs(pl.TrackCount)).Style(s.FontSize(11), s.TextColor(a.pal.faint), s.SingleLine(true), s.NoShrink(true))
+					}
 				})
-			}
+			})
 			b.Key(r).OnClick(func() { a.open(r) }).Tooltip(lib.name() + " · " + pl.Name)
 		}
 	})
@@ -187,7 +157,7 @@ func (a *app) allPlaylistsPage() {
 	top, bottom := a.insets()
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).Children(func() {
 		a.heading(T("Your Playlists"), "")
-		a.playlistShelf(a.homePlaylists(), a.columns(132), a.pageWidth())
+		a.playlistShelf(slices.Concat(a.mine, a.saved), a.columns(132), a.pageWidth())
 	})
 }
 
@@ -303,13 +273,16 @@ func (a *app) homeNext() {
 func (a *app) welcome(scale float32) {
 	p, lib := a.pal, a.library
 	height := min(210, 142+90*scale)
-	title, sub := T("Start listening"), T("Search across your music and connected sources.")
+	title, sub := T("Start listening"), lib.name()
+	if lib.can("search") {
+		sub = Tf("Search in %s", lib.name())
+	}
 	switch {
 	case lib.id == local.ID && a.local != nil && a.local.Scanning():
 		title, sub = T("Looking for music…"), T("Songs will show here as they're found.")
 	case lib.id == local.ID && a.local != nil && len(a.local.Folders()) > 0 && lib.home == nil && len(lib.mine) == 0 && !lib.homeLoading:
 		title, sub = T("No music found"), T("There are no music files in the folders you chose. Try another.")
-	case lib.home != nil || len(lib.mine)+len(lib.saved)+len(lib.recent) > 0:
+	case lib.account != nil:
 		title = greeting(ui.Current().Now())
 	case lib.signedOut():
 		sub = Tf("Sign in to %s", lib.name())
@@ -320,13 +293,17 @@ func (a *app) welcome(scale float32) {
 		ui.Text(title).Style(s.Font(titleFont), s.FontSize(30), s.FontWeight(600), s.SingleLine(true))
 		ui.Text(sub).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 		ui.Row().Style(s.Gap(12), s.Margin(6, 0, 0, 0)).Children(func() {
-			if a.local != nil && a.libOf(local.ID) != nil {
+			if lib.id == local.ID && a.local != nil {
 				pillButton(iconFolder, T("Add Local Music"), p.text, p.bg).Label(T("Add a Music Folder")).OnClick(a.addMusicFolder)
 			}
 			if lib.signedOut() {
 				pillButton(iconUser, T("Sign In"), p.text, p.bg).OnClick(func() { a.promptSignIn(lib) })
 			}
-			pillButton(iconGlobe, T("Connect an Online Source"), p.press.Over(p.bg), p.text).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
+			if lib.id == local.ID {
+				pillButton(iconGlobe, T("Connect an Online Source"), p.press.Over(p.bg), p.text).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
+			} else if lib.can("search") {
+				pillButton(iconSearch, T("Search Songs"), p.press.Over(p.bg), p.text).OnClick(func() { a.searchBox.Focus() })
+			}
 		})
 	})
 }

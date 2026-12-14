@@ -257,25 +257,55 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	}
 }
 
-// 相同歌曲编号可以来自两个音源，点最近播放必须使用对应音源并跳过已移除的音源。
+// 最近播放和全部歌单跟随整页音源切换；同号歌曲、同号歌单不能串台，切换本身不打断播放。
 func TestRecentPlaybackUsesOriginalSource(t *testing.T) {
 	a := newTestApp()
+	without(a, "isLiked")
+	first := a.library
 	_, other := addOther(a)
-	other.recent = []music.Track{{ID: "1", Source: other.id, Name: "Other recording"}}
+	first.mine = []music.Playlist{{ID: "p", Name: "First list"}}
+	other.saved = []music.Playlist{{ID: "p", Name: "Second list"}}
+	other.playlists["p"] = &other.saved[0]
+	first.mineCollapsed, other.savedCollapsed = true, true
 	a.recentTracks = []music.Track{
 		{ID: "1", Source: "gone", Name: "Removed"},
-		{ID: "1", Source: a.id, Name: "Original"},
+		{ID: "1", Source: first.id, Name: "Original"},
+		{ID: "1", Source: other.id, Name: "Other recording"},
 	}
-	a.recent = a.recentTracks[1:]
+	first.recent = a.recentTracks[1:2]
+	other.recent = []music.Track{{ID: "2", Name: "Another song"}}
 	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
-	if err := tt.Click("Other recording"); err != nil {
-		t.Fatal(err)
+	clickShortcut(t, tt, "Original")
+	if q := a.pl.Queue(); len(q) != 1 || q[0].Source != first.id {
+		t.Fatalf("home mixed recent tracks: %+v", q)
 	}
-	tt.Frame()
+	chooseSource(t, tt, other.name())
+	settled(tt)
+	if a.pl.Current().Source != first.id || len(a.pl.Queue()) != 1 || a.library != other {
+		t.Fatal("switching libraries replaced playback")
+	}
+	if _, ok := tt.Find("First list"); ok {
+		t.Fatal("the first source's playlist stayed on Home")
+	}
+	clickShortcut(t, tt, T("Your Playlists")+" · "+T("See All"))
+	settled(tt)
+	if a.route.page != pagePlaylists || a.route.src != other.id {
+		t.Fatalf("opened a different shelf: %+v", a.route)
+	}
+	if _, ok := tt.Find("First list"); ok {
+		t.Fatal("See All brought back the first source's playlist")
+	}
+	clickShortcut(t, tt, "Second list")
+	if a.route != (route{page: pagePlaylist, src: other.id, id: "p"}) {
+		t.Fatalf("opened the wrong playlist: %+v", a.route)
+	}
+	clickShortcut(t, tt, T("Recently Played"))
+	clickShortcut(t, tt, "Other recording")
 	q := a.pl.Queue()
-	if len(q) != 2 || q[0].Source != a.id || a.pl.Current() == nil || a.pl.Current().Source != other.id || a.library == other {
-		t.Fatalf("queue %+v, current %+v, browsing %s", q, a.pl.Current(), a.id)
+	if len(q) != 2 || q[0].Source != other.id || q[1].Source != other.id || q[1].ID != "2" || a.pl.Current().Source != other.id {
+		t.Fatalf("wrong recording or mixed sources: %+v", q)
 	}
 }
 
@@ -478,14 +508,14 @@ func TestHomeRecentKeepsTailAndOpensPlayer(t *testing.T) {
 	}
 }
 
-// 缩放带推荐流的首页时，底栏曾挡住最后一首最近播放和第二个音源的末张歌单。
+// 缩放带推荐流的首页时，底栏曾挡住最后一首最近播放和第二排末尾的歌单。
 func TestHomeOverviewResizeKeepsLastActions(t *testing.T) {
 	a := newTestApp()
 	without(a, "isLiked")
-	lib := addFake(a, newFakeSource("second"))
+	a.mineCollapsed, a.savedCollapsed = true, true
 	a.mine = []music.Playlist{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙"}, {ID: "c", Name: "丙"}}
-	lib.mine = []music.Playlist{{ID: "x", Name: "丁"}, {ID: "y", Name: "戊"}, {ID: "z", Name: "末张歌单"}}
-	lib.playlists["z"] = &lib.mine[2]
+	a.saved = []music.Playlist{{ID: "x", Name: "丁"}, {ID: "y", Name: "戊"}, {ID: "z", Name: "末尾歌单"}}
+	a.playlists["z"] = &a.saved[2]
 	for _, id := range []string{"A", "B", "C", "D", "E", "F"} {
 		tr := song(id, id)
 		tr.Source = a.id
@@ -506,13 +536,13 @@ func TestHomeOverviewResizeKeepsLastActions(t *testing.T) {
 	}
 	tt.Resize(880, 580)
 	settled(tt)
-	card, ok := tt.Find("末张歌单")
+	card, ok := tt.Find("末尾歌单")
 	if !ok || card.Y+card.H > 580-playerBarHeight {
 		t.Fatalf("last playlist behind player bar: %+v", card)
 	}
 	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H - 10})
 	settled(tt)
-	if a.route.page != pagePlaylist || a.route.id != "z" || a.id != lib.id {
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "z"}) {
 		t.Fatalf("wrong playlist or source: %+v, %q", a.route, a.id)
 	}
 }

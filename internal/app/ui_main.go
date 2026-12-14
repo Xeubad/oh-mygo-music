@@ -440,8 +440,9 @@ func (a *app) sidebar() {
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 10, 8, 10), s.Gap(5)).DragWindow().Children(func() {
 		a.sidebarBrand()
+		a.sourceSwitcher()
 		ui.Column().Style(s.NoShrink(true), s.Gap(2)).Children(func() {
-			a.navItem(iconHome, T("Home"), route{page: pageHome})
+			a.navItem(iconHome, a.builtinTitle("home"), route{page: pageHome})
 			a.navItem(iconHistory, T("Recently Played"), route{page: pageRecent})
 			if a.can("search") {
 				search := a.navButton(iconSearch, T("Search"), a.route.page == pageSearch)
@@ -462,9 +463,9 @@ func (a *app) sidebar() {
 				a.navItem(iconGlobe, T("Mixed Radio"), route{page: pageRoam})
 			}
 		})
-		ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
+		ui.ScrollView().Key(a.id).TrackScroll(a.navScroll).Style(s.Grow(1), s.MinHeight(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Margin(6, 0, 1, 10), s.Align(s.Center)).Children(func() {
-				ui.Text(T("My Sources")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
+				ui.Text(T("My Music")).Style(s.FontSize(12), s.TextColor(p.faint), s.Grow(1))
 				iconButton(iconPlug, 14, p.muted, T("Plugins")).Tooltip(T("Plugins")).OnClick(func() {
 					a.open(route{page: pagePlugins})
 				})
@@ -472,7 +473,15 @@ func (a *app) sidebar() {
 					a.open(route{page: pagePlugins, id: communityTab})
 				})
 			})
-			a.sourceList()
+			for _, n := range a.sidebarItems() {
+				if n.route.page != pageHome {
+					a.navItem(n.icon, n.label, n.route)
+				}
+			}
+			if a.can("playlists") {
+				a.myPlaylists(T("My Playlists"), a.mine, true, &a.mineCollapsed)
+				a.myPlaylists(T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
+			}
 		})
 		ui.Column().Style(s.NoShrink(true), s.Gap(1), s.Padding(6, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.hairline)).Children(func() {
 			a.navButton(iconDownload, T("Downloads"), a.route.page == pageDownloads).
@@ -493,12 +502,6 @@ func (a *app) navItem(icon *ui.SVG, label string, r route) {
 }
 
 func (a *app) navButton(icon *ui.SVG, label string, selected bool) ui.Element {
-	return a.navRow(label, label, selected, func(color s.Color) {
-		ui.Icon(icon).Style(s.Width(sidebarIconSize), s.Height(sidebarIconSize), s.TextColor(color))
-	})
-}
-
-func (a *app) navRow(key, label string, selected bool, drawIcon func(s.Color)) ui.Element {
 	p := a.pal
 	size := ui.Current().Size()
 	height := func() float32 {
@@ -507,25 +510,19 @@ func (a *app) navRow(key, label string, selected bool, drawIcon func(s.Color)) u
 		}
 		return 34
 	}
-	b := ui.ButtonBase().Key(key).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
+	b := ui.ButtonBase().Key(label).Label(label).Style(s.Height(height), s.Padding(0, 10), s.Gap(10), s.Radius(7), s.Align(s.Center), s.Justify(s.Start))
 	// 侧栏项在指针下的频率很高，底色用常驻叠层 + 姿态淡入淡出，
 	// 不使用 AnimateColor（它会每帧重建整份视图）。
 	hot := ui.NewSignal(false)
 	b.OnHover(hot.Set)
-	color := p.muted
+	color, iconColor := p.muted, p.muted
 	if selected {
-		color = p.text
+		color, iconColor = p.text, p.accent
 		b.Style(s.Background(p.hover), s.FontWeight(600))
 	}
 	b.Children(func() {
 		fadeLayer(p.hover, func() bool { return !selected && hot.Get() }, 8)
-		if drawIcon != nil {
-			if selected {
-				drawIcon(p.accent)
-			} else {
-				drawIcon(color)
-			}
-		}
+		ui.Icon(icon).Style(s.Width(sidebarIconSize), s.Height(sidebarIconSize), s.TextColor(iconColor))
 		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 	})
 	return b
@@ -975,63 +972,40 @@ func (a *app) builtinTitle(name string) string {
 	return T(builtinPages[name].label)
 }
 
-// 每个音源都能直接到达。展开项只加载自己的导航与歌单，不改变当前队列。
-func (a *app) sourceList() {
+// 只有选择音源才切换整个浏览区。选项只读本地信息，打开列表不会启动其他插件。
+func (a *app) sourceSwitcher() {
 	p := a.pal
-	buttons := make([]ui.Element, len(a.libs))
-	for i, lib := range a.libs {
-		expanded := ui.NewSignal(a.library == lib && !a.sourceCollapsed)
-		b := a.navRow(lib.id, lib.name(), false, func(color s.Color) {
-			a.sourceIcon(lib, color)
-		}).Role(ui.RoleDisclosure).Expanded(expanded.Get)
-		buttons[i] = b
-		b.OnClick(func() {
-			if a.library != lib {
-				a.switchSource(lib.id)
-				return
-			}
-			a.sourceCollapsed = !a.sourceCollapsed
-			expanded.Set(!a.sourceCollapsed)
-			b.Focus()
-		}).OnKey(func(e ui.KeyEvent) bool {
-			switch e.Key {
-			case ui.KeyDown:
-				buttons[(i+1)%len(buttons)].Focus()
-			case ui.KeyUp:
-				buttons[(i+len(buttons)-1)%len(buttons)].Focus()
-			default:
-				return false
-			}
-			return true
-		})
-		b.Children(func() {
-			ui.Spacer()
-			if lib.accountFailed || lib.needsSignIn || lib.needsSetup {
-				ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Hex("#d99a54")))
-			}
-			ui.Icon(func() *ui.SVG {
-				if expanded.Get() {
-					return iconDown
-				}
-				return iconForward
-			}).Style(s.Width(11), s.Height(11), s.TextColor(p.faint))
-		})
-		if a.library != lib {
-			continue
+	label := func(lib *library) {
+		a.sourceIcon(lib, p.muted)
+		ui.Text(lib.name()).Style(s.FontSize(13.5), s.FontWeight(550), s.TextColor(p.text), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+		if lib.accountFailed || lib.needsSignIn || lib.needsSetup {
+			ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Hex("#d99a54")))
 		}
-		ui.Show(expanded.Get, func() {
-			ui.Column().Key("source-items").Style(s.Padding(0, 0, 3, 21), s.Gap(1)).Children(func() {
-				for _, n := range a.sidebarItems() {
-					if n.route.page != pageHome {
-						a.navRow(n.label, n.label, a.route.page == n.route.page && a.route.id == n.route.id, nil).
-							Style(s.Height(27), s.Padding(0, 10)).OnClick(func() { a.open(n.route) })
-					}
-				}
-				if a.can("playlists") {
-					a.myPlaylists(T("My Playlists"), a.mine, true, &a.mineCollapsed)
-					a.myPlaylists(T("Saved Playlists"), a.saved, false, &a.savedCollapsed)
+	}
+	chosen := ui.NewSignal(a.id)
+	sel := ui.SelectBase(chosen)
+	b := sel.Trigger.Key("source").Label(T("Switch Music Source")).Disabled(len(a.libs) < 2).
+		Style(s.Height(34), s.NoShrink(true), s.PaddingX(10), s.Gap(8), s.Radius(7), s.Align(s.Center), s.Background(p.subtle), s.Hover(s.Background(p.hover)))
+	b.Children(func() {
+		label(a.library)
+		if len(a.libs) > 1 {
+			ui.Icon(iconUpDown).Style(s.Width(13), s.Height(13), s.TextColor(p.muted))
+		}
+	})
+	pop := popoverColors(p.dark)
+	sel.Popup(func(panel ui.Element) {
+		panel.Style(s.Padding(5), s.Gap(1), s.MinWidth(186), s.MaxWidth(260), s.MaxHeight(340), s.Overflow(s.Scroll), s.Radius(10), s.Background(pop.fill),
+			s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: s.RGBA(0, 0, 0, 0.2)}))
+		for _, lib := range a.libs {
+			item := sel.Item(lib.id).Label(lib.name()).Style(s.Height(32), s.PaddingX(8), s.Gap(8), s.Radius(6), s.Align(s.Center),
+				s.Hover(s.Background(p.press)), s.FocusVisible(s.Background(p.press)))
+			item.Children(func() {
+				label(lib)
+				if lib == a.library {
+					ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(p.accent))
 				}
 			})
-		})
-	}
+		}
+	})
+	b.OnChange(func() { a.switchSource(chosen.Peek()) })
 }

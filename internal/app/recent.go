@@ -66,13 +66,18 @@ func (a *app) loadListeningHistory() {
 func (a *app) listeningHistory() []music.Track {
 	var available []music.Track
 	for _, tr := range a.recentTracks {
-		if a.libOf(tr.Source) != nil {
+		if tr.Source == a.id {
 			available = append(available, tr)
 		}
 	}
-	groups := [][]music.Track{available}
-	for _, lib := range a.libs {
-		groups = append(groups, lib.recent)
+	// 插件返回的最近播放可以省略来源，入队前补齐，不能跟着浏览音源变化。
+	for _, tr := range a.recent {
+		if tr.Source == "" {
+			tr.Source = a.id
+		}
+		if tr.Source == a.id {
+			available = append(available, tr)
+		}
 	}
-	return mergeRecent(groups...)
+	return mergeRecent(available)
 }

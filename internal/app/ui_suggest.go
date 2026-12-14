@@ -40,7 +40,7 @@ func (a *app) suggest(q string) {
 		items, err := lib.src.Suggest(q)
 		a.post(func() {
 			// Typed on, or searched since.
-			if q != s.query {
+			if lib != a.library || q != s.query {
 				return
 			}
 			s.timer, s.loading, s.failed = nil, false, err != nil
@@ -61,7 +61,6 @@ func (a *app) dismissSuggestions() {
 // hotSearchState is what a source says people search for now, asked once the
 // search field opens empty.
 type hotSearchState struct {
-	src     string   // which source the words came from
 	items   []string // what people are searching for
 	loading bool
 	done    bool // asked, whether or not it answered
@@ -70,17 +69,16 @@ type hotSearchState struct {
 // loadHotSearches asks the source what people search for now, once per source,
 // so opening the field again doesn't ask again.
 func (a *app) loadHotSearches() {
-	h := &a.hot
 	lib := a.library
-	if lib == nil || !lib.can("hotSearches") || h.loading || (h.done && h.src == lib.id) {
+	if !lib.can("hotSearches") || lib.hot.loading || lib.hot.done {
 		return
 	}
 	searcher, ok := lib.src.(music.HotSearcher)
 	if !ok {
 		return
 	}
-	// Switching sources clears the last source's words before asking.
-	h.src, h.items, h.loading = lib.id, nil, true
+	h := &lib.hot
+	h.loading = true
 	epoch := lib.pageEpoch
 	go func() {
 		items, err := searcher.HotSearches()

@@ -164,7 +164,7 @@ func newPlayerState() playerState {
 
 func (a *app) initViewState() {
 	a.ps = newPlayerState()
-	a.pageScroll, a.navScroll = ui.NewScrollState(), ui.NewScrollState()
+	a.pageScroll = ui.NewScrollState()
 	a.lyricScroll = ui.NewScrollState()
 	a.lyricReading, a.lyricReadActivity = ui.NewSignal(false), ui.NewSignal(0)
 	a.pageRev = ui.NewSignal(0)
@@ -383,17 +383,11 @@ type app struct {
 	pageFocus        trackRowFocus
 	artistTab        int
 	restoreArtistTab bool
-	// Where the page and the sidebar are scrolled, kept while Now Playing
-	// covers them, unbuilt.
-	pageScroll      *ui.ScrollState
-	navScroll       *ui.ScrollState
-	sourceCollapsed bool
-	scrolled        pageIdentity // the page trackList and pageScroll are of
-	positions       []pagePosition
+	// 播放页完全展开时浏览区会卸载，回来时恢复原位置。
+	pageScroll *ui.ScrollState
+	scrolled   pageIdentity // the page trackList and pageScroll are of
+	positions  []pagePosition
 
-	mineCollapsed, savedCollapsed bool
-
-	query     string
 	searchBox ui.Element
 	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
 	localSearch localSearchState
@@ -417,7 +411,6 @@ type app struct {
 
 	suggestions suggestState // what the search field's query may be after
 	suggestRev  *ui.Signal[int]
-	hot         hotSearchState // what people search for now, for the empty field
 	// cross 是“全部来源”这次搜索的分组结果；epoch 用来丢弃上一轮的迟到响应。
 	cross      *crossSearch
 	crossEpoch uint64

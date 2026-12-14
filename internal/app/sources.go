@@ -111,6 +111,13 @@ type library struct {
 	searched  route  // the search last shown, which the sidebar goes back to
 	pageEpoch uint64 // 页面请求独立换代；停用不能丢弃正在结算的收藏写入。
 
+	// 切换音源和历史返回时，侧栏位置、折叠状态及搜索内容跟各自的浏览页一起恢复。
+	navScroll                     *ui.ScrollState
+	mineCollapsed, savedCollapsed bool
+	query                         string
+	lastSearchAll                 bool
+	hot                           hotSearchState
+
 	subscribed     []music.Show
 	subscribedOnce bool // what the listener subscribes to was asked
 	subscribedBusy bool
@@ -126,7 +133,7 @@ type library struct {
 }
 
 func newLibrary(src music.Source) *library {
-	lib := &library{id: src.Info().ID, src: src, caps: probeCaps(src)}
+	lib := &library{id: src.Info().ID, src: src, caps: probeCaps(src), navScroll: ui.NewScrollState()}
 	lib.forget()
 	return lib
 }
@@ -157,6 +164,7 @@ func (l *library) forgetPages() {
 	l.browses = map[string]*browseData{}
 	l.homePagers = map[int]*pagerState{}
 	l.searches = map[route]*searchData{}
+	l.hot = hotSearchState{}
 	l.likedList, l.likedPaged, l.likedAt = nil, paged{}, time.Time{}
 	l.likedFresh = false
 	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
@@ -240,8 +248,10 @@ func (a *app) activate(lib *library) {
 	if lib == a.library {
 		return
 	}
+	// 磁盘只记当前音源的搜索范围，切回旧页时恢复它在本次会话里的选择。
+	a.lastSearchAll = a.settings.SearchAll
+	a.settings.SearchAll = lib.lastSearchAll
 	a.library = lib
-	a.sourceCollapsed = false
 	a.settings.Source = lib.id
 	a.settings.save()
 	a.dismissSuggestions()

@@ -92,31 +92,146 @@ func addOther(a *app) (*fakeSource, *library) {
 // chooseSource chooses a source with the sidebar's switcher.
 func chooseSource(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
+	for _, label := range []string{T("Switch Music Source"), name} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
-	tt.Frame()
 }
 
-// 直接从当前音源的按钮按方向键只移动焦点，回车才切换并记住目标音源。
+// 展开选择器后，方向键只移动焦点，取消不换源，回车切换并记住目标音源。
 func TestSwitchSourceWithKeys(t *testing.T) {
 	a := newTestApp()
 	_, lib := addOther(a)
-	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
-	if err := tt.Click(a.name()); err != nil {
-		t.Fatal(err)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+		clickShortcut(t, tt, T("Switch Music Source"))
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		if _, ok := tt.Find(lib.name()); !ok || a.library == lib {
+			t.Fatalf("moving focus switched the source or dismissed the picker: %q", a.id)
+		}
+		tt.Key(0, key)
+		settled(tt)
+		if key == ui.KeyEscape {
+			if _, ok := tt.Find(lib.name()); ok || a.library == lib || len(a.history) != 0 {
+				t.Fatal("Escape didn't close the picker without changing the page")
+			}
+		}
 	}
-	tt.Frame()
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	if a.library == lib || !tt.Focused(lib.name()) {
-		t.Fatalf("source focus %v, active %q", tt.Focused(lib.name()), a.library.id)
+	if a.library != lib || a.settings.Source != lib.id || a.route != (route{page: pageHome, src: lib.id}) {
+		t.Fatalf("active %q on %+v, remembered %q", a.id, a.route, a.settings.Source)
 	}
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if a.library != lib || a.settings.Source != lib.id || a.sourceCollapsed {
-		t.Fatalf("active %q, remembered %q", a.library.id, a.settings.Source)
+}
+
+// 小窗里音源超过可见行数时，滚到底仍能选中最后一个音源。
+func TestSwitchSourceScroll(t *testing.T) {
+	a := newTestApp()
+	var last *library
+	for i := range 20 {
+		last = addFake(a, newFakeSource(fmt.Sprintf("library-%d", i)))
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickShortcut(t, tt, T("Switch Music Source"))
+	settled(tt)
+	first, ok := tt.Find(a.name())
+	if !ok {
+		t.Fatal("source picker didn't open")
+	}
+	tt.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2}, 0, 1000)
+	settled(tt)
+	clickShortcut(t, tt, last.name())
+	if a.library != last {
+		t.Fatalf("wrong source after scrolling: %q", a.id)
+	}
+}
+
+// 从联搜页面切换音源，新平台先只查自己的歌，历史返回仍能看到原来的跨源结果。
+func TestSwitchSourceSearchScope(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	post := posts(a)
+	asked := make(chan crossSource, 8)
+	crossSearchOf(t, a, "Other", "Other Song", asked)
+	fake(a).search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{{ID: "1", Name: "First Song"}}}, nil
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	a.search("one")
+	runPost(t, post)
+	settled(tt)
+	clickShortcut(t, tt, T("All Sources"))
+	until(t, post, func() bool { return a.cross != nil && a.cross.settled() })
+	settled(tt)
+	chooseSource(t, tt, "Other")
+	a.search("two")
+	settled(tt)
+	if a.searches[a.route] == nil {
+		t.Fatal("new source inherited the previous source's cross-search")
+	}
+	runPost(t, post)
+	settled(tt)
+	if _, ok := tt.Find("First Song"); ok {
+		t.Fatal("new source showed another platform's result")
+	}
+	for range 2 {
+		clickShortcut(t, tt, T("Back"))
+		settled(tt)
+	}
+	clickShortcut(t, tt, "Other Song")
+	if tr := a.pl.Current(); a.id != "fake" || a.route.query != "one" || tr == nil || tr.Source != "Other" {
+		t.Fatalf("wrong source or search after Back: %q, %+v, %+v", a.id, a.route, tr)
+	}
+}
+
+// 原平台的热搜晚到不能顶掉新平台的热搜，未提交的输入也只在切回原平台后恢复。
+func TestSwitchSourceSearchContext(t *testing.T) {
+	a := newTestApp()
+	without(a, "suggest", "isLiked")
+	post := posts(a)
+	first := a.library
+	src := fake(a)
+	src.hotSearches = func() ([]string, error) { return []string{"旧热搜"}, nil }
+	first.src = &hotSearchSource{src}
+	other, lib := addOther(a)
+	other.hotSearches = func() ([]string, error) { return []string{"新热搜"}, nil }
+	lib.src = &hotSearchSource{other}
+
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickShortcut(t, tt, T("Search"))
+	late := wait(t, post, "first source's hot searches")
+	tt.Type("没打完")
+	tt.Key(0, ui.KeyEscape)
+	settled(tt)
+	chooseSource(t, tt, lib.name())
+	if a.query != "" {
+		t.Fatalf("new source inherited %q", a.query)
+	}
+	clickShortcut(t, tt, T("Search"))
+	runPost(t, post)
+	late()
+	settled(tt)
+	if _, ok := tt.Find("旧热搜"); ok {
+		t.Fatal("late hot searches replaced the active source's choices")
+	}
+	clickShortcut(t, tt, "新热搜")
+	if a.route.page != pageSearch || a.route.src != lib.id || a.route.query != "新热搜" {
+		t.Fatalf("searched the wrong source: %+v", a.route)
+	}
+	chooseSource(t, tt, first.name())
+	if a.query != "没打完" || a.searched.query != "" {
+		t.Fatalf("lost the first source's draft: %q, %+v", a.query, a.searched)
+	}
+	clickShortcut(t, tt, T("Clear Search"))
+	clickShortcut(t, tt, T("Search"))
+	clickShortcut(t, tt, "旧热搜")
+	if a.route.src != first.id || a.route.query != "旧热搜" {
+		t.Fatalf("didn't restore the original hot searches: %+v", a.route)
 	}
 }
 
@@ -151,9 +266,8 @@ func TestSwitchSource(t *testing.T) {
 	if _, ok := tt.Find("Other's list"); !ok {
 		t.Errorf("no playlist of its in the sidebar: %q", tt.Texts())
 	}
-	// 个人歌单仍可从统一首页打开，旧音源的侧栏分组必须已收起。
-	if item, ok := tt.Find("My list"); !ok || item.X < sidebarWidth {
-		t.Error("expected the previous playlist only in the global shelf")
+	if _, ok := tt.Find("My list"); ok {
+		t.Error("the previous source's playlist stayed on the new source's page")
 	}
 	if _, ok := tt.Find("Other's album"); !ok {
 		t.Errorf("no Home of its: %q", tt.Texts())
@@ -1663,10 +1777,11 @@ func TestSidebarPluginIcons(t *testing.T) {
 	defer p.Close()
 	lib := addFake(a, p)
 	tt := ui.NewTester(a.view, 880, 580)
-	tt.Frame()
+	settled(tt)
+	// 音源选择器打开后才加载其他插件的图标。
+	clickShortcut(t, tt, T("Switch Music Source"))
+	settled(tt)
 	until(t, ch, func() bool { return len(a.art.busy) == 0 })
-	// 小窗中本地曲库默认展开，先把末尾的插件滚到可见区域再点图标。
-	tt.Scroll(ui.Point{X: sidebarWidth / 2, Y: 300}, 0, 580)
 	settled(tt)
 	if bitmap(a.art.art[sized(p.Icon(), pluginTileSize*3)]) == nil {
 		t.Fatal("the bundled icon did not load")
