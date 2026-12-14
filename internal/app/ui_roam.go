@@ -266,7 +266,7 @@ func (a *app) roamPlatforms() {
 		})
 		switch {
 		case len(lib.stations) > 0:
-			ui.Box().Style(s.Columns(s.Repeat(a.columns(156), s.Fr(1))), s.GapX(20), s.GapY(20)).Children(func() {
+			ui.Box().Style(a.cardGrid(len(lib.stations), 156), s.GapX(20), s.GapY(20)).Children(func() {
 				for i := range lib.stations {
 					a.stationCardFor(lib, &lib.stations[i])
 				}

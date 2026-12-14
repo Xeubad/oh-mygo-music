@@ -237,8 +237,8 @@ func (a *app) showPage() {
 	show := d.show
 	cur := a.pl.Current()
 	a.scrollPage(func() {
-		ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
-			ui.Box().Style(style.Width(212), style.Height(212), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+		ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(0, 0, 8, 0)).Children(func() {
+			ui.Box().Style(style.Width(collectionArtSize), style.Height(collectionArtSize), style.NoShrink(true), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 				a.coverFill(show.ImageURL, 600, 14)
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
@@ -285,8 +285,15 @@ func (a *app) showPage() {
 				})
 			})
 		})
-		a.section(T("Episodes"))
-		a.trackListSelection(d.episodes)
+		ui.Row().Style(style.Align(style.Center), style.Margin(12, 0, 8, 0)).Children(func() {
+			a.section(T("Episodes")).Style(style.Margin(0), style.Grow(1))
+			if len(d.episodes) > 0 {
+				a.trackSelectButton()
+			}
+		})
+		if a.trackSelectActive() && len(d.episodes) > 0 {
+			a.trackSelectionBar(d.episodes)
+		}
 		for i := range d.episodes {
 			a.episodeRow(d, i, cur)
 		}
@@ -297,7 +304,7 @@ func (a *app) showPage() {
 		// 猜你喜欢放在目录之后；来源没给就整段不出现。
 		if len(d.related) > 0 {
 			a.section(T("You might also like"))
-			ui.Box().Style(style.Columns(style.Repeat(a.columns(150), style.Fr(1))), style.GapX(20), style.GapY(24), style.Margin(0, 12, 12, 0)).Children(func() {
+			ui.Box().Style(a.cardGrid(len(d.related), 150), style.GapX(20), style.GapY(24), style.Margin(0, 12, 12, 0)).Children(func() {
 				for i := range d.related {
 					a.showCard(&d.related[i])
 				}
@@ -444,18 +451,17 @@ func (a *app) showsPage() {
 		return
 	}
 	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), style.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), a.pagePadding(top+pageGap, pagePad, bottom+48)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(func() {
 		a.heading(a.builtinTitle("shows"), "")
-		cols := a.columns(150)
 		if !lib.subscribedOnce {
-			a.playlistCardsSkeleton(a.pageShimmer(), cols*2, 150, true)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(150)*2, 150, true)
 			return
 		}
 		if len(lib.subscribed) == 0 {
 			a.empty(T("Podcasts you subscribe to will show here"))
 			return
 		}
-		ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.GapY(28)).Children(func() {
+		ui.Box().Style(a.cardGrid(len(lib.subscribed), 150), style.GapX(20), style.GapY(28)).Children(func() {
 			for i := range lib.subscribed {
 				a.showCard(&lib.subscribed[i])
 			}

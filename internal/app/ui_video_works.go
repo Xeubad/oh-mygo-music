@@ -252,7 +252,7 @@ func (a *app) videoEditorPage() {
 		p := a.pal
 		i := videoVersionIndex(d.portrait)
 		v := w.Versions[i]
-		panel := min(float32(352), width*.51)
+		panel := min(width*.51, max(352, min(width*.24, 448)))
 		refresh := func() { a.saveVideoEditorDraft(d); bump(choices) }
 		ui.DynamicOn(rangeChange.Get, func(int) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
@@ -440,7 +440,7 @@ func (a *app) videoPublishPage() {
 		post := w.Posts[platform.id]
 		portrait := post.Portrait
 		version := videoVersionIndex(portrait)
-		panel := min(float32(390), width*.54)
+		panel := min(width*.54, max(390, min(width*.26, 496)))
 		ui.DynamicOn(func() videoWorkVersion { a.tasksRev.Get(); return w.Versions[version] }, func(v videoWorkVersion) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {

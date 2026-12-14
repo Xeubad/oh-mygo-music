@@ -151,7 +151,7 @@ func (a *app) listenReport(page *music.Browse) bool {
 			})
 		})
 		list.Key("pressing").
-			Style(style.Grow(1), style.Padding(top+pageGap, pad, bottom+32, pad)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+			Style(style.Grow(1), a.pagePadding(top+pageGap, pad, bottom+32)).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 		list.TrackScroll(a.pageScroll)
 		a.trackList = list
 	})

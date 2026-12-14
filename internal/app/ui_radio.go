@@ -159,7 +159,7 @@ func (a *app) stationsPage() {
 		return
 	}
 	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+48, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), a.pagePadding(top+pageGap, pagePad, bottom+48)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
 		// A few stations are ways of one radio, chosen with a switch by the heading;
 		// more are a grid of their own under the card.
 		few := len(lib.stations) > 1 && len(lib.stations) <= maxSwitchedStations
@@ -177,19 +177,20 @@ func (a *app) stationsPage() {
 			a.empty(T("No stations yet"))
 			return
 		}
+		compact := ui.NewMemo(compactCollection)
 		ui.Dynamic(func() {
 			if src, _, _ := radioParts(a.ps.radio.Get()); src == lib.id {
 				a.ps.track.Get()
 				a.ps.loading.Get()
 				a.ps.err.Get()
 			}
-			a.radioCard(lib)
+			a.radioCard(lib, compact.Get())
 		})
 		if len(lib.stations) <= maxSwitchedStations {
 			return
 		}
 		a.section(T("Stations"))
-		ui.Box().Style(s.Columns(s.Repeat(a.columns(156), s.Fr(1))), s.GapX(20), s.GapY(28)).Children(func() {
+		ui.Box().Style(a.cardGrid(len(lib.stations), 156), s.GapX(20), s.GapY(28)).Children(func() {
 			for i := range lib.stations {
 				a.stationCard(&lib.stations[i])
 			}
@@ -241,7 +242,7 @@ func (a *app) stationCardFor(lib *library, st *music.Station) {
 }
 
 // radioCard shows the song the station plays, or how to start the first.
-func (a *app) radioCard(lib *library) {
+func (a *app) radioCard(lib *library, compact bool) {
 	pl := a.pl
 	src, _, _ := radioParts(pl.Radio())
 	onRadio := src == lib.id
@@ -255,7 +256,12 @@ func (a *app) radioCard(lib *library) {
 		}
 		return backdrop(a.art.watch(sized(tr.Album.ImageURL, 600), true))
 	})
-	card := ui.Box().Key("radio-card").Style(s.Height(320), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}))
+	size, pad, height := float32(232), float32(40), float32(320)
+	if compact {
+		size, pad, height = 148, 24, 224
+	}
+	first := &lib.stations[min(a.stationAt, len(lib.stations)-1)]
+	card := ui.Box().Key("radio-card").Style(s.Height(height), s.Radius(24), s.Background(s.Hex("#232328")), s.TextColor(white), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 44, Spread: -16, Color: a.pal.cardShade}))
 	in := artIn(bg.Get)
 	card.Children(func() {
 		ui.Show(func() bool { return in.Get() < 1 }, func() {
@@ -266,10 +272,9 @@ func (a *app) radioCard(lib *library) {
 			{Color: s.RGBA(0, 0, 0, 0.35), At: 0},
 			{Color: s.RGBA(0, 0, 0, 0.1), At: 1},
 		}}))
-		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(36, 40), s.Gap(40), s.Align(s.Center)).Children(func() {
-			a.radioCovers(tr)
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(pad), s.Gap(pad), s.Align(s.Center)).Children(func() {
+			a.radioCovers(tr, first.ImageURL, size)
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(8)).Children(func() {
-				first := &lib.stations[min(a.stationAt, len(lib.stations)-1)]
 				label := first.Name
 				if onRadio {
 					label = radioLabel(pl.Radio())
@@ -324,8 +329,7 @@ func (a *app) radioCard(lib *library) {
 
 // radioCovers stacks the cover playing over the next one's, which peeks out
 // behind it, tilted.
-func (a *app) radioCovers(tr *music.Track) {
-	const size = 232
+func (a *app) radioCovers(tr *music.Track, stationArt string, size float32) {
 	ui.Box().Style(s.Width(size+36), s.Height(size), s.NoShrink(true)).Children(func() {
 		var next *music.Track
 		if tr != nil {
@@ -340,6 +344,10 @@ func (a *app) radioCovers(tr *music.Track) {
 		}
 		front := ui.Box().Key("front").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(size), s.Height(size), s.Radius(16), s.Background(white.Alpha(0.12)), s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 44, Spread: -10, Color: s.RGBA(0, 0, 0, 0.55)}))
 		if tr == nil {
+			if stationArt != "" {
+				front.Children(func() { a.coverFill(stationArt, 600, 16) })
+				return
+			}
 			front.Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Icon(iconRadio).Style(s.Width(64), s.Height(64), s.TextColor(white.Alpha(0.85)))
 			})

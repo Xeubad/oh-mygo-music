@@ -29,7 +29,7 @@ func (a *app) downloadPage() {
 func (a *app) downloadPageContent() {
 	p := a.pal
 	top, bottom := a.insets()
-	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), a.pagePadding(top+pageGap, pagePad, bottom+32)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(22), s.MarginBottom(6)).Children(func() {
 			pageTitle(T("Downloads"))
 			segmented(&a.downloads.tab, func(i int) {
