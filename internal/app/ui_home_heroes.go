@@ -56,9 +56,9 @@ func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, l
 				}
 			})
 		case len(lists) > 0:
-			var covers []string
+			var covers []homeCover
 			for _, pl := range lists {
-				covers = addHomeCover(covers, pl.ImageURL)
+				covers = addHomeCover(covers, pl.ImageURL, nil)
 			}
 			a.homePick(T("Your Playlists"), T("Play")+" · "+lists[0].Name, covers, h, w, func() { a.open(route{page: pagePlaylists}) }, func() {
 				pillButton(iconPlay, T("Play"), p.text, p.bg).Style(s.Height(32)).OnClick(func() { a.loadPlaylist(lib, lists[0].ID, true) })
@@ -66,15 +66,15 @@ func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, l
 		case lib.home != nil && len(lib.home.Sections) > 0:
 			sec := lib.home.Sections[0]
 			if len(sec.Albums) > 0 && sec.MorePage != "" {
-				var urls []string
+				var covers []homeCover
 				for _, al := range sec.Albums {
-					urls = addHomeCover(urls, al.ImageURL)
-					if len(urls) == 3 {
+					covers = addHomeCover(covers, al.ImageURL, nil)
+					if len(covers) == 3 {
 						break
 					}
 				}
 				open := func() { a.open(route{page: pageBrowse, src: lib.id, id: sec.MorePage}) }
-				a.homePick(sec.Title, lib.name(), urls, h, w, open, func() { pillButton(iconForward, T("See All"), p.text, p.bg).Style(s.Height(32)).OnClick(open) })
+				a.homePick(sec.Title, lib.name(), covers, h, w, open, func() { pillButton(iconForward, T("See All"), p.text, p.bg).Style(s.Height(32)).OnClick(open) })
 			}
 		}
 		if tr != nil {
@@ -109,33 +109,42 @@ func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, l
 	}
 }
 
-func addHomeCover(urls []string, url string) []string {
-	if len(urls) < 3 && url != "" && !slices.Contains(urls, url) {
-		return append(urls, url)
-	}
-	return urls
+type homeCover struct {
+	url   string
+	track *music.Track
 }
 
-func homeCovers(songs []music.Track, current *music.Track) []string {
-	var urls []string
-	var fallback string
-	for _, song := range songs {
-		if current != nil && song.Album.ImageURL == current.Album.ImageURL {
-			fallback = current.Album.ImageURL
+func addHomeCover(covers []homeCover, url string, tr *music.Track) []homeCover {
+	if len(covers) < 3 && url != "" && !slices.ContainsFunc(covers, func(c homeCover) bool { return c.url == url }) {
+		return append(covers, homeCover{url, tr})
+	}
+	return covers
+}
+
+// 去重和避开当前封面会打乱下标，单曲菜单要跟着实际展示的歌走。
+func homeCovers(songs []music.Track, current *music.Track) []homeCover {
+	var covers []homeCover
+	var fallback *music.Track
+	for i := range songs {
+		tr := &songs[i]
+		if fallback == nil || fallback.Album.ImageURL == "" && tr.Album.ImageURL != "" {
+			fallback = tr
+		}
+		if current != nil && tr.Album.ImageURL == current.Album.ImageURL {
 			continue
 		}
-		urls = addHomeCover(urls, song.Album.ImageURL)
-		if len(urls) == 3 {
+		covers = addHomeCover(covers, tr.Album.ImageURL, tr)
+		if len(covers) == 3 {
 			break
 		}
 	}
-	if len(urls) == 0 {
-		return addHomeCover(urls, fallback)
+	if len(covers) == 0 && fallback != nil {
+		return []homeCover{{fallback.Album.ImageURL, fallback}}
 	}
-	return urls
+	return covers
 }
 
-func (a *app) homePick(title, sub string, urls []string, h, w float32, open, play func()) {
+func (a *app) homePick(title, sub string, covers []homeCover, h, w float32, open, play func()) {
 	p := a.pal
 	ui.ButtonBase().Label(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h), s.Gap(8), s.Padding(0, 16), s.Background(p.subtle), s.Hover(s.Background(p.hover)), s.Radius(14), s.Align(s.Center)).OnClick(open).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start), s.Gap((h-90)/7)).Children(func() {
@@ -144,13 +153,16 @@ func (a *app) homePick(title, sub string, urls []string, h, w float32, open, pla
 			play()
 		})
 		size := min(h*.65, w*.122)
-		n := len(urls)
+		n := len(covers)
 		if n == 0 {
 			return
 		}
 		ui.Box().Style(s.Width(size*(1+.32*float32(n-1))), s.Height(size), s.NoShrink(true)).Children(func() {
 			for i := n - 1; i >= 0; i-- {
-				a.cover(urls[i], 160, size, 7).Style(s.Position(s.Absolute), s.Right(size*.32*float32(i)), s.Top(0), s.Rotate(-5*float32(i)), s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Color: p.cardShade}))
+				art := a.cover(covers[i].url, 160, size, 7).Style(s.Position(s.Absolute), s.Right(size*.32*float32(i)), s.Top(0), s.Rotate(-5*float32(i)), s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Color: p.cardShade}))
+				if tr := covers[i].track; tr != nil {
+					art.Label(Tf("%s cover", tr.Name)).ContextMenu(a.songItems(tr, ""))
+				}
 			}
 		})
 	})

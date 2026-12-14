@@ -37,6 +37,21 @@ func TestHomeQuickRecentAfterSwitch(t *testing.T) {
 	}
 }
 
+// 推荐首曲与当前封面重复时，右键插播应使用叠放在最前面的那张。
+func TestHomeCoverQueuesVisibleSong(t *testing.T) {
+	a := featureApp("")
+	without(a, "isLiked", "signIn")
+	songs := a.home.Sections[0].Tracks
+	for i := range songs {
+		songs[i].Album.ImageURL = fmt.Sprintf("cover:%d", i)
+	}
+	a.pl.Cue([]music.Track{songs[0], songs[2]})
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	queueSongNext(t, tt, Tf("%s cover", songs[1].Name))
+	assertUpcomingIDs(t, a, []string{"1", "2", "3"})
+}
+
 // 高窗快捷卡和紧凑窗口的电台按钮都从本平台开播，且不离开首页。
 func TestHomeQuickStation(t *testing.T) {
 	for _, height := range []float32{580, 900} {
