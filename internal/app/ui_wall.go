@@ -27,7 +27,8 @@ type wallState struct {
 	gridScroll *ui.ScrollState
 	gridCols   int
 	gridStride float32
-	gridView   float32
+	gridY      float32
+	gridAnchor int // 手动浏览时的播放顺序下标，-1 跟随当前歌曲。
 
 	tick    *ui.Signal[int]
 	pointer ui.Point
@@ -702,7 +703,7 @@ func (a *app) queueWall(w, h float32) {
 				ui.DynamicOn(a.ps.queueRev.Get, func(int) {
 					order, at := a.pl.PlayOrder()
 					ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
-						width := w - 2*max(16, min(48, w*0.022))
+						width := w
 						if drawer != 0 {
 							width -= queueDrawerWidth(w)
 						}
@@ -719,26 +720,80 @@ func (a *app) queueWall(w, h float32) {
 	})
 }
 
+// MyGo 的 GridView 在每格四周各留 6 DIP。
+const wallGridInset = 6
+
+// 连续缩放时固定手动浏览的那一首，只有滚动位置真的变了才重新取参照。
+func (ws *wallState) gridTarget(at, n int) int {
+	if ws.gridScroll == nil {
+		ws.gridScroll = ui.NewScrollState()
+		ws.gridAnchor = -1
+		return at
+	}
+	end, y := ui.Untrack(ws.gridScroll.MaxY), ui.Untrack(ws.gridScroll.Y)
+	// 首次布局和主动定位的动画都可能暂时还没到请求的位置。
+	if end > 0 && !ui.Untrack(ws.gridScroll.Scrolling) && math.Abs(float64(y-min(end, ws.gridY))) > 1 {
+		switch {
+		case y <= 1:
+			ws.gridAnchor = 0
+		case y >= end-1:
+			ws.gridAnchor = n - 1
+		default:
+			// 取第一排完整封面中间的歌曲，过滤只露出下半截的行。
+			row := int(math.Ceil(float64((y - wallGridInset) / ws.gridStride)))
+			ws.gridAnchor = row*ws.gridCols + ws.gridCols/2
+		}
+	}
+	if ws.gridAnchor < 0 {
+		return at
+	}
+	return min(n-1, ws.gridAnchor)
+}
+
 func (a *app) queueWallGrid(order []int, at int, w, h float32) {
 	p := a.pal
-	// 每格四周各有 6 DIP 留白。矮窗尽量露出两整行，短队列均分行数，避免最后一张单独占一行。
-	const gap, inset = 8, 12
-	available := h - 53
-	limit := max(126, (available-gap)/2-46)
-	ideal := min(204, limit, max(148, w*0.12))
-	cols := max(2, int((w+gap)/(ideal+gap)))
-	// 封面仍有 120 DIP 时，优先把短队列排进两行，避免为了末一两首再滚一屏。
-	if half := (len(order) + 1) / 2; float32(half)*(120+inset+gap) <= w+gap {
-		cols = max(cols, half)
+	const gap, inset, caption = 8, 2 * wallGridInset, 46
+	w -= 2 * (gap + wallGridInset) // 窗口两侧和相邻封面之间各留 20。
+	available := h - 53            // 来源行、间距和顶栏分隔线
+	n := max(1, len(order))
+	// 只比较屏内能放下的行数。封面面积相近时优先铺宽，避免多加一排却空出两侧。
+	var cols int
+	var cell, score float32
+	for rows := 1; rows <= n; rows++ {
+		height := (available+gap)/float32(rows) - gap - caption
+		if height < 120+inset {
+			break
+		}
+		c := (n + rows - 1) / rows
+		side := min(600+inset, height, (w+gap)/float32(c)-gap)
+		if value := side * side / float32(rows); side >= 120+inset && value > score {
+			cols, cell, score = c, side, value
+		}
 	}
-	rows := max(1, (len(order)+cols-1)/cols)
-	cols = max(1, (len(order)+rows-1)/rows)
-	cell := min(292, limit, (w+gap)/float32(cols)-gap)
+	if cols == 0 {
+		// 长队列保留可读尺寸，矮窗和打开待播后的窄栏尽量看全两排。
+		limit := max(126, (available-gap)/2-caption)
+		ideal := min(204, max(148, w*0.12), limit)
+		cols = max(1, int(math.Round(float64((w+gap)/(ideal+gap)))))
+		cell = min((w+gap)/float32(cols)-gap, limit)
+	}
+	rows := (n + cols - 1) / cols
+	// 大封面下同步放大两行文字，额外行高从空余高度或封面中预留。
+	scale := min(1, max(0, (cell-220)/180))
+	textHeight := caption + scale*10
+	if score > 0 {
+		cell = min(cell, (available+gap)/float32(rows)-gap-textHeight)
+	}
 	width := float32(cols)*(cell+gap) - gap
-	// 只有当前页能装下所有封面时才增加上边距。
-	lift := max(0, min(124, (available+gap-float32(rows)*(cell+46+gap))*0.32))
+	stride := cell + textHeight + gap
+	lift := max(0, (available+gap-float32(rows)*stride)/2)
 	ui.Column().Style(style.Width(width), style.Grow(1), style.MinHeight(0), style.Padding(10+lift, 0, 0, 0), style.Gap(10)).Children(func() {
-		var grid *ui.GridElement[int, uint64]
+		ws := &a.wallState
+		// 偶数排时优先露出下一排，居中到半排会把下一首的歌名推到底栏后。
+		rowOffset := func(index int) float32 {
+			visible := max(1, int((available+gap)/stride))
+			return float32(max(0, index/cols-(visible-1)/2)) * stride
+		}
 		ui.Row().Style(style.Align(style.Center), style.Padding(0, 6), style.Gap(10)).Children(func() {
 			if a.playSource != nil && a.playSource.title != "" {
 				ui.Text(Tf("Playing from %s", a.playSource.title)).Style(style.FontSize(16), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
@@ -747,31 +802,22 @@ func (a *app) queueWallGrid(order []int, at int, w, h float32) {
 			ui.Spacer()
 			label := T("Locate Current Track")
 			iconButton(iconTarget, 16, p.muted, label).Tooltip(label).OnClick(func() {
-				grid.ScrollTo(at, style.Center, ui.Smooth)
+				ws.gridAnchor = -1
+				ws.gridY = rowOffset(at)
+				ws.gridScroll.ScrollTo(0, ws.gridY, ui.Smooth)
 			})
 		})
-		grid = ui.GridView(order, a.pl.QueueEntryID, func(index int, _ ui.ListRow) {
-			a.queueWallTile(index, at >= 0 && index == order[at], cell-inset)
-		}).CellSize(cell-1, cell+46).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
-		// 重排后保留正在看的那一排。用户已经滚远时，切歌和展开右栏都不强行拉回。
-		ws := &a.wallState
-		target := max(0, at)
-		if ws.gridScroll == nil {
-			ws.gridScroll = ui.NewScrollState()
-		} else {
-			y := ui.Untrack(ws.gridScroll.Y)
-			top := float32(target/ws.gridCols) * ws.gridStride
-			if top+ws.gridStride <= y || top >= y+ws.gridView {
-				target = min(len(order)-1, int((y+ws.gridView/2)/ws.gridStride)*ws.gridCols+ws.gridCols/2)
-			}
-		}
-		ws.gridCols, ws.gridStride, ws.gridView = cols, cell+46+gap, available-lift
-		ws.gridScroll.ScrollTo(0, max(0, (float32(target/cols)+0.5)*ws.gridStride-ws.gridView/2))
+		grid := ui.GridView(order, a.pl.QueueEntryID, func(index int, _ ui.ListRow) {
+			a.queueWallTile(index, at >= 0 && index == order[at], cell-inset, scale)
+		}).CellSize(cell-1, stride-gap).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
+		ws.gridY = rowOffset(ws.gridTarget(at, n))
+		ws.gridCols, ws.gridStride = cols, stride
+		ws.gridScroll.ScrollTo(0, ws.gridY)
 		grid.TrackScroll(ws.gridScroll)
 	})
 }
 
-func (a *app) queueWallTile(index int, current bool, size float32) {
+func (a *app) queueWallTile(index int, current bool, size, scale float32) {
 	track := a.pl.Queue()[index]
 	entry := a.pl.QueueEntryID(index)
 	p := a.pal
@@ -784,9 +830,10 @@ func (a *app) queueWallTile(index int, current bool, size float32) {
 		art.Children(func() {
 			a.coverFill(track.Album.ImageURL, wallCoverPixels(size), 10)
 			if current {
-				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(10), style.BorderWidth(2), style.BorderColor(p.accent)).PassThrough(true)
-				ui.Box().Style(style.Position(style.Absolute), style.Right(9), style.Bottom(9), style.Padding(6), style.Radius(16), style.Background(p.accent)).PassThrough(true).Children(func() {
-					ui.Icon(iconCharts).Style(style.Width(17), style.Height(17), style.TextColor(p.onAccent))
+				mark := 17 + 6*scale
+				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(10), style.BorderWidth(2+scale), style.BorderColor(p.accent)).PassThrough(true)
+				ui.Box().Style(style.Position(style.Absolute), style.Right(9), style.Bottom(9), style.Padding(6+2*scale), style.Radius(20), style.Background(p.accent)).PassThrough(true).Children(func() {
+					ui.Icon(iconCharts).Style(style.Width(mark), style.Height(mark), style.TextColor(p.onAccent))
 				})
 			}
 		})
@@ -794,8 +841,8 @@ func (a *app) queueWallTile(index int, current bool, size float32) {
 		if current {
 			ink = p.accent
 		}
-		playbackTitleRow(track.Name, 14, 1, ink, p)
-		ui.Text(a.queueTrackDetail(&track, false)).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).TooltipTruncated()
+		playbackTitleRow(track.Name, 14+scale*4, 1, ink, p)
+		ui.Text(a.queueTrackDetail(&track, false)).Style(style.FontSize(12+scale*2), style.TextColor(p.muted), style.SingleLine(true)).TooltipTruncated()
 	})
 	button.OnClick(func() {
 		if current {

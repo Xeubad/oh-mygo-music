@@ -173,6 +173,18 @@ func TestQueueWallShortQueueAfterResize(t *testing.T) {
 	tt := ui.NewTester(a.view, 2560, 1392)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
+	// 大屏曾在左右各空出一整列以上，先点靠近两边的最后一首和第一首，再缩小窗口。
+	for _, edge := range []struct {
+		i int
+		x float32
+	}{{11, 2460}, {0, 100}} {
+		r := find(t, tt, tracks[edge.i].Name)
+		tt.ClickAt(ui.Point{X: edge.x, Y: r.Center().Y})
+		settled(tt)
+		if a.pl.Current().ID != tracks[edge.i].ID {
+			t.Fatalf("x=%v did not play cover %d at %+v", edge.x, edge.i+1, r)
+		}
+	}
 	tt.Resize(880, 580)
 	settled(tt)
 	last := find(t, tt, tracks[11].Name)
@@ -222,7 +234,23 @@ func TestQueueWallResizeKeepsCurrent(t *testing.T) {
 		t.Fatalf("opening queue lost the browsed row: %+v", first)
 	}
 	clickPlaying(t, tt, "Close Queue")
+	// 放大时当前歌曲重新进入视野，缩回来也应留在用户翻到的队尾。
+	tt.Scroll(ui.Point{X: 360, Y: 255}, 0, 12000)
+	settled(tt)
+	tt.Resize(2560, 1392)
+	settled(tt)
+	tt.Resize(880, 580)
+	settled(tt)
+	last := find(t, tt, "Cover 119")
+	if last.Y < 0 || last.Y+last.H > 580-playerBarHeight {
+		t.Fatalf("resizing lost the end of the queue: %+v", last)
+	}
 	clickPlaying(t, tt, "Locate Current Track")
+	// 小窗居中到半行曾把下一首的歌名藏在底栏后。
+	next := find(t, tt, "Cover 084")
+	if next.Y+next.H > 580-playerBarHeight {
+		t.Fatalf("locating the current track clipped its successor: %+v", next)
+	}
 	clickPlaying(t, tt, "Up Next")
 	visible(880-queueDrawerWidth(880), 580)
 	clickPlaying(t, tt, "Cover 082")
