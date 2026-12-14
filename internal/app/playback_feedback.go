@@ -375,6 +375,7 @@ func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.Pla
 		})
 	}
 	open := ui.NewSignal(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
+	a.holdStageControls(open)
 	btn.OnClick(func() {
 		if a.playbackDetailsOpen && a.playbackDetailsAnchor == kind {
 			a.playbackDetailsOpen = false

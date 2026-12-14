@@ -382,6 +382,7 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 		hover, press := ui.NewSignal(false), ui.NewSignal(false)
 		s.OnHover(hover.Set).OnPress(press.Set).OnScroll(a.scrollVolume)
 		thick := ui.AnimateTo(func() float32 { return 4 + b2f(hover.Get() || press.Get()) }, ui.Snappy)
+		a.holdStageControls(press)
 		ui.Effect(func() { thick.Get(); v.Get(); s.Repaint() })
 		s.Draw(func(p *ui.Painter, r ui.Rect) {
 			thick, v := thick.Peek(), float32(v.Peek())
@@ -442,7 +443,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 	})
 }
 
-// 浏览、歌词和封面墙共用底栏，切换右栏不打断正在进行的拖动。
+// 共用底栏让播放模式切换和右栏开合都保留相同的点击位置。
 func (a *app) playerBar() {
 	c := ui.Current()
 	p := a.pal
@@ -474,6 +475,9 @@ func (a *app) playerBar() {
 		fill = white
 	}
 	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, pad), style.Gap(gap), style.Align(style.Center), style.Background(fill))
+	if open && pane == paneStage {
+		stageControlFade(bar)
+	}
 	bar.Children(func() {
 		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(1), style.Background(p.hairline)).PassThrough(true)
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(infoWidth), style.Align(style.Center)).Children(func() {
@@ -608,6 +612,7 @@ func (a *app) playerBar() {
 func (a *app) playerOptions(tr *music.Track, p palette) {
 	label := T("More playback options")
 	open := ui.NewSignal(ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == "bar" || a.playbackDetailsOpen && a.playbackDetailsAnchor == "bar-options")
+	a.holdStageControls(open)
 	button := iconButton(iconMore, 16, p.muted, label).Key("playback-options").Tooltip(label).OnClick(func() { open.Set(!open.Peek()) })
 	ui.PopoverBase(button, open, func(panel ui.Element) {
 		panel.Key("player-options").Style(style.Padding(10), style.Gap(4), style.Background(p.subtle), style.Radius(12), style.BorderWidth(1), style.BorderColor(p.hairline))

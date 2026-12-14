@@ -19,11 +19,15 @@ type stageControlState struct {
 	until                     time.Time
 }
 
-func (a *app) stageControlTop() float32 {
+func (a *app) playingToolsHeight() float32 {
 	if a.stageControls.fullScreen {
-		return 0
+		return 46
 	}
-	return topBar()
+	return max(topBar(), 62)
+}
+
+func (a *app) stageControlsReady() bool {
+	return !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented
 }
 
 func (a *app) setStageFullScreen(full bool) {
@@ -83,7 +87,7 @@ func (a *app) updateStageControls(root ui.Element) {
 		s.until = c.Now().Add(stageControlsDelay)
 		s.shown = !c.WindowHidden().Peek()
 		visible.Set(s.shown)
-		if !s.shown || s.over || popup.Peek() || s.overlay || ensureSignal(&a.npScrub.held).Peek() {
+		if !s.shown || s.over || popup.Peek() || s.overlay || ensureSignal(&a.barScrub.held).Peek() {
 			return
 		}
 		cancel = c.After(stageControlsDelay, func() { s.shown = false; visible.Set(false) })
@@ -95,12 +99,15 @@ func (a *app) updateStageControls(root ui.Element) {
 			wake()
 		}
 	}
+	overControls := func(y float32) bool {
+		return y < a.playingToolsHeight()+16 || y > c.Size().Peek().Height-playerBarHeight-16
+	}
 	root.OnPointerMove(func(x, y float32) {
 		if !s.active || x == s.x && y == s.y {
 			return
 		}
 		s.x, s.y = x, y
-		s.over = y < topBar()+npTabsHeight+16 || y > c.Size().Get().Height-110
+		s.over = overControls(y)
 		wake()
 	}).OnHover(func(in bool) {
 		if s.active && !in && s.over {
@@ -114,7 +121,7 @@ func (a *app) updateStageControls(root ui.Element) {
 		}
 		if ev.Kind == ui.InputPointerUp {
 			// 拖动中指针由滑块捕获，松手时再核对是否仍在控件区。
-			s.over = ev.Y < topBar()+npTabsHeight+16 || ev.Y > c.Size().Peek().Height-110
+			s.over = overControls(ev.Y)
 		}
 		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputPointerUp || ev.Kind == ui.InputKeyDown {
 			wake()
@@ -130,7 +137,7 @@ func (a *app) updateStageControls(root ui.Element) {
 		a.webStageRev.Get()
 		overlay := a.stagePanelOpen.Get() || a.npDrawer.Get() != 0 || a.stageWeb.settingsOpen || a.volumeOpen.Get() || a.speedOpen.Get() || a.voiceOpen.Get() ||
 			ensureSignal(&a.sleep.open).Get() || a.playbackDetailsOpen
-		return visibility{true, overlay, popup.Get() || ensureSignal(&a.npScrub.held).Get(), c.WindowHidden().Get()}
+		return visibility{true, overlay, popup.Get() || ensureSignal(&a.barScrub.held).Get(), c.WindowHidden().Get()}
 	}, func(state, prev visibility) {
 		if !state.active {
 			stop()
@@ -162,20 +169,29 @@ func (a *app) stageControlMenu(button ui.Element, build func(*ui.Menu)) ui.Eleme
 	}
 	button = button.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open,
 		Panel: style.Of(style.Background(p.sidebar), style.BorderWidth(1), style.BorderColor(edge), style.LetterSpacing(-0.3))})
-	ui.Watch(open.Get, func(on, was bool) {
-		if on || was {
-			ensureSignal(&a.controlsPopup).Set(on)
+	a.holdStageControls(open)
+	return button
+}
+
+// 临时弹层随播放页卸载，换歌或切页时也必须解除对自动收起的阻止。
+func (a *app) holdStageControls(open *ui.Signal[bool]) {
+	if !a.nowPlaying.Peek() || a.npPane.Peek() != paneStage {
+		return
+	}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			popup := ensureSignal(&a.controlsPopup)
+			popup.Set(true)
+			ui.OnCleanup(func() { popup.Set(false) })
 		}
 	})
-	return button
 }
 
 func stageControlFade(e ui.Element) ui.Element {
 	return e.Style(style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 200 * time.Millisecond, NonMotion: true}}))
 }
 
-func (a *app) stageControlLayers(tr *music.Track, art *artwork, accent style.Color, w float32) {
-	c := ui.Current()
+func (a *app) stageControlLayers(tr *music.Track) {
 	shown := ensureSignal(&a.controlsVisible)
 	// 收起后卸载控件，避免透明按钮继续接收操作或出现在无障碍树中。
 	ui.Show(shown, func() {
@@ -183,40 +199,14 @@ func (a *app) stageControlLayers(tr *music.Track, art *artwork, accent style.Col
 		if bg.A == 0 {
 			bg = style.Hex("#0b0b0d")
 		}
-		controlTop := a.stageControlTop()
-		height := controlTop + npTabsHeight + 24
+		height := a.playingToolsHeight() + 24
 		top := stageControlFade(ui.Column().Key("stage-controls-top").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(height)).PassThrough(true))
 		top.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 				{Color: bg.Alpha(.97), At: 0}, {Color: bg.Alpha(.95), At: .78}, {Color: bg.Alpha(0), At: 1},
 			}}, 0)
 		}).Children(func() {
-			if !a.stageControls.fullScreen {
-				a.npClose(shown, false)
-			}
-			npTabsRowAt(w, controlTop).Children(func() {
-				a.paneTabs()
-				a.stageStyleButton()
-				a.stageLanguageButton()
-				a.stageExportButton()
-				a.lyricTimingButton(tr)
-			})
-			icon, label := iconFullScreen, T("Enter Full Screen")
-			if a.stageControls.fullScreen {
-				icon, label = iconExitFullScreen, T("Exit Full Screen")
-			}
-			left := func() float32 {
-				if bar := c.TitleBar().Get(); bar.Left > 0 {
-					return bar.Left + 12
-				}
-				return 20
-			}
-			iconButton(icon, 18, a.stagePalette.ink.primary, label).Key("stage-fullscreen").
-				Style(style.Position(style.Absolute), style.Top(max(4, (topBar()-32)/2)), style.Left(left), style.Width(32), style.Height(32)).Tooltip(label + " (F11)").
-				OnClick(a.toggleStageFullScreen)
+			a.nowPlayingTools(tr, paneStage, false)
 		})
-		// 播控独立浮在画面上，容器本身接收原生输入，网页不能遮住按钮间的空隙。
-		stageControlFade(ui.Column().Key("stage-controls-bottom").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0))).
-			Children(func() { a.stageBar(tr, art, accent) })
 	})
 }

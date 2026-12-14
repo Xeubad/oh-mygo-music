@@ -10,9 +10,62 @@ import (
 	"mygo-music/internal/i18n"
 )
 
+// 从歌词原位点击切换律动和 MV，播控不能挪动，打开待播也不能把画面切回歌词。
+func TestStageKeepsPlayerControlsInPlace(t *testing.T) {
+	a, _ := stagePreviewSong()
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	out.Play()
+	a.pl.Attach(out)
+	defer out.Close()
+	a.pl.Seek(15 * time.Second)
+	seek := a.pl.SeekRev()
+	a.npPane.Set(paneLyrics)
+	a.settings.MVBackground = true
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetTitleBar(ui.TitleBar{Height: buttonsHeight, Right: 138})
+	settled(tt)
+	buttons := make(map[string]ui.Rect)
+	for _, label := range []string{"Close", "Stage", "MV", "Comments", "Play/Pause", "Progress", "Queue", "Volume"} {
+		box, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %s on lyrics page", label)
+		}
+		buttons[label] = box
+	}
+	for _, mode := range []struct {
+		label string
+		pane  int
+	}{{"MV", paneMV}, {"Stage", paneStage}} {
+		tt.ClickAt(buttons[mode.label].Center())
+		settled(tt)
+		if a.npPane.Peek() != mode.pane || !a.pl.Playing() || a.pl.SeekRev() != seek {
+			t.Fatalf("switching to %s changed playback", mode.label)
+		}
+		for label, want := range buttons {
+			if got, ok := tt.Find(label); !ok || got != want {
+				t.Errorf("%s on %s moved from %+v to %+v", label, mode.label, want, got)
+			}
+		}
+		tt.ClickAt(buttons["Queue"].Center())
+		if a.npDrawer.Peek() != paneQueue || a.npPane.Peek() != mode.pane {
+			t.Fatalf("queue button did not open the drawer over %s", mode.label)
+		}
+		tt.Key(0, ui.KeyEscape)
+	}
+	tt.ClickAt(buttons["Play/Pause"].Center())
+	if a.pl.Playing() {
+		t.Fatal("play button did not pause at the original position")
+	}
+	tt.ClickAt(buttons["Close"].Center())
+	if a.nowPlaying.Peek() {
+		t.Fatal("close button did not collapse the player")
+	}
+}
+
 // 律动初始藏起播控，画面上移动鼠标后显现，静止两秒后同时收起上下控件。
 func TestStageControlsFollowPointer(t *testing.T) {
-	a, _ := stagePreviewSong()
+	a, lines := stagePreviewSong()
 	a.pl.Seek(15900 * time.Millisecond)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
@@ -26,6 +79,12 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	}
 	if _, ok := tt.Find("Stage Style"); !ok {
 		t.Fatal("moving over the stage did not reveal the top controls")
+	}
+	// 播控出现后，仍能看到译文和下一句，不能被公共底栏挡在下面。
+	for _, line := range []string{lines[2].Translation, lines[3].Text} {
+		if r, ok := tt.Find(line); !ok || r.Y+r.H > 800-playerBarHeight {
+			t.Errorf("player controls cover stage text %q: %+v", line, r)
+		}
 	}
 	tt.Advance(3 * time.Second)
 	if _, ok := tt.Find("Progress"); ok {
@@ -56,7 +115,7 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.MoveTo(ui.Point{X: 510, Y: 305})
 	tt.Advance(250 * time.Millisecond)
-	if err := tt.Click("Playback speed"); err != nil {
+	if err := tt.Click("More playback options"); err != nil {
 		t.Fatal(err)
 	}
 	tt.MoveTo(ui.Point{X: 500, Y: 300})
@@ -80,15 +139,16 @@ func TestStageControlsFollowPointer(t *testing.T) {
 	}
 }
 
-// 全屏后顶部菜单贴屏幕边缘，恢复窗口时回到标题栏下方。
+// 全屏收起窗口拖动区，恢复窗口时工具栏回到原处且不挡系统按钮。
 func TestStageFullscreenToolbarFollowsWindowFrame(t *testing.T) {
 	a, _ := stagePreviewSong()
 	tt := ui.NewTester(a.view, 1200, 800)
+	tt.SetTitleBar(ui.TitleBar{Height: buttonsHeight, Left: 75, Right: 138})
 	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	windowed, ok := tt.Find("Stage Style")
-	if !ok || windowed.Y < topBarHeight {
-		t.Fatalf("windowed stage controls overlap the title-bar drag area: %+v", windowed)
+	if !ok || windowed.X < 75 || windowed.X+windowed.W > 1200-138 {
+		t.Fatalf("windowed stage controls overlap the window buttons: %+v", windowed)
 	}
 	a.setStageFullScreen(true)
 	tt.Frame()

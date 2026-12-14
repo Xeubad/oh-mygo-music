@@ -133,11 +133,7 @@ func (a *app) playSourceName() string {
 }
 
 // 首页和播放页共用来源入口，保留队列开始时的音源和定位信息。
-func (a *app) playSourceBar() {
-	a.sourceLink(white.Alpha(0.7), true)
-}
-
-func (a *app) sourceLink(ink s.Color, playingPage bool) {
+func (a *app) sourceLink(ink s.Color, playingPage, iconOnly bool) {
 	src := a.playSource
 	if src == nil || src.title == "" {
 		return
@@ -145,11 +141,15 @@ func (a *app) sourceLink(ink s.Color, playingPage bool) {
 	label := Tf("Playing from %s", src.title)
 	b := ui.ButtonBase().Key("play-source").Style(s.Gap(5), s.Height(24), s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Justify(s.Start), s.TextColor(ink), s.Hover(s.Background(a.pal.hover)), s.Radius(4)).Label(label).Tooltip(label)
 	if playingPage {
-		b.Style(s.Padding(0, 10), s.Height(32))
+		b.Style(s.Padding(0, 8), s.Height(32))
 	}
 	b.Children(func() {
 		title := src.title
 		if playingPage {
+			if iconOnly {
+				ui.Icon(iconQueue).Style(s.Width(16), s.Height(16))
+				return
+			}
 			title = label
 			ui.Icon(iconQueue).Style(s.Width(14), s.Height(14))
 		}

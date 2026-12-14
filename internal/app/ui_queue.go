@@ -82,6 +82,8 @@ func (a *app) queueDrawerButton(p palette) {
 	}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: (playerBarHeight-32)/2 + 8})
 }
 
+func queueDrawerWidth(w float32) float32 { return min(350, w*0.46) }
+
 func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	comments := a.trackLib(tr).can("comments") && a.npPane.Peek() != paneWallGrid
 	if pane == paneComments && !comments {
@@ -90,10 +92,9 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	drawer := ui.Column().Key("np-drawer").Style(s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
 		s.Background(s.Hex("#1c1e22")), s.Padding(8, 14), s.Gap(8), s.TextColor(white))
 	drawer.Style(s.Enter(s.X(8)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Smooth}))
-	if a.npPane.Peek() == paneStage {
-		drawer.Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0), s.Width(stageSideWidth(w)))
-	} else {
-		drawer.Style(s.Width(min(350, w*0.46)))
+	drawer.Style(s.Width(queueDrawerWidth(w)))
+	if mode := a.npPane.Peek(); mode == paneStage || mode == paneMV {
+		drawer.Style(s.Position(s.Absolute), s.Top(a.playingToolsHeight()), s.Bottom(playerBarHeight), s.Right(0))
 	}
 	drawer.Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {

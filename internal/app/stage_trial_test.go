@@ -284,7 +284,7 @@ func TestStageTrialPanelFrame(t *testing.T) {
 		tt := ui.NewTesterWith(a.view, size.w, size.h, ui.TesterOptions{Dark: size.w == 880})
 		tt.MoveTo(ui.Point{X: size.w / 2, Y: 180})
 		settled(tt)
-		for _, step := range []struct{ button, name string }{{"Stage Style", "styles"}, {"Background", "background"}, {"Adjust", "adjust"}, {"Up Next", "queue"}, {"Comments", "comments"}, {"Close Comments", "resumed"}, {"Expand preview", "expanded"}} {
+		for _, step := range []struct{ button, name string }{{"Stage Style", "styles"}, {"Background", "background"}, {"Adjust", "adjust"}, {"Queue", "queue"}, {"Comments", "comments"}, {"Close Comments", "resumed"}, {"Expand preview", "expanded"}} {
 			if err := tt.Click(T(step.button)); err != nil {
 				t.Fatal(err)
 			}
@@ -300,7 +300,7 @@ func TestStageTrialKeepsChangesWhileReadingQueueAndComments(t *testing.T) {
 	tt := ui.NewTester(a.view, 880, 580)
 	tt.MoveTo(ui.Point{X: 420, Y: 160})
 	settled(tt)
-	for _, label := range []string{"Stage Style", "Hanabi", "Adjust", "Large", "Up Next"} {
+	for _, label := range []string{"Stage Style", "Hanabi", "Adjust", "Large", "Queue"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}

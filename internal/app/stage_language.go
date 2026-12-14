@@ -111,7 +111,7 @@ func stageJoinedWords(words []lyrics.Word) []lyrics.Word {
 // stageExportButton 在舞台控件里直接按当前画面导出，不用再回列表找歌。
 func (a *app) stageExportButton() {
 	hot := ui.NewSignal(false)
-	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-export").Style(s.Padding(6, 10), s.Gap(4), s.Align(s.Center)).
+	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-export").Style(s.Padding(0, 9), s.Gap(4), s.Align(s.Center)).
 		FocusRing(false).Label(T("Export Stage Video Now")).Tooltip(T("Export Stage Video Now"))).OnHover(hot.Set)
 	fg := ui.AnimateColorTo(func() s.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	b.Children(func() {
@@ -124,14 +124,14 @@ func (a *app) stageExportButton() {
 
 func (a *app) stageLanguageButton() {
 	hot := ui.NewSignal(false)
-	button := a.npStageGlassControl(ui.ButtonBase().Key("stage-language").Style(s.Padding(6, 12), s.Gap(4), s.Align(s.Center)).
+	button := a.npStageGlassControl(ui.ButtonBase().Key("stage-language").Style(s.Padding(0, 6), s.Shrink(1), s.MinWidth(64), s.Justify(s.Center), s.Gap(3), s.Align(s.Center)).
 		FocusRing(false).Label(T("Stage Language")).Tooltip(T("Stage Language"))).OnHover(hot.Set)
 	foreground := ui.AnimateColorTo(func() s.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	button.Children(func() {
 		ui.Text(func() string {
 			a.stageTrialRev.Get()
 			return stageVideoLanguageLabel(a.stageLookFor(a.pl.Current()).Language)
-		}).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(foreground.Get))
+		}).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontSize(13), s.FontWeight(600), s.TextColor(foreground.Get))
 		ui.Icon(iconDown).Style(s.Width(12), s.Height(12), s.TextColor(foreground.Get))
 	})
 	a.stageControlMenu(button, func(menu *ui.Menu) {

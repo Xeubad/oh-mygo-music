@@ -196,7 +196,7 @@ func (a *app) continueListening(tr *music.Track, scale float32) {
 				}).Style(s.FontSize(12.5), s.TextColor(p.muted), s.NoShrink(true))
 				ui.DynamicOn(func() *playSource { a.ps.queueRev.Get(); return a.playSource }, func(src *playSource) {
 					if src != nil && src.title != "" {
-						a.sourceLink(p.muted, false)
+						a.sourceLink(p.muted, false, false)
 					} else if lib := a.libOf(tr.Source); lib != nil {
 						ui.Text(lib.name()).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Shrink(1))
 					}

@@ -633,7 +633,8 @@ func (a *app) nowPlayingView(pane int, video bool) {
 		body.Children(func() { a.nowPlayingBody(pane, video, tr, art, accent, w, h, pointerIn) })
 		if a.mvShown() {
 			if label := a.mvFailureLabel(tr); label != "" {
-				ui.Row().Key("mv-failure").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(24), mygostyle.Bottom(84), mygostyle.Height(36)).Children(func() {
+				right := func() float32 { return 24 + a.mvDrawerInset(w) }
+				ui.Row().Key("mv-failure").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(right), mygostyle.Bottom(playerBarHeight+8), mygostyle.Height(36)).Children(func() {
 					pillButton(iconVideo, label, mygostyle.RGBA(8, 11, 16, 0.72), white.Alpha(0.9)).Key("mv-failure-open").Label(label).OnClick(func() {
 						a.openMVDialog(tr)
 					})
@@ -743,10 +744,19 @@ func regularPlayingPane(pane int) bool {
 	return pane != paneStage && pane != paneMV && pane != paneWall && pane != paneWallGrid
 }
 
-// 律动和 MV 自带播控，其余页面共用底栏。
+// 律动与 MV 只改变公共底栏的可见性，首帧遮罩和观看模式下不留下可点击的透明按钮。
 func (a *app) usesPlayerBar() bool {
-	pane := a.npPane.Get()
-	return !a.nowPlaying.Get() || a.ps.track.Get() == nil || (pane != paneStage && pane != paneMV)
+	if !a.nowPlaying.Get() || a.ps.track.Get() == nil {
+		return true
+	}
+	switch a.npPane.Get() {
+	case paneStage:
+		a.webStageRev.Get()
+		return a.stageControlsReady() && ensureSignal(&a.controlsVisible).Get()
+	case paneMV:
+		return a.mvControlsVisible()
+	}
+	return true
 }
 
 func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool]) {
@@ -761,67 +771,102 @@ func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork
 	}
 	switch pane {
 	case paneMV:
-		a.mvBody(tr, accent, w, h, pointerIn, video)
+		a.mvBody(tr, w, h, pointerIn, video)
 	case paneStage:
 		if !a.mountWebStage(tr, w) {
 			ui.Column().Key("native-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
 				Children(func() { a.stage(tr, accent) })
 		}
-		// 首帧遮罩期间不让辅助技术提前找到背景里的播控。
-		if !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented {
-			a.stageControlLayers(tr, art, accent, w)
-			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
-				if drawer != 0 {
-					a.nowPlayingDrawer(tr, drawer, w)
-				}
-			})
+		if a.stageControlsReady() {
+			a.stageControlLayers(tr)
 		}
 	case paneWall:
 		a.wallPane(tr, art, accent, w, h, pointerIn)
 	default:
 		a.songPlayingView(pane, tr, art, accent, w, h)
 	}
+	if pane == paneMV || pane == paneStage && a.stageControlsReady() {
+		ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+			if drawer != 0 {
+				a.nowPlayingDrawer(tr, drawer, w)
+			}
+		})
+	}
 }
 
-func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32) {
-	// 右栏占 350 像素，优先给歌词留足一行，特别窄时隐藏封面。
-	coverVisible := func(drawer bool) bool { return w >= 720 && h >= 310 && (!drawer || w >= 1100) }
-	top := max(topBar(), 62)
+// 播放模式共用左右两端，专属工具只占中间的空位，切页时不挪收起、页签和评论。
+func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element {
 	bar := ui.Current().TitleBar()
+	full := pane == paneStage && a.stageControls.fullScreen
 	left := func() float32 { return max(20, bar.Get().Left+12) }
 	right := func() float32 { return max(20, bar.Get().Right+12) }
-	bodyPane := pane
-	if pane == paneQueue || pane == paneComments {
-		bodyPane = a.songReadingPane(tr)
+	size := ui.Current().Size()
+	fg := white
+	if pane == paneStage && a.stageChromeLight() {
+		fg = a.stagePalette.ink.primary
 	}
-	ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(top), mygostyle.PaddingLeft(left), mygostyle.PaddingRight(right), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).DragWindow().Children(func() {
-		iconButton(iconDown, 19, white.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
-		a.playSourceBar()
-		ui.Spacer()
-		fb := a.pl.Feedback()
-		if fb.Failure == "" {
-			outcome := a.playbackOutcomeText(tr, a.pl.Stream(), fb)
-			if outcome != "" {
-				a.playbackDetailsTrigger("np", tr, fb, white.Alpha(0.8), white.Alpha(0.08), outcome, true, true, false)
-			}
+	row := ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(a.playingToolsHeight()), mygostyle.PaddingLeft(left), mygostyle.PaddingRight(right), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6))
+	if !full {
+		row.DragWindow()
+	}
+	row.Children(func() {
+		if !full {
+			iconButton(iconDown, 19, fg.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
 		}
-		a.voiceButton("np", white.Alpha(0.8), true, false)
+		// 标题栏的系统按钮也会随全屏和窗口状态变化。只在跨过分界时重排工具。
+		ui.DynamicOn(func() bool { return size.Get().Width-left()-right() < 820 }, func(narrow bool) {
+			a.sourceLink(fg.Alpha(0.7), true, pane == paneStage && narrow)
+			ui.Spacer()
+			switch pane {
+			case paneStage:
+				a.stageStyleButton()
+				a.stageLanguageButton()
+				a.stageExportButton()
+				a.lyricTimingButton(tr, narrow)
+			case paneMV:
+				a.mvButton(tr, video)
+			}
+			fb, stream := a.pl.Feedback(), a.pl.Stream()
+			if fb.Failure == "" && stream != nil {
+				// 底栏已有平台名，小窗只在这里保留音质和详情入口。
+				outcome := a.streamQualityText(stream)
+				if !narrow {
+					outcome = a.playbackOutcomeText(tr, stream, fb)
+				}
+				a.playbackDetailsTrigger("np", tr, fb, fg.Alpha(0.8), fg.Alpha(0.08), outcome, true, true, false)
+			}
+		})
+		a.voiceButton("np", fg.Alpha(0.8), true, false)
 		for _, tab := range a.npTabs() {
-			if tab.pane == paneQueue || tab.pane == paneComments || tab.pane == paneLyrics && tr.ShowID == "" {
+			if tab.pane == paneQueue || tab.pane == paneComments {
 				continue
 			}
-			pillButton(nil, tab.label, mygostyle.Transparent, white.Alpha(0.86)).Style(mygostyle.Padding(0, 8)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
+			bg, ink := mygostyle.Transparent, fg.Alpha(0.80)
+			if tab.pane == pane {
+				bg, ink = fg.Alpha(0.13), fg
+			}
+			pillButton(nil, tab.label, bg, ink).Style(mygostyle.Height(32), mygostyle.Padding(0, 8), mygostyle.NoShrink(true)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
 		}
-		if bodyPane == paneLyrics {
+		switch pane {
+		case paneLyrics, paneMV:
 			a.lyricDisplayButton(tr)
+		case paneStage:
+			icon, label := iconFullScreen, T("Enter Full Screen")
+			if full {
+				icon, label = iconExitFullScreen, T("Exit Full Screen")
+			}
+			iconButton(icon, 17, fg.Alpha(0.84), label).Key("stage-fullscreen").Tooltip(label + " (F11)").OnClick(a.toggleStageFullScreen)
 		}
 		if a.trackLib(tr).can("comments") {
 			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
-				ink := white.Alpha(0.82)
+				ink := fg.Alpha(0.82)
 				if drawer == paneComments {
 					ink = darkPalette.accent
 				}
-				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Tooltip(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(white.Alpha(0.08))))
+				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(fg.Alpha(0.08))))
+				if drawer != paneComments {
+					comments.Tooltip(T("Comments"))
+				}
 				comments.Children(func() {
 					ui.Icon(iconComment).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
 					a.commentBadge(ink)
@@ -830,6 +875,17 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			})
 		}
 	})
+	return row
+}
+
+func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32) {
+	// 右栏占 350 像素，优先给歌词留足一行，特别窄时隐藏封面。
+	coverVisible := func(drawer bool) bool { return w >= 720 && h >= 310 && (!drawer || w >= 1100) }
+	top := a.playingToolsHeight()
+	bodyPane := pane
+	if pane == paneQueue || pane == paneComments {
+		bodyPane = a.songReadingPane(tr)
+	}
 	ui.Row().Key("np-reading").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Align(mygostyle.Stretch)).Children(func() {
 		ui.DynamicOn(func() bool { return a.npDrawer.Get() != 0 }, func(drawer bool) {
 			if !coverVisible(drawer) {
@@ -892,6 +948,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			}
 		})
 	})
+	a.nowPlayingTools(tr, bodyPane, false)
 }
 
 func (a *app) songReadingPane(tr *music.Track) int {
@@ -901,55 +958,48 @@ func (a *app) songReadingPane(tr *music.Track) int {
 	return paneLyrics
 }
 
-// mvBody 是 MV 开启时的正文：歌词居中单列，底部一条纯色控制条。
-// 不用玻璃模糊：视频逐帧变化，实时模糊会糊成噪点且更费。
-func (a *app) mvBody(tr *music.Track, accent mygostyle.Color, w, h float32, pointerIn *ui.Signal[bool], video bool) {
-	// 观看模式默认藏起所有控件和歌词；普通模式仍跟随指针进出窗口。
-	controls := pointerIn
-	if a.mv.watching {
-		controls = ui.NewSignal(a.mv.controls)
+func (a *app) mvDrawerInset(w float32) float32 {
+	if a.npDrawer.Get() != 0 {
+		return queueDrawerWidth(w)
 	}
-	// 点击层放在控件之前：点画面切换显隐，控件在上层仍可正常操作。
+	return 0
+}
+
+func (a *app) mvControlsVisible() bool {
+	a.mvRev.Get()
+	return !a.mv.watching || a.mv.controls || a.npDrawer.Get() != 0
+}
+
+// MV 观看模式下点画面先收起右栏，再次点击才切换播控。
+func (a *app) mvBody(tr *music.Track, w, h float32, pointerIn *ui.Signal[bool], video bool) {
 	if a.mv.watching {
 		ui.Box().Key("mv-watch-toggle").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).
-			OnClick(func() { a.mv.controls = !a.mv.controls; bump(a.mvRev) })
-	}
-	showChrome := !a.mv.watching || a.mv.controls
-	if showChrome {
-		// 顶部保留关闭按钮，不另加标题行，让画面尽量干净。
-		a.npRise(ui.Row().Style(mygostyle.Height(topBar()), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).DragWindow(), 0).Children(func() {
-			reveal(ui.Box().Key("close-reveal"), controls).Children(func() {
-				closeBtn := iconButton(iconDown, 18, white.Alpha(0.8), T("Close")).Key("close")
-				closeBtn.OnClick(func() {
-					a.nowPlaying.Set(false)
-				})
+			OnClick(func() {
+				if !a.closeNowPlayingDrawer() {
+					a.mv.controls = !a.mv.controls
+					bump(a.mvRev)
+				}
 			})
-		})
-		a.npRise(reveal(npTabsRow(w), controls), 0).Children(func() {
-			a.paneTabs()
-			a.mvButton(tr, video)
-		})
 	}
-	// 观看模式强制隐藏歌词；退出后恢复用户自己的「隐藏 MV 歌词」设置。
+	ui.Show(a.mvControlsVisible, func() {
+		row := a.nowPlayingTools(tr, paneMV, video)
+		if !a.mv.watching {
+			reveal(row, pointerIn)
+		}
+		a.npRise(row, 0)
+	})
+	// 仅给歌词让位，保留视频画面的裁切、缩放和解码进度。
 	if !a.mv.watching && (!a.settings.MVHideLyrics || !video) {
-		// 歌词列居中，最大 620px；顶栏 72px，底部控制条 72px。
-		ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(72), mygostyle.Left(max((w-620)/2, 24)), mygostyle.Width(min(w-48, 620)), mygostyle.Bottom(72)).Children(func() {
+		top := a.playingToolsHeight()
+		// 只更新歌词的可用宽度，展开右栏时保留当前行和手动翻词的位置。
+		available := func() float32 { return w - a.mvDrawerInset(w) }
+		left := func() float32 { return max((available()-620)/2, 24) }
+		width := func() float32 { return min(available()-48, 620) }
+		ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(left), mygostyle.Width(width), mygostyle.Bottom(playerBarHeight)).Children(func() {
 			a.npZoomFusion(paneMV, func() {
-				a.lyricsPane(tr, h)
+				a.lyricsPane(tr, h-top-playerBarHeight)
 			})
 		})
-	}
-	if showChrome {
-		// 底部控制条：纯色暗调，歌名在左，播控在右，一条细白边分界。
-		ui.Row().Key("mv-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Height(72), mygostyle.Padding(0, 24), mygostyle.Align(mygostyle.Center), mygostyle.Gap(16), mygostyle.Background(mygostyle.RGBA(6, 8, 12, 0.5))).
-			Children(func() {
-				ui.Column().Style(mygostyle.Gap(2)).Children(func() {
-					ui.Text(tr.Name).Style(mygostyle.FontSize(16), mygostyle.FontWeight(700), mygostyle.SingleLine(true))
-					ui.Text(tr.ArtistNames()).Style(mygostyle.FontSize(12), mygostyle.TextColor(white.Alpha(0.6)), mygostyle.SingleLine(true))
-				})
-				ui.Spacer()
-				a.transport(white, white.Alpha(0.5), accent, 24)
-			})
 	}
 }
 
@@ -1009,41 +1059,17 @@ func (a *app) npClose(pointerIn *ui.Signal[bool], overlay bool) {
 	if overlay {
 		row = row.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0))
 	}
-	height := topBar()
-	stage := a.npPane.Peek() == paneStage
-	if stage {
-		height = a.stageControlTop()
-	}
-	row = row.Style(mygostyle.Height(height)).Style(mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center))
-	if !stage || !a.stageControls.fullScreen {
-		row.DragWindow()
-	}
+	row = row.Style(mygostyle.Height(topBar()), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).DragWindow()
 	a.npRise(row, 0).Children(func() {
 		reveal(ui.Box().Key("close-reveal"), pointerIn).Children(func() {
-			fg := white.Alpha(0.85)
-			light := a.stageChromeLight()
-			if light {
-				fg = a.stagePalette.ink.primary
-			}
-			closeBtn := iconButton(iconDown, 18, fg, T("Close")).Key("close")
-			if light {
-				closeBtn = a.npStageGlassControl(closeBtn)
-			} else {
-				closeBtn = npGlassControlDark(closeBtn)
-			}
-			closeBtn.OnClick(func() {
-				a.nowPlaying.Set(false)
-			})
+			closeBtn := npGlassControlDark(iconButton(iconDown, 18, white.Alpha(0.85), T("Close")).Key("close"))
+			closeBtn.OnClick(func() { a.nowPlaying.Set(false) })
 		})
 	})
 }
 
 func npTabsRow(w float32) ui.Element {
-	return npTabsRowAt(w, topBar())
-}
-
-func npTabsRowAt(w, top float32) ui.Element {
-	return ui.Row().Key("tabs").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(npSideX(w)), mygostyle.Height(npTabsHeight), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
+	return ui.Row().Key("tabs").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(topBar()), mygostyle.Left(npSideX(w)), mygostyle.Height(npTabsHeight), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
 }
 
 // reveal fades e in while the pointer is in the window, and out when it
@@ -1116,13 +1142,6 @@ func (a *app) npTabs() []npTab {
 	return tabs
 }
 
-// npGlassControl 是按钮型半透明胶囊：按下轻微生长，减少动效时 MyGo 直接跳到终态。
-func npGlassControl(e ui.Element) ui.Element {
-	return e.Style(mygostyle.Radius(999)).
-		Material(forcedGlass{interactive: true}).
-		Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(white.Alpha(0.14)))
-}
-
 // npGlassControlDark 是浮在深色封面上的顶部按钮用的暗底胶囊，避免浅底发白。
 func npGlassControlDark(e ui.Element) ui.Element {
 	return e.Style(mygostyle.Radius(999)).
@@ -1136,11 +1155,14 @@ func (a *app) stageChromeLight() bool {
 }
 
 func (a *app) npStageGlassControl(e ui.Element) ui.Element {
-	e = npGlassControl(e)
-	if a.stageChromeLight() {
-		e.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(a.stagePalette.ink.primary.Alpha(0.16)))
+	light := a.stageChromeLight()
+	edge := white.Alpha(0.14)
+	if light {
+		edge = a.stagePalette.ink.primary.Alpha(0.16)
 	}
-	return e
+	return e.Style(mygostyle.Height(32), mygostyle.Radius(8)).
+		Material(forcedGlass{interactive: true, dark: !light}).
+		Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(edge))
 }
 
 // npStageControlText 是舞台控件的文字色：指针在上面时纯白，否则略淡。
@@ -1227,14 +1249,14 @@ func (a *app) paneTabs() {
 	})
 }
 
-// 打开待播或评论时保留正在阅读的歌词、简介或字幕。
+// 右栏沿用当前播放模式，避免看待播或评论时卸载律动和 MV。
 func (a *app) choosePane(i int) {
 	if i == paneQueue || i == paneComments {
 		tr := a.pl.Current()
 		if tr == nil || i == paneComments && !a.trackLib(tr).can("comments") {
 			return
 		}
-		if a.npPane.Peek() != paneStage && !regularPlayingPane(a.npPane.Peek()) {
+		if pane := a.npPane.Peek(); pane == paneWall || pane == paneWallGrid {
 			a.npPane.Set(a.songReadingPane(tr))
 		}
 		a.toggleNowPlayingDrawer(i)
@@ -1283,76 +1305,6 @@ func (a *app) radioChip(name string) {
 	})
 	chip.OnClick(func() {
 		a.exitRadio()
-	})
-}
-
-// stageBar is the slim bar along the foot of the stage: what plays, where
-// it is, and the controls.
-func (a *app) stageBar(tr *music.Track, art *artwork, accent mygostyle.Color) {
-	pl := a.pl
-	ink := a.stagePalette.ink
-	statusInk, outcomeInk, gold := white.Alpha(0.85), white.Alpha(0.75), mygostyle.Hex("#f5d58a")
-	if a.stageChromeLight() {
-		statusInk, outcomeInk, gold = ink.secondary, ink.secondary, readableOn(ink.bg, mygostyle.Hex("#875212"))
-	}
-	fill := white.Alpha(0.9)
-	if ink.bg.A != 0 {
-		fill = ink.accent
-	}
-	bg := ink.bg
-	if bg.A == 0 {
-		bg = mygostyle.Hex("#0b0b0d")
-	}
-	// 播控浮在正文上方，用实底挡住位于底部的译文，保持按钮和时间清晰。
-	bar := ui.Column().Style(mygostyle.Padding(0, 48, 28, 48), mygostyle.Gap(10), mygostyle.Background(bg))
-	bar.Children(func() {
-		a.npRise(a.scrubber(&a.npScrub, ink.primary.Alpha(0.18), fill, 14, accent.Mix(white, 0.35)), 2)
-		ui.Row().Style(mygostyle.Gap(14), mygostyle.Align(mygostyle.Center)).Children(func() {
-			ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)).Children(func() {
-				bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(tr.Album.ImageURL, 600), true)) })
-				cov := a.npMorph(ui.Box().Key(tr.ID).Style(mygostyle.Width(44), mygostyle.Height(44)))
-				in := artIn(bmp.Get)
-				cov.Children(func() { artImage(bmp.Get, a.npRadius(8, 44), in) })
-				// All but the cover, which flies to the bar's, fade as the
-				// rest of Now Playing does.
-				a.npRise(ui.Row().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center)), 3).Children(func() {
-					ui.Column().Style(mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Gap(2)).Children(func() {
-						ui.Text(tr.Name).Style(mygostyle.FontSize(14), mygostyle.FontWeight(700), mygostyle.TextColor(ink.primary), mygostyle.SingleLine(true))
-						a.artistLinks(tr, ink.secondary, ink.primary).Style(mygostyle.FontSize(12), mygostyle.SingleLine(true))
-					})
-					a.likeButton(tr, 17, ink.secondary)
-					a.songMenu(tr, 17, ink.secondary).Style(mygostyle.Margin(0, 0, 0, -10))
-				})
-			})
-			a.npRise(ui.Row(), 3).Children(func() { a.transport(ink.primary, ink.secondary, accent, 22) })
-			a.npRise(ui.Row().Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.Justify(mygostyle.End), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)), 4).Children(func() {
-				fb := pl.Feedback()
-				a.syncPlaybackDetailsState(tr, fb)
-				if fb.Failure != "" || fb.Stage != "" || pl.Loading() {
-					sub, isErr := a.playbackStatusText(fb)
-					fg, bg := statusInk, statusInk.Alpha(0.14)
-					if isErr {
-						fg, bg = gold, gold.Alpha(0.16)
-					}
-					a.playbackDetailsTrigger("stage", tr, fb, fg, bg, sub, false, true, true)
-					a.playbackSwitchButton(tr, fb, fg, bg)
-					a.alternativeButton(tr, fb, fg, bg)
-				} else if st := pl.Stream(); st != nil {
-					if outcome := a.playbackOutcomeText(tr, st, fb); outcome != "" {
-						fg, bg := outcomeInk, outcomeInk.Alpha(0.13)
-						if st.Quality == "lossless" || st.Type == "flac" || st.Type == "wav" {
-							fg, bg = gold, mygostyle.Transparent
-						}
-						a.playbackDetailsTrigger("stage", tr, fb, fg, bg, outcome, false, true, true)
-					}
-				}
-				ui.Text(clock(pl.Position())+" / "+clock(pl.Duration())).Style(mygostyle.FontSize(11.5), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(ink.secondary))
-				a.speedButton("stage", ink.secondary, true, false)
-				a.voiceButton("stage", ink.secondary, true, false)
-				a.sleepTimerButton("stage", ink.secondary, true, false)
-				a.volumeButton(ink.secondary)
-			})
-		})
 	})
 }
 

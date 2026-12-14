@@ -47,28 +47,21 @@ func (a *app) lyricTimingControls(track *music.Track, global bool) {
 	})
 }
 
-func (a *app) lyricTimingButton(track *music.Track) {
+func (a *app) lyricTimingButton(track *music.Track, narrow bool) {
 	hot := ui.NewSignal(false)
-	button := a.npStageGlassControl(ui.ButtonBase().Key("lyric-timing").Style(s.Padding(6, 12)).FocusRing(false).
+	button := a.npStageGlassControl(ui.ButtonBase().Key("lyric-timing").Style(s.Padding(0, 9), s.Align(s.Center)).FocusRing(false).
 		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing"))).OnHover(hot.Set)
 	button.Children(func() {
-		ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(func() s.Color { return a.npStageControlText(hot) }))
+		fg := func() s.Color { return a.npStageControlText(hot) }
+		if narrow {
+			ui.Icon(iconHistory).Style(s.Width(15), s.Height(15), s.TextColor(fg))
+		} else {
+			ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(fg))
+		}
 	})
 	open := ui.NewSignal(false)
 	button.OnClick(func() { open.Set(!open.Peek()) })
-	// 换歌会卸载弹层，旧的校正弹层不能让下一首的播控一直悬停。
-	if a.npPane.Peek() == paneStage {
-		ui.Watch(open.Get, func(shown, was bool) {
-			if shown || was {
-				ensureSignal(&a.controlsPopup).Set(shown)
-			}
-		})
-		ui.OnCleanup(func() {
-			if open.Peek() {
-				ensureSignal(&a.controlsPopup).Set(false)
-			}
-		})
-	}
+	a.holdStageControls(open)
 	a.lyricTimingPopover(track, button, open)
 }
 

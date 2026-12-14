@@ -733,6 +733,26 @@ func TestMVFailureShowsFallbackStatus(t *testing.T) {
 	}
 }
 
+// MV 歌词原先被展开的待播遮住，缩放后也应能点到歌词并跳到对应进度。
+func TestMVSeekWithQueueOpen(t *testing.T) {
+	a, lines := stagePreviewSong()
+	a.settings.MVBackground = true
+	a.npPane.Set(paneMV)
+	a.pl.Seek(lines[2].At)
+	tt := ui.NewTester(a.view, 1240, 790)
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	tt.Resize(880, 580)
+	settled(tt)
+	if r, ok := tt.Find(lines[1].Text); !ok || r.X+r.W > 880-queueDrawerWidth(880) {
+		t.Fatalf("lyrics under queue: %+v", r)
+	}
+	clickPlaying(t, tt, lines[1].Text)
+	if a.pl.Position() != lines[1].At || a.npDrawer.Peek() != paneQueue || a.npPane.Peek() != paneMV {
+		t.Fatal("seeking from the lyric changed the MV or its queue")
+	}
+}
+
 // 观看模式藏起歌词和控件，点画面唤出，Esc 退回复原。
 func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 	a := newTestApp()
@@ -759,12 +779,29 @@ func TestMVWatchModeHidesChromeAndToggles(t *testing.T) {
 		t.Fatal("lyrics visible in watch mode")
 	}
 	if _, ok := tester.Find(T("Close")); ok {
-		t.Fatal("controls visible before the picture is clicked")
+		t.Fatal("top controls visible before the picture is clicked")
+	}
+	if _, ok := tester.Find(T("Progress")); ok {
+		t.Fatal("playback controls visible before the picture is clicked")
 	}
 	tester.ClickAt(ui.Point{X: 440, Y: 325})
 	settled(tester)
 	if _, ok := tester.Find(T("Close")); !ok {
 		t.Fatal("controls did not appear after clicking the picture")
+	}
+	// 待播和评论应盖在视频上，点画面或第一次按 Esc 只关闭右栏。
+	clickPlaying(t, tester, T("Queue"))
+	tester.ClickAt(ui.Point{X: 200, Y: 325})
+	if a.npDrawer.Peek() != 0 || !a.mv.controls || !a.mv.watching || a.npPane.Peek() != paneMV {
+		t.Fatal("dismissing the queue changed watch mode")
+	}
+	clickPlaying(t, tester, T("Comments"))
+	if a.npDrawer.Peek() != paneComments || a.npPane.Peek() != paneMV {
+		t.Fatal("comments replaced the video")
+	}
+	tester.Key(0, ui.KeyEscape)
+	if a.npDrawer.Peek() != 0 || !a.mv.watching {
+		t.Fatal("escape did not close the comments first")
 	}
 	tester.Key(0, ui.KeyEscape)
 	settled(tester)

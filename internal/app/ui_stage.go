@@ -177,8 +177,8 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 			return
 		}
 		quietUnder(ui.Box().Key("sung").Lang(lang).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Overflow(mygostyle.Clip)).PassThrough(true), dim).Children(func() {
-			// The line before goes as the new one comes.
-			if cur > 0 && !c.Preferences().ReduceMotion && style != "fume" && style != "cadenza" {
+			// 暂停在换句点时媒体时间不再前进，上一句会一直叠在当前句上。
+			if pl.Playing() && cur > 0 && !c.Preferences().ReduceMotion && style != "fume" && style != "cadenza" {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
 					a.stageLine(&lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
@@ -193,7 +193,7 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 			case style == "fume":
 				a.fumeStage(lines, cur, pos, w, max(1, h-84), look.FontScale, accent)
 			default:
-				if style == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
+				if pl.Playing() && style == "cadenza" && cur > 0 && pos < lines[cur].At+220*time.Millisecond && !c.Preferences().ReduceMotion {
 					// 旧字群向上远离并先淡出，当前句保持在焦点位置。
 					k := clamp01(float32((pos - lines[cur].At).Seconds() / 0.22))
 					prev := a.lineLayout(&lines[cur-1], f, w, h)
@@ -208,8 +208,15 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 				}
 			}
 
-			// The translation, and the line coming next, along the foot.
-			ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(24), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).PassThrough(true).Children(func() {
+			// 原生律动铺满窗口，唤出公共底栏时要给译文和下一句留出位置。
+			controls := ensureSignal(&a.controlsVisible)
+			bottom := func() float32 {
+				if controls.Get() {
+					return 24 + playerBarHeight
+				}
+				return 24
+			}
+			ui.Column().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(bottom), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).PassThrough(true).Children(func() {
 				if cur >= 0 && lines[cur].Translation != "" {
 					ui.Text(lines[cur].Translation).Key("translation").Lang(c.Locale()).Style(mygostyle.FontSize(18), mygostyle.FontWeight(600), mygostyle.TextColor(a.stagePalette.ink.secondary), mygostyle.TextAlign(mygostyle.Center))
 				}

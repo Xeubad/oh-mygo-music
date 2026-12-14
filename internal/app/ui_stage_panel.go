@@ -44,7 +44,10 @@ const stageTwoColumnWidth = 584
 func stageSideWidth(width float32) float32 { return min(368, max(300, width*.28)) }
 
 func (a *app) stageSideInset(width float32) float32 {
-	if a.npDrawer.Get() != 0 || a.stagePanelOpen.Get() && !a.stagePreviewExpanded() {
+	if a.npDrawer.Get() != 0 {
+		return queueDrawerWidth(width)
+	}
+	if a.stagePanelOpen.Get() && !a.stagePreviewExpanded() {
 		return stageSideWidth(width)
 	}
 	return 0
@@ -91,7 +94,7 @@ func (a *app) stagePanel() {
 		catalog := ui.NewSignal(0)
 		scroll := ui.NewScrollState()
 		showPanel := func() {
-			panel := ui.Column().Key("stage-side").Style(s.Position(s.Absolute), s.Top(a.stageControlTop()+npTabsHeight), s.Bottom(90), s.Right(0),
+			panel := ui.Column().Key("stage-side").Style(s.Position(s.Absolute), s.Top(a.playingToolsHeight()), s.Bottom(playerBarHeight), s.Right(0),
 				s.Width(func() float32 { return stageSideWidth(c.Size().Get().Width) }), s.Padding(12, 15), s.Gap(10), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline))
 			panel.OnPointerMove(func(_, _ float32) { keyboard.Set(false) })
 			panel.OnHover(func(in bool) {
@@ -197,7 +200,7 @@ func (a *app) stagePanel() {
 				ui.DynamicOn(a.stagePreviewExpanded, func(expanded bool) {
 					if expanded {
 						pillButton(iconBack, T("Back to adjustments"), p.bg, p.text).
-							Style(s.Position(s.Absolute), s.Right(18), s.Top(a.stageControlTop()+npTabsHeight+8)).OnClick(a.stageBack)
+							Style(s.Position(s.Absolute), s.Right(18), s.Top(a.playingToolsHeight()+8)).OnClick(a.stageBack)
 						return
 					}
 					showPanel()

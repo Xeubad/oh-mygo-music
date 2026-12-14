@@ -140,6 +140,7 @@ func (a *app) mvButton(tr *music.Track, video bool) {
 		})
 		menu.Item(T("Watch mode")).OnClick(func() {
 			// 进入观看模式时先收起控件，画面保持干净；点击画面再唤出。
+			a.closeNowPlayingDrawer()
 			a.mv.watching, a.mv.controls = true, false
 			bump(a.mvRev)
 		})
