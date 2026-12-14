@@ -57,6 +57,7 @@ func probeCaps(src music.Source) map[string]bool {
 // where it belongs, and shows when they come back.
 type library struct {
 	localRecords, savedRecords recordView
+
 	id      string
 	src     music.Source
 	caps    map[string]bool // what it can do

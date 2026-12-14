@@ -55,6 +55,9 @@ func (a *app) detailPage(panel func(), content func(bool)) {
 func (a *app) detailColor(url string) func() style.Color {
 	p := a.pal
 	return func() style.Color {
+		if url == "" || !a.settings.CoverBackdrop {
+			return p.subtle
+		}
 		art := a.art.watch(sized(url, 600), false)
 		if art == nil || art.failed {
 			return p.hover.Over(p.bg)

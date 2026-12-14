@@ -11,13 +11,12 @@ import (
 	"mygo-music/internal/music"
 )
 
-func (a *app) homeHeroes(w, scale float32, feature *music.Section, lists []music.Playlist, recent []music.Track, tr *music.Track) {
+func (a *app) homeHeroes(w, scale float32, large bool, feature *music.Section, lists []music.Playlist, recent []music.Track, tr *music.Track) {
 	p, lib := a.pal, a.library
 	// 本地源的最近播放与个人历史共用一个入口。
 	if lib.id == local.ID && feature != nil && feature.MorePage == "" && len(recent) > 0 {
 		feature = nil
 	}
-	large := ui.Current().Size().Get().Height >= 840 && len(lib.stations) > 0
 	ui.Row().Style(s.Height(36+22*scale), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 6, 0)).Children(func() {
 		ui.Text(greeting(ui.Current().Now())).Style(s.FontSize(23+8*scale), s.FontWeight(700), s.SingleLine(true))
 		name := lib.name()
@@ -45,7 +44,7 @@ func (a *app) homeHeroes(w, scale float32, feature *music.Section, lists []music
 			songs := feature.Tracks
 			ours := ui.NewMemo(func() bool { a.ps.queueRev.Get(); a.ps.track.Get(); same, _ := a.dailyPlaying(songs); return same })
 			playing := ui.NewMemo(func() bool { return ours.Get() && a.ps.playing.Get() })
-			a.homePick(feature.Title, dailyArtists(songs), homeCovers(songs), h, w, func() {
+			a.homePick(feature.Title, dailyArtists(songs), homeCovers(songs, tr), h, w, func() {
 				if feature.MorePage != "" {
 					a.open(route{page: pageBrowse, id: feature.MorePage})
 				} else {
@@ -82,7 +81,7 @@ func (a *app) homeHeroes(w, scale float32, feature *music.Section, lists []music
 			a.homePlayback(tr, h, w)
 		} else if len(recent) > 0 && (feature == nil || feature.Title != T("Recently Played")) {
 			start := firstPlayable(recent)
-			a.homePick(T("Recently Played"), recent[start].Name+" · "+i18n.Songs(len(recent)), homeCovers(recent), h, w, func() { a.open(route{page: pageRecent}) }, func() {
+			a.homePick(T("Recently Played"), recent[start].Name+" · "+i18n.Songs(len(recent)), homeCovers(recent, nil), h, w, func() { a.open(route{page: pageRecent}) }, func() {
 				pillButton(iconPlay, T("Play"), p.text, p.bg).Label(T("Play") + " · " + T("Recently Played")).Disabled(recent[start].Unavailable).Style(s.Height(32)).OnClick(func() {
 					a.playQueueFromRoute(route{page: pageRecent, src: lib.id}, T("Recently Played"), recent, start)
 				})
@@ -117,13 +116,21 @@ func addHomeCover(urls []string, url string) []string {
 	return urls
 }
 
-func homeCovers(songs []music.Track) []string {
+func homeCovers(songs []music.Track, current *music.Track) []string {
 	var urls []string
+	var fallback string
 	for _, song := range songs {
+		if current != nil && song.Album.ImageURL == current.Album.ImageURL {
+			fallback = current.Album.ImageURL
+			continue
+		}
 		urls = addHomeCover(urls, song.Album.ImageURL)
 		if len(urls) == 3 {
 			break
 		}
+	}
+	if len(urls) == 0 {
+		return addHomeCover(urls, fallback)
 	}
 	return urls
 }

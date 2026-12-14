@@ -11,7 +11,7 @@ func (a *app) homePlayback(tr *music.Track, h, w float32) {
 	p := a.pal
 	size := min(h*.64, w*.117)
 	ui.Column().Key("resume").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h), s.Padding(0, 12), s.Background(p.subtle), s.Radius(14), s.Justify(s.Center), s.Gap((h-108)/6)).Children(func() {
-		if tr.Album.ImageURL != "" {
+		if a.settings.CoverBackdrop && tr.Album.ImageURL != "" {
 			ui.DynamicOn(func() *artwork { return a.art.watch(sized(tr.Album.ImageURL, 600), false) }, func(art *artwork) {
 				if art == nil || art.failed {
 					return

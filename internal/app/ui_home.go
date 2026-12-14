@@ -16,7 +16,6 @@ func (a *app) homePage() {
 	top, bottom := a.insets()
 	w := a.pageWidth()
 	h := ui.Current().Size().Get().Height - top - bottom - pageGap
-	scale := max(0, min(1, (h-420)/200))
 	lists, recent := a.homeLists(), a.listeningHistory()
 	var feature *music.Section
 	if lib.home != nil && len(lib.home.Sections) > 0 {
@@ -49,11 +48,11 @@ func (a *app) homePage() {
 				sec.Title = ""
 			}
 		}
-		a.browseRows(&page, "", func() { a.homeOverview(w, scale, feature, lists, recent) })
+		a.browseRows(&page, "", func() { a.homeOverview(w, h, feature, lists, recent) })
 		return
 	}
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.homeOverview(w, scale, nil, lists, recent)
+		a.homeOverview(w, h, nil, lists, recent)
 		if lib.homeErr != "" {
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Text(lib.homeErr).Style(s.FontSize(13), s.TextColor(a.pal.muted), s.Shrink(1))
@@ -81,7 +80,8 @@ func (a *app) homeLists() []music.Playlist {
 	return lists
 }
 
-func (a *app) homeOverview(w, scale float32, feature *music.Section, lists []music.Playlist, recent []music.Track) {
+func (a *app) homeOverview(w, h float32, feature *music.Section, lists []music.Playlist, recent []music.Track) {
+	scale := max(0, min(1, (h-420)/200))
 	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
 		if tr != nil && tr.Source != "" && tr.Source != a.id {
 			tr = nil
@@ -90,7 +90,8 @@ func (a *app) homeOverview(w, scale float32, feature *music.Section, lists []mus
 			a.welcome(scale)
 			return
 		}
-		a.homeHeroes(w, scale, feature, lists, recent, tr)
+		// 首页在虚拟列表内部重建时沿用本次量出的可用高度，给末行和底栏留出余量。
+		a.homeHeroes(w, scale, h >= 690 && len(a.stations) > 0, feature, lists, recent, tr)
 	})
 	split := len(lists) > 0 && len(recent) > 0 && w >= 580
 	gap := min(44, w*0.045)

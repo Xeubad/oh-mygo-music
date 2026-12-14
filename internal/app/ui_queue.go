@@ -97,20 +97,14 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	}
 	drawer.Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			for _, tab := range a.drawerTabs(tr) {
-				color := white.Alpha(0.74)
-				if tab.pane == pane {
-					color = darkPalette.accent
-				}
-				pillButton(nil, tab.label, s.Transparent, color).Key(tab.pane).Label(tab.label).Style(s.Padding(0, 3), s.MinWidth(0), s.Shrink(1)).OnClick(func() { a.setNowPlayingDrawer(tab.pane) })
+			title, label := T("Up Next"), T("Close Queue")
+			switch pane {
+			case paneComments:
+				title, label = T("Comments"), T("Close Comments")
+			case paneSimilar:
+				title, label = T("Similar Songs"), T("Close Similar Songs")
 			}
-			ui.Spacer()
-			label := T("Close Queue")
-			if pane == paneComments {
-				label = T("Close Comments")
-			} else if pane == paneSimilar {
-				label = T("Close Similar Songs")
-			}
+			ui.Text(title).Style(s.PaddingLeft(6), s.FontSize(17), s.FontWeight(650), s.Grow(1))
 			iconButton(iconX, 16, white.Alpha(0.74), label).Key("close-drawer").OnClick(func() {
 				a.closeNowPlayingDrawer()
 				a.queueButton.Focus()
@@ -214,7 +208,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		track := pl.Queue()[index]
 		switch {
 		case playingRow:
-			queueHeading(T("Now Playing"), p.accent)
+			ui.Text(a.queuePlaybackStatus).Style(s.Padding(6, 8), s.FontSize(12), s.FontWeight(650), s.TextColor(p.accent))
 		case at+1 < len(order) && index == order[at+1]:
 			queueHeading(T("Coming Up"), ink.Alpha(0.75))
 		case at > 0 && index == order[0]:
@@ -240,7 +234,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 						}
 						if playingRow {
 							ui.Spacer()
-							ui.Text(a.queuePlaybackStatus).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(p.accent), s.NoShrink(true))
+							ui.Icon(iconWaveform).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(p.accent))
 						}
 					})
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
