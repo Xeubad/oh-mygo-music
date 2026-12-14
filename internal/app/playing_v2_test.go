@@ -160,6 +160,52 @@ func retryLyricsAfterFailure(t *testing.T, pane int, frame string) {
 	}
 }
 
+// 长队列进入封面墙曾从第一张开始，改变列数后也应能点中当前歌旁边那一首。
+func TestQueueWallResizeKeepsCurrent(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 120)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprint(i), fmt.Sprintf("Cover %03d", i))
+	}
+	a.pl.Cue(tracks)
+	a.pl.Jump(83)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneWallGrid)
+	tt := ui.NewTester(a.view, 2560, 1392)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	visible := func(w, h float32) {
+		t.Helper()
+		r := find(t, tt, "Cover 082")
+		if r.X < 0 || r.Y < 0 || r.X+r.W > w+1 || r.Y+r.H > h-playerBarHeight+1 {
+			t.Fatalf("adjacent cover outside visible grid: %+v", r)
+		}
+	}
+	visible(2560, 1392)
+	tt.Resize(880, 580)
+	settled(tt)
+	visible(880, 580)
+	tt.Scroll(ui.Point{X: 360, Y: 255}, 0, -12000)
+	settled(tt)
+	first := find(t, tt, "Cover 000")
+	if first.Y < 0 || first.Y >= 580-playerBarHeight {
+		t.Fatalf("could not scroll to the first cover: %+v", first)
+	}
+	clickPlaying(t, tt, "Up Next")
+	first = find(t, tt, "Cover 000")
+	if first.Y < 0 || first.Y >= 580-playerBarHeight {
+		t.Fatalf("opening queue lost the browsed row: %+v", first)
+	}
+	clickPlaying(t, tt, "Close Queue")
+	clickPlaying(t, tt, "Locate Current Track")
+	clickPlaying(t, tt, "Up Next")
+	visible(880-queueDrawerWidth(880), 580)
+	clickPlaying(t, tt, "Cover 082")
+	if a.pl.Current().ID != "82" || len(a.pl.Queue()) != len(tracks) {
+		t.Fatal("grid played a different queue entry")
+	}
+}
+
 // 待播和评论保持歌词页，封面墙选曲后回到同一个待播栏。
 func TestQueueCoverWallRoundTrip(t *testing.T) {
 	a := newTestApp()

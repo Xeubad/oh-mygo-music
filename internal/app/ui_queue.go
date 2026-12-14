@@ -65,7 +65,7 @@ func (a *app) queueDrawerButton(p palette) {
 	ui.PopoverBase(button, a.queueOpen, func(panel ui.Element) {
 		size := c.Size()
 		panel.Key("queue-drawer").Style(
-			s.Margin(10, 0, 10, 0), s.Width(func() float32 { return min(380, size.Get().Width-32) }),
+			s.Margin(10, 0, 10, 0), s.Width(func() float32 { return min(size.Get().Width-32, max(380, queueDrawerWidth(size.Get().Width))) }),
 			s.Height(func() float32 { return max(200, size.Get().Height-playerBarHeight-topBar()-32) }),
 			s.Radius(12), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline),
 			s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)}),
@@ -82,14 +82,22 @@ func (a *app) queueDrawerButton(p palette) {
 	}, ui.Placement{Side: ui.SideTop, Align: s.End, Offset: (playerBarHeight-32)/2 + 8})
 }
 
-func queueDrawerWidth(w float32) float32 { return min(350, w*0.46) }
+// 播放页、MV、律动和封面墙按相同宽度给右栏让位。
+func queueDrawerWidth(w float32) float32 {
+	return min(w*0.46, max(350, min(492, w*0.255)))
+}
 
 func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	if !a.drawerAvailable(tr, pane) {
 		pane = paneQueue
 	}
+	bg := darkPalette.subtle
+	if a.settings.CoverBackdrop && a.npArt != nil && a.npArt.tint.A != 0 {
+		tone, _ := backdropColors(a.npArt.tint)
+		bg = bg.Mix(tone, 0.48)
+	}
 	drawer := ui.Column().Key("np-drawer").Style(s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
-		s.Background(s.Hex("#1c1e22")), s.Padding(8, 14), s.Gap(8), s.TextColor(white))
+		s.Background(bg), s.Padding(10, 14), s.Gap(8), s.TextColor(white))
 	drawer.Style(s.Enter(s.X(8)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Smooth}))
 	drawer.Style(s.Width(queueDrawerWidth(w)))
 	if mode := a.npPane.Peek(); mode == paneStage || mode == paneMV {
@@ -147,7 +155,7 @@ func (a *app) queueDrawerContents(state *queueViewState, ink s.Color, wall bool)
 		})
 		if wall && tr != nil && tr.ShowID == "" {
 			label := T("Open Cover Wall")
-			iconButton(iconWall, 16, ink.Alpha(0.8), label).Key("open-cover-wall").Tooltip(label).OnClick(a.openQueueWall)
+			pillButton(iconWall, T("Cover Wall"), ink.Alpha(0.08), ink).Key("open-cover-wall").Label(label).OnClick(a.openQueueWall)
 		}
 	})
 	a.sourceLink(ink.Alpha(0.72), false, false)
@@ -202,6 +210,11 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 	if at >= 0 && at < len(order) {
 		current = pl.QueueEntryID(order[at])
 	}
+	size := ui.Current().Size()
+	art := func() float32 {
+		win := size.Get()
+		return max(38, min(48, win.Height*0.046, win.Width*0.028))
+	}
 	list := ui.List(order, pl.QueueEntryID, func(index int, _ ui.ListRow) {
 		entryID := pl.QueueEntryID(index)
 		playingRow := entryID == current
@@ -215,20 +228,22 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 			queueHeading(T("Previously Played"), ink.Alpha(0.6))
 		}
 		hot := ui.NewSignal(false)
-		row := ui.Row().Key(entryID).OnHover(hot.Set).Style(s.Height(58), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
+		row := ui.Row().Key(entryID).OnHover(hot.Set).Style(s.Height(func() float32 { return art() + 20 }), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
 			ContextMenu(a.songItems(&track, ""))
 		if playingRow {
 			row.Style(s.Background(p.accent.Alpha(0.11)))
 		} else {
-			row.Style(s.Hover(s.Background(ink.Alpha(0.05))))
+			row.Style(s.Hover(s.Background(ink.Alpha(0.07))), hoverColor120)
 		}
 		row.Children(func() {
 			play := ui.ButtonBase().Key("play").Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(10), s.Align(s.Center), s.Justify(s.Start)).Label(track.Name).Disabled(track.Unavailable)
 			play.Children(func() {
-				a.cover(track.Album.ImageURL, 96, 38, 6)
+				ui.Box().Style(s.Width(art), s.Height(art), s.NoShrink(true)).Children(func() {
+					a.coverFill(track.Album.ImageURL, 96, 7)
+				})
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						playbackTitleRow(track.Name, 13, 1, ink, p)
+						playbackTitleRow(track.Name, 14, 1, ink, p)
 						if pl.Inserted(entryID) {
 							ui.Text(T("Inserted")).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(p.accent))
 						}

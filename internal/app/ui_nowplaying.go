@@ -455,15 +455,11 @@ func (a *app) nowPlayingView(pane int, video bool) {
 	if tr == nil && a.wallBrowse == nil {
 		return
 	}
-	if pane == paneWallGrid && tr != nil {
-		a.queueWall(w)
-		return
-	}
 	if tr == nil {
 		root := ui.Box().Key("now-playing").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(playerBarHeight), mygostyle.Background(mygostyle.Hex("#0b0b0d")), mygostyle.TextColor(white))
 		pointerIn := ui.NewSignal(false)
 		root.OnHover(pointerIn.Set)
-		root.Children(func() { a.wallPane(nil, nil, white, w, h-playerBarHeight, pointerIn) })
+		root.Children(func() { a.wallPane(nil, w, h-playerBarHeight, pointerIn) })
 		return
 	}
 	art := a.art.watch(sized(tr.Album.ImageURL, 600), true)
@@ -473,11 +469,15 @@ func (a *app) nowPlayingView(pane int, video bool) {
 	if art == nil && tr.Album.ImageURL != "" {
 		shown = a.npArt
 	}
-	if (pane == paneStage || regularPlayingPane(pane)) && (art == nil || art.failed) {
+	if (pane == paneStage || pane == paneWallGrid || regularPlayingPane(pane)) && (art == nil || art.failed) {
 		// 封面刚切换时不要用上一首的强调色冒充本曲的本地配色。
 		shown = nil
 	}
 	a.npArt = shown
+	if pane == paneWallGrid {
+		a.queueWall(w, h)
+		return
+	}
 	tint := mygostyle.RGB(120, 120, 130)
 	if shown != nil && !shown.failed {
 		tint = shown.tint
@@ -784,7 +784,7 @@ func (a *app) nowPlayingBody(pane int, video bool, tr *music.Track, art *artwork
 			a.stageControlLayers(tr)
 		}
 	case paneWall:
-		a.wallPane(tr, art, accent, w, h, pointerIn)
+		a.wallPane(tr, w, h, pointerIn)
 	default:
 		a.songPlayingView(pane, tr, art, accent, w, h)
 	}
@@ -864,7 +864,7 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 }
 
 func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent mygostyle.Color, w, h float32) {
-	// 右栏占 350 像素，优先给歌词留足一行，特别窄时隐藏封面。
+	// 窄窗展开右栏时优先留足歌词空间。
 	coverVisible := func(drawer bool) bool { return w >= 720 && h >= 310 && (!drawer || w >= 1100) }
 	top := a.playingToolsHeight()
 	bodyPane := pane
@@ -889,7 +889,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 				coverSize = min(w*0.37, (h-top)*0.8, 512)
 			}
 			if drawer {
-				pad = w * 0.045
+				pad = max(w*0.045, (w-queueDrawerWidth(w)-npMaxWidth)/2)
 				coverSize = min(coverSize, (w-queueDrawerWidth(w))*0.34)
 			}
 			ui.Column().Key("np-cover-column").Style(mygostyle.Width(coverSize+pad), mygostyle.NoShrink(true), mygostyle.Padding(0, 0, 20, pad), mygostyle.Justify(mygostyle.Center)).PassThrough(true).Children(func() {
@@ -907,7 +907,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 			drawer := a.npDrawer.Get() != 0
 			if coverVisible(drawer) {
 				if drawer {
-					return 46
+					return min(100, max(46, w*0.042))
 				}
 				return min(112, w*0.072)
 			}
@@ -1055,37 +1055,6 @@ func (a *app) npZoomFusion(pane int, fn func()) {
 // npMaxWidth is how wide the cover and the pane beside it go, at most.
 const npMaxWidth = 1280
 
-// npSideX is how far in from the sides of a view w wide the cover and the
-// pane beside it are: in a wide window they keep together in the middle,
-// rather than the pane taking all the width the cover leaves.
-func npSideX(w float32) float32 {
-	return max(72, (w-npMaxWidth)/2)
-}
-
-// npTabsHeight is how tall the row of Now Playing's tabs is, for what is
-// under it to start below it.
-const npTabsHeight = 32
-
-// npClose 是顶部的拖动条和关闭按钮：overlay 时绝对定位，浮在铺满整窗的
-// 墙上面，不占布局；否则占住顶部一行，让下面的内容从它下面开始。
-func (a *app) npClose(pointerIn *ui.Signal[bool], overlay bool) {
-	row := ui.Row()
-	if overlay {
-		row = row.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0))
-	}
-	row = row.Style(mygostyle.Height(topBar()), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).DragWindow()
-	a.npRise(row, 0).Children(func() {
-		reveal(ui.Box().Key("close-reveal"), pointerIn).Children(func() {
-			closeBtn := npGlassControlDark(iconButton(iconDown, 18, white.Alpha(0.85), T("Close")).Key("close"))
-			closeBtn.OnClick(func() { a.nowPlaying.Set(false) })
-		})
-	})
-}
-
-func npTabsRow(w float32) ui.Element {
-	return ui.Row().Key("tabs").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(topBar()), mygostyle.Left(npSideX(w)), mygostyle.Height(npTabsHeight), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
-}
-
 // reveal fades e in while the pointer is in the window, and out when it
 // leaves.
 func reveal(e ui.Element, shown *ui.Signal[bool]) ui.Element {
@@ -1184,79 +1153,6 @@ func (a *app) npStageControlText(hot *ui.Signal[bool]) mygostyle.Color {
 		return white
 	}
 	return white.Alpha(0.82)
-}
-
-// paneTabs 照 ToolNest segmentedControl 做：等宽段 + 弹簧滑移的白色高亮胶囊。
-// 高亮位置只由 npPane 的索引驱动，不绑定分段控件的可变选中值，避免二者打架。
-func (a *app) paneTabs() {
-	c := ui.Current()
-	tabs := a.npTabs()
-	pane := a.npPane.Peek()
-	selected := 0
-	for i, t := range tabs {
-		if t.pane == pane || (t.pane == paneQueue && pane == paneWall) {
-			selected = i
-			break
-		}
-	}
-
-	theme := c.Theme()
-	lightStage := a.stageChromeLight()
-	ink := a.stagePalette.ink
-	size := float32(13)
-	const inset = 2
-	segW := float32(58)
-	for _, t := range tabs {
-		w := c.ShapeText(t.label, mygostyle.Of(mygostyle.FontSize(size), mygostyle.FontWeight(600)), 0).Width
-		segW = max(segW, w+22)
-	}
-
-	track := ui.Row().Key("np-tabs-pill").Style(mygostyle.Width(segW*float32(len(tabs))+2*inset), mygostyle.Height(30), mygostyle.NoShrink(true), mygostyle.Gap(0), mygostyle.Padding(inset), mygostyle.Radius(15), mygostyle.Background(mygostyle.Hex("#ffffff").Alpha(0.1))).FocusRing(false)
-	if lightStage {
-		track.Style(mygostyle.Background(ink.primary.Alpha(0.08)))
-	} else if theme.Dark {
-		track.Style(mygostyle.Background(mygostyle.Hex("#000000").Alpha(0.16)))
-	}
-	// 胶囊位置用弹簧滑移，切换页签时从旧位置平滑滑到新位置。
-	position := ui.AnimateTo(func() float32 { return float32(selected) },
-		ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond}})
-	track.Draw(func(p *ui.Painter, bounds ui.Rect) {
-		pill := ui.Rect{X: bounds.X + inset + position.Peek()*segW, Y: bounds.Y + inset,
-			W: segW, H: bounds.H - 2*inset}
-		fill := mygostyle.Hex("#ffffff").Alpha(0.92)
-		if theme.Dark && !lightStage {
-			fill = mygostyle.Hex("#ffffff").Alpha(0.22)
-		}
-		p.Fill(pill, fill, 13)
-	})
-	track.Children(func() {
-		for i, t := range tabs {
-			tab := t
-			seg := ui.ButtonBase().Key(tab.pane).Style(mygostyle.Width(segW), mygostyle.Height(26), mygostyle.NoShrink(true), mygostyle.Radius(13), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).FocusRing(false)
-			fg := white.Alpha(0.75)
-			if lightStage {
-				fg = ink.secondary
-				if i == selected {
-					fg = readableOn(white, ink.primary)
-				}
-			} else if i == selected {
-				if theme.Dark {
-					fg = white
-				} else {
-					fg = mygostyle.Hex("#282a30")
-				}
-			}
-			seg.Children(func() {
-				ui.Text(tab.label).Style(mygostyle.FontSize(size), mygostyle.FontWeight(600), mygostyle.TextColor(fg), mygostyle.SingleLine(true))
-				if tab.pane == paneComments {
-					a.commentBadge(fg)
-				}
-			})
-			seg.OnClick(func() {
-				a.choosePane(tab.pane)
-			})
-		}
-	})
 }
 
 // 右栏沿用当前播放模式，避免看待播或评论时卸载律动和 MV。

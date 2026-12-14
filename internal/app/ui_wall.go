@@ -22,6 +22,11 @@ import (
 
 // wallState 是墙的镜头、展开位置和手势。
 type wallState struct {
+	gridScroll *ui.ScrollState
+	gridCols   int
+	gridStride float32
+	gridView   float32
+
 	tick    *ui.Signal[int]
 	pointer ui.Point
 	over    bool
@@ -171,10 +176,9 @@ type wallRef struct {
 	ok           bool
 }
 
-// wallPitch 是墙的格距和缝：窗口越大格子越大，1200×800 用 80，1440×900
-// 用 96；视角倍率再乘上去，0.5 到 1.25 四档。
+// 按视口限制展开卡的六格边长，给小窗的顶部工具和底部操作留出位置。
 func wallPitch(w, h float32, scale float64) (p, gap float32) {
-	p = max(80, min(min(w/15, (h-300)/6.25), 96))
+	p = min(max(80, min(w/15, (h-300)/6.25)), 124, max(60, (h-116)/6))
 	if scale <= 0 {
 		scale = 1
 	}
@@ -584,19 +588,19 @@ func (ws *wallState) bigOnScreen(w, h float32) bool {
 }
 
 func (a *app) wallPosition(w, h float32) {
-	// 页签下面一行是队列位置：第几首、共几首、后面还有几首。它浮在墙上，
-	// 不占卡片的位置。位置按播放器的实际播放顺序，重排后也跟着变。
-	top := topBar() + npTabsHeight + 2
+	// 队列位置留在左下，避开顶部页签和居中的大卡。
+	top := h - 56
+	width := max(100, min(w-290, (w-6*a.wallState.pitch)/2-38))
 	if b := a.wallBrowse; b != nil {
 		// 浏览墙只报这份列表的名字和数量，不报播放队列的位置。
 		label := b.title + " · " + i18n.Songs(len(b.tracks))
-		ui.Row().Key("wall-count").Style(style.Position(style.Absolute), style.Top(top), style.Left(npSideX(w)), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("wall-count").Style(style.Position(style.Absolute), style.Top(top), style.Left(24), style.MaxWidth(width), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).Children(func() {
 			ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(white.Alpha(0.62)), style.SingleLine(true))
 		})
 	} else if cur := a.pl.Current(); cur != nil && !a.wallState.bigOnScreen(w, h) {
 		// 当前歌被拖出视口：胶囊变成回程入口，点一下回到它。
 		label := Tf("Now playing: %s", cur.Name)
-		b := ui.ButtonBase().Key("wall-now").Style(style.Position(style.Absolute), style.Top(top), style.Left(npSideX(w)), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).FocusRing(false).Label(label)
+		b := ui.ButtonBase().Key("wall-now").Style(style.Position(style.Absolute), style.Top(top), style.Left(24), style.MaxWidth(width), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).FocusRing(false).Label(label)
 		b.Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Text("●").Style(style.FontSize(8), style.TextColor(a.wallState.pal.accent))
@@ -610,7 +614,7 @@ func (a *app) wallPosition(w, h float32) {
 	} else if order, at := a.pl.PlayOrder(); at >= 0 && at < len(order) {
 		n := len(order)
 		label := Tf("%d of %d · %d to come", at+1, n, max(n-at-1, 0))
-		ui.Row().Key("wall-count").Style(style.Position(style.Absolute), style.Top(top), style.Left(npSideX(w)), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("wall-count").Style(style.Position(style.Absolute), style.Top(top), style.Left(24), style.MaxWidth(width), style.Height(22), style.Padding(0, 10), style.Radius(11), style.Background(style.RGBA(0, 0, 0, 0.35)), style.Align(style.Center)).Children(func() {
 			ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(white.Alpha(0.62)), style.SingleLine(true))
 		})
 	}
@@ -637,6 +641,7 @@ func (a *app) setQueueWallMode(immersive bool) {
 		a.wallReset()
 		a.npPane.Set(paneWall)
 	} else {
+		a.wallState.gridScroll = nil
 		a.npPane.Set(paneWallGrid)
 	}
 }
@@ -653,10 +658,13 @@ func (a *app) backFromQueueWall() {
 	}
 }
 
-func (a *app) queueWall(w float32) {
+func (a *app) queueWall(w, h float32) {
 	p := a.pal
 	bar := ui.Current().TitleBar().Get()
-	ui.Column().Key("queue-wall").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight), style.Background(p.bg), style.TextColor(p.text)).Children(func() {
+	if a.settings.CoverBackdrop && a.npArt != nil && a.npArt.tint.A != 0 {
+		p.bg = p.bg.Mix(a.npArt.tint, 0.09)
+	}
+	ui.Column().Key("queue-wall").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(playerBarHeight), style.Background(p.bg), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Smooth}), style.TextColor(p.text)).Children(func() {
 		ui.Row().Key("queue-wall-tools").Style(style.Height(max(62, topBar())), style.Padding(0, max(24, bar.Right+12), 0, max(24, bar.Left+12)), style.Align(style.Center), style.Gap(8)).DragWindow().Children(func() {
 			iconButton(iconBack, 18, p.muted, T("Back")).Key("back").OnClick(a.backFromQueueWall)
 			ui.Text(T("Cover Wall")).Style(style.FontSize(18), style.FontWeight(700))
@@ -664,32 +672,25 @@ func (a *app) queueWall(w float32) {
 			pillButton(iconWall, T("Immersive Wall"), style.Transparent, p.muted).Key("immersive-wall").Label(T("Immersive Wall")).OnClick(func() {
 				a.setQueueWallMode(true)
 			})
-			pillButton(iconQueue, T("Up Next"), style.Transparent, p.muted).Key("wall-queue").Label(T("Up Next")).OnClick(func() { a.toggleNowPlayingDrawer(paneQueue) })
+			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
+				ink := p.muted
+				if drawer == paneQueue {
+					ink = p.accent
+				}
+				pillButton(iconQueue, T("Up Next"), style.Transparent, ink).Key("wall-queue").Label(T("Up Next")).OnClick(func() { a.toggleNowPlayingDrawer(paneQueue) })
+			})
 		})
 		ui.Box().Style(style.Height(1), style.Background(p.hairline))
 		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
-			pad := max(float32(20), w*0.027)
-			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(22, pad, 0, pad), style.Gap(18)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 				ui.DynamicOn(a.ps.queueRev.Get, func(int) {
 					order, at := a.pl.PlayOrder()
-					ui.Column().Style(style.Gap(5)).Children(func() {
-						if a.playSource != nil && a.playSource.title != "" {
-							ui.Text(Tf("Playing from %s", a.playSource.title)).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
-						}
-						ui.Text(i18n.Songs(len(order))).Style(style.FontSize(12), style.TextColor(p.muted))
-					})
 					ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
-						contents := w - 2*pad
+						width := w - 2*max(16, min(48, w*0.022))
 						if drawer != 0 {
-							contents -= min(350, w*0.46)
+							width -= queueDrawerWidth(w)
 						}
-						// GridView 的每格自带四周 6 DIP 内边距，封面按格内宽度保持正方形。
-						const gap, inset = 6, 12
-						cols := max(1, min(7, int((contents+gap)/(145+inset+gap))))
-						cell := (contents - float32(cols-1)*gap) / float32(cols)
-						ui.GridView(order, a.pl.QueueEntryID, func(index int, row ui.ListRow) {
-							a.queueWallTile(index, row.Index() == at, max(1, cell-inset))
-						}).CellSize(max(1, cell-1), cell+52).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
+						a.queueWallGrid(order, at, width, h-playerBarHeight-max(62, topBar()))
 					})
 				})
 			})
@@ -702,25 +703,81 @@ func (a *app) queueWall(w float32) {
 	})
 }
 
+func (a *app) queueWallGrid(order []int, at int, w, h float32) {
+	p := a.pal
+	// 每格四周各有 6 DIP 留白。矮窗尽量露出两整行，短队列均分行数，避免最后一张单独占一行。
+	const gap, inset = 8, 12
+	available := h - 53
+	limit := max(126, (available-gap)/2-46)
+	cols := max(2, int((w+gap)/(min(204, max(148, w*0.12))+gap)))
+	rows := max(1, (len(order)+cols-1)/cols)
+	cols = max(1, (len(order)+rows-1)/rows)
+	cell := min(292, limit, (w+gap)/float32(cols)-gap)
+	if cell == limit {
+		cols = max(1, min(len(order), int((w+gap)/(limit+gap))))
+	}
+	width := float32(cols)*(cell+gap) - gap
+	// 只有当前页能装下所有封面时才增加上边距。
+	lift := max(0, min(124, (available+gap-float32((len(order)+cols-1)/cols)*(cell+46+gap))*0.32))
+	ui.Column().Style(style.Width(width), style.Grow(1), style.MinHeight(0), style.Padding(10+lift, 0, 0, 0), style.Gap(10)).Children(func() {
+		var grid *ui.GridElement[int, uint64]
+		ui.Row().Style(style.Align(style.Center), style.Padding(0, 6), style.Gap(10)).Children(func() {
+			if a.playSource != nil && a.playSource.title != "" {
+				ui.Text(Tf("Playing from %s", a.playSource.title)).Style(style.FontSize(16), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).TooltipTruncated()
+			}
+			ui.Text(i18n.Songs(len(order))).Style(style.FontSize(13), style.TextColor(p.muted), style.NoShrink(true))
+			ui.Spacer()
+			label := T("Locate Current Track")
+			iconButton(iconTarget, 16, p.muted, label).Tooltip(label).OnClick(func() {
+				grid.ScrollTo(at, style.Center, ui.Smooth)
+			})
+		})
+		grid = ui.GridView(order, a.pl.QueueEntryID, func(index int, _ ui.ListRow) {
+			a.queueWallTile(index, at >= 0 && index == order[at], cell-inset)
+		}).CellSize(cell-1, cell+46).Style(style.Grow(1), style.MinHeight(0), style.Padding(0), style.Gap(gap))
+		// 重排后保留正在看的那一排。用户已经滚远时，切歌和展开右栏都不强行拉回。
+		ws := &a.wallState
+		target := max(0, at)
+		if ws.gridScroll == nil {
+			ws.gridScroll = ui.NewScrollState()
+		} else {
+			y := ui.Untrack(ws.gridScroll.Y)
+			top := float32(target/ws.gridCols) * ws.gridStride
+			if top+ws.gridStride <= y || top >= y+ws.gridView {
+				target = min(len(order)-1, int((y+ws.gridView/2)/ws.gridStride)*ws.gridCols+ws.gridCols/2)
+			}
+		}
+		ws.gridCols, ws.gridStride, ws.gridView = cols, cell+46+gap, available-lift
+		ws.gridScroll.ScrollTo(0, max(0, (float32(target/cols)+0.5)*ws.gridStride-ws.gridView/2))
+		grid.TrackScroll(ws.gridScroll)
+	})
+}
+
 func (a *app) queueWallTile(index int, current bool, size float32) {
 	track := a.pl.Queue()[index]
 	entry := a.pl.QueueEntryID(index)
 	p := a.pal
-	button := ui.ButtonBase().Key(entry).Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Align(style.Stretch), style.Gap(5)).Label(track.Name).Tooltip(track.Name).Disabled(track.Unavailable).ContextMenu(a.wallSongItems(&track, entry))
+	button := ui.ButtonBase().Key(entry).Style(style.Direction(style.Vertical), style.Width(style.Fill), style.Align(style.Stretch), style.Gap(5)).Label(track.Name).Disabled(track.Unavailable).ContextMenu(a.wallSongItems(&track, entry))
 	button.Children(func() {
-		ui.Box().Style(style.Height(size), style.Radius(8)).Children(func() {
-			a.cover(track.Album.ImageURL, wallCoverPixels(size), size, 8).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Width(style.Fill), style.Height(style.Fill))
+		art := ui.Box().Style(style.Height(size), style.Radius(10))
+		if !ui.Current().Preferences().ReduceMotion {
+			art.Style(style.Hover(style.Y(-2)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
+		}
+		art.Children(func() {
+			a.coverFill(track.Album.ImageURL, wallCoverPixels(size), 10)
 			if current {
-				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(8), style.BorderWidth(2), style.BorderColor(p.accent)).PassThrough(true)
-				ui.Icon(iconCharts).Style(style.Position(style.Absolute), style.Width(19), style.Height(19), style.Right(10), style.Bottom(10), style.TextColor(white)).PassThrough(true)
+				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(10), style.BorderWidth(2), style.BorderColor(p.accent)).PassThrough(true)
+				ui.Box().Style(style.Position(style.Absolute), style.Right(9), style.Bottom(9), style.Padding(6), style.Radius(16), style.Background(p.accent)).PassThrough(true).Children(func() {
+					ui.Icon(iconCharts).Style(style.Width(17), style.Height(17), style.TextColor(p.onAccent))
+				})
 			}
 		})
 		ink := p.text
 		if current {
 			ink = p.accent
 		}
-		playbackTitleRow(track.Name, 13, 1, ink, p)
-		ui.Text(track.ArtistNames()).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+		playbackTitleRow(track.Name, 14, 1, ink, p)
+		ui.Text(a.queueTrackDetail(&track, false)).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true)).TooltipTruncated()
 	})
 	button.OnClick(func() {
 		if current {
@@ -732,14 +789,22 @@ func (a *app) queueWallTile(index int, current bool, size float32) {
 }
 
 // wallPane 用墙填满正在播放页签以下的区域。
-func (a *app) wallPane(tr *music.Track, art *artwork, accent style.Color, w, h float32, pointerIn *ui.Signal[bool]) {
-	// 墙铺满整窗，顶部不再露出 Now Playing 的封面染色带；关闭条和页签
-	// 在墙之后画，浮在墙上。
+func (a *app) wallPane(tr *music.Track, w, h float32, pointerIn *ui.Signal[bool]) {
 	a.wall(0, w, h)
-	a.npClose(pointerIn, true)
-	if tr != nil {
-		a.npRise(reveal(npTabsRow(w), pointerIn), 0).Children(func() { a.paneTabs() })
-	}
+	bar := ui.Current().TitleBar()
+	head := ui.Row().Key("wall-head").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+		style.Height(topBar()), style.PaddingLeft(func() float32 { return max(20, bar.Get().Left+12) }),
+		style.PaddingRight(func() float32 { return max(20, bar.Get().Right+12) }),
+		style.Align(style.Center), style.Gap(5), style.Background(style.RGBA(8, 10, 14, 0.68))).DragWindow()
+	a.npRise(reveal(head, pointerIn), 0).Children(func() {
+		npGlassControlDark(iconButton(iconDown, 18, white, T("Close")).Key("close")).OnClick(func() { a.nowPlaying.Set(false) })
+		ui.Spacer()
+		if tr != nil {
+			ui.DynamicOn(func() bool { return w-bar.Get().Left-bar.Get().Right < 980 }, func(compact bool) {
+				a.playingTabs(paneWall, white, compact)
+			})
+		}
+	})
 	// 右下角切换网格、定位当前歌、重排待播或打开墙设置。
 	a.npRise(reveal(ui.Row().Key("wall-tools").Style(style.Position(style.Absolute), style.Bottom(24), style.Right(24), style.Gap(10), style.Align(style.Center)), pointerIn), 0).Children(func() {
 		// 浏览墙没有「当前播放」可回，也不聊切歌重排。
@@ -1176,6 +1241,19 @@ func (a *app) wallFrame(w, h float32) {
 		}
 	}
 	p, gap := wallPitch(w, h, scale)
+	// 窗口尺寸变化不等于用户换视角。按格距换算视野中心，保留手动平移和进行中的居中目标。
+	if ws.pitch > 0 && (ws.viewW != w || ws.viewH != h) {
+		ratio := float64(p) / float64(ws.pitch)
+		move := func(x, y float64) (float64, float64) {
+			// 格子从左上角起算，右下各扣一道缝，缩放时补回半道缝才能让卡片中心不漂移。
+			return (x+float64(ws.viewW+ws.gap)/2)*ratio - float64(w+gap)/2,
+				(y+float64(ws.viewH+ws.gap)/2)*ratio - float64(h+gap)/2
+		}
+		ws.cam.x, ws.cam.y = move(ws.cam.x, ws.cam.y)
+		if target := ws.cam.target; target != nil {
+			target.X, target.Y = move(target.X, target.Y)
+		}
+	}
 	ws.pitch, ws.gap, ws.viewW, ws.viewH, ws.animate = p, gap, w, h, animate
 	// 世界坐标随格距等比缩放，镜头按同一比例换算，光标下的点就留在原处。
 	if zooming && ws.zoomPoint && ws.zoomFrom > 0 {
@@ -1538,6 +1616,7 @@ func (a *app) wallReset() {
 	ws := &a.wallState
 	ws.expanded, ws.expID, ws.focusSet, ws.focusID = false, 0, false, 0
 	ws.anims = nil
+	ws.pitch = 0
 	ws.cam.snapTo(wallPoint{})
 }
 
@@ -1551,7 +1630,6 @@ func (a *app) browseWall(title string, tracks []music.Track) {
 	a.nowPlaying.Set(true)
 	a.npPane.Set(paneWall)
 }
-
 
 // wallPosterScrim 和 wallPreviewScrim 是底部压暗：普通卡从四成高度开始，
 // 预览大卡从四成二开始，越往下越暗，文字压在任何封面上都读得清。
@@ -1708,7 +1786,12 @@ func wallButtonFace(b ui.Element, base style.Color) {
 // lyricAlpha 是歌词自己的淡入进度，卡框落定后才从 0 开始。
 func (a *app) wallBigCard(tr *music.Track, pos int, entry uint64, ref wallRef, r, final wallRect, playing bool, lyricAlpha, radius, alpha float32) {
 	pl := a.pl
+	// 远景时沿用小卡排版再整体缩放，避免歌词和控制按钮重叠。
+	final.W, final.H = max(352, final.W), max(352, final.H)
 	pad, titleSize, artistSize := float32(24), float32(46), float32(18)
+	if final.W < 464 {
+		pad, titleSize, artistSize = 16, min(36, final.W/10), 15
+	}
 	if final.W >= 520 {
 		pad, titleSize, artistSize = 28, 56, 20
 	}
@@ -1791,6 +1874,12 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 		capH, capRadius, capSize = 32, 9, 14
 		playW, nextW, moreW = 152, 276, 60
 	}
+	if r.W < 464 {
+		h, btnText, capH, capSize = 40, 13, 22, 11
+		moreW = h
+		playW = min(104, (r.W-2*pad-24-moreW)*0.4)
+		nextW = r.W - 2*pad - 24 - moreW - playW
+	}
 	ui.Row().Style(style.Position(style.Absolute), style.Left(pad), style.Top(pad), style.Height(capH), style.Padding(0, 12), style.Radius(capRadius), style.Background(a.wallState.pal.chip.Alpha(0.86)), style.Align(style.Center)).Children(func() {
 		label := fmt.Sprintf("%02d", pos+1)
 		if src := a.wallSourceName(tr); src != "" {
@@ -1855,7 +1944,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	capH, capRadius, capSize := float32(28), float32(8), float32(12)
 	idSize, idLH, arSize, arLH := float32(20), float32(1.4), float32(14), float32(1.57)
 	titleGap := float32(16)
-	lyricTop, lyricH := float32(150), float32(160)
+	lyricTop := float32(150)
 	curSize, curLH, trSize, trLH, nextSize, nextLH := float32(28), float32(1.29), float32(13), float32(1.54), float32(16), float32(1.38)
 	nameSize, nameLH := float32(44), float32(1.23)
 	timeSize, timeLH := float32(11), float32(1.45)
@@ -1863,10 +1952,18 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 		capH, capRadius, capSize = 32, 9, 14
 		idSize, idLH, arSize, arLH = 22, 1.36, 16, 1.5
 		titleGap = 18
-		lyricTop, lyricH = 164, 232
+		lyricTop = 164
 		curSize, curLH, trSize, trLH, nextSize, nextLH = 34, 1.29, 16, 1.5, 20, 1.4
 		nameSize, nameLH = 54, 1.19
 		timeSize, timeLH = 12, 1.5
+	}
+	lyricH := r.H - lyricTop - 155
+	if r.W < 464 {
+		capH, capSize, titleGap = 22, 11, 6
+		idSize, arSize = 16, 12
+		curSize, trSize, nextSize = min(24, r.W/16), 12, 13
+		nameSize = min(34, r.W/10)
+		lyricTop, lyricH = 98, max(0, r.H-220)
 	}
 	// 身份在顶部，和歌词、播控分开，暂停时位置不跳。
 	pal := a.wallState.pal
@@ -1907,7 +2004,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 			}
 		})
 	}
-	ui.Box().Key("wall-card-lyrics").Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Top(lyricTop), style.Height(lyricH)).
+	ui.Box().Key("wall-card-lyrics").Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Top(lyricTop), style.Height(lyricH), style.Overflow(style.Clip)).
 		Children(func() {
 			if cur < 0 {
 				// 没有歌词时封面中央改用大歌名，卡里不空着。
@@ -1927,6 +2024,9 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	if large {
 		side, main = 48, 60
 	}
+	if r.W < 464 {
+		side, main = 34, 42
+	}
 	ui.Column().Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Bottom(pad), style.Gap(8)).Children(func() {
 		a.scrubber(&a.npScrub, white.Alpha(0.22), pal.accent, 12, pal.accent)
 		shown := func() time.Duration {
@@ -1939,7 +2039,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 			ui.Text(func() string { return clock(shown()) }).Style(style.FontSize(timeSize), style.LineHeight(timeLH), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.55)))
 			ui.Text(func() string { return clock(max(a.ps.dur.Get()-shown(), 0)) }).Style(style.FontSize(timeSize), style.LineHeight(timeLH), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.55)))
 		})
-		ui.Row().Style(style.Gap(20), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(max(4, min(20, (r.W-2*pad-3*side-main)/3))), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			a.wallRoundButton("wall-card-prev", iconPrev, side, false, pl.Prev)
 			a.wallPlayPause(main, pl)
 			a.wallRoundButton("wall-card-next", iconNext, side, false, pl.Next)

@@ -157,6 +157,33 @@ func TestWallOpensOnTheSongPlaying(t *testing.T) {
 	}
 }
 
+// 缩放窗口曾把已展开的歌留在角落。保持视野中心，也要保留用户滚过的距离。
+func TestWallResizeKeepsView(t *testing.T) {
+	a, tt := wallApp(t, 180, 83)
+	view := func() wallPoint {
+		ws := &a.wallState
+		return wallPoint{
+			X: (ws.cam.x + float64(ws.viewW+ws.gap)/2) / float64(ws.pitch),
+			Y: (ws.cam.y + float64(ws.viewH+ws.gap)/2) / float64(ws.pitch),
+		}
+	}
+	center := view()
+	tt.Resize(2560, 1392)
+	settled(tt)
+	r := find(t, tt, "歌083")
+	if math.Abs(float64(r.X+r.W/2)-1280) > 1 || math.Abs(float64(r.Y+r.H/2)-(1392-playerBarHeight)/2) > 1 {
+		t.Fatalf("expanded cover moved away from the center: %+v", r)
+	}
+	tt.Scroll(ui.Point{X: 800, Y: 520}, 0, 180)
+	settled(tt)
+	panned := view()
+	tt.Resize(880, 580)
+	settled(tt)
+	if got := view(); panned == center || math.Abs(got.X-panned.X) > 0.01 || math.Abs(got.Y-panned.Y) > 0.01 {
+		t.Fatalf("lost manually browsed location: %v -> %v", panned, got)
+	}
+}
+
 // 空位只是提前占好的格子：点它不展开任何卡，也不换歌。
 func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	a, tt := wallApp(t, 7, 0)
