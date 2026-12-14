@@ -68,6 +68,9 @@ type wallState struct {
 	// 按它取，不另算一套。队列变长时只在末尾追加，已经上墙的格子不动；新歌
 	// 先填视野里的空槽，视野里没空槽了再填视野附近最近的空槽。
 	cells []wallRef
+	// fit 按可见序号保存单屏排布的目标矩形。电台和放不下的队列仍按原模板延伸。
+	fit      []wallCellF
+	fitCount int
 	// taken 是 cells 的反查（块坐标 + 块内位 → 墙位序号）：没有条目就是空槽。
 	taken map[[3]int]int
 	// now 是当前帧的时间，命中与动画都按它取几何。
@@ -198,19 +201,19 @@ func wallBlockCells(bx, by int, ws *wallState) [wallSlots]wallCell {
 	return wallSlotCells(bx, by)
 }
 
-// cellsAt 是这一帧画在哪：正在重排的块取弹簧的中间值，其余用整格布局。
+// cellsAt 是这一帧画在哪：重排的块取弹簧的中间值，其余用目标布局。
 func (ws *wallState) cellsAt(bx, by int) [wallSlots]wallCellF {
 	if an := ws.anims[wallBlock{bx, by}]; an != nil {
 		cells, _ := an.cells(ws.now)
 		return cells
 	}
-	return wallCellsF(wallBlockCells(bx, by, ws))
+	return ws.targetCells(bx, by)
 }
 
 // startBlockAnim 让一块从 from 弹到当前布局；目标没变就撤掉旧动画。
 // 同一块还在动时沿用当帧速度，改目标不跳也不顿。
 func (ws *wallState) startBlockAnim(bx, by int, from [wallSlots]wallCellF) {
-	to := wallCellsF(wallBlockCells(bx, by, ws))
+	to := ws.targetCells(bx, by)
 	key := wallBlock{bx, by}
 	same := true
 	for i := range from {
@@ -253,8 +256,12 @@ func wallRefWorld(wx, wy float64, p, gap float32, ws *wallState) wallRef {
 		}
 		return false
 	}
-	for by := pby - 1; by <= pby+1; by++ {
-		for bx := pbx - 1; bx <= pbx+1; bx++ {
+	x0, x1, y0, y1 := pbx-1, pbx+1, pby-1, pby+1
+	if ws.fit != nil {
+		x0, x1, y0, y1 = ws.fitBounds()
+	}
+	for by := y0; by <= y1; by++ {
+		for bx := x0; bx <= x1; bx++ {
 			cells := ws.cellsAt(bx, by)
 			bigSlot := -1
 			if ws.expanded && bx == ws.expBX && by == ws.expBY {
@@ -542,6 +549,12 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 		fromOld = ws.cellsAt(oldBX, oldBY)
 	}
 	fromNew := ws.cellsAt(ref.bx, ref.by)
+	if ws.fit != nil {
+		// 只交换预览卡和原大卡，其他封面不跟着跳动。
+		old, _ := ws.slotOf(wallRef{oldBX, oldBY, oldSlot, was})
+		next, _ := ws.slotOf(ref)
+		ws.fit[old], ws.fit[next] = ws.fit[next], ws.fit[old]
+	}
 	ws.expanded, ws.expBX, ws.expBY, ws.expSlot = true, ref.bx, ref.by, ref.slot
 	// 换了一张卡才重走内容进场和歌词；同一项被队列重排挪位时内容不重来。
 	if !sameEntry {
@@ -559,8 +572,7 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 		}
 		ws.exits[wallRef{oldBX, oldBY, oldSlot, true}] = ws.now
 	}
-	cells := wallReflowCells(wallTemplateOf(ref.bx, ref.by), wallMirrorOf(ref.bx, ref.by), ref.slot)
-	target := wallCenterTarget(wallWorldF(ref.bx, ref.by, wallCellsF(cells)[ref.slot], p, gap), viewW, viewH)
+	target := ws.expansionTarget(ref, viewW, viewH, p, gap)
 	if animate {
 		if was && (oldBX != ref.bx || oldBY != ref.by) {
 			ws.startBlockAnim(oldBX, oldBY, fromOld)
@@ -590,7 +602,11 @@ func (ws *wallState) bigOnScreen(w, h float32) bool {
 func (a *app) wallPosition(w, h float32) {
 	// 队列位置留在左下，避开顶部页签和居中的大卡。
 	top := h - 56
-	width := max(100, min(w-290, (w-6*a.wallState.pitch)/2-38))
+	width := w - 290
+	if a.wallState.fit == nil {
+		// 可漫游的墙会铺到工具下方，位置提示只占用大卡左侧。
+		width = max(100, min(width, (w-6*a.wallState.pitch)/2-38))
+	}
 	if b := a.wallBrowse; b != nil {
 		// 浏览墙只报这份列表的名字和数量，不报播放队列的位置。
 		label := b.title + " · " + i18n.Songs(len(b.tracks))
@@ -1244,7 +1260,8 @@ func (a *app) wallFrame(w, h float32) {
 	}
 	p, gap := wallPitch(w, h, scale)
 	// 窗口尺寸变化不等于用户换视角。按格距换算视野中心，保留手动平移和进行中的居中目标。
-	if ws.pitch > 0 && (ws.viewW != w || ws.viewH != h) {
+	resized := ws.viewW != w || ws.viewH != h
+	if ws.pitch > 0 && resized {
 		ratio := float64(p) / float64(ws.pitch)
 		move := func(x, y float64) (float64, float64) {
 			// 格子从左上角起算，右下各扣一道缝，缩放时补回半道缝才能让卡片中心不漂移。
@@ -1256,6 +1273,7 @@ func (a *app) wallFrame(w, h float32) {
 			target.X, target.Y = move(target.X, target.Y)
 		}
 	}
+	reflow := resized || ws.pitch != p
 	ws.pitch, ws.gap, ws.viewW, ws.viewH, ws.animate = p, gap, w, h, animate
 	// 世界坐标随格距等比缩放，镜头按同一比例换算，光标下的点就留在原处。
 	if zooming && ws.zoomPoint && ws.zoomFrom > 0 {
@@ -1276,8 +1294,8 @@ func (a *app) wallFrame(w, h float32) {
 		}
 	}
 	// 先给曲目分配格子再定位镜头，首帧也能直接展开长队列中靠后的歌。
-	if len(ws.cells) == 0 && a.wallBrowse == nil {
-		// 初次铺墙以原点的大卡为中心，保持邻近封面原有的摆放顺序。
+	opening := len(ws.cells) == 0
+	if opening {
 		first := wallReflowCells(wallTemplateOf(0, 0), wallMirrorOf(0, 0), 0)[0]
 		ws.cam.snapTo(wallCenterTarget(wallWorld(0, 0, first, p, gap), w, h))
 	}
@@ -1289,6 +1307,14 @@ func (a *app) wallFrame(w, h float32) {
 			playing, playingID = i, tiles[i].id
 			break
 		}
+	}
+	if opening {
+		ws.placeAround(playing)
+	}
+	if a.wallBrowse != nil || pl.Radio() == "" {
+		ws.fitToView(n, reflow)
+	} else {
+		ws.fitToView(0, reflow)
 	}
 	// Esc 从预览回到当前歌：走同一条展开动画，不经过空态。
 	if ws.followNow {
@@ -1306,9 +1332,11 @@ func (a *app) wallFrame(w, h float32) {
 			a.wallExpand(ref, w, h, p, gap, ws.expID, animate)
 		case !ok:
 			// 展开的那份被同一录音的当前播放挤下墙：收起，回到正在播的歌。
-			ws.expanded = false
 			if playing >= 0 {
+				// 单屏排布要知道旧大卡占的是哪一格，才能把当前位置换回去。
 				a.wallExpand(ws.cellAt(playing), w, h, p, gap, playingID, false)
+			} else {
+				ws.expanded = false
 			}
 		}
 	}
@@ -1348,7 +1376,12 @@ func (a *app) wallFrame(w, h float32) {
 	// 镜头和展开卡都定下来以后再收边界：看到尽头那些空位就向电台再要
 	// 一批，新歌落进空位，墙接着往外长，而不是把队列从头再铺一遍。
 	// 浏览墙不向电台续取：它只铺这一份列表。
-	if a.wallBrowse == nil {
+	if ws.fit != nil {
+		// 一屏内没有待加载的空位。放大后仍可平移到最外侧的封面。
+		center := ws.expansionTarget(wallRef{}, w, h, p, gap)
+		dx := float64(w) * max(0, scale-1) / 2
+		ws.cam.clampTo(center.X-dx, center.X+dx, center.Y, center.Y)
+	} else if a.wallBrowse == nil {
 		a.wallEnd(now, ws, n, p, gap, w, h)
 	}
 	ws.playingID = playingID
@@ -1422,6 +1455,9 @@ func (a *app) wallFrame(w, h float32) {
 	bx1 := int(math.Floor((ws.cam.x + float64(w) + ov) / bw))
 	by0 := int(math.Floor((ws.cam.y - ov) / bh))
 	by1 := int(math.Floor((ws.cam.y + float64(h) + ov) / bh))
+	if ws.fit != nil {
+		bx0, bx1, by0, by1 = ws.fitBounds()
+	}
 
 	area.Children(func() {
 		// 大卡最后画：重排途中周围卡片可能压到它，MyMusic 里大卡始终在最上层。
@@ -1440,7 +1476,7 @@ func (a *app) wallFrame(w, h float32) {
 		for by := by0; by <= by1; by++ {
 			for bx := bx0; bx <= bx1; bx++ {
 				cells := ws.cellsAt(bx, by)
-				target := wallBlockCells(bx, by, ws)
+				target := ws.targetCells(bx, by)
 				for s, cell := range cells {
 					world := wallWorldF(bx, by, cell, p, gap)
 					r := wallRect{
@@ -1454,6 +1490,9 @@ func (a *app) wallFrame(w, h float32) {
 					ref := wallRef{bx, by, s, true}
 					k, used := ws.slotOf(ref)
 					if !used {
+						if ws.fit != nil {
+							continue
+						}
 						// 空位：墙提前把格子占好，新歌就落在这里，墙的尽头
 						// 不会是一道硬边。
 						a.wallPlaceholder(ref, r, wallRadius(cell, p))
@@ -1464,7 +1503,7 @@ func (a *app) wallFrame(w, h float32) {
 						// 内容按终态大卡排版，整体缩进当前卡框，扩张时不换行、不闪空。
 						big.tr, big.pos, big.entry = tile.tr, tile.pos, tile.id
 						big.ref, big.r = ref, r
-						big.final = wallWorldF(bx, by, wallCellsF(target)[s], p, gap)
+						big.final = wallWorldF(bx, by, target[s], p, gap)
 						big.playing = tile.playing
 						big.lyricAlpha = lyricAlpha
 						big.radius = wallRadius(cell, p)
@@ -1618,6 +1657,8 @@ func (a *app) wallReset() {
 	ws := &a.wallState
 	ws.expanded, ws.expID, ws.focusSet, ws.focusID = false, 0, false, 0
 	ws.anims = nil
+	ws.cells, ws.taken = nil, nil
+	ws.fit, ws.fitCount = nil, 0
 	ws.pitch = 0
 	ws.cam.snapTo(wallPoint{})
 }
@@ -1665,7 +1706,7 @@ func (a *app) wallPlaceholder(ref wallRef, r wallRect, radius float32) {
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
 // 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度；pos 是
 // 播放顺序里的位置，序号按它显示。
-func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCell, playing, focused bool, hover, radius, dimMul float32) {
+func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCellF, playing, focused bool, hover, radius, dimMul float32) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	titleLH, artistLH := float32(1.33), float32(1.33)
@@ -1674,6 +1715,11 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 		pad, titleSize, artistSize = 16, 20, 14
 		titleLH, artistLH = 1.3, 1.43
 		badgeTop, badgeH, badgeR, badgeSize, badgeMin = 12, 24, 8, 12, 34
+	}
+	// 远景小封面优先留出歌名，避免序号与歌手盖到文字上。
+	if min(r.W, r.H) < 100 {
+		pad, titleSize, artistSize = 7, 13, 11
+		badgeTop, badgeH, badgeSize, badgeMin = 6, 18, 10, 24
 	}
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	pal := a.wallState.pal
@@ -1710,11 +1756,11 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 				nameColor, artistColor = white.Alpha(0.55), white.Alpha(0.40)
 			}
 			ui.Text(tr.Name).Style(style.FontSize(titleSize), style.LineHeight(titleLH), style.FontWeight(700), style.TextColor(nameColor), style.MaxLines(1), style.SingleLine(true))
-			if names := tr.ArtistNames(); names != "" {
+			if names := tr.ArtistNames(); names != "" && r.H >= 78 {
 				ui.Text(names).Style(style.FontSize(artistSize), style.LineHeight(artistLH), style.FontWeight(500), style.TextColor(artistColor), style.MaxLines(1), style.SingleLine(true))
 			}
 		})
-		if !a.settings.WallIndexOff {
+		if !a.settings.WallIndexOff && r.H >= 58 && r.W >= 52 {
 			ui.Row().Key("badge").Style(style.Position(style.Absolute), style.Top(badgeTop), style.Left(badgeTop), style.Height(badgeH), style.MinWidth(badgeMin), style.Padding(0, 8), style.Radius(badgeR), style.Background(pal.chip.Alpha(0.8)), style.Align(style.Center)).Children(func() {
 				ui.Textf("%02d", pos+1).Style(style.FontSize(badgeSize), style.FontWeight(700), style.TextColor(pal.chipInk))
 			})
@@ -1882,6 +1928,7 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 		playW = min(104, (r.W-2*pad-24-moreW)*0.4)
 		nextW = r.W - 2*pad - 24 - moreW - playW
 	}
+	nextW = min(nextW, r.W-2*pad-24-moreW-playW)
 	ui.Row().Style(style.Position(style.Absolute), style.Left(pad), style.Top(pad), style.Height(capH), style.Padding(0, 12), style.Radius(capRadius), style.Background(a.wallState.pal.chip.Alpha(0.86)), style.Align(style.Center)).Children(func() {
 		label := fmt.Sprintf("%02d", pos+1)
 		if src := a.wallSourceName(tr); src != "" {
@@ -1936,7 +1983,8 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect, pad, radius float32, lyricAlpha float32) {
 
 	pl := a.pl
-	large := r.W >= 520
+	compact := min(r.W, r.H) < 464
+	large := !compact && r.W >= 520
 	state := T("Now Playing")
 	if !pl.Playing() {
 		state = T("Paused")
@@ -1960,7 +2008,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 		timeSize, timeLH = 12, 1.5
 	}
 	lyricH := r.H - lyricTop - 155
-	if r.W < 464 {
+	if compact {
 		capH, capSize, titleGap = 22, 11, 6
 		idSize, arSize = 16, 12
 		curSize, trSize, nextSize = min(24, r.W/16), 12, 13
@@ -2026,7 +2074,7 @@ func (a *app) wallBigPlaying(tr *music.Track, pos int, entry uint64, r wallRect,
 	if large {
 		side, main = 48, 60
 	}
-	if r.W < 464 {
+	if compact {
 		side, main = 34, 42
 	}
 	ui.Column().Style(style.Position(style.Absolute), style.Left(pad), style.Right(pad), style.Bottom(pad), style.Gap(8)).Children(func() {

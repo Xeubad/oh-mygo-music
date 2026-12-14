@@ -76,8 +76,8 @@ func wallRectInView(t *testing.T, a *app, song int) ui.Rect {
 // wallScreenRect 是第 k 首的卡在窗口里的矩形，按它真正坐的格子算。
 func wallScreenRect(ws *wallState, k int, p, gap float32) ui.Rect {
 	ref := ws.cellAt(k)
-	cells := wallBlockCells(ref.bx, ref.by, ws)
-	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
+	cells := ws.targetCells(ref.bx, ref.by)
+	w := wallWorldF(ref.bx, ref.by, cells[ref.slot], p, gap)
 	return ui.Rect{
 		X: float32(float64(w.X) - ws.cam.x),
 		Y: float32(float64(w.Y) - ws.cam.y),
@@ -85,11 +85,10 @@ func wallScreenRect(ws *wallState, k int, p, gap float32) ui.Rect {
 	}
 }
 
-// wallClickable 是这张卡的中能不能点：排除放大卡，且中心落在窗口里，
-// 卡片本身可以有一部分被边缘裁掉。
+// 双曲并排时普通封面也能宽过 460，按展开项身份区分，不再用宽度猜。
 func wallClickable(r ui.Rect) bool {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	return r.W < 460 && cx > 8 && cx < 1192 && cy > 72 && cy < 792-playerBarHeight
+	return cx > 8 && cx < 1192 && cy > 72 && cy < 792-playerBarHeight
 }
 
 // wallSongOnScreen 是从播放位置 from 起，第一张点得到的卡的播放位置；away
@@ -112,6 +111,9 @@ func wallSongOnScreen(t *testing.T, a *app, from int, away bool) int {
 			continue
 		}
 		ref := ws.cellAt(k)
+		if ws.expanded && ref == (wallRef{ws.expBX, ws.expBY, ws.expSlot, true}) {
+			continue
+		}
 		if away && ref.bx == play.bx && ref.by == play.by {
 			continue
 		}
@@ -157,6 +159,65 @@ func TestWallOpensOnTheSongPlaying(t *testing.T) {
 	}
 }
 
+// 短队列原本全挤在中央，长队列从末曲打开也会空出半屏；两侧都应能直接点到眼前的歌。
+func TestWallCoversAtBothEdges(t *testing.T) {
+	for _, tc := range []struct{ n, at int }{{12, 0}, {12, 9}, {120, 119}} {
+		t.Run(fmt.Sprintf("%d-of-%d", tc.at+1, tc.n), func(t *testing.T) {
+			a, tt := wallApp(t, tc.n, tc.at)
+			for _, size := range [][2]float32{{2560, 1392}, {880, 580}} {
+				w, h := size[0], size[1]-playerBarHeight
+				tt.Resize(w, size[1])
+				settled(tt)
+				for _, x := range []float32{w * 0.06, w * 0.94} {
+					var hit bool
+					for i, tr := range a.pl.Queue() {
+						r, ok := tt.Find(tr.Name)
+						if !ok || i == tc.at || r.X > x || r.X+r.W < x || r.Y+r.H < 120 || r.Y > h-120 {
+							continue
+						}
+						y := (max(64, r.Y) + min(h-64, r.Y+r.H)) / 2
+						tt.ClickAt(ui.Point{X: x, Y: y})
+						settled(tt)
+						if a.wallState.expID != a.pl.QueueEntryID(i) || a.pl.Current().ID != a.pl.Queue()[tc.at].ID {
+							t.Fatalf("click at %.0f,%.0f should preview %s and keep the playing song", x, y, tr.Name)
+						}
+						tt.Key(0, ui.KeyEscape)
+						settled(tt)
+						if a.wallState.expID != a.pl.QueueEntryID(tc.at) {
+							t.Fatal("Escape did not return to the current song")
+						}
+						hit = true
+						break
+					}
+					if !hit {
+						t.Errorf("no cover to preview at x=%.0f in %.0f×%.0f", x, w, h)
+					}
+				}
+			}
+		})
+	}
+}
+
+// 一屏能看完的短队列仍可被滚到只剩空白，移除预览项后也要重新排好当前歌。
+func TestWallShortQueueStaysInView(t *testing.T) {
+	a, tt := wallApp(t, 12, 0)
+	tt.Scroll(ui.Point{X: 210, Y: 260}, -2000, 1000)
+	settled(tt)
+	before := find(t, tt, "歌000")
+	preview := find(t, tt, "歌005")
+	tt.ClickAt(preview.Center())
+	settled(tt)
+	if a.wallState.expID != a.pl.QueueEntryID(5) {
+		t.Fatal("scrolling the short queue moved the preview out of reach")
+	}
+	a.pl.RemoveQueued(a.pl.QueueEntryID(5))
+	bump(a.ps.queueRev)
+	settled(tt)
+	if r := find(t, tt, "歌000"); math.Abs(float64(r.Center().X-600)) > 1 || r.W != before.W || a.pl.Current().ID != "1" {
+		t.Fatalf("current song lost its spot after preview removal: %v -> %v", before, r)
+	}
+}
+
 // 缩放窗口曾把已展开的歌留在角落。保持视野中心，也要保留用户滚过的距离。
 func TestWallResizeKeepsView(t *testing.T) {
 	a, tt := wallApp(t, 180, 83)
@@ -187,6 +248,10 @@ func TestWallResizeKeepsView(t *testing.T) {
 // 空位只是提前占好的格子：点它不展开任何卡，也不换歌。
 func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	a, tt := wallApp(t, 7, 0)
+	// 普通短队列会铺满整屏，电台仍需给后续歌曲留出空位。
+	a.pl.AttachRadio("fake\x00station\x00Station", func(got func([]music.Track)) { got(nil) })
+	bump(a.ps.queueRev)
+	tt.Frame()
 	ws := &a.wallState
 	want := ws.expID
 	// 只有 7 首，中心块里空着的那些格子都还没坐歌。
@@ -194,9 +259,13 @@ func TestWallEmptySlotsAreNotCovers(t *testing.T) {
 	cells := wallBlockCells(ref.bx, ref.by, ws)
 	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
 	w := wallWorld(ref.bx, ref.by, cells[ref.slot], p, gap)
-	tt.ClickAt(ui.Point{X: float32(float64(w.X)-ws.cam.x) + w.W/2, Y: float32(float64(w.Y)-ws.cam.y) + w.H/2})
+	pt := ui.Point{X: float32(float64(w.X)-ws.cam.x) + w.W/2, Y: float32(float64(w.Y)-ws.cam.y) + w.H/2}
+	if pt.X < 0 || pt.X >= ws.viewW || pt.Y < 60 || pt.Y >= ws.viewH-60 {
+		t.Fatalf("empty cell outside the interactive area: %v", pt)
+	}
+	tt.ClickAt(pt)
 	tt.Frame()
-	if ws.expID != want {
+	if ws.expID != want || a.pl.Current().ID != "1" {
 		t.Errorf("a click on an empty slot opened entry %d, want %d", ws.expID, want)
 	}
 }
@@ -421,6 +490,45 @@ func TestWallWheelScrollsTheRightWay(t *testing.T) {
 		if dx != c.dx || dy != c.dy {
 			t.Errorf("%s scrolls by (%v, %v), want (%v, %v)", c.name, dx, dy, c.dx, c.dy)
 		}
+	}
+}
+
+// 拉近视角曾把当前卡的播控推出窗口，拉远后也要能点中两侧的封面并从预览播放。
+func TestWallZoomKeepsControlsInView(t *testing.T) {
+	for _, n := range []int{12, 120} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			a, tt := wallApp(t, n, 0)
+			tt.Resize(2560, 1392)
+			settled(tt)
+			a.wallSetScale(1.25)
+			settled(tt)
+			settled(tt)
+			next := find(t, tt, "wall-card-next")
+			if next.Y+next.H > 1392-playerBarHeight {
+				t.Fatalf("next button below the wall: %v", next)
+			}
+			tt.ClickAt(next.Center())
+			settled(tt)
+			if a.pl.Current().ID != "2" {
+				t.Fatal("zoomed next button did not advance playback")
+			}
+			if n == 12 {
+				tt.Resize(880, 580)
+				a.wallSetScale(0.5)
+				settled(tt)
+				settled(tt)
+				tt.ClickAt(find(t, tt, "歌011").Center())
+				settled(tt)
+				if a.wallState.expID != a.pl.QueueEntryID(11) || a.pl.Current().ID != "2" {
+					t.Fatal("zoomed-out cover did not preview the last track")
+				}
+				clickPlaying(t, tt, "Play")
+				clickPlaying(t, tt, "Queue")
+				if a.pl.Current().ID != "12" || len(a.pl.Queue()) != n || a.npDrawer.Peek() != paneQueue {
+					t.Fatal("the queue did not return with the selected song")
+				}
+			}
+		})
 	}
 }
 
@@ -1205,7 +1313,7 @@ func TestWallFrames(t *testing.T) {
 		tt.Frame()
 		saveFrame(t, dir, fmt.Sprintf("wall-%d.png", n), tt.Image())
 		if n == 7 {
-			// 滚到墙外：尽头的空位提前占好格子，新歌就落在这里。
+			// 单屏队列滚动到边缘时仍应留在屏幕里。
 			tt.Scroll(ui.Point{X: 600, Y: 400}, -900, -700)
 			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
@@ -1287,32 +1395,18 @@ func TestWallWideCardFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	a, tt := wallApp(t, 300, 40)
+	a, tt := wallApp(t, 7, 0)
 	for i := range a.pl.Queue() {
 		a.pl.Queue()[i].Name = fmt.Sprintf("歌%03d 一个很长的名字", i)
 	}
 	giveWallCovers(a)
 	tt.Frame()
-	// 在视野里找一张宽大于高的卡，展开它。墙铺满整窗，坐标不再加顶部
-	// 偏移；判定放宽到窗口内一段安全区，避免夹具因居中位置变化而失效。
-	ws := &a.wallState
-	p, gap := wallPitch(1200, 800-playerBarHeight, a.settings.wallScaleOf())
+	// 七首队列两侧有横向封面，直接按真实卡片查找，不假定它属于某个模板块。
 	var r ui.Rect
-search:
-	for by := -3; by <= 3; by++ {
-		for bx := -3; bx <= 3; bx++ {
-			for _, c := range ws.cellsAt(bx, by) {
-				if c.W <= c.H {
-					continue
-				}
-				w := wallWorldF(bx, by, c, p, gap)
-				rr := ui.Rect{X: float32(float64(w.X) - ws.cam.x), Y: float32(float64(w.Y) - ws.cam.y), W: w.W, H: w.H}
-				cx, cy := rr.X+rr.W/2, rr.Y+rr.H/2
-				if rr.W >= 240 && rr.W < 460 && cx > 100 && cx < 1100 && cy > 120 && cy < 760 {
-					r = rr
-					break search
-				}
-			}
+	for i := 1; i < len(a.pl.Queue()); i++ {
+		if card := wallRectInView(t, a, i); card.W > card.H {
+			r = card
+			break
 		}
 	}
 	if r.W == 0 {
