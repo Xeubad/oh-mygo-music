@@ -132,6 +132,12 @@ func (a *app) playSourceName() string {
 	return ""
 }
 
+func (a *app) queueSourceLink(ink s.Color) {
+	ui.DynamicOn(func() *playSource { a.ps.queueRev.Get(); return a.playSource }, func(*playSource) {
+		a.sourceLink(ink, false, false)
+	})
+}
+
 // 首页和播放页共用来源入口，保留队列开始时的音源和定位信息。
 func (a *app) sourceLink(ink s.Color, playingPage, iconOnly bool) {
 	src := a.playSource

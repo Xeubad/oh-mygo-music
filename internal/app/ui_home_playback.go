@@ -38,7 +38,7 @@ func (a *app) homePlayback(tr *music.Track, h, w float32) {
 						}
 						return T("Continue Listening")
 					}).Style(s.FontSize(12.5), s.TextColor(p.muted), s.NoShrink(true))
-					ui.DynamicOn(func() *playSource { a.ps.queueRev.Get(); return a.playSource }, func(src *playSource) { a.sourceLink(p.muted, false, false) })
+					a.queueSourceLink(p.muted)
 				})
 				ui.Text(tr.Name).Label(T("Now Playing")+" · "+tr.Name).Tooltip(tr.Name).Style(s.FontSize(h/9+9), s.FontWeight(700), s.SingleLine(true), s.LineHeight(1.15))
 				a.artistLinks(tr, p.muted, p.text, true).Style(s.FontSize(13), s.SingleLine(true))

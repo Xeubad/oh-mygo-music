@@ -11,6 +11,39 @@ import (
 	"mygo-music/internal/music"
 )
 
+// 歌单来源曾把第三首待播曲挤出最小窗口的弹层，缩小后应能直接点播并返回来源。
+func TestQueueDrawerSourceAfterResize(t *testing.T) {
+	i18n.SetLanguage(i18n.Chinese)
+	defer i18n.SetLanguage(i18n.English)
+	a := newTestApp()
+	tracks := []music.Track{song("1", "Current"), song("2", "Second"), song("3", "Third"), song("4", "Fourth"), song("5", "Last")}
+	pl := &music.Playlist{ID: "10", Name: "通勤路上收藏的音乐 · 那些你很冒险的梦和不可错过的演唱会现场", Tracks: tracks}
+	a.playlists[pl.ID] = pl
+	r := route{page: pagePlaylist, src: "fake", id: pl.ID}
+	a.playSource = &playSource{title: pl.Name, r: r}
+	a.pl.Cue(tracks)
+	tt := ui.NewTester(a.view, 2560, 1392)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickPlaying(t, tt, "Queue")
+	tt.Resize(880, 580)
+	settled(tt)
+	row := find(t, tt, "Fourth")
+	if row.Y+row.H > 580-playerBarHeight-8 {
+		t.Fatalf("fourth song clipped in queue: %+v", row)
+	}
+	clickPlaying(t, tt, "Fourth")
+	if a.pl.Current().ID != "4" || len(a.pl.Queue()) != len(tracks) {
+		t.Fatal("the drawer did not play the chosen queue entry")
+	}
+	clickPlaying(t, tt, "Close Queue")
+	clickPlaying(t, tt, "Queue")
+	clickPlaying(t, tt, Tf("Playing from %s", pl.Name))
+	if a.route.page != pagePlaylist || a.route.id != pl.ID || a.pl.Current().ID != "4" {
+		t.Fatal("the drawer did not return to the source playlist during playback")
+	}
+}
+
 // 浏览时打开队列只覆盖右侧，不进入大播放页或重置当前播放。
 func TestQueueDrawerKeepsBrowsing(t *testing.T) {
 	a := newTestApp()

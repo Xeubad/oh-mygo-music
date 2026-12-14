@@ -69,9 +69,11 @@ func (a *app) queueDrawerButton(p palette) {
 			s.Height(func() float32 { return max(200, size.Get().Height-playerBarHeight-topBar()-32) }),
 			s.Radius(12), s.Background(p.sidebar), s.BorderWidth(1), s.BorderColor(p.hairline),
 			s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.18)}),
-			s.TextColor(p.text), s.Padding(12), s.Gap(10))
+			s.TextColor(p.text), s.Padding(12), s.Gap(8))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(T("Up Next")).Style(s.FontSize(16), s.FontWeight(650), s.Grow(1))
+			ui.Text(T("Up Next")).Style(s.FontSize(16), s.FontWeight(650), s.NoShrink(true), s.SingleLine(true))
+			ui.Spacer()
+			a.queueSourceLink(p.muted)
 			close := iconButton(iconX, 16, p.muted, T("Close Queue")).Key("close-queue").AutoFocus()
 			close.OnClick(func() {
 				a.queueOpen.Set(false)
@@ -112,7 +114,11 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 			case paneSimilar:
 				title, label = T("Similar Songs"), T("Close Similar Songs")
 			}
-			ui.Text(title).Style(s.PaddingLeft(6), s.FontSize(17), s.FontWeight(650), s.Grow(1))
+			ui.Text(title).Style(s.PaddingLeft(6), s.FontSize(17), s.FontWeight(650), s.NoShrink(true), s.SingleLine(true))
+			ui.Spacer()
+			if pane == paneQueue {
+				a.queueSourceLink(white.Alpha(0.72))
+			}
 			iconButton(iconX, 16, white.Alpha(0.74), label).Key("close-drawer").OnClick(func() {
 				a.closeNowPlayingDrawer()
 				a.queueButton.Focus()
@@ -158,7 +164,6 @@ func (a *app) queueDrawerContents(state *queueViewState, ink s.Color, wall bool)
 			pillButton(iconWall, T("Cover Wall"), ink.Alpha(0.08), ink).Key("open-cover-wall").Label(label).OnClick(a.openQueueWall)
 		}
 	})
-	a.sourceLink(ink.Alpha(0.72), false, false)
 	a.queueRows(state, ink)
 }
 
@@ -215,6 +220,12 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		win := size.Get()
 		return max(38, min(48, win.Height*0.046, win.Width*0.028))
 	}
+	rowHeight := func() float32 {
+		if state == &a.queuePaneView && size.Get().Height < 640 {
+			return art() + 14
+		}
+		return art() + 20
+	}
 	list := ui.List(order, pl.QueueEntryID, func(index int, _ ui.ListRow) {
 		entryID := pl.QueueEntryID(index)
 		playingRow := entryID == current
@@ -228,7 +239,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 			queueHeading(T("Previously Played"), ink.Alpha(0.6))
 		}
 		hot := ui.NewSignal(false)
-		row := ui.Row().Key(entryID).OnHover(hot.Set).Style(s.Height(func() float32 { return art() + 20 }), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
+		row := ui.Row().Key(entryID).OnHover(hot.Set).Style(s.Height(rowHeight), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
 			ContextMenu(a.songItems(&track, ""))
 		if playingRow {
 			row.Style(s.Background(p.accent.Alpha(0.11)))
