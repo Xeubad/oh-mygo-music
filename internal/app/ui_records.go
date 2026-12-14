@@ -30,7 +30,13 @@ func (v *recordView) switcher(first string) {
 
 func (a *app) localRecordSwitch(pl *music.Playlist) {
 	if a.library.id == local.ID && len(pl.Tracks) > 0 {
-		ui.Row().Style(s.Margin(4, 0, 12, 0)).Children(func() { a.localRecords.switcher(T("Songs")) })
+		ui.Row().Style(s.Margin(4, 0, 12, 0), s.Gap(10), s.Align(s.Center)).Children(func() {
+			a.localRecords.switcher(T("Songs"))
+			if query := strings.TrimSpace(a.localSearch.query); a.localRecords.mode.Peek() != 0 && query != "" {
+				ui.Text(query).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.TextColor(a.pal.muted)).Tooltip(query)
+				iconButton(iconX, 14, a.pal.muted, T("Clear Search")).OnClick(a.closeLocalSearch)
+			}
+		})
 	}
 }
 
@@ -42,11 +48,16 @@ func (a *app) localRecordPage(pl *music.Playlist) bool {
 	if mode == 0 {
 		return false
 	}
+	search := a.localSearchFor()
+	open := ensureSignal(&search.open).Get()
 	a.scrollPage(func() {
 		ui.Column().Style(s.Padding(0, 12)).Children(func() {
 			pageTitle(pl.Name)
 			a.localRecordSwitch(pl)
-			tracks := filterTracks(a.localSearchFor().query, pl.Tracks)
+			tracks := pl.Tracks
+			if open {
+				tracks = filterTracks(search.query, tracks)
+			}
 			if len(tracks) == 0 {
 				a.noMatchNote()
 				return
@@ -78,7 +89,7 @@ func (a *app) trackRecords(v *recordView, title string, tracks []music.Track, mo
 	a.records(v, mode, len(tracks), func(i int) music.Album {
 		tr := &tracks[i]
 		return music.Album{ID: tr.ID, Name: tr.Name, Artists: tr.Artists, ImageURL: tr.Album.ImageURL, Released: tr.Album.Released}
-	}, func(i int) { a.playQueueFrom(title, tracks, i) })
+	}, func(i int) { a.playTrackFrom(title, tracks, i) })
 }
 
 func recordYear(date string) string {

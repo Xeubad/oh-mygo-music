@@ -49,6 +49,47 @@ func TestRecordLocalFolder(t *testing.T) {
 	}
 }
 
+// 之前从本地歌单筛选后切到唱片架，点封面会用筛选结果替换原队列。
+func TestRecordFilteredLocalPick(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	a.library.id = local.ID
+	tracks := framesTracks(a)
+	for i := range tracks {
+		tracks[i].Source = local.ID
+	}
+	a.playlists["dir"] = &music.Playlist{ID: "dir", Name: "Folder", Tracks: tracks}
+	a.route = route{page: pagePlaylist, src: local.ID, id: "dir"}
+	a.pl.Cue([]music.Track{tracks[0], tracks[2]})
+	prev := &playSource{title: "Old list"}
+	a.playSource = prev
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickDownloadUI(t, tt, T("Search Songs"))
+	settled(tt)
+	tt.Type("slow tide")
+	settled(tt)
+	clickDownloadUI(t, tt, T("Record shelf"))
+	settled(tt)
+	clickDownloadUI(t, tt, tracks[1].Name)
+	settled(tt)
+	if len(a.pl.Queue()) != 3 || a.playSource != prev || a.pl.Current().ID != "2" || a.pl.Current().Source != local.ID {
+		t.Fatalf("filtered pick lost the previous queue or selected song: %+v", a.pl.Queue())
+	}
+	a.pl.Next()
+	if a.pl.Current().ID != "3" {
+		t.Fatal("filtered pick did not resume the previous queue")
+	}
+	clickDownloadUI(t, tt, T("Clear Search"))
+	settled(tt)
+	clickDownloadUI(t, tt, T("Coverflow"))
+	settled(tt)
+	tt.Key(0, ui.KeyEnter)
+	if len(a.pl.Queue()) != len(tracks) || a.playSource.r != a.route {
+		t.Fatal("clearing the filter did not restore folder playback")
+	}
+}
+
 // 检查收藏专辑网格和唱片架切换后的紧凑布局。
 func TestRecordAlbumFrames(t *testing.T) {
 	dir := framesDir(t)
