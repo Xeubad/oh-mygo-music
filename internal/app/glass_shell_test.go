@@ -121,6 +121,47 @@ func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 	}
 }
 
+// 在播放期间更换强调色，切换明暗或重开应用时仍跟随所选色系，且不改变队列和进度。
+func TestAccentSwitchKeepsPlayback(t *testing.T) {
+	a := newTestApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settingsPage = "general"
+	a.pl.Cue([]music.Track{song("1", "Current"), song("2", "Next")})
+	a.pl.Hold(37 * time.Second)
+	a.openSettings()
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetDark(false)
+	settled(tt)
+	before := a.pal.accent
+	clickShortcut(t, tt, T("Jade"))
+	settled(tt)
+	if a.pal.accent == before || a.pal.accent != a.settings.accentPreset().light {
+		t.Fatal("light accent did not update")
+	}
+	tt.SetDark(true)
+	settled(tt)
+	if a.pal.accent != a.settings.accentPreset().dark || a.pal.accent == darkPalette.accent || a.pal.accent != a.settings.playingPalette().accent {
+		t.Fatal("dark mode lost the selected accent")
+	}
+	if a.route.page != pageSettings || a.pl.Position() != 37*time.Second || a.pl.Current().ID != "1" || len(a.pl.Queue()) != 2 {
+		t.Fatal("switching accent interrupted playback or left settings")
+	}
+	saved, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := newTestApp()
+	if err := json.Unmarshal(saved, &restored.settings); err != nil {
+		t.Fatal(err)
+	}
+	next := ui.NewTester(restored.view, 880, 580)
+	next.SetDark(true)
+	settled(next)
+	if restored.pal.accent != a.pal.accent {
+		t.Fatal("restart lost the selected color")
+	}
+}
+
 // 关闭新背景会更新两处视图，重启时仍按保存的选择显示。
 func TestCoverBackdropSwitchUpdatesViewsAndSurvivesRestart(t *testing.T) {
 	a := newTestApp()

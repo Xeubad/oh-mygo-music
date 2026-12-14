@@ -24,10 +24,12 @@ func navWidth(w float32) float32 {
 
 func (a *app) view() {
 	c := ui.Current()
-	c.SetThemes(appThemes())
 	// 控件文字和主题色在创建时确定，其他设置变化不应打断正在进行的输入。
-	ui.DynamicOn(a.viewLanguage, func(string) {
-		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.mainView() })
+	ui.DynamicOn(a.viewAccent, func(string) {
+		c.SetThemes(a.settings.appThemes())
+		ui.DynamicOn(a.viewLanguage, func(string) {
+			ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { a.mainView() })
+		})
 	})
 }
 
@@ -41,6 +43,7 @@ func (a *app) mainView() {
 		}
 	})
 	a.pal = paletteFor(c.Theme())
+	a.pal.accent = c.Theme().Accent
 	p := a.pal
 
 	a.watchPlaybackClock()

@@ -451,7 +451,7 @@ func (a *app) playerBar() {
 	tr := pl.Current()
 	open := a.nowPlaying.Get()
 	if open {
-		p = darkPalette
+		p = a.settings.playingPalette()
 	}
 	pane := a.npPane.Get()
 	w := c.Size().Get().Width

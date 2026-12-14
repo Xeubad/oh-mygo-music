@@ -100,7 +100,7 @@ func (a *app) similarPane(seed *music.Track) {
 						playbackTitleRow(tr.Name, 13, 1, white, darkPalette)
 						ui.Text(tr.ArtistNames()).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(white.Alpha(0.65)))
 					})
-					ui.Text(T("Play Next")).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(darkPalette.accent))
+					ui.Text(T("Play Next")).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(a.settings.accentPreset().dark))
 				})
 				b.OnClick(func() { a.pl.PlayNext(tr) })
 			}).Key(d).Style(s.Grow(1), s.MinHeight(0))

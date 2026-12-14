@@ -113,13 +113,48 @@ func applyPalette(t *ui.Theme, p palette) {
 	}
 }
 
-func appThemes() (light, dark *ui.Theme) {
+type accentPreset struct {
+	id, label   string
+	light, dark style.Color
+}
+
+var accentPresets = []accentPreset{
+	{"", "Blue", lightPalette.accent, darkPalette.accent},
+	{"jade", "Jade", style.Hex("#007359"), style.Hex("#79d6b9")},
+	{"violet", "Violet", style.Hex("#7044b0"), style.Hex("#c9adff")},
+	{"rose", "Rose", style.Hex("#ad3158"), style.Hex("#ff9fb8")},
+}
+
+// 每个窗口按自己的偏好取色，旧配置和未知值仍用原来的蓝色。
+func (s *settings) accentPreset() accentPreset {
+	for _, option := range accentPresets {
+		if option.id == s.Accent {
+			return option
+		}
+	}
+	return accentPresets[0]
+}
+
+func (s *settings) playingPalette() palette {
+	p := darkPalette
+	p.accent = s.accentPreset().dark
+	return p
+}
+
+func (a *app) viewAccent() string {
+	a.settingsRev.Get()
+	return a.settings.Accent
+}
+
+func (s *settings) appThemes() (light, dark *ui.Theme) {
+	l, d := lightPalette, s.playingPalette()
+	l.accent = s.accentPreset().light
 	light = ui.LightTheme()
-	applyPalette(light, lightPalette)
-	light.Selection = lightPalette.accent.Alpha(0.3)
+	applyPalette(light, l)
+	light.Selection = l.accent.Alpha(0.3)
 	dark = ui.DarkTheme()
-	applyPalette(dark, darkPalette)
-	dark.Selection = darkPalette.accent.Alpha(0.3)
+	applyPalette(dark, d)
+	dark.Selection = d.accent.Alpha(0.3)
 	return light, dark
 }
 

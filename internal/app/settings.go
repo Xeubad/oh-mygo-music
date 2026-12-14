@@ -102,6 +102,7 @@ type settings struct {
 	PromptDownload bool `json:"promptDownload"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
+	Accent     string `json:"accent,omitempty"`
 	// 保存显式关闭的值，旧配置缺少此项时仍采用默认开启。
 	CoverBackdrop      bool               `json:"coverBackdrop"`
 	CoverBackdropStyle coverBackdropStyle `json:"coverBackdropStyle"`

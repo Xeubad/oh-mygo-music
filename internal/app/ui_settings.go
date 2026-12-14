@@ -186,6 +186,8 @@ func settingsMatch(query string, texts ...string) bool {
 func (a *app) settingsView() {
 	c := ui.Current()
 	p := appPalette
+	accent := a.settings.accentPreset()
+	p.accent = mygostyle.LightDark(accent.light, accent.dark)
 	ui.Watch(c.WindowActive().Get, func(active, _ bool) {
 		if !active {
 			a.endShortcutRecording()
@@ -586,6 +588,25 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			})
 		})
 		appearance(row)
+		row(T("Accent Color"), T(s.accentPreset().label), func() {
+			ui.Row().Style(mygostyle.Gap(10)).Children(func() {
+				for _, option := range accentPresets {
+					color := mygostyle.LightDark(option.light, option.dark)
+					ui.ButtonBase().Key(option.label).Label(T(option.label)).Tooltip(T(option.label)).
+						Style(mygostyle.Width(28), mygostyle.Height(28), mygostyle.Radius(14), mygostyle.Background(color), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).
+						OnClick(func() {
+							if s.Accent != option.id {
+								s.Accent = option.id
+								a.changed()
+							}
+						}).Children(func() {
+						if option.id == s.accentPreset().id {
+							ui.Icon(iconCheck).Style(mygostyle.Width(16), mygostyle.Height(16), mygostyle.TextColor(p.onAccent))
+						}
+					})
+				}
+			})
+		})
 		row(T("Cover Backdrop"), T("Use cover colors in the header and behind Now Playing"), func() {
 			switchSetting(&s.CoverBackdrop, "", func() {
 				a.changed()

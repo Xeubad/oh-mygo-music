@@ -225,7 +225,7 @@ func (a *app) commentBox(cs *commentState) {
 		in.Placeholder(T("Write a comment…")).Key("draft").Label(T("Write a comment…")).Style(style.FontSize(13.5), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		// 歌曲评论始终在深色播放页，资源评论仍跟随曲库主题。
 		if cs.kind == "" {
-			p := darkPalette
+			p := a.settings.playingPalette()
 			in.Style(style.Background(p.subtle), style.TextColor(p.text), style.PlaceholderColor(p.muted), style.CaretColor(p.accent),
 				style.BorderColor(p.hairline), style.Hover(style.BorderColor(p.muted)), style.Focused(style.BorderColor(p.accent)))
 		}

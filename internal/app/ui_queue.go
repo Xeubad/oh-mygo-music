@@ -188,7 +188,7 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 	pl := a.pl
 	p := a.pal
 	if state == &a.queuePaneView {
-		p = darkPalette
+		p = a.settings.playingPalette()
 	}
 	order, at := pl.PlayOrder()
 	if len(order) == 0 {
