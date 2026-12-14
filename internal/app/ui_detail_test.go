@@ -36,6 +36,32 @@ func TestDetailPanelFilteredPlay(t *testing.T) {
 	}
 }
 
+// 短歌名悬停时曾在上一行弹出重复标题，只有被截断时才需要展开，点歌仍应命中原行。
+func TestDetailTitleHoverAndPick(t *testing.T) {
+	a, pl := sourceApp(t)
+	pl.Tracks[1].Name = "A very long recording title that cannot fit in the title column of a narrow playlist"
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	for i, tr := range pl.Tracks {
+		row, ok := tt.AccessByRole(ui.RoleGroup, tr.Name)
+		if !ok || row.Offscreen || row.Description == "" {
+			t.Fatalf("missing song row or playback description for %q", tr.Name)
+		}
+		point := row.Bounds.Center()
+		tt.MoveTo(point)
+		settled(tt)
+		if _, shown := tt.AccessByRole(ui.RoleTooltip, ""); shown != (i == 1) {
+			t.Fatalf("unexpected tooltip visibility for %q: %t", tr.Name, shown)
+		}
+		if i == 2 {
+			tt.ClickAt(point)
+			if got := a.pl.Current(); got == nil || got.ID != tr.ID {
+				t.Fatalf("clicked %q, now playing %+v", tr.Name, got)
+			}
+		}
+	}
+}
+
 // 缺页和未知时长不能给出误导性的合计。
 func TestDetailDuration(t *testing.T) {
 	tracks := []music.Track{{Duration: 180000}, {Duration: 240000}}

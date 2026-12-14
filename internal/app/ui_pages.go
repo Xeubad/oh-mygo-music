@@ -693,11 +693,12 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 	// 歌曲行内有独立入口，以组合控件暴露子项，避免专辑和收藏被父按钮折叠。
 	row := ui.ButtonBase().Key(trackKey{tr.Source, tr.ID}).Role(ui.RoleGroup).Style(style.Height(trackRowHeight), style.Padding(0, 12, 0, 12), style.Gap(trackColumnGap), style.Radius(6), style.Align(style.Center)).FocusRing(false).Label(tr.Name).
 		ContextMenu(a.songItems(tr, pid))
+	var playHint string
 	if !selecting && !tr.Unavailable {
 		if a.insertOnPick() {
-			row.Tooltip(T("Play one song, then resume the queue"))
+			playHint = T("Play one song, then resume the queue")
 		} else if a.route.orderedCollection() {
-			row.Tooltip(T("Play from here in order"))
+			playHint = T("Play from here in order")
 		}
 	}
 	a.trackFocus(row, tracks, i)
@@ -715,7 +716,13 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 		fadeLayer(p.accent.Alpha(0.12), selectedLayer, 6)
 		fadeLayer(p.accent.Alpha(0.055), playingLayer, 6)
 		fadeLayer(p.hover, hoverLayer, 6)
-		ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		lead := ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center))
+		if playHint != "" {
+			// 读屏仍能读到整行的播放方式，鼠标浏览歌名时不遮挡上一行。
+			row.Description(playHint)
+			lead.Tooltip(playHint)
+		}
+		lead.Children(func() {
 			ui.Dynamic(func() {
 				switch {
 				case selecting:
@@ -749,7 +756,7 @@ func (a *app) trackRowPlay(tracks []music.Track, i int, covers bool, pid string,
 			if a.route.page == pageSearch || a.route.page == pageArtist || a.route.orderedCollection() {
 				title, version = playbackTitle(tr.Name)
 			}
-			ui.Row().Style(style.Align(style.Center), style.Gap(6)).Tooltip(tr.Name).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Gap(6)).TooltipTruncated().Children(func() {
 				ui.Text(title).Style(style.FontSize(14), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
 					style.TextColor(name), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 				if version != "" {
