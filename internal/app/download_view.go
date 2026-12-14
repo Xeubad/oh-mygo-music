@@ -265,7 +265,7 @@ func (a *app) downloadedPage() {
 		segmented(&a.downloads.groupBy, func(i int) {
 			a.downloads.groupBy = i
 			bump(a.tasksRev)
-		}, T("Songs"), T("By playlist")).Key("downloaded-group")
+		}, T("Songs"), T("By playlist"), T("Record shelf"), T("Coverflow")).Key("downloaded-group")
 		ui.Spacer()
 		iconButton(iconRefresh, 16, p.muted, T("Refresh")).OnClick(a.refreshDownloadedFiles)
 	})
@@ -318,6 +318,10 @@ func (a *app) downloadedPage() {
 			} else {
 				a.empty(T("No matching songs"))
 			}
+			return
+		}
+		if a.downloads.groupBy >= 2 {
+			a.trackRecords(T("Downloaded"), tracks, a.downloads.groupBy-1)
 			return
 		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Margin(2, 0, 6, 0)).Children(func() {

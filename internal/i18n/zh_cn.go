@@ -2,6 +2,8 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
+	"Record shelf": "唱片架", "Coverflow": "Coverflow", "Album grid": "网格",
+	"By title": "按标题", "By year": "按年份", "Previous record": "上一张", "Next record": "下一张",
 	"Enter Full Screen": "进入全屏",
 	"Exit Full Screen":  "退出全屏",
 	"Beat effects":      "智能动感", "Cached analysis only": "仅使用已存分析", "Analyze available audio": "分析本地可读音频",

@@ -56,6 +56,7 @@ func probeCaps(src music.Source) map[string]bool {
 // so an answer that comes after the listener switched to another source lands
 // where it belongs, and shows when they come back.
 type library struct {
+	localRecords, savedRecords recordView
 	id      string
 	src     music.Source
 	caps    map[string]bool // what it can do

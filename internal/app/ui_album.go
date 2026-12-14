@@ -196,7 +196,9 @@ func (a *app) savedAlbumsPage() {
 	lib := a.library
 	a.scrollPage(func() {
 		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.heading(a.builtinTitle("savedAlbums"), "") })
-		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.albumGrid(lib.savedAlbums) })
+		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() {
+			ui.Dynamic(func() { a.savedRecordViews(lib) })
+		})
 		a.pageFoot(func() paged { return lib.savedAlbumsPaged }, func() { a.loadSavedAlbums(lib) })
 		if lib.savedAlbumsPaged.loaded && len(lib.savedAlbums) == 0 {
 			a.empty(T("Albums you save will show here"))

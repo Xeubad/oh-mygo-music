@@ -195,6 +195,9 @@ func (a *app) playlistPage() {
 		a.trackSkeleton(s, true, func() { a.playlistHeaderSkeleton(s) })
 		return
 	}
+	if a.localRecordPage(pl) {
+		return
+	}
 	// 查找栏独立于虚拟列表，输入、清空和翻页都只更新结果。
 	s := a.localSearchFor()
 	open := ensureSignal(&s.open).Get()
@@ -221,6 +224,7 @@ func (a *app) playlistPage() {
 				if !split {
 					a.playlistHeader(pl, tracks, false)
 				}
+				a.localRecordSwitch(pl)
 				a.playlistTools(pl, s, len(tracks))
 			}
 			if !open {
