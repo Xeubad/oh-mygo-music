@@ -31,6 +31,9 @@ func (p *Player) QueueEntryID(index int) uint64 {
 	return p.queueIDs[index]
 }
 
+// Inserted reports whether this entry came from a manual insertion.
+func (p *Player) Inserted(id uint64) bool { return p.pinnedIDs[id] }
+
 func (p *Player) queuedIndex(id uint64) int {
 	p.ensureQueueIDs()
 	if id == 0 {

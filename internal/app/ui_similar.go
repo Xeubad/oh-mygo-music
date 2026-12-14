@@ -23,10 +23,15 @@ func (a *app) openSimilar(lib *library, tr music.Track) {
 	if lib == nil || !lib.can("similar") {
 		return
 	}
+	lib.similarFor(tr)
+	a.openPage(route{page: pageSimilar, src: lib.id, id: tr.ID})
+}
+
+func (lib *library) similarFor(tr music.Track) *similarData {
 	if lib.similar[tr.ID] == nil {
 		lib.similar[tr.ID] = &similarData{seed: tr}
 	}
-	a.openPage(route{page: pageSimilar, src: lib.id, id: tr.ID})
+	return lib.similar[tr.ID]
 }
 
 func (a *app) loadSimilar(lib *library, id string) {

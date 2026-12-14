@@ -45,7 +45,7 @@ func (a *app) queueDrawerButton(p palette) {
 		}
 		return p.muted
 	}, func() string { return T("Queue") }).Key("queue").Ref(&a.queueButton).Disabled(a.pl.Current() == nil)
-	button.OnClick(func() {
+	button.Tooltip(T("Up Next")).OnClick(func() {
 		if a.nowPlaying.Peek() {
 			if a.npPane.Peek() == paneWallGrid {
 				a.toggleNowPlayingDrawer(paneQueue)
@@ -85,8 +85,7 @@ func (a *app) queueDrawerButton(p palette) {
 func queueDrawerWidth(w float32) float32 { return min(350, w*0.46) }
 
 func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
-	comments := a.trackLib(tr).can("comments") && a.npPane.Peek() != paneWallGrid
-	if pane == paneComments && !comments {
+	if !a.drawerAvailable(tr, pane) {
 		pane = paneQueue
 	}
 	drawer := ui.Column().Key("np-drawer").Style(s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip),
@@ -98,26 +97,29 @@ func (a *app) nowPlayingDrawer(tr *music.Track, pane int, w float32) {
 	}
 	drawer.Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			for _, tab := range []npTab{{paneQueue, T("Up Next")}, {paneComments, T("Comments")}} {
-				if tab.pane == paneComments && !comments {
-					continue
-				}
+			for _, tab := range a.drawerTabs(tr) {
 				color := white.Alpha(0.74)
 				if tab.pane == pane {
 					color = darkPalette.accent
 				}
-				pillButton(nil, tab.label, s.Transparent, color).Key(tab.pane).Label(tab.label).Style(s.Padding(0, 7), s.MinWidth(0), s.Shrink(1)).OnClick(func() { a.setNowPlayingDrawer(tab.pane) })
+				pillButton(nil, tab.label, s.Transparent, color).Key(tab.pane).Label(tab.label).Style(s.Padding(0, 3), s.MinWidth(0), s.Shrink(1)).OnClick(func() { a.setNowPlayingDrawer(tab.pane) })
 			}
 			ui.Spacer()
 			label := T("Close Queue")
 			if pane == paneComments {
 				label = T("Close Comments")
+			} else if pane == paneSimilar {
+				label = T("Close Similar Songs")
 			}
 			iconButton(iconX, 16, white.Alpha(0.74), label).Key("close-drawer").OnClick(func() {
 				a.closeNowPlayingDrawer()
 				a.queueButton.Focus()
 			})
 		})
+		if pane == paneSimilar {
+			a.similarPane(tr)
+			return
+		}
 		if pane == paneComments {
 			a.commentsPane(tr)
 			return
@@ -154,6 +156,7 @@ func (a *app) queueDrawerContents(state *queueViewState, ink s.Color, wall bool)
 			iconButton(iconWall, 16, ink.Alpha(0.8), label).Key("open-cover-wall").Tooltip(label).OnClick(a.openQueueWall)
 		}
 	})
+	a.sourceLink(ink.Alpha(0.72), false, false)
 	a.queueRows(state, ink)
 }
 
@@ -209,7 +212,16 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		entryID := pl.QueueEntryID(index)
 		playingRow := entryID == current
 		track := pl.Queue()[index]
-		row := ui.Row().Key(entryID).Style(s.Height(58), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
+		switch {
+		case playingRow:
+			queueHeading(T("Now Playing"), p.accent)
+		case at+1 < len(order) && index == order[at+1]:
+			queueHeading(T("Coming Up"), ink.Alpha(0.75))
+		case at > 0 && index == order[0]:
+			queueHeading(T("Previously Played"), ink.Alpha(0.6))
+		}
+		hot := ui.NewSignal(false)
+		row := ui.Row().Key(entryID).OnHover(hot.Set).Style(s.Height(58), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
 			ContextMenu(a.songItems(&track, ""))
 		if playingRow {
 			row.Style(s.Background(p.accent.Alpha(0.11)))
@@ -223,6 +235,9 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						playbackTitleRow(track.Name, 13, 1, ink, p)
+						if pl.Inserted(entryID) {
+							ui.Text(T("Inserted")).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(p.accent))
+						}
 						if playingRow {
 							ui.Spacer()
 							ui.Text(a.queuePlaybackStatus).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(p.accent), s.NoShrink(true))
@@ -236,8 +251,26 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 				})
 			})
 			play.OnClick(func() { pl.JumpQueued(entryID) })
-			iconButton(iconX, 14, ink.Alpha(0.5), Tf("Remove from Queue: %s", track.Name)).Key("remove").
-				OnClick(func() { pl.RemoveQueued(entryID) })
+			focused, repeated := false, false
+			iconButton(iconX, 14, ink.Alpha(0.7), Tf("Remove from Queue: %s", track.Name)).Key("remove").
+				OnFocus(func(in bool) { focused = in }).
+				ObserveInput(func(e ui.InputEvent) {
+					// 下一行补位后，OnPointer 会把同一处双击的第二下重新计为单击。
+					if e.Kind == ui.InputPointerDown || e.Kind == ui.InputKeyDown {
+						repeated = e.Kind == ui.InputPointerDown && e.Clicks > 1
+					}
+				}).
+				Style(s.Opacity(func() float32 {
+					if hot.Get() {
+						return 1
+					}
+					return 0
+				}), s.Focused(s.Opacity(1))).
+				OnClick(func() {
+					if !repeated && (hot.Peek() || focused) {
+						pl.RemoveQueued(entryID)
+					}
+				})
 		})
 	})
 	list.Key("queue").

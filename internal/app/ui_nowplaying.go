@@ -294,14 +294,14 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 			// 切歌、切换页签或修改设置后校正一次，避免在绘制期间回写状态。
 			type paneState struct{ selected, available int }
 			ui.Watch(a.ps.track.Get, func(tr, _ *music.Track) {
-				if tr != nil && a.npDrawer.Peek() == paneComments && !a.trackLib(tr).can("comments") {
+				if tr != nil && !a.drawerAvailable(tr, a.npDrawer.Peek()) {
 					a.setNowPlayingDrawer(paneQueue)
 				}
 			})
 			ui.Watch(a.npPane.Get, func(pane, _ int) {
-				if tr := a.pl.Current(); tr != nil && (pane == paneQueue || pane == paneComments) {
+				if tr := a.pl.Current(); tr != nil && drawerPane(pane) {
 					a.npPane.Set(a.songReadingPane(tr))
-					if pane == paneComments && !a.trackLib(tr).can("comments") {
+					if !a.drawerAvailable(tr, pane) {
 						pane = paneQueue
 					}
 					a.setNowPlayingDrawer(pane)
@@ -808,7 +808,14 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 	if pane == paneStage && a.stageChromeLight() {
 		fg = a.stagePalette.ink.primary
 	}
-	row := ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(a.playingToolsHeight()), mygostyle.PaddingLeft(left), mygostyle.PaddingRight(right), mygostyle.Align(mygostyle.Center), mygostyle.Gap(6))
+	// 标题栏的系统按钮也会随全屏和窗口状态变化。只在跨过分界时重排工具。
+	compact := func() bool { return size.Get().Width-left()-right() < 940 }
+	row := ui.Row().Key("np-tools").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(a.playingToolsHeight()), mygostyle.PaddingLeft(left), mygostyle.PaddingRight(right), mygostyle.Align(mygostyle.Center), mygostyle.Gap(func() float32 {
+		if compact() {
+			return 3
+		}
+		return 6
+	}))
 	if !full {
 		row.DragWindow()
 	}
@@ -816,9 +823,8 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 		if !full {
 			iconButton(iconDown, 19, fg.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
 		}
-		// 标题栏的系统按钮也会随全屏和窗口状态变化。只在跨过分界时重排工具。
-		ui.DynamicOn(func() bool { return size.Get().Width-left()-right() < 820 }, func(narrow bool) {
-			a.sourceLink(fg.Alpha(0.7), true, pane == paneStage && narrow)
+		ui.DynamicOn(compact, func(narrow bool) {
+			a.sourceLink(fg.Alpha(0.7), true, narrow)
 			ui.Spacer()
 			switch pane {
 			case paneStage:
@@ -830,7 +836,7 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 				a.mvButton(tr, video)
 			}
 			fb, stream := a.pl.Feedback(), a.pl.Stream()
-			if fb.Failure == "" && stream != nil {
+			if fb.Failure == "" && stream != nil && !(narrow && pane == paneStage) {
 				// 底栏已有平台名，小窗只在这里保留音质和详情入口。
 				outcome := a.streamQualityText(stream)
 				if !narrow {
@@ -840,16 +846,9 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 			}
 		})
 		a.voiceButton("np", fg.Alpha(0.8), true, false)
-		for _, tab := range a.npTabs() {
-			if tab.pane == paneQueue || tab.pane == paneComments {
-				continue
-			}
-			bg, ink := mygostyle.Transparent, fg.Alpha(0.80)
-			if tab.pane == pane {
-				bg, ink = fg.Alpha(0.13), fg
-			}
-			pillButton(nil, tab.label, bg, ink).Style(mygostyle.Height(32), mygostyle.Padding(0, 8), mygostyle.NoShrink(true)).Key(tab.pane).Label(tab.label).OnClick(func() { a.choosePane(tab.pane) })
-		}
+		ui.DynamicOn(compact, func(narrow bool) {
+			a.playingTabs(pane, fg, narrow)
+		})
 		switch pane {
 		case paneLyrics, paneMV:
 			a.lyricDisplayButton(tr)
@@ -860,23 +859,6 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 			}
 			iconButton(icon, 17, fg.Alpha(0.84), label).Key("stage-fullscreen").Tooltip(label + " (F11)").OnClick(a.toggleStageFullScreen)
 		}
-		if a.trackLib(tr).can("comments") {
-			ui.DynamicOn(a.npDrawer.Get, func(drawer int) {
-				ink := fg.Alpha(0.82)
-				if drawer == paneComments {
-					ink = darkPalette.accent
-				}
-				comments := ui.ButtonBase().Key("open-comments").Label(T("Comments")).Style(mygostyle.MinWidth(36), mygostyle.NoShrink(true), mygostyle.Height(32), mygostyle.Align(mygostyle.Center), mygostyle.Gap(5), mygostyle.Padding(0, 6), mygostyle.Radius(8), mygostyle.Hover(mygostyle.Background(fg.Alpha(0.08))))
-				if drawer != paneComments {
-					comments.Tooltip(T("Comments"))
-				}
-				comments.Children(func() {
-					ui.Icon(iconComment).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
-					a.commentBadge(ink)
-				})
-				comments.OnClick(func() { a.choosePane(paneComments) })
-			})
-		}
 	})
 	return row
 }
@@ -886,7 +868,7 @@ func (a *app) songPlayingView(pane int, tr *music.Track, art *artwork, accent my
 	coverVisible := func(drawer bool) bool { return w >= 720 && h >= 310 && (!drawer || w >= 1100) }
 	top := a.playingToolsHeight()
 	bodyPane := pane
-	if pane == paneQueue || pane == paneComments {
+	if drawerPane(pane) {
 		bodyPane = a.songReadingPane(tr)
 	}
 	ui.Row().Key("np-reading").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(top), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Align(mygostyle.Stretch)).Children(func() {
@@ -1137,6 +1119,7 @@ const (
 	paneWall
 	paneMV
 	paneWallGrid
+	paneSimilar
 )
 
 // npTab is a tab of Now Playing: its pane, and what it says.
@@ -1160,18 +1143,13 @@ func (a *app) npTabs() []npTab {
 		if a.captionsShown() {
 			tabs = append(tabs, npTab{paneCaptions, T("Captions")})
 		}
-		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	} else {
 		tabs = []npTab{{paneLyrics, T("Lyrics")}, {paneStage, T("Stage")}}
 		if a.settings.MVBackground {
 			tabs = append(tabs, npTab{paneMV, T("MV")})
 		}
-		tabs = append(tabs, npTab{paneQueue, T("Up Next")})
 	}
-	if tr != nil && a.trackLib(tr).can("comments") {
-		tabs = append(tabs, npTab{paneComments, T("Comments")})
-	}
-	return tabs
+	return append(tabs, a.drawerTabs(tr)...)
 }
 
 // npGlassControlDark 是浮在深色封面上的顶部按钮用的暗底胶囊，避免浅底发白。
@@ -1283,9 +1261,9 @@ func (a *app) paneTabs() {
 
 // 右栏沿用当前播放模式，避免看待播或评论时卸载律动和 MV。
 func (a *app) choosePane(i int) {
-	if i == paneQueue || i == paneComments {
+	if drawerPane(i) {
 		tr := a.pl.Current()
-		if tr == nil || i == paneComments && !a.trackLib(tr).can("comments") {
+		if tr == nil || !a.drawerAvailable(tr, i) {
 			return
 		}
 		if pane := a.npPane.Peek(); pane == paneWall || pane == paneWallGrid {

@@ -1,0 +1,109 @@
+package app
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/music"
+)
+
+func drawerPane(pane int) bool {
+	return pane == paneQueue || pane == paneComments || pane == paneSimilar
+}
+
+func (a *app) drawerAvailable(tr *music.Track, pane int) bool {
+	switch pane {
+	case paneComments:
+		return tr != nil && a.trackLib(tr).can("comments")
+	case paneSimilar:
+		if tr == nil || tr.ShowID != "" || tr.ID == "" {
+			return false
+		}
+		lib := a.trackLib(tr)
+		return lib.can("similar") && (tr.Source == "" || lib.id == tr.Source)
+	}
+	return true
+}
+
+func (a *app) drawerTabs(tr *music.Track) []npTab {
+	tabs := []npTab{{paneQueue, T("Up Next")}}
+	if a.npPane.Peek() == paneWallGrid {
+		return tabs
+	}
+	if a.drawerAvailable(tr, paneComments) {
+		tabs = append(tabs, npTab{paneComments, T("Comments")})
+	}
+	if a.drawerAvailable(tr, paneSimilar) {
+		tabs = append(tabs, npTab{paneSimilar, T("Similar Songs")})
+	}
+	return tabs
+}
+
+func (a *app) playingTabs(pane int, fg s.Color, narrow bool) {
+	size, pad := float32(14), float32(9)
+	if narrow {
+		size, pad = 12, 4
+	}
+	for _, tab := range a.npTabs() {
+		if tab.pane == paneQueue {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Background(fg.Alpha(0.24)))
+		}
+		button := ui.ButtonBase().Key(tab.pane).Label(tab.label).Style(s.Height(32), s.Padding(0, pad), s.Radius(16), s.Gap(3), s.Align(s.Center), s.NoShrink(true),
+			s.Background(func() s.Color {
+				if tab.pane == pane || drawerPane(tab.pane) && tab.pane == a.npDrawer.Get() {
+					return fg.Alpha(0.19)
+				}
+				return fg.Alpha(0.04)
+			}), s.Hover(s.Background(fg.Alpha(0.14))))
+		button.Children(func() {
+			ui.Text(tab.label).Style(s.FontSize(size), s.FontWeight(600), s.TextColor(fg), s.SingleLine(true))
+			if tab.pane == paneComments {
+				a.commentBadge(fg)
+			}
+		})
+		button.OnClick(func() { a.choosePane(tab.pane) })
+	}
+}
+
+func queueHeading(label string, ink s.Color) {
+	ui.Text(label).Style(s.Padding(6, 8), s.FontSize(12), s.FontWeight(650), s.TextColor(ink))
+}
+
+func (a *app) similarPane(seed *music.Track) {
+	lib := a.trackLib(seed)
+	id := seed.ID
+	d := lib.similarFor(*seed)
+	a.loadSimilar(lib, id)
+	queueHeading(Tf("Songs like %s", seed.Name), white.Alpha(0.8))
+	ui.DynamicOn(a.pageRev.Get, func(int) {
+		switch {
+		case d.loading:
+			queueHeading(T("Loading…"), white.Alpha(0.65))
+		case d.err != "":
+			queueHeading(d.err, white.Alpha(0.75))
+			pillButton(nil, T("Retry"), white.Alpha(0.1), white).Label(T("Retry")).OnClick(func() {
+				d.err = ""
+				a.loadSimilar(lib, id)
+				bump(a.pageRev)
+			})
+		case len(d.tracks) == 0:
+			queueHeading(T("No similar songs"), white.Alpha(0.65))
+		default:
+			ui.List(d.tracks, func(tr music.Track) string { return tr.ID }, func(tr music.Track, _ ui.ListRow) {
+				if tr.Source == "" {
+					tr.Source = lib.id
+				}
+				b := ui.ButtonBase().Label(tr.Name).Tooltip(T("Play Next")).Disabled(tr.Unavailable).ContextMenu(a.songItems(&tr, ""))
+				b.Style(s.Height(58), s.Padding(0, 8), s.Gap(10), s.Align(s.Center), s.Radius(9), s.Hover(s.Background(white.Alpha(0.08)))).Children(func() {
+					a.cover(tr.Album.ImageURL, 96, 38, 6)
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+						playbackTitleRow(tr.Name, 13, 1, white, darkPalette)
+						ui.Text(tr.ArtistNames()).Style(s.SingleLine(true), s.FontSize(12), s.TextColor(white.Alpha(0.65)))
+					})
+					ui.Text(T("Play Next")).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(darkPalette.accent))
+				})
+				b.OnClick(func() { a.pl.PlayNext(tr) })
+			}).Key(d).Style(s.Grow(1), s.MinHeight(0))
+		}
+	})
+}
