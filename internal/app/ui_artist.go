@@ -236,13 +236,13 @@ func (a *app) artistHeader(d *artistData) {
 	ar := &d.page.Artist
 	songs := d.page.Tracks
 	lib := a.library
-	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 8, 0)).Children(func() {
+	ui.Row().Style(style.Gap(24), style.Align(style.Center), style.Padding(20), style.Radius(22), style.Background(a.detailColor(ar.ImageURL))).Children(func() {
 		ui.Box().Style(style.Width(artistPhotoSize), style.Height(artistPhotoSize), style.Radius(artistPhotoSize/2), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
 			a.coverFill(ar.ImageURL, 600, artistPhotoSize/2)
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
-			ui.Text(T("Artist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
-			ui.Text(ar.Name).Style(style.FontSize(30), style.Font(titleFont), style.FontWeight(600), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			ui.Text(lib.name()+" · "+T("Artist")).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
+			ui.Text(ar.Name).Style(style.FontSize(38), style.Font(titleFont), style.FontWeight(700), style.LetterSpacing(-0.8), style.MaxLines(2), style.LineHeight(1.15)).Tooltip(ar.Name)
 			var meta []string
 			if len(songs) > 0 {
 				meta = append(meta, i18n.Songs(len(songs)))
@@ -252,7 +252,9 @@ func (a *app) artistHeader(d *artistData) {
 			} else if n > 1 {
 				meta = append(meta, Tf("%d albums", n))
 			}
-			ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
+			if len(meta) > 0 {
+				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13))
+			}
 			ui.Row().Style(style.Wrap(true), style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
 				if len(songs) > 0 {
 					a.playButtons(songs)
@@ -273,7 +275,7 @@ func (a *app) artistHeader(d *artistData) {
 	if d.tab == artistAlbums || len(songs) == 0 {
 		title = T("Albums")
 	}
-	ui.Row().Style(style.Align(style.Center), style.Margin(34, 0, 14, 0)).Children(func() {
+	ui.Row().Style(style.Align(style.Center), style.Margin(18, 0, 12, 0)).Children(func() {
 		ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
 		ui.Spacer()
 		if len(songs) > 0 && len(d.page.Albums) > 0 {
