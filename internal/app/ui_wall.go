@@ -709,16 +709,18 @@ func (a *app) queueWallGrid(order []int, at int, w, h float32) {
 	const gap, inset = 8, 12
 	available := h - 53
 	limit := max(126, (available-gap)/2-46)
-	cols := max(2, int((w+gap)/(min(204, max(148, w*0.12))+gap)))
+	ideal := min(204, limit, max(148, w*0.12))
+	cols := max(2, int((w+gap)/(ideal+gap)))
+	// 封面仍有 120 DIP 时，优先把短队列排进两行，避免为了末一两首再滚一屏。
+	if half := (len(order) + 1) / 2; float32(half)*(120+inset+gap) <= w+gap {
+		cols = max(cols, half)
+	}
 	rows := max(1, (len(order)+cols-1)/cols)
 	cols = max(1, (len(order)+rows-1)/rows)
 	cell := min(292, limit, (w+gap)/float32(cols)-gap)
-	if cell == limit {
-		cols = max(1, min(len(order), int((w+gap)/(limit+gap))))
-	}
 	width := float32(cols)*(cell+gap) - gap
 	// 只有当前页能装下所有封面时才增加上边距。
-	lift := max(0, min(124, (available+gap-float32((len(order)+cols-1)/cols)*(cell+46+gap))*0.32))
+	lift := max(0, min(124, (available+gap-float32(rows)*(cell+46+gap))*0.32))
 	ui.Column().Style(style.Width(width), style.Grow(1), style.MinHeight(0), style.Padding(10+lift, 0, 0, 0), style.Gap(10)).Children(func() {
 		var grid *ui.GridElement[int, uint64]
 		ui.Row().Style(style.Align(style.Center), style.Padding(0, 6), style.Gap(10)).Children(func() {

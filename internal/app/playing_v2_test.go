@@ -160,6 +160,31 @@ func retryLyricsAfterFailure(t *testing.T, pane int, frame string) {
 	}
 }
 
+// 短队列缩到最小窗口曾把最后两张挤出视区，应能直接点到末首并保留播放顺序。
+func TestQueueWallShortQueueAfterResize(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]music.Track, 12)
+	for i := range tracks {
+		tracks[i] = song(fmt.Sprint(i), fmt.Sprintf("Cover %d", i+1))
+	}
+	a.pl.Cue(tracks)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneWallGrid)
+	tt := ui.NewTester(a.view, 2560, 1392)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	tt.Resize(880, 580)
+	settled(tt)
+	last := find(t, tt, tracks[11].Name)
+	if last.Y+last.H > 580-playerBarHeight || last.X+last.W > 880 {
+		t.Fatalf("last cover outside the viewport: %+v", last)
+	}
+	clickPlaying(t, tt, tracks[11].Name)
+	if a.pl.Current().ID != tracks[11].ID || len(a.pl.Queue()) != len(tracks) {
+		t.Fatal("last cover changed the queue or played the wrong track")
+	}
+}
+
 // 长队列进入封面墙曾从第一张开始，改变列数后也应能点中当前歌旁边那一首。
 func TestQueueWallResizeKeepsCurrent(t *testing.T) {
 	a := newTestApp()
