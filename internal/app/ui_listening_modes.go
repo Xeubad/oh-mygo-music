@@ -52,8 +52,6 @@ func (a *app) listeningModes(d *browseData) bool {
 		ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Margin(top, 0, bottom, 0), s.Padding(topGap, pagePad-12, bottomGap, pagePad-12)).Children(func() {
 			heading := ui.Column().Style(s.NoShrink(true))
 			if explore >= 0 {
-				ps := a.pagerOf(a.library, a.route.id, explore, &d.page.Sections[explore])
-				ps.reflow(width, capacity)
 				// 测量内容高度而不是屏幕 Y，滚动不会额外增加页容量。尺寸稳定后不再请求帧。
 				size := heading.Size()
 				ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
@@ -73,7 +71,7 @@ func (a *app) listeningModes(d *browseData) bool {
 				}
 			})
 			if explore >= 0 {
-				a.cardPager(a.route.id, explore, cols, capacity, &d.page.Sections[explore])
+				a.cardPager(a.route.id, explore, cols, capacity, cardHeight, &d.page.Sections[explore])
 			}
 		})
 	})

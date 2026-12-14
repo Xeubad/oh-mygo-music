@@ -82,7 +82,9 @@ func (a *app) browsePage() {
 	if lib.id == "netease" && id == "listen" && a.listenReport(d.page) {
 		return
 	}
-	a.browseRows(d.page, id, func() { a.browseHeader(d.page) })
+	ui.Dynamic(func() {
+		a.browseRows(d.page, id, func() { a.browseHeader(d.page) })
+	})
 }
 
 // browseHeader heads a page the source made up: its title, and what it says
@@ -295,7 +297,8 @@ func (a *app) browseRows(page *music.Browse, pageID string, header func()) {
 	}
 	a.rowKeys = trackRowKeys{}
 	list := ui.List(keys, func(key any) any { return key }, func(_ any, lr ui.ListRow) {
-		i := lr.Index()
+		// keys 和 layout 来自同一次分行，换列时由外层一起重建。
+		i := ui.Untrack(lr.Index)
 		if i == 0 {
 			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
 				header()
@@ -352,7 +355,7 @@ func (a *app) browseSectionRow(pageID string, sec *music.Section, r browseRow, c
 	case rowTrack:
 		a.trackRow(sec.Tracks, r.from, true, "")
 	case rowPager:
-		a.cardPager(pageID, r.section, cols, cols, sec)
+		a.cardPager(pageID, r.section, cols, cols, 0, sec)
 	case rowEmpty:
 		ui.Column().Style(style.Margin(0, 12, cardRowGap, 12)).Children(func() { a.empty(sec.Empty) })
 	case rowArtists:

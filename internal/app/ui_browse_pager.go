@@ -93,9 +93,11 @@ func (ps *pagerState) reflow(width float32, capacity int) {
 	}
 	if ps.capacity > 0 {
 		first := ps.page(ps.width, ps.pages(ps.capacity)) * ps.capacity
-		ps.rest(ui.Point{X: -float32(first/capacity) * width})
+		ps.off, ps.by = ui.Point{X: -float32(first/capacity) * width}, 0
 	}
 	ps.width, ps.capacity = width, capacity
+	// 尺寸变化时页码和卡片一起重建，避免把旧拖动动画带进新布局。
+	ps.offSig = ui.NewSignal(ps.off)
 }
 
 // swipe turns a page once a swipe across the cards has gone far enough: to the
@@ -156,7 +158,7 @@ func (a *app) pagerStores(lib *library, pageID string) map[int]*pagerState {
 }
 
 // pagerOf is the place of a section's pager, made with the cards it came with.
-func (a *app) pagerOf(lib *library, pageID string, section int, sec *music.Section) *pagerState {
+func (a *app) pagerOf(lib *library, pageID string, section, capacity int, sec *music.Section) *pagerState {
 	store := a.pagerStores(lib, pageID)
 	if store == nil {
 		return nil
@@ -165,9 +167,10 @@ func (a *app) pagerOf(lib *library, pageID string, section int, sec *music.Secti
 	if ps == nil {
 		ps = &pagerState{}
 		ps.seed(sec)
-		ps.offSig = ui.NewSignal(ps.off)
 		store[section] = ps
 	}
+	// 外层按窗口宽度计算列数并更新列表，虚拟行只取这一轮的宽度。
+	ps.reflow(ui.Untrack(a.pageWidth), capacity)
 	return ps
 }
 
@@ -230,13 +233,13 @@ func (a *app) askPager(lib *library, pageID string, section int, ps *pagerState,
 }
 
 // cardPager shows a section's cards a page at a time.
-func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.Section) {
+func (a *app) cardPager(pageID string, section, cols, capacity int, rowHeight float32, sec *music.Section) {
 	lib := a.library
-	ps := a.pagerOf(lib, pageID, section, sec)
+	ps := a.pagerOf(lib, pageID, section, capacity, sec)
 	if ps == nil {
 		return
 	}
-	n, width := ps.count(), a.pageWidth()
+	n, width := ps.count(), ps.width
 	pages := ps.pages(capacity)
 	// What comes after the last page is asked for as it shows, so turning to
 	// it finds the cards there.
@@ -256,7 +259,7 @@ func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.S
 	})
 	box.Children(func() {
 		row := ui.Row().Key(pagerRowKey{pageID, section}).Style(s.Width(float32(pages)*width), s.NoShrink(true))
-		if ps.capacity > 0 {
+		if rowHeight > 0 {
 			row.Style(s.Align(s.Start)) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
 		}
 		offset := ps.offSig
@@ -277,9 +280,9 @@ func (a *app) cardPager(pageID string, section, cols, capacity int, sec *music.S
 		})
 		row.Children(func() {
 			var tracks []s.Track
-			if ps.capacity > 0 {
+			if rowHeight > 0 {
 				for range (min(capacity, n) + cols - 1) / cols {
-					tracks = append(tracks, s.Fixed(modeRowHeight(width, cols)))
+					tracks = append(tracks, s.Fixed(rowHeight))
 				}
 			}
 			for p := range pages {
@@ -331,11 +334,11 @@ type pagerRowKey struct {
 // of them, beside the section's title.
 func (a *app) pagerControls(pageID string, section, capacity int, sec *music.Section) {
 	lib := a.library
-	ps := a.pagerOf(lib, pageID, section, sec)
+	ps := a.pagerOf(lib, pageID, section, capacity, sec)
 	if ps == nil {
 		return
 	}
-	width := a.pageWidth()
+	width := ps.width
 	pages := ps.pages(capacity)
 	// More cards may come, so the last page is still a page to turn to.
 	more := ps.next != "" || ps.loading || ps.err != ""
