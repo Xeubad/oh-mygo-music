@@ -193,6 +193,44 @@ func TestBilibiliTagNeedsKeyCode(t *testing.T) {
 	}
 }
 
+// 标签框重绘曾清掉两次脚本调用之间的输入，已选标签也不能因重填而重复。
+func TestBilibiliTagsDuringRedraw(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<body>
+<div>基本设置</div><div>标签</div><div id="selected"><div>音乐</div></div>
+<input placeholder="按回车键Enter创建标签"><div>还可以添加9个标签</div>
+<div>推荐标签：</div><div>歌词视频</div><input hidden placeholder="按回车键Enter创建标签">
+<script>
+	const input = document.querySelector('input');
+	input.oninput = () => queueMicrotask(() => { input.value = ''; });
+	input.onkeydown = event => {
+		if (event.keyCode !== 13 || !input.value) return;
+		const chip = document.createElement('div');
+		chip.textContent = input.value;
+		document.getElementById('selected').appendChild(chip);
+		input.value = '';
+	};
+	window.ready = true;
+</script></body>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"音乐", "歌词视频", "律动视频", "音乐可视化"} {
+		if err := addBilibiliTag(ctx, w, tag); err != nil {
+			t.Fatalf("add %q: %v", tag, err)
+		}
+	}
+	if v, err := w.Page().Eval(`document.getElementById('selected').innerText`); err != nil || v != "音乐\n歌词视频\n律动视频\n音乐可视化" {
+		t.Fatalf("selected tags = %v, %v", v, err)
+	}
+}
+
 // 创作声明是公开投稿的必填项，自绘下拉必须先点开再选；选项不在时不能当成已选。
 func TestBilibiliStatementIsSelected(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" {

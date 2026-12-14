@@ -91,12 +91,12 @@ func submitBilibili(ctx context.Context, w *mygo.Window, post BilibiliPost, acti
 	if post.Tag != "" {
 		post.Tags = append([]string{post.Tag}, post.Tags...)
 	}
-	for _, tag := range post.Tags {
+	for i, tag := range post.Tags {
 		if tag == "" {
 			continue
 		}
 		if err := addBilibiliTag(ctx, w, tag); err != nil {
-			return err
+			return fmt.Errorf("upload: bilibili tag %d: %w", i+1, err)
 		}
 	}
 	if err := selectBilibiliMusic(ctx, w); err != nil {
@@ -315,10 +315,7 @@ func bilibiliButtonJS(post BilibiliPost, action string, click bool) string {
 			if (field('.statement-main .bcc-select-input-inner')?.value.trim() !== %s) return 'statement';
 		}
 		if (field('.video-human-type .select-controller')?.innerText.trim() !== '音乐') return 'category';
-		// 推荐区也会展示同名标签，只有已选区的标签能证明回车生效。
-		const start = lines.indexOf('标签', settings);
-		const end = lines.findIndex((s, i) => i > start && /^(还可以添加|推荐标签|参与话题|简介$)/.test(s));
-		const selected = start >= 0 && end > start ? lines.slice(start + 1, end) : [];
+		const selected = `+bilibiliSelectedTagsJS+`;
 		if ((%s || []).some(tag => tag && !selected.includes(tag))) return 'tags';
 		if (!%t) return true;
 		const rect = el.getBoundingClientRect();
@@ -375,51 +372,57 @@ func jsString(s string) string {
 	return string(b)
 }
 
-// 标签框只认带 keyCode 的回车；事件被吞时重填一次，以已选区真的出现该标签为准。
+// 填写和提交前都只认已选区，推荐区可能有同名标签。
+const bilibiliSelectedTagsJS = `(() => {
+	const lines = document.body.innerText.split('\n').map(s => s.trim());
+	const settings = lines.indexOf('基本设置');
+	const start = settings < 0 ? -1 : lines.indexOf('标签', settings);
+	const end = lines.findIndex((s, i) => i > start && /^(还可以添加|推荐标签|参与话题|简介$)/.test(s));
+	return start >= 0 && end > start ? lines.slice(start + 1, end) : [];
+})()`
+
 func addBilibiliTag(ctx context.Context, w *mygo.Window, tag string) error {
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := fillPostField(ctx, w, bilibiliTag, tag); err != nil {
-			return fmt.Errorf("upload: bilibili tag: %w", err)
+	chosen := bilibiliSelectedTagsJS + `.includes(` + jsString(tag) + `)`
+	// 写入和回车放在同一次脚本里，避免页面在两次调用之间重绘并清空输入框。
+	enter := guardedPageJS(fmt.Sprintf(`(() => {
+		if (%s) return true;
+		const el = field(%s), tag = %s;
+		if (!el || el.disabled || el.readOnly) return false;
+		el.focus();
+		setInput(el, tag);
+		if (!visible(el) || el.value !== tag) return false;
+		const init = {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true};
+		for (const type of ['keydown', 'keypress', 'keyup']) {
+			const event = new KeyboardEvent(type, init);
+			Object.defineProperty(event, 'keyCode', {get: () => 13});
+			Object.defineProperty(event, 'which', {get: () => 13});
+			el.dispatchEvent(event);
 		}
-		v, err := w.Page().EvalContext(ctx, guardedPageJS(fmt.Sprintf(`(() => {
-			const el = field(%s);
-			if (!el || el.value !== %s) return 'tags';
-			const init = {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true};
-			for (const type of ['keydown', 'keypress', 'keyup']) {
-				const event = new KeyboardEvent(type, init);
-				Object.defineProperty(event, 'keyCode', {get: () => 13});
-				Object.defineProperty(event, 'which', {get: () => 13});
-				el.dispatchEvent(event);
-			}
-			return true;
-		})()`, jsString(bilibiliTag), jsString(tag))))
+		return true;
+	})()`, chosen, jsString(bilibiliTag), jsString(tag)))
+	for attempt := 0; attempt < 2; attempt++ {
+		v, err := w.Page().EvalContext(ctx, enter)
 		if err != nil {
 			return err
 		}
 		if err := pageProblem(v); err != nil {
 			return err
 		}
-		if v != true {
-			return FormTags
+		if v == true {
+			err = waitJS(ctx, w, guardedPageJS(chosen), 5*time.Second)
+			if err == nil {
+				return nil
+			}
+		} else if attempt == 0 {
+			// 重绘时输入框可能短暂缺失或重叠。轮询只读页面，不重复发回车。
+			ready := guardedPageJS(chosen + ` || !!field(` + jsString(bilibiliTag+`:enabled:not([readonly])`) + `)`)
+			err = waitJS(ctx, w, ready, 3*time.Second)
 		}
-		if err := waitJS(ctx, w, bilibiliTagChosenJS(tag), 5*time.Second); err == nil {
-			return nil
-		} else if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		if err != nil && (!errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil) {
 			return err
 		}
 	}
 	return FormTags
-}
-
-// bilibiliTagChosenJS 只看标签区的已选项；推荐区会出现同名标签，不能算数。
-func bilibiliTagChosenJS(tag string) string {
-	return guardedPageJS(fmt.Sprintf(`(() => {
-		const lines = (document.body.innerText || '').split('\n').map(s => s.trim());
-		const start = lines.indexOf('标签', lines.indexOf('基本设置'));
-		const end = lines.findIndex((s, i) => i > start && /^(还可以添加|推荐标签|参与话题|简介$)/.test(s));
-		const selected = start >= 0 && end > start ? lines.slice(start + 1, end) : [];
-		return selected.includes(%s);
-	})()`, jsString(tag)))
 }
 
 const bilibiliStatement = "内容无需标注"

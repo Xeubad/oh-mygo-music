@@ -125,6 +125,11 @@ func guardedPageJS(expr string) string {
 			const matches = [...document.querySelectorAll(selector)].filter(visible);
 			return matches.length === 1 ? matches[0] : null;
 		};
+		const setInput = (el, text) => {
+			const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+			Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
+			el.dispatchEvent(new Event('input', {bubbles:true}));
+		};
 		const checkDescription = (selector, text) => {
 			if (!text) return true;
 			const el = field(selector);
@@ -180,9 +185,7 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 			if (!document.execCommand('insertText', false, text)) return 'description-input';
 			return checkDescription(selector, text);
 		}
-		const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-		Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
-		el.dispatchEvent(new Event('input', {bubbles:true}));
+		setInput(el, text);
 		// B 站标题只触发 input 时会保留原文件名，需在焦点内提交 change。
 		if (%t) {
 			el.focus();
@@ -201,8 +204,6 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 	switch selector {
 	case bilibiliTitle, douyinTitle:
 		return FormTitle
-	case bilibiliTag:
-		return FormTags
 	case bilibiliDescription, douyinDescription:
 		if v == "missing" {
 			return FormDescriptionEditor
