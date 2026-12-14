@@ -93,7 +93,8 @@ func TestFoliaStageFrames(t *testing.T) {
 	i18n.SetLanguage(i18n.Chinese)
 	t.Cleanup(func() { i18n.SetLanguage(previous) })
 	a, _ := stagePreviewSong()
-	a.storeStagePalette(a.stageSong(a.pl.Current()), songStagePalette{Version: 1, Colors: testStagePalette})
+	original := songStagePalette{Version: 1, Colors: testStagePalette}
+	a.storeStagePalette(a.stageSong(a.pl.Current()), original)
 	a.pl.Seek(15900 * time.Millisecond)
 	tt := ui.NewTesterWith(a.view, 1200, 800, ui.TesterOptions{Dark: true})
 	tt.MoveTo(ui.Point{X: 580, Y: 200})
@@ -133,7 +134,10 @@ func TestFoliaStageFrames(t *testing.T) {
 	if err := tt.Click(T("Use Cover Colors")); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(0, ui.KeyEscape)
+	// 配色现在先进入试用，Esc 会丢弃，必须从面板应用后再核对本曲。
+	if err := tt.Click(T("Apply to this song")); err != nil {
+		t.Fatal(err)
+	}
 	track := a.pl.Current()
 	track.Album.ImageURL = "preview-cover"
 	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(35, 117, 133), s.RGB(206, 125, 81)))
@@ -144,8 +148,8 @@ func TestFoliaStageFrames(t *testing.T) {
 	}
 	tt.Frame()
 	saveFrame(t, dir, "folio-cadenza-cover.png", tt.Image())
-	entry.Cover = false
-	a.storeStagePalette(song, entry)
+	// 同时恢复未锁定的样式，否则下面切换全局样式会一直拍到心象。
+	a.storeStagePalette(song, original)
 	for _, size := range [][2]int{{900, 640}, {1200, 800}, {1750, 1160}} {
 		tt.Resize(float32(size[0]), float32(size[1]))
 		for _, scale := range []float32{1, 1.25, 1.5} {

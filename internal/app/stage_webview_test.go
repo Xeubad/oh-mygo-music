@@ -408,9 +408,25 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = err
 							return
 						}
-						driver.Frame()
-						if a.npPane.Peek() != paneComments || a.npWindowTheme != mygo.ThemeDark {
-							result = fmt.Errorf("quiet comment did not switch to comments and restore dark title bar")
+						// 间奏热评打开右栏，只有真正切到歌词页才卸载网页并恢复深色标题栏。
+						settled(driver)
+						if a.npPane.Peek() != paneStage || a.npDrawer.Peek() != paneComments || !a.webStageVisible() {
+							result = fmt.Errorf("quiet comment did not open the comments drawer on the stage")
+							return
+						}
+						a.pl.Seek(8 * time.Second)
+						settled(driver)
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) != a.stageWeb.view || driver.WebViewAt(ui.Point{X: 1050, Y: 200}) != nil {
+							result = fmt.Errorf("stage webpage input overlapped the comments drawer")
+							return
+						}
+						if result = driver.Click("Lyrics"); result != nil {
+							return
+						}
+						settled(driver)
+						if a.npPane.Peek() != paneLyrics || a.npDrawer.Peek() != 0 || a.npWindowTheme != mygo.ThemeDark {
+							result = fmt.Errorf("switching to lyrics did not dismiss comments and restore the dark title bar")
+							return
 						}
 						if a.stageWeb.open || a.stageWeb.view != nil {
 							result = fmt.Errorf("stage webpage remained after leaving the stage")
