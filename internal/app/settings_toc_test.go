@@ -12,6 +12,44 @@ import (
 	"mygo-music/internal/plugin"
 )
 
+// 设置分类和其他音源的详情都能直接回当前首页，后退仍可回到原页面。
+func TestSettingsHomeNavigation(t *testing.T) {
+	a, tracks := navigationApp()
+	_, other := addOther(a)
+	a.pl.Cue(tracks[:3])
+	a.pl.Hold(37 * time.Second)
+	a.openSettings()
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetTitleBar(ui.TitleBar{Height: buttonsHeight, Right: 138})
+	settled(tt)
+	// 顶栏新增入口后，搜索框在窄窗也要避开系统窗口按钮。
+	if box, ok := tt.Find(T("Search Settings")); !ok || box.X+box.W > 880-138 {
+		t.Fatalf("settings search outside usable title bar: %+v", box)
+	}
+	checkHome := func() {
+		t.Helper()
+		settled(tt)
+		page := a.route
+		clickShortcut(t, tt, T("Back to Home"))
+		settled(tt)
+		if a.route != (route{page: pageHome, src: "fake"}) || a.library == other {
+			t.Fatalf("home from %+v opened %+v", page, a.route)
+		}
+		clickShortcut(t, tt, T("Back"))
+		settled(tt)
+		if a.route != page {
+			t.Fatalf("back opened %+v, want %+v", a.route, page)
+		}
+	}
+	clickShortcut(t, tt, T("AI and Online Sharing"))
+	checkHome()
+	a.openPluginDetails(other)
+	checkHome()
+	if !a.pl.Playing() || a.pl.Position() != 37*time.Second || len(a.pl.Queue()) != 3 || a.pl.Current().ID != tracks[0].ID {
+		t.Fatal("returning home interrupted playback")
+	}
+}
+
 // 设置分类走主窗口历史，详情返回时恢复搜索与滚动位置，继续输入不会失焦。
 func TestSettingsRoutesRestoreSearchAndPosition(t *testing.T) {
 	a := newTestApp()

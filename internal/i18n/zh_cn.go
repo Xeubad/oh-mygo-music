@@ -744,6 +744,7 @@ var zhCN = map[string]string{
 	"Artist":                             "歌手",
 	"Artists":                            "歌手",
 	"Back":                               "返回",
+	"Back to Home":                       "返回首页",
 	"Bring All to Front":                 "前置全部窗口",
 	"Buffering…":                         "正在缓冲…",
 	"Cache":                              "缓存",

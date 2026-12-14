@@ -256,10 +256,11 @@ func (a *app) settingsLayout(p palette, body func()) {
 			})
 		})
 		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Background(p.bg)).Children(func() {
-			ui.Row().Style(mygostyle.Height(topBar()), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(func() float32 { return max(20, c.TitleBar().Get().Right) }), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
+			ui.Row().Style(mygostyle.Height(topBar()), mygostyle.NoShrink(true), mygostyle.PaddingLeft(20), mygostyle.PaddingRight(func() float32 { return max(20, c.TitleBar().Get().Right+8) }), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center)).DragWindow().Children(func() {
 				iconButton(iconBack, 16, p.muted, T("Back")).Key("settings-back").Disabled(len(a.history) == 0).OnClick(a.back)
 				iconButton(iconForward, 16, p.muted, T("Forward")).Key("settings-forward").Disabled(len(a.forward) == 0).OnClick(a.goForward)
-				ui.Box().Style(mygostyle.Width(354), mygostyle.MaxWidth(mygostyle.Percent(75))).Children(func() { a.settingsSearch(p) })
+				a.navItem(iconHome, T("Back to Home"), route{page: pageHome})
+				ui.Box().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.MaxWidth(354)).Children(func() { a.settingsSearch(p) })
 			})
 			body()
 		})
