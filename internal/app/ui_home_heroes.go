@@ -1,0 +1,150 @@
+package app
+
+import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
+	"mygo-music/internal/local"
+	"mygo-music/internal/music"
+)
+
+func (a *app) homeHeroes(w, scale float32, feature *music.Section, lists []music.Playlist, recent []music.Track, tr *music.Track) {
+	p, lib := a.pal, a.library
+	// 本地源的最近播放与个人历史共用一个入口。
+	if lib.id == local.ID && feature != nil && feature.MorePage == "" && len(recent) > 0 {
+		feature = nil
+	}
+	large := ui.Current().Size().Get().Height >= 840 && len(lib.stations) > 0
+	ui.Row().Style(s.Height(36+22*scale), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 6, 0)).Children(func() {
+		ui.Text(greeting(ui.Current().Now())).Style(s.FontSize(23+8*scale), s.FontWeight(700), s.SingleLine(true))
+		name := lib.name()
+		if lib.account != nil && lib.account.Name != "" {
+			name = lib.account.Name
+		}
+		ui.Text(name).Style(s.FontSize(15), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
+		if !large && len(lib.stations) > 0 {
+			st := &lib.stations[0]
+			pillButton(iconWaveform, st.Name, p.subtle, p.text).Style(s.Height(29), s.MaxWidth(150)).OnClick(func() { a.playStation(lib, st) })
+		}
+		if feature != nil {
+			pillButton(iconWall, T("Browse as Wall"), p.subtle, p.text).Style(s.Height(29)).OnClick(func() { a.browseWall(feature.Title, feature.Tracks) })
+		}
+		if lib.signedOut() {
+			pillButton(iconUser, T("Sign In"), p.text, p.bg).Style(s.Height(29)).OnClick(func() { a.promptSignIn(lib) })
+		} else if lib.id == local.ID {
+			pillButton(iconFolder, T("Add Local Music"), p.subtle, p.text).Label(T("Add a Music Folder")).Style(s.Height(29)).OnClick(a.addMusicFolder)
+		}
+	})
+	h := 108 + 66*scale
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		switch {
+		case feature != nil:
+			songs := feature.Tracks
+			ours := ui.NewMemo(func() bool { a.ps.queueRev.Get(); a.ps.track.Get(); same, _ := a.dailyPlaying(songs); return same })
+			playing := ui.NewMemo(func() bool { return ours.Get() && a.ps.playing.Get() })
+			a.homePick(feature.Title, dailyArtists(songs), homeCovers(songs), h, w, func() {
+				if feature.MorePage != "" {
+					a.open(route{page: pageBrowse, id: feature.MorePage})
+				} else {
+					a.open(route{page: pageSection, query: "0"})
+				}
+			}, func() {
+				if !songs[firstPlayable(songs)].Unavailable {
+					a.dailyPlayButton(feature.Title, songs, ours, playing)
+				}
+			})
+		case len(lists) > 0:
+			var covers []string
+			for _, pl := range lists {
+				covers = addHomeCover(covers, pl.ImageURL)
+			}
+			a.homePick(T("Your Playlists"), T("Play")+" · "+lists[0].Name, covers, h, w, func() { a.open(route{page: pagePlaylists}) }, func() {
+				pillButton(iconPlay, T("Play"), p.text, p.bg).Style(s.Height(32)).OnClick(func() { a.loadPlaylist(lib, lists[0].ID, true) })
+			})
+		case lib.home != nil && len(lib.home.Sections) > 0:
+			sec := lib.home.Sections[0]
+			if len(sec.Albums) > 0 && sec.MorePage != "" {
+				var urls []string
+				for _, al := range sec.Albums {
+					urls = addHomeCover(urls, al.ImageURL)
+					if len(urls) == 3 {
+						break
+					}
+				}
+				open := func() { a.open(route{page: pageBrowse, src: lib.id, id: sec.MorePage}) }
+				a.homePick(sec.Title, lib.name(), urls, h, w, open, func() { pillButton(iconForward, T("See All"), p.text, p.bg).Style(s.Height(32)).OnClick(open) })
+			}
+		}
+		if tr != nil {
+			a.homePlayback(tr, h, w)
+		} else if len(recent) > 0 && (feature == nil || feature.Title != T("Recently Played")) {
+			start := firstPlayable(recent)
+			a.homePick(T("Recently Played"), recent[start].Name+" · "+i18n.Songs(len(recent)), homeCovers(recent), h, w, func() { a.open(route{page: pageRecent}) }, func() {
+				pillButton(iconPlay, T("Play"), p.text, p.bg).Label(T("Play") + " · " + T("Recently Played")).Disabled(recent[start].Unavailable).Style(s.Height(32)).OnClick(func() {
+					a.playQueueFromRoute(route{page: pageRecent, src: lib.id}, T("Recently Played"), recent, start)
+				})
+			})
+		}
+	})
+	if large {
+		ui.Row().Style(s.Gap(12), s.Margin(12, 0, 0, 0)).Children(func() {
+			for i := range min(3, len(lib.stations)) {
+				st := &lib.stations[i]
+				ui.ButtonBase().Key(st.ID).Label(st.Name).Style(s.Height(52), s.Grow(1), s.Basis(0), s.MaxWidth(w/3), s.MinWidth(0), s.Padding(0, 12), s.Align(s.Center), s.Gap(10), s.Background(p.subtle), s.Radius(10), s.Hover(s.Background(p.hover))).OnClick(func() { a.playStation(lib, st) }).Children(func() {
+					if st.ImageURL != "" {
+						a.cover(st.ImageURL, 96, 36, 6)
+					} else {
+						ui.Icon(iconWaveform).Style(s.Width(20), s.Height(20), s.TextColor(p.accent))
+					}
+					ui.Text(st.Name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+					ui.Icon(iconPlay).Style(s.Width(14), s.Height(14))
+				})
+			}
+		})
+	}
+	if feature != nil && len(lists)+len(recent) == 0 {
+		ui.Box().Style(s.Height(cardRowGap - 16))
+	}
+}
+
+func addHomeCover(urls []string, url string) []string {
+	if len(urls) < 3 && url != "" && !slices.Contains(urls, url) {
+		return append(urls, url)
+	}
+	return urls
+}
+
+func homeCovers(songs []music.Track) []string {
+	var urls []string
+	for _, song := range songs {
+		urls = addHomeCover(urls, song.Album.ImageURL)
+		if len(urls) == 3 {
+			break
+		}
+	}
+	return urls
+}
+
+func (a *app) homePick(title, sub string, urls []string, h, w float32, open, play func()) {
+	p := a.pal
+	ui.ButtonBase().Label(title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(h), s.Gap(8), s.Padding(0, 16), s.Background(p.subtle), s.Hover(s.Background(p.hover)), s.Radius(14), s.Align(s.Center)).OnClick(open).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start), s.Gap((h-90)/7)).Children(func() {
+			ui.Text(title).Style(s.FontSize(h/9+9), s.FontWeight(700), s.SingleLine(true))
+			ui.Text(sub).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
+			play()
+		})
+		size := min(h*.65, w*.122)
+		n := len(urls)
+		if n == 0 {
+			return
+		}
+		ui.Box().Style(s.Width(size*(1+.32*float32(n-1))), s.Height(size), s.NoShrink(true)).Children(func() {
+			for i := n - 1; i >= 0; i-- {
+				a.cover(urls[i], 160, size, 7).Style(s.Position(s.Absolute), s.Right(size*.32*float32(i)), s.Top(0), s.Rotate(-5*float32(i)), s.Shadow(s.BoxShadow{Y: 4, Blur: 10, Color: p.cardShade}))
+			}
+		})
+	})
+}

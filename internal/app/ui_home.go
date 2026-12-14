@@ -15,15 +15,45 @@ func (a *app) homePage() {
 	lib := a.library
 	top, bottom := a.insets()
 	w := a.pageWidth()
-	// 扣掉顶栏和底栏，在可用高度 430 到 630 之间调整两列，避免窗口放大后反而少显示两首。
 	h := ui.Current().Size().Get().Height - top - bottom - pageGap
-	scale := max(0, min(1, (h-430)/200))
+	scale := max(0, min(1, (h-420)/200))
+	lists, recent := a.homeLists(), a.listeningHistory()
+	var feature *music.Section
 	if lib.home != nil && len(lib.home.Sections) > 0 {
-		a.browseRows(lib.home, "", func() { a.homeOverview(w, scale) })
+		page := *lib.home
+		page.Sections = slices.Clone(page.Sections)
+		// 保留源分区下标供详情和翻页使用，主卡只从展示副本移走。
+		first := &page.Sections[0]
+		if len(first.Tracks) > 0 {
+			feature = &lib.home.Sections[0]
+			first.Tracks, first.Title, first.MorePage = nil, "", ""
+			if len(page.Sections) == 1 && len(browseLayout(&page, "", 1, 1)) == 0 {
+				page.Sections = append(page.Sections, music.Section{Tracks: feature.Tracks})
+			}
+		}
+		seen := make(map[string]bool)
+		for _, pl := range lists {
+			seen[pl.ID] = true
+		}
+		for i := range page.Sections {
+			sec := &page.Sections[i]
+			if len(sec.Playlists) == 0 {
+				continue
+			}
+			sec.Playlists = slices.DeleteFunc(slices.Clone(sec.Playlists), func(pl music.Playlist) bool {
+				duplicate := seen[pl.ID]
+				seen[pl.ID] = true
+				return duplicate
+			})
+			if len(sec.Playlists) == 0 && sec.MorePage == "" && len(browseLayout(&music.Browse{Sections: []music.Section{*sec}}, "", 1, 1)) == 1 {
+				sec.Title = ""
+			}
+		}
+		a.browseRows(&page, "", func() { a.homeOverview(w, scale, feature, lists, recent) })
 		return
 	}
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).ScrollbarInsets(s.Pad(top, 0, bottom, 0)).Children(func() {
-		a.homeOverview(w, scale)
+		a.homeOverview(w, scale, nil, lists, recent)
 		if lib.homeErr != "" {
 			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Text(lib.homeErr).Style(s.FontSize(13), s.TextColor(a.pal.muted), s.Shrink(1))
@@ -36,33 +66,39 @@ func (a *app) homePage() {
 	})
 }
 
-func (a *app) homeOverview(w, scale float32) {
-	lists, recent := slices.Concat(a.mine, a.saved), a.listeningHistory()
-	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
-		// 切换浏览音源不动底栏播放，首页只展示本平台的续播入口。
-		if tr != nil && (tr.Source == "" || tr.Source == a.id) {
-			a.continueListening(tr, scale)
-		} else if a.home != nil || len(lists)+len(recent) > 0 {
-			ui.Row().Style(s.Align(s.Center), s.Gap(16)).Children(func() {
-				pageTitle(a.name()).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-				if a.signedOut() {
-					pillButton(iconUser, T("Sign In"), a.pal.text, a.pal.bg).OnClick(func() { a.promptSignIn(a.library) })
-				} else if a.id == local.ID {
-					pillButton(iconFolder, T("Add Local Music"), a.pal.hover, a.pal.text).Label(T("Add a Music Folder")).OnClick(a.addMusicFolder)
+func (a *app) homeLists() []music.Playlist {
+	lists := make([]music.Playlist, 0, 6)
+	for _, group := range [][]music.Playlist{a.mine, a.saved} {
+		for _, pl := range group {
+			if !slices.ContainsFunc(lists, func(other music.Playlist) bool { return other.ID == pl.ID }) {
+				lists = append(lists, pl)
+				if len(lists) == 6 {
+					return lists
 				}
-			})
-		} else {
-			a.welcome(scale)
+			}
 		}
+	}
+	return lists
+}
+
+func (a *app) homeOverview(w, scale float32, feature *music.Section, lists []music.Playlist, recent []music.Track) {
+	ui.DynamicOn(a.ps.track.Get, func(tr *music.Track) {
+		if tr != nil && tr.Source != "" && tr.Source != a.id {
+			tr = nil
+		}
+		if tr == nil && a.home == nil && len(lists)+len(recent) == 0 {
+			a.welcome(scale)
+			return
+		}
+		a.homeHeroes(w, scale, feature, lists, recent, tr)
 	})
-	lists = lists[:min(6, len(lists))]
-	split := len(lists) > 0 && len(recent) > 0 && w >= 600
+	split := len(lists) > 0 && len(recent) > 0 && w >= 580
 	gap := min(44, w*0.045)
 	ui.Row().Style(s.Gap(gap), s.Align(s.Start)).Children(func() {
 		if len(lists) > 0 {
 			width, cols := w, 6
 			if split {
-				width, cols = min(w*0.455, 294+140*scale), 3
+				width, cols = min(w*0.455, 267+134*scale), 3
 			}
 			ui.Column().Style(s.Width(width), s.NoShrink(true)).Children(func() {
 				a.homeHeading(T("Your Playlists"), pagePlaylists, scale)
@@ -87,7 +123,7 @@ func (a *app) homeRecent(recent []music.Track, scale float32, split bool) {
 	if split {
 		cols, limit = 1, 6
 	}
-	h, cover := 41+15*scale, 32+10*scale
+	h, cover := 39+15*scale, 32+10*scale
 	// 只截短首页的展示，点歌后仍能顺着完整的最近播放列表听。
 	n := min(limit, len(recent))
 	ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(24), s.Height(float32((n+cols-1)/cols)*h)).Children(func() {
@@ -113,7 +149,7 @@ func (a *app) homeRecent(recent []music.Track, scale float32, split bool) {
 }
 
 func (a *app) homeHeading(title string, page pageKind, scale float32) {
-	h := 39 + 17*scale
+	h := 36 + 17*scale
 	ui.Row().Style(s.Height(h), s.Align(s.Center)).Children(func() {
 		ui.Text(title).Style(s.Grow(1), s.FontSize(18), s.FontWeight(600))
 		ui.ButtonBase().Label(title+" · "+T("See All")).Style(s.Height(30), s.Gap(4), s.Align(s.Center), s.TextColor(a.pal.faint), s.Hover(s.TextColor(a.pal.text))).OnClick(func() {
@@ -158,98 +194,6 @@ func (a *app) allPlaylistsPage() {
 	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(s.Grow(1), s.Padding(top+pageGap, pagePad, bottom+32, pagePad)).Children(func() {
 		a.heading(T("Your Playlists"), "")
 		a.playlistShelf(slices.Concat(a.mine, a.saved), a.columns(132), a.pageWidth())
-	})
-}
-
-func (a *app) continueListening(tr *music.Track, scale float32) {
-	p := a.pal
-	size, h := 132+76*scale, 142+90*scale
-	gap, font := 4+6*scale, 32+18*scale
-	compact := h < 194
-	out := size * 0.36
-	ui.Row().Key("resume").Style(s.Height(h), s.Align(s.Center), s.Gap(16), s.BorderWidth(0, 0, 1, 0), s.BorderColor(p.hairline)).Children(func() {
-		// 复用专辑封面的取色，只在唱片周围染色，进度变化不重新请求图片。
-		ui.DynamicOn(func() *artwork { return a.art.watch(sized(tr.Album.ImageURL, 600), false) }, func(art *artwork) {
-			if art == nil || art.failed {
-				return
-			}
-			tint := art.tint
-			ui.Box().Style(s.Position(s.Absolute), s.Top(-pageGap), s.Bottom(0), s.Right(0), s.Left(0)).PassThrough(true).Draw(func(q *ui.Painter, r ui.Rect) {
-				q.FillRadialGradient(r, ui.RadialGradient{Center: ui.Point{X: 1 - (size*0.8)/max(1, r.W), Y: 0.5}, Radius: size * 0.78, Stops: []ui.GradientStop{
-					{Color: tint.Alpha(0.4), At: 0.45}, {Color: tint.Alpha(0), At: 1},
-				}}, 0)
-			})
-		})
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(gap)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Height(24)).Children(func() {
-				ui.Icon(iconWaveform).Style(s.Width(15), s.Height(15), s.TextColor(func() s.Color {
-					if a.ps.playing.Get() {
-						return p.accent
-					}
-					return p.muted
-				}))
-				ui.Text(func() string {
-					if a.ps.playing.Get() {
-						return T("Now Playing")
-					}
-					return T("Continue Listening")
-				}).Style(s.FontSize(12.5), s.TextColor(p.muted), s.NoShrink(true))
-				ui.DynamicOn(func() *playSource { a.ps.queueRev.Get(); return a.playSource }, func(src *playSource) {
-					if src != nil && src.title != "" {
-						a.sourceLink(p.muted, false, false)
-					} else if lib := a.libOf(tr.Source); lib != nil {
-						ui.Text(lib.name()).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Shrink(1))
-					}
-				})
-				if compact {
-					a.homeNext()
-				}
-			})
-			name, version := playbackTitle(tr.Name)
-			if len([]rune(name)) > 10 {
-				font *= 0.78
-			}
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Tooltip(tr.Name).Children(func() {
-				ui.Text(name).Style(s.Font(titleFont), s.FontSize(font), s.LineHeight(1.12), s.FontWeight(600), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
-				if version != "" {
-					ui.Text(version).Style(s.FontSize(12), s.Padding(2, 5), s.Background(p.hover), s.Radius(4), s.SingleLine(true), s.MaxWidth(84))
-				}
-			})
-			a.artistLinks(tr, p.muted, p.text, true).Style(s.FontSize(14), s.SingleLine(true))
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.DynamicOn(a.ps.playing.Get, func(playing bool) {
-					icon, text := iconPlay, T("Resume")
-					if playing {
-						icon, text = iconPause, T("Pause")
-					}
-					b := pillButton(icon, text, p.text, p.bg).Label(text).Style(s.Padding(0, 12), s.Height(34)).OnClick(a.pl.TogglePlay)
-					b.Children(func() {
-						ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(s.FontSize(12), s.FontFeatures("tnum"))
-					})
-				})
-				open := func(icon *ui.SVG, text string, pane int) {
-					pillButton(icon, text, s.Transparent, p.muted).Label(text).Style(s.Padding(0, 8), s.Height(32)).OnClick(func() {
-						a.choosePane(pane)
-						a.nowPlaying.Set(true)
-					})
-				}
-				if tr.ShowID == "" || a.trackLib(tr).can("lyrics") {
-					open(iconMic, T("Lyrics"), paneLyrics)
-				}
-				if tr.ShowID == "" {
-					open(iconWaveform, T("Stage"), paneStage)
-				}
-			})
-			if !compact {
-				ui.Row().Style(s.Height(24)).Children(a.homeNext)
-			}
-		})
-		ui.ButtonBase().Label(T("Open Now Playing")+" · "+tr.Name).Style(s.Width(size+out), s.Height(size), s.Margin(0, size*0.22, 0, 0), s.NoShrink(true), s.Justify(s.Start)).OnClick(func() {
-			a.nowPlaying.Set(true)
-		}).Children(func() {
-			sleeveRecord(size, out)
-			a.cover(tr.Album.ImageURL, 600, size, 8).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Shadow(s.BoxShadow{Y: 5, Blur: 14, Color: p.cardShade}))
-		})
 	})
 }
 
