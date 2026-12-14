@@ -32,6 +32,8 @@ jobs:
       - name: Test share server
         working-directory: share-server
         run: go test -count=1 ./...
+      - name: Patch mygo
+        run: bash tools/mygo-screencast/patch.sh
       - name: Verify desktop protocol against the Docker service
         run: sh share-server/scripts/check-desktop.sh
 

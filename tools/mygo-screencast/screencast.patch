@@ -104,11 +104,13 @@
  	// schemes are the custom scheme responses whose handlers run, which
  	// end when the page's webview closes (webview.go).
  	schemes map[*schemeResponse]struct{}
-@@ -915,6 +919,7 @@
+@@ -1137,8 +1141,9 @@
  	if w.closed {
  		return
  	}
 +	w.StopScreencast()
+ 	// Also while Windows destroys it with its owner.
+ 	w.destroying = true
  	w.closeWebViews()
  	w.closed = true
  	if w.opts.Modal && w.parent != nil && !w.parent.closed {
@@ -383,3 +385,30 @@
  	cdpEventArgsGetParameterObjectAsJSON = 3  // ICoreWebView2DevToolsProtocolEventReceivedEventArgs
  )
  
+
+--- a/ui/runtime.go
++++ b/ui/runtime.go
+@@ -13,6 +13,10 @@
+ 	"github.com/egoist/mygo/internal/text"
+ 	"github.com/egoist/mygo/transfer"
+ )
++
++// AnimationFrameRate caps how many frames a second a view that animates
++// (Context.AnimationFrame) is rebuilt. Zero draws at the display's rate.
++var AnimationFrameRate float32
+ 
+ // host is where a runtime's frames go: a window's surface, or memory for
+ // headless rendering and tests.
+@@ -1099,7 +1103,11 @@
+ 	case moving && rt.host.occluded():
+ 		rt.held = true
+ 	case rt.animating:
+-		rt.pace(0)
++		if AnimationFrameRate > 0 {
++			rt.pace(AnimationFrameRate)
++		} else {
++			rt.pace(0)
++		}
+ 		rt.askBuild()
+ 	case rt.repainting:
+ 		rt.redraw = true

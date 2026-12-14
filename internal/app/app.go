@@ -504,6 +504,10 @@ func (a *app) closeSources() {
 
 // Run runs the app until it quits.
 func Run() error {
+	// 视图动画的整棵视图重建一帧要 20–40ms，而 120Hz ProMotion 屏默认按显示器刷新率每 8.3ms
+	// 要一帧，帧永远赶不上刷新，动画越跑越卡。把视图动画限到 60 帧（16.7ms 预算），
+	// 帧与帧的节奏稳定下来（mygo 的 AnimationFrameRate，见 tools/mygo-screencast/screencast.patch）。
+	ui.AnimationFrameRate = 60
 	// 日志先于一切：后面任何一步崩了，现场都还在日志里。
 	logPath, closeLogs := setupLogs()
 	defer closeLogs()
