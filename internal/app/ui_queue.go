@@ -200,9 +200,13 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 		})
 		return
 	}
-	list := ui.List(order, pl.QueueEntryID, func(index int, item ui.ListRow) {
-		playingRow := item.Index() == at
+	current := uint64(0)
+	if at >= 0 && at < len(order) {
+		current = pl.QueueEntryID(order[at])
+	}
+	list := ui.List(order, pl.QueueEntryID, func(index int, _ ui.ListRow) {
 		entryID := pl.QueueEntryID(index)
+		playingRow := entryID == current
 		track := pl.Queue()[index]
 		row := ui.Row().Key(entryID).Style(s.Height(58), s.Padding(0, 8, 0, 8), s.Gap(6), s.Radius(9), s.Align(s.Center)).
 			ContextMenu(a.songItems(&track, ""))
@@ -237,10 +241,6 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 	})
 	list.Key("queue").
 		Style(s.Grow(1), s.MinHeight(0), s.Padding(4, 0, 12, 0), s.Gap(2))
-	current := uint64(0)
-	if at >= 0 && at < len(order) {
-		current = pl.QueueEntryID(order[at])
-	}
 	if state.current == 0 {
 		state.following = true
 		list.ScrollTo(max(at, 0), s.Start)

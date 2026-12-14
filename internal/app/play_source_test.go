@@ -142,3 +142,40 @@ func TestPlayTrackFromCollectionUndo(t *testing.T) {
 		}
 	}
 }
+
+// 缩放后专辑和喜欢列表曾沿用旧按钮宽度，切回大窗再缩小时仍须能随机播放当前列表。
+func TestCollectionActionsResize(t *testing.T) {
+	for _, page := range []pageKind{pagePlaylist, pageAlbum, pageLiked} {
+		a := editTestApp()
+		tracks := sourced(song("one", "Red"), song("two", "Blue"))
+		switch page {
+		case pagePlaylist:
+			a.playlists["10"].Tracks = tracks
+		case pageAlbum:
+			a.route = route{page: pageAlbum, src: a.id, id: "20"}
+			a.albums["20"] = &albumData{album: &music.AlbumPage{Album: music.Album{ID: "20", Name: "Colors"}, Tracks: tracks}}
+		case pageLiked:
+			a.route = route{page: pageLiked, src: a.id}
+			a.likedList, a.likedPaged.loaded = tracks, true
+		}
+		tt := ui.NewTester(a.view, 880, 580)
+		width := func(w, h float32) float32 {
+			tt.Resize(w, h)
+			settled(tt)
+			button, ok := tt.Find(T("Shuffle"))
+			if !ok {
+				t.Fatalf("page %v: missing shuffle", page)
+			}
+			return button.W
+		}
+		small := width(880, 580)
+		if wide := width(1180, 780); wide <= small || width(880, 580) != small {
+			t.Errorf("page %v: shuffle didn't reflow, widths %.0f and %.0f", page, small, wide)
+			continue
+		}
+		clickShortcut(t, tt, T("Shuffle"))
+		if cur := a.pl.Current(); cur == nil || !a.pl.Shuffle() || len(a.pl.Queue()) != len(tracks) || cur.ID != "one" && cur.ID != "two" {
+			t.Fatalf("page %v: wrong shuffle target %+v", page, cur)
+		}
+	}
+}

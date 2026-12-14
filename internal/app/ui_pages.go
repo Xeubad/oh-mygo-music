@@ -255,43 +255,42 @@ func (a *app) playlistHeader(pl *music.Playlist, tracks []music.Track) {
 			meta = append(meta, formatListenDuration(total.Milliseconds()))
 		}
 	}
-	ui.DynamicOn(compactCollection, func(compact bool) {
-		size, gap := playlistCoverLayout(compact)
-		title := float32(34)
-		if compact {
-			title = 25
-		}
-		ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(0, 12, gap, 12)).Children(func() {
-			a.cover(pl.ImageURL, 400, size, 8).Style(style.NoShrink(true), style.Shadow(style.BoxShadow{Y: 5, Blur: 14, Spread: -4, Color: p.cardShade}))
-			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(4)).Children(func() {
-				ui.Text(pl.Name).Style(style.Font(titleFont), style.FontSize(title), style.FontWeight(600), style.LetterSpacing(-0.5), style.SingleLine(true)).Tooltip(pl.Name)
-				info := strings.Join(meta, " · ")
-				ui.Text(info).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(info)
-				if d := strings.TrimSpace(pl.Description); d != "" && !compact {
-					ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(d)
+	compact := ui.Untrack(compactCollection)
+	size, gap := playlistCoverLayout(compact)
+	title := float32(34)
+	if compact {
+		title = 25
+	}
+	ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Padding(0, 12, gap, 12)).Children(func() {
+		a.cover(pl.ImageURL, 400, size, 8).Style(style.NoShrink(true), style.Shadow(style.BoxShadow{Y: 5, Blur: 14, Spread: -4, Color: p.cardShade}))
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Text(pl.Name).Style(style.Font(titleFont), style.FontSize(title), style.FontWeight(600), style.LetterSpacing(-0.5), style.SingleLine(true)).Tooltip(pl.Name)
+			info := strings.Join(meta, " · ")
+			ui.Text(info).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(info)
+			if d := strings.TrimSpace(pl.Description); d != "" && !compact {
+				ui.Text(strings.ReplaceAll(d, "\n", " ")).Style(style.FontSize(12.5), style.TextColor(p.muted), style.SingleLine(true)).Tooltip(d)
+			}
+		})
+		ui.Row().Style(style.Gap(5), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			a.playButtons(tracks)
+			a.resourceCommentsButton("playlist", pl.ID, pl.Name)
+			if a.savable(pl) {
+				icon, label := iconPlus, TC("Save", "library")
+				if a.isSaved(pl) {
+					icon, label = iconCheck, T("Saved")
 				}
-			})
-			ui.Row().Style(style.Gap(5), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-				a.playButtons(tracks)
-				a.resourceCommentsButton("playlist", pl.ID, pl.Name)
-				if a.savable(pl) {
-					icon, label := iconPlus, TC("Save", "library")
-					if a.isSaved(pl) {
-						icon, label = iconCheck, T("Saved")
-					}
-					a.collectionAction(icon, label).Key("save").OnClick(func() { a.toggleSaved(*pl) })
-				}
-				if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
-					iconButton(iconMore, 18, p.muted, T("More")).Key("more").Menu(func(m *ui.Menu) { a.playlistMenu(m, mine) })
-				}
-			})
+				a.collectionAction(icon, label).Key("save").OnClick(func() { a.toggleSaved(*pl) })
+			}
+			if mine := a.editable(pl.ID); mine != nil && (a.can("renamePlaylist") || a.can("deletePlaylist")) {
+				iconButton(iconMore, 18, p.muted, T("More")).Key("more").Menu(func(m *ui.Menu) { a.playlistMenu(m, mine) })
+			}
 		})
 	})
 }
 
 func (a *app) collectionAction(icon *ui.SVG, label string) ui.Element {
 	p := a.pal
-	if a.route.orderedCollection() && compactCollection() {
+	if a.route.orderedCollection() && ui.Untrack(compactCollection) {
 		return iconButton(icon, 16, p.text, label).Tooltip(label)
 	}
 	return pillButton(icon, label, style.Transparent, p.muted).Style(style.Padding(0, 10))
@@ -594,10 +593,16 @@ func (a *app) trackRowsIn(fixed bool, tracks []music.Track, covers bool, header 
 		keys[1+len(tracks)+i] = i
 	}
 	list := ui.List(keys, func(key any) any { return key }, func(_ any, row ui.ListRow) {
-		i := row.Index()
+		// 曲目和行键由同一次筛选生成，刷新时整个列表一起换。
+		i := ui.Untrack(row.Index)
 		if i == 0 {
 			ui.Column().Children(func() {
-				header()
+				// 歌单、专辑和喜欢列表共用的操作栏只在跨过紧凑布局边界时重建。
+				if a.route.orderedCollection() {
+					ui.DynamicOn(compactCollection, func(bool) { header() })
+				} else {
+					header()
+				}
 				if a.trackSelectActive() {
 					a.trackSelectionBar(tracks)
 				}
