@@ -1,6 +1,6 @@
 --- a/window.go
 +++ b/window.go
-@@ -2331,3 +2331,82 @@
+@@ -2692,3 +2692,88 @@
  		}
  	}
  }
@@ -16,19 +16,22 @@
 +// thread and must return quickly, and frames arrive faster than the page's
 +// refresh rate allows for. Call StopScreencast to end it.
 +func (w *Window) StartScreencast(quality, maxWidth, maxHeight int, cb func([]byte)) error {
-+	s, ok := w.native.(windowScreencaster)
-+	if !ok {
-+		return errors.New("mygo: screencast is not supported on this platform")
-+	}
-+	onMain(func() { _ = s.StartScreencast(quality, maxWidth, maxHeight, cb) })
-+	return nil
++	return onMainValue(func() error {
++		s, ok := w.native.(windowScreencaster)
++		if !ok {
++			return errors.New("mygo: screencast is not supported on this platform")
++		}
++		return s.StartScreencast(quality, maxWidth, maxHeight, cb)
++	})
 +}
 +
 +// StopScreencast ends the stream StartScreencast started.
 +func (w *Window) StopScreencast() {
-+	if s, ok := w.native.(windowScreencaster); ok {
-+		onMain(s.StopScreencast)
-+	}
++	onMain(func() {
++		if s, ok := w.native.(windowScreencaster); ok {
++			s.StopScreencast()
++		}
++	})
 +}
 +
 +// windowFilePaster is a platform window that can fill its page's file input.
@@ -46,12 +49,13 @@
 +// shortcut: only the Windows web view fills file inputs; another platform
 +// needs its own implementation.
 +func (w *Window) SetFileInputFiles(selector string, paths []string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: filling a file input is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.SetFileInputFiles(selector, paths, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: filling a file input is not supported on this platform")
++		}
++		return p.SetFileInputFiles(selector, paths, done)
++	})
 +}
 +
 +// DropFiles drops the files at paths on the element matched by selector, the
@@ -61,12 +65,13 @@
 +// shortcut: only the Windows web view drops files; another platform needs its
 +// own implementation.
 +func (w *Window) DropFiles(selector string, paths []string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: dropping files is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.DropFiles(selector, paths, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: dropping files is not supported on this platform")
++		}
++		return p.DropFiles(selector, paths, done)
++	})
 +}
 +
 +// ClickElement clicks the centre of the element matched by selector with real
@@ -76,16 +81,28 @@
 +// shortcut: only the Windows web view clicks; another platform needs its own
 +// implementation.
 +func (w *Window) ClickElement(selector string, done func(error)) error {
-+	p, ok := w.native.(windowFilePaster)
-+	if !ok {
-+		return errors.New("mygo: clicking an element is not supported on this platform")
-+	}
-+	onMain(func() { _ = p.ClickElement(selector, done) })
-+	return nil
++	return onMainValue(func() error {
++		p, ok := w.native.(windowFilePaster)
++		if !ok {
++			return errors.New("mygo: clicking an element is not supported on this platform")
++		}
++		return p.ClickElement(selector, done)
++	})
 +}
+--- a/webview.go
++++ b/webview.go
+@@ -177,6 +177,7 @@
+ 	if !ok {
+ 		return nil // destroyed
+ 	}
+-	if conn.Window != v.w.host {
++	// ui.Tester 只记录网页的命中区域，没有原生窗口连接。
++	if conn != nil && conn.Window != v.w.host {
+ 		if !n.misplaced {
+ 			n.misplaced = true
 --- a/internal/windows/window.go
 +++ b/internal/windows/window.go
-@@ -37,10 +37,14 @@
+@@ -41,10 +41,14 @@
  	// scriptIDs are the ids of the scripts added to every document, which
  	// SetUserScripts removes; scriptGen counts the replacements, so an id
  	// that arrives after one is removed at once.
@@ -104,19 +121,17 @@
  	// schemes are the custom scheme responses whose handlers run, which
  	// end when the page's webview closes (webview.go).
  	schemes map[*schemeResponse]struct{}
-@@ -1137,8 +1141,9 @@
- 	if w.closed {
- 		return
+@@ -1153,6 +1157,7 @@
  	}
-+	w.StopScreencast()
  	// Also while Windows destroys it with its owner.
  	w.destroying = true
++	w.StopScreencast()
  	w.closeWebViews()
  	w.closed = true
  	if w.opts.Modal && w.parent != nil && !w.parent.closed {
 --- a/internal/windows/webview.go
 +++ b/internal/windows/webview.go
-@@ -1531,3 +1531,258 @@
+@@ -1671,3 +1671,258 @@
  	};
  })();`
  }
@@ -385,30 +400,3 @@
  	cdpEventArgsGetParameterObjectAsJSON = 3  // ICoreWebView2DevToolsProtocolEventReceivedEventArgs
  )
  
-
---- a/ui/runtime.go
-+++ b/ui/runtime.go
-@@ -13,6 +13,10 @@
- 	"github.com/egoist/mygo/internal/text"
- 	"github.com/egoist/mygo/transfer"
- )
-+
-+// AnimationFrameRate caps how many frames a second a view that animates
-+// (Context.AnimationFrame) is rebuilt. Zero draws at the display's rate.
-+var AnimationFrameRate float32
- 
- // host is where a runtime's frames go: a window's surface, or memory for
- // headless rendering and tests.
-@@ -1099,7 +1103,11 @@
- 	case moving && rt.host.occluded():
- 		rt.held = true
- 	case rt.animating:
--		rt.pace(0)
-+		if AnimationFrameRate > 0 {
-+			rt.pace(AnimationFrameRate)
-+		} else {
-+			rt.pace(0)
-+		}
- 		rt.askBuild()
- 	case rt.repainting:
- 		rt.redraw = true

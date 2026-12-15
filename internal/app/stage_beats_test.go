@@ -64,6 +64,53 @@ func TestStageAnalysisIsolation(t *testing.T) {
 	}
 }
 
+// 导出页拿到的带轮次地址曾返回空的 200，导致节拍分析静默跳过。任务结束后同一地址必须失效。
+func TestStageVideoAnalysisAudio(t *testing.T) {
+	a := newTestApp()
+	path := filepath.Join(t.TempDir(), "demo.wav")
+	if err := os.WriteFile(path, []byte("demo audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.stageWeb.beats.ready.Store(true)
+	a.stageWeb.token = "playback"
+	playing := newStageAudioFile(a.stageWeb.token, 1)
+	playing.path = filepath.Join(t.TempDir(), "playing.wav")
+	if err := os.WriteFile(playing.path, []byte("playing audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.stageWeb.beats.audio.Store(playing)
+	job := &stageVideoJob{
+		token: "export", epoch: 7, track: song("1", "demo"), options: stageVideoOptions{beats: true},
+		audioPath: path, levels: make([][player.Bands]float32, 1), out: make(chan stageWebUpdate, 1),
+	}
+	a.stageVideo = job
+	defer a.stopStageVideo(job)
+	a.pushStageVideoScene(job)
+	address := job.scene["audio"].(string)
+	read := func(address string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "http://mygostage.localhost"+address, nil)
+		a.serveStageAnalysis(w, r)
+		return w
+	}
+	if w := read(address); w.Code != http.StatusOK || w.Body.String() != "demo audio" {
+		t.Fatalf("export audio %s returned %d (%d bytes)", address, w.Code, w.Body.Len())
+	}
+	if w := read(playing.address); w.Body.String() != "playing audio" {
+		t.Fatal("export replaced the playing track")
+	}
+	if w := read("/analysis/export/6/audio"); w.Code != http.StatusNotFound {
+		t.Fatal("stale recording address accepted")
+	}
+	a.stopStageVideo(job)
+	if w := read(address); w.Code != http.StatusNotFound {
+		t.Fatal("audio remained available after the export ended")
+	}
+	if w := read(playing.address); w.Body.String() != "playing audio" {
+		t.Fatal("stopping the export revoked the playing track")
+	}
+}
+
 // 缓存元数据没有录音身份时无法比较，放行；两边都有身份且不同才拒绝。
 func TestStageAudioRecordingMismatch(t *testing.T) {
 	dir := t.TempDir()

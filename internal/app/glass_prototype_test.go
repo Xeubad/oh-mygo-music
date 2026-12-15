@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -20,8 +21,9 @@ func TestStageLightThemeBackdropCoversControls(t *testing.T) {
 	a, tester, _ := playingApp()
 	track := a.pl.Current()
 	track.Album.ImageURL = "stage-cover"
-	giveCover(a, track.Album.ImageURL, coverImage(ui.RGB(25, 92, 132), ui.RGB(210, 164, 82)))
-	a.nowPlaying, a.npPane = true, paneStage
+	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.SetDark(false)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
@@ -38,9 +40,10 @@ func TestStageLightThemeBackdropCoversControls(t *testing.T) {
 // 无头截图覆盖桌面外壳、歌词播放页和紧凑窗口，封面可用本机图片替换。
 func TestDesktopAtmosphereFrames(t *testing.T) {
 	dir := framesDir(t)
+	language := i18n.Language()
 	i18n.SetLanguage(i18n.Chinese)
-	defer i18n.SetLanguage(i18n.English)
-	cover := coverImage(ui.RGB(45, 102, 115), ui.RGB(174, 196, 164))
+	defer i18n.SetLanguage(language)
+	cover := coverImage(s.RGB(45, 102, 115), s.RGB(174, 196, 164))
 	if path := os.Getenv("MM_FRAME_COVER"); path != "" {
 		file, err := os.Open(path)
 		if err != nil {
@@ -57,27 +60,31 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 	for _, size := range []struct {
 		name          string
 		width, height int
-	}{{"desktop", 1280, 840}, {"compact", 860, 620}} {
+	}{{"desktop", 1180, 780}, {"compact", 880, 580}} {
 		for _, dark := range []bool{false, true} {
 			a := newTestApp()
 			a.account = &music.Account{ID: "1", Name: "Alex"}
 			tracks := framesTracks(a)
 			tracks[0].Name = "山海之间"
 			tracks[0].Artists = []music.Artist{{ID: "1", Name: "听见远方"}}
-			for _, url := range []string{"cover:0", "cover:1", "cover:2"} {
-				giveCover(a, url, cover)
+			giveCover(a, "cover:0", cover)
+			for i, title := range []string{"山海之间", "通勤路上", "轻声民谣", "夏夜", "清晨第一首", "收藏的现场"} {
+				a.mine = append(a.mine, music.Playlist{ID: fmt.Sprint(10 + i), Name: title, ImageURL: fmt.Sprintf("cover:%d", i%3), Mine: true})
 			}
-			a.mine = []music.Playlist{{ID: "10", Name: "山海之间", ImageURL: "cover:0", Mine: true}}
+			a.recentTracks = tracks[1:]
 			a.playlists["10"] = &music.Playlist{
 				ID: "10", Name: "山海之间", Owner: "Alex", Description: "让旋律陪你走过山海。", ImageURL: "cover:0", Tracks: tracks,
 			}
-			a.home = &music.Browse{Sections: []music.Section{{Title: "Recently Played", Tracks: tracks}}}
+			fake(a).info.Name = "随身乐库"
+			a.home = &music.Browse{Sections: []music.Section{
+				{Title: "今日推荐", Tracks: tracks},
+			}}
 			a.route = route{page: pagePlaylist, src: "fake", id: "10"}
 			a.pl.Cue(tracks)
 			a.pl.SetLyrics(lyrics.Build(
 				"[00:04]风经过山谷\n[00:09]把远方轻轻唤醒\n[00:14]我们沿着光的方向\n[00:19]走进更辽阔的天地\n[00:24]让每一次心跳\n[00:29]都成为旅途的回声", ""))
 			a.pl.Hold(16 * time.Second)
-			tester := ui.NewTester(a.view, size.width, size.height)
+			tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 			tester.SetDark(dark)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			appearance := "light"
@@ -85,22 +92,23 @@ func TestDesktopAtmosphereFrames(t *testing.T) {
 				appearance = "dark"
 			}
 			settled(tester)
-			tester.Move(float32(size.width-80), 45)
+			tester.MoveTo(ui.Point{X: float32(size.width - 80), Y: 45})
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-library.png", size.name, appearance), tester.Image())
-			a.route.page = pageHome
+			a.open(route{page: pageHome})
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-home.png", size.name, appearance), tester.Image())
-			a.route.page = pagePlaylist
+			a.open(route{page: pagePlaylist, id: "10"})
 			settled(tester)
-			a.nowPlaying, a.npPane = true, paneLyrics
+			a.nowPlaying.Set(true)
+			a.npPane.Set(paneLyrics)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-player.png", size.name, appearance), tester.Image())
-			a.npPane = paneStage
+			a.npPane.Set(paneStage)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("%s-%s-stage.png", size.name, appearance), tester.Image())
 			if dark {
-				a.npPane = paneLyrics
+				a.npPane.Set(paneLyrics)
 				a.pl.SetLyrics(nil)
 				settled(tester)
 				saveFrame(t, dir, fmt.Sprintf("%s-%s-no-lyrics.png", size.name, appearance), tester.Image())

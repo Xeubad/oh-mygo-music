@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -35,7 +36,7 @@ func TestShareEditorFrame(t *testing.T) {
 	a := newTestApp()
 	a.settings.LyricsScript = "simplified"
 	track := music.Track{ID: "share-frame", Source: "fake", Name: "北方的夜 · Northern Lights", Artists: []music.Artist{{Name: "The Polar Lights"}}, URL: "https://example.com/song"}
-	cover := coverImage(ui.RGB(28, 94, 132), ui.RGB(214, 162, 78))
+	cover := coverImage(s.RGB(28, 94, 132), s.RGB(214, 162, 78))
 	lines := lyrics.Build("[00:01]讓風慢慢經過\n[00:04]你會聽見遠方\n[00:08]我們一起出發", "[00:01]Let the evening wind pass softly.\n[00:04]You'll hear the distance.\n[00:08]Let's set out together.")
 	selected := map[int]bool{0: true, 2: true}
 	png, err := sharecard.Render(sharecard.Card{Title: track.Name, Artist: track.ArtistNames(), URL: track.URL, Cover: cover,
@@ -47,12 +48,12 @@ func TestShareEditorFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.sharing = &shareDraft{open: true, track: track, lines: lines, selected: selected, cover: cover, preview: preview, png: png}
+	a.sharing = &shareDraft{open: ui.NewSignal(true), track: track, lines: lines, selected: selected, cover: cover, preview: preview, png: png}
 	for _, size := range []struct {
 		width, height int
 		name          string
 	}{{1200, 800, "share-editor.png"}, {760, 640, "share-editor-compact.png"}} {
-		tester := ui.NewTester(a.view, size.width, size.height)
+		tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 		settled(tester)
 		saveFrame(t, dir, size.name, tester.Image())
 	}
@@ -83,7 +84,7 @@ func TestCrossSearchFrame(t *testing.T) {
 	}, false)
 	alpha := newFakeSource("plugin-a")
 	answer(alpha, "Plugin A", []music.Track{
-		song("a1", "碧天伴走", "MyGO!!!!!"), song("a2", "音一会", "MyGO!!!!!"), song("a3", "栞", "MyGO!!!!!"),
+		song("a1", "詩超絆 (Live)", "MyGO!!!!!"), song("a2", "音一会", "MyGO!!!!!"), song("a3", "栞", "MyGO!!!!!"),
 	}, true)
 	addFake(a, alpha)
 	broken := newFakeSource("Plugin B")
@@ -100,6 +101,9 @@ func TestCrossSearchFrame(t *testing.T) {
 	until(t, ch, func() bool { return a.cross != nil && a.cross.settled() })
 	settled(tt)
 	saveFrame(t, dir, "search-all-sources.png", tt.Image())
+	tt.Resize(880, 580)
+	settled(tt)
+	saveFrame(t, dir, "search-all-sources-compact.png", tt.Image())
 }
 
 // With MM_FRAMES set, saves Home showing cached playlists while account lookup waits.
@@ -125,10 +129,10 @@ func TestHomeCachedWhileAccountLoadsFrame(t *testing.T) {
 
 // framesTracks are songs with covers, by an invented band.
 func framesTracks(a *app) []music.Track {
-	covers := []struct{ from, to ui.Color }{
-		{ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)},
-		{ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)},
-		{ui.RGB(30, 130, 110), ui.RGB(210, 220, 140)},
+	covers := []struct{ from, to s.Color }{
+		{s.RGB(40, 90, 170), s.RGB(220, 120, 160)},
+		{s.RGB(230, 150, 70), s.RGB(120, 40, 90)},
+		{s.RGB(30, 130, 110), s.RGB(210, 220, 140)},
 	}
 	band := music.Artist{ID: "1", Name: "The Polar Lights"}
 	var tracks []music.Track
@@ -169,15 +173,19 @@ func TestPlaylistFrame(t *testing.T) {
 	if !ok {
 		t.Fatal("no album link")
 	}
-	tt.Move(album.X+album.W/2, album.Y+album.H/2)
+	tt.MoveTo(ui.Point{X: album.X + album.W/2, Y: album.Y + album.H/2})
 	settled(tt)
 	saveFrame(t, dir, "playlist-album-hover.png", tt.Image())
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "playlist-album-hover-dark.png", tt.Image())
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	settled(tt)
 	saveFrame(t, dir, "playlist-dark.png", tt.Image())
+	tt.Resize(880, 580)
+	tt.SetDark(false)
+	settled(tt)
+	saveFrame(t, dir, "playlist-compact.png", tt.Image())
 }
 
 // With MM_FRAMES set, saves Now Playing with lyrics following a song.
@@ -192,7 +200,8 @@ func TestNowPlayingFrame(t *testing.T) {
 		"",
 	))
 	a.pl.Hold(10 * time.Second)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -217,7 +226,7 @@ func TestRoamFrame(t *testing.T) {
 	a.library.stations = []music.Station{{ID: "fm", Name: "私人漫游", ImageURL: "station:fm"}, {ID: "heart", Name: "心动模式", ImageURL: "station:heart"}}
 	wave.stations = []music.Station{{ID: "suixin", Name: "随心听", ImageURL: "station:suixin"}, {ID: "daily", Name: "每日推荐", ImageURL: "station:daily"}}
 	for i, url := range []string{"station:fm", "station:heart", "station:suixin", "station:daily"} {
-		giveCover(a, url, coverImage(ui.RGB(uint8(30+30*i), 90, 150), ui.RGB(210, 160, 90)))
+		giveCover(a, url, coverImage(s.RGB(uint8(30+30*i), 90, 150), s.RGB(210, 160, 90)))
 	}
 	a.libs[0].src.(*fakeSource).stations = func() ([]music.Station, error) { return a.library.stations, nil }
 	wave.src.(*fakeSource).stations = func() ([]music.Station, error) { return wave.stations, nil }
@@ -235,12 +244,12 @@ func TestRoamFrame(t *testing.T) {
 		}
 		saveFrame(t, dir, name+".png", tt.Image())
 	}
-	a.roam.config = true
+	ensureSignal(&a.roam.config).Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "roam-config-dark.png", tt.Image())
-	a.roam.config = false
+	ensureSignal(&a.roam.config).Set(false)
 	tracks := framesTracks(a)
 	// 用真正的合成电台进入漫游，页面状态才和播放器一致。
 	a.pl.PlayRadio(roamRadioName(), tracks, a.radioFeed(roamRadioName()))
@@ -259,13 +268,14 @@ func TestRoamFrame(t *testing.T) {
 func TestStageStylePanelFrame(t *testing.T) {
 	dir := framesDir(t)
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	settled(tester)
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	tester.Advance(time.Second)
-	a.stagePanelOpen = true
+	a.stagePanelOpen.Set(true)
 	tester.Frame()
 	saveFrame(t, dir, "stage-style-panel.png", tester.Image())
 	// 收起第一组后，后面的分组应该顶上来。
@@ -278,7 +288,7 @@ func TestStageStylePanelFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	tester.Scroll(600, 350, 0, 700)
+	tester.Scroll(ui.Point{X: 1000, Y: 350}, 0, 700)
 	settled(tester)
 	saveFrame(t, dir, "stage-style-panel-scrolled.png", tester.Image())
 }
@@ -289,8 +299,9 @@ func TestStageStylesFrame(t *testing.T) {
 	a.libs[0].account = &music.Account{ID: "test", Name: "Headless"}
 	track := a.pl.Current()
 	track.Album.ImageURL = "stage-cover"
-	giveCover(a, track.Album.ImageURL, coverImage(ui.RGB(25, 92, 132), ui.RGB(210, 164, 82)))
-	a.nowPlaying, a.npPane = true, paneStage
+	giveCover(a, track.Album.ImageURL, coverImage(s.RGB(25, 92, 132), s.RGB(210, 164, 82)))
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.pl.Hold(2 * time.Second)
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -337,7 +348,8 @@ func TestNowPlayingNoCoverFrame(t *testing.T) {
 	}
 	a.pl.Cue(tracks)
 	a.pl.Hold(10 * time.Second)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -353,7 +365,7 @@ func TestNowPlayingMotionFrames(t *testing.T) {
 	a.pl.Cue(framesTracks(a))
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(10 * time.Second)
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	settled(tt)
@@ -370,22 +382,22 @@ func TestNowPlayingMotionFrames(t *testing.T) {
 	}
 	sheet("np-open.png")
 	settled(tt)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	tt.Frame()
 	sheet("np-close.png")
 
 	// Pulled down halfway, then let go to fall into the bar.
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	settled(tt)
-	tt.Press(450, 300)
+	tt.Press(ui.Point{X: 450, Y: 300}, 0)
 	tt.Frame()
 	for i := 1; i <= 10; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(450, 300+float32(i)*24)
+		tt.MoveTo(ui.Point{X: 450, Y: 300 + float32(i)*24})
 		tt.Frame()
 	}
 	saveFrame(t, dir, "np-pulled.png", tt.Image())
-	tt.Release(450, 540)
+	tt.Release(ui.Point{X: 450, Y: 540})
 	tt.Frame()
 	sheet("np-let-go.png")
 }
@@ -430,7 +442,7 @@ func TestPluginsFrame(t *testing.T) {
 	wasAvatar := ownerAvatar
 	defer func() { ownerAvatar = wasAvatar }()
 	ownerAvatar = func(owner string) string { return "avatar:" + owner }
-	a.art.art[sized("avatar:o", pluginTileSize*3)] = &artwork{bmp: ui.NewBitmap(coverImage(ui.RGB(20, 20, 30), ui.RGB(90, 200, 170)))}
+	a.art.art[sized("avatar:o", pluginTileSize*3)] = &artwork{bmp: ui.NewBitmap(coverImage(s.RGB(20, 20, 30), s.RGB(90, 200, 170)))}
 	gh := addFake(a, githubPlugin(t))
 	a.settings.PluginUpdates = map[string]string{gh.id: "v0.2.0"}
 	tools := &guardedSource{fakeSource: newFakeSource("tools")}
@@ -457,11 +469,12 @@ func TestNowPlayingRadioFrames(t *testing.T) {
 			if radio {
 				a.pl.AttachRadio(radioName("fake", &music.Station{ID: "station", Name: "Evening Radio"}), func(func([]music.Track)) {})
 			}
-			a.nowPlaying, a.npPane = true, paneQueue
-			tt := ui.NewTester(a.view, size[0], size[1])
+			a.nowPlaying.Set(true)
+			a.npPane.Set(paneQueue)
+			tt := ui.NewTester(a.view, float32(size[0]), float32(size[1]))
 			tt.SetDark(true)
 			settled(tt)
-			tt.Move(float32(size[0])/2, 70)
+			tt.MoveTo(ui.Point{X: float32(size[0]) / 2, Y: 70})
 			settled(tt)
 			saveFrame(t, dir, fmt.Sprintf("np-radio-%t-%dx%d.png", radio, size[0], size[1]), tt.Image())
 		}
@@ -484,7 +497,8 @@ func TestRetroPlayerFrames(t *testing.T) {
 				a.pl.Hold(60 * time.Second)
 				name = "retro-" + style.id + ".png"
 			}
-			a.nowPlaying, a.npPane = true, paneQueue
+			a.nowPlaying.Set(true)
+			a.npPane.Set(paneQueue)
 			tt := ui.NewTester(a.view, 1180, 780)
 			tt.SetDark(true)
 			settled(tt)

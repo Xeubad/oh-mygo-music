@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,83 +39,68 @@ func (a *app) setPlaybackSpeed(v float64) {
 }
 
 // speedButton 是播放页和底栏的倍率入口，弹层里点一下立刻生效。
-func (a *app) speedButton(c *ui.Context, kind string, color ui.Color, dark, centerAnchor bool) {
+func (a *app) speedButton(kind string, color s.Color, dark, centerAnchor bool) {
 	speed := a.currentSpeed()
 	active := math.Abs(speed-1) > 0.001
 	var button ui.Element
 	if !active {
-		button = ui.ButtonBase(c.Key("speed")).Height(28).PaddingX(8).Radius(999).
-			Label(T("Playback speed")).Tooltip(T("Playback speed")).TextColor(color)
+		button = ui.ButtonBase().Key("speed").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(999), s.TextColor(color)).Label(T("Playback speed")).Tooltip(T("Playback speed"))
 	} else {
-		button = ui.ButtonBase(c.Key("speed")).Height(28).PaddingX(8).Radius(999).
-			Label(T("Playback speed")).Tooltip(speedText(speed)).TextColor(a.pal.accent)
+		button = ui.ButtonBase().Key("speed").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(999), s.TextColor(a.pal.accent)).Label(T("Playback speed")).Tooltip(speedText(speed))
 		bg := a.pal.accent.Alpha(0.14)
-		if button.Hovered() {
-			bg = a.pal.accent.Alpha(0.22)
-		}
-		button.Background(button.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
+		button.Style(s.Background(bg), s.Hover(s.Background(a.pal.accent.Alpha(0.22))), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 	}
 	button.Children(func() {
-		ui.Text(c, speedText(speed)).FontSize(11.5).FontWeight(650).FontFeatures("tnum").SingleLine()
+		ui.Text(speedText(speed)).Style(s.FontSize(11.5), s.FontWeight(650), s.FontFeatures("tnum"), s.SingleLine(true))
 	})
-	if button.Clicked() {
-		if a.speedOpen && a.speedAnchor == kind {
-			a.speedOpen = false
+	button.OnClick(func() {
+		if a.speedOpen.Peek() && a.speedAnchor == kind {
+			a.speedOpen.Set(false)
 		} else {
-			a.speedOpen, a.speedAnchor = true, kind
+			a.speedOpen.Set(true)
+			a.speedAnchor = kind
 		}
-	}
-	open := a.speedOpen && a.speedAnchor == kind
-	wasOpen := open
-	ui.PopoverBase(c.Key("speed-popover"), button, &open, func(panel ui.Element) {
-		a.speedPopover(c, panel, button, dark, centerAnchor)
 	})
-	if wasOpen && !open {
-		a.speedOpen = false
-	}
+	ui.PopoverBase(button, a.speedOpen, func(panel ui.Element) {
+		a.speedPopover(panel, dark)
+		panel.Key("speed-popover")
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
+
 }
 
-func (a *app) speedPopover(c *ui.Context, panel, anchor ui.Element, dark, centerAnchor bool) {
+func (a *app) speedPopover(panel ui.Element, dark bool) {
 	pop := popoverColors(dark)
 	ink, muted, hover := a.pal.text, a.pal.muted, a.pal.hover
 	if dark && !a.pal.dark {
-		ink = ui.Hex("#f5f5f7")
-		muted = ui.RGBA(235, 235, 245, 0.56)
-		hover = ui.RGBA(255, 255, 255, 0.08)
+		ink = s.Hex("#f5f5f7")
+		muted = s.RGBA(235, 235, 245, 0.56)
+		hover = s.RGBA(255, 255, 255, 0.08)
 	}
-	if centerAnchor {
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom)
-	} else {
-		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd)
-	}
-	panel.Margin(0, 0, 10, 0).Width(248).Padding(12).Gap(10).Radius(14).
-		Background(pop.fill).Border(0.5, pop.edge).
-		Shadow(0, 8, 28, -4, ui.RGBA(0, 0, 0, 0.24)).
-		TextColor(ink).Label(T("Playback speed"))
+	panel.Style(s.Margin(0, 0, 10, 0), s.Width(248), s.Padding(12), s.Gap(10), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(T("Playback speed"))
 
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, T("Playback speed")).FontSize(13).FontWeight(650).Grow(1)
-		ui.Text(c, speedText(a.currentSpeed())).FontSize(12).FontWeight(650).FontFeatures("tnum").TextColor(a.pal.accent)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(T("Playback speed")).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
+		ui.Text(speedText(a.currentSpeed())).Style(s.FontSize(12), s.FontWeight(650), s.FontFeatures("tnum"), s.TextColor(a.pal.accent))
 	})
 	current := a.currentSpeed()
-	ui.Row(c).Wrap().Gap(6).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 		for _, v := range playbackSpeeds {
 			selected := math.Abs(v-current) < 0.001
-			btn := ui.ButtonBase(c.Key(v)).Height(30).PaddingX(12).Radius(8).Label(speedText(v))
-			bg, fg := ui.Transparent, muted
+			btn := ui.ButtonBase().Key(v).Style(s.Height(30), s.Padding(0, 12, 0, 12), s.Radius(8)).Label(speedText(v))
+			bg, fg := s.Transparent, muted
 			switch {
 			case selected:
 				bg, fg = a.pal.accent, a.pal.onAccent
-			case btn.Hovered():
-				bg, fg = hover, ink
+			default:
+				btn.Style(s.Hover(s.Background(hover), s.TextColor(ink)))
 			}
-			btn.Background(bg).TextColor(fg).Children(func() {
-				ui.Text(c, speedText(v)).FontSize(12.5).FontWeight(600).SingleLine()
+			btn.Style(s.Background(bg), s.TextColor(fg)).Children(func() {
+				ui.Text(speedText(v)).Style(s.FontSize(12.5), s.FontWeight(600), s.SingleLine(true))
 			})
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				a.setPlaybackSpeed(v)
-				a.speedOpen = false
-			}
+				a.speedOpen.Set(false)
+			})
 		}
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -68,6 +69,7 @@ func (a *app) askLiked(lib *library, ids []string) {
 	go func() {
 		liked, err := lib.src.IsLiked(ask)
 		a.post(func() {
+			defer bump(a.likesRev)
 			// Forgotten meanwhile, as the listener signed out, it's asked anew;
 			// and it's no one else's who signed in since.
 			if lib.liked == nil || lib.listener() != who || lib.likeEpoch != epoch {
@@ -103,7 +105,10 @@ func (l *library) listener() string {
 }
 
 // isLiked reports whether the listener likes tr.
-func (a *app) isLiked(tr *music.Track) bool { return a.trackLib(tr).liked[tr.ID] }
+func (a *app) isLiked(tr *music.Track) bool {
+	ensureSignal(&a.likesRev).Get()
+	return a.trackLib(tr).liked[tr.ID]
+}
 
 // canLike reports whether tr's source likes it: an episode it may not, though
 // it likes songs.
@@ -152,6 +157,7 @@ func (a *app) setLike(lib *library, tr music.Track, like, quiet bool) {
 	}
 	write.track, write.quiet = tr, quiet
 	lib.liked[id] = like
+	bump(a.likesRev)
 	delete(lib.likesPending, id)
 	delete(lib.likesFailed, id)
 	lib.likeVersions[id]++
@@ -182,6 +188,7 @@ func (a *app) sendLike(lib *library, id string, write *likeWrite) {
 			if a.libOf(lib.id) != lib {
 				// 停用来源会复用此缓存；只结算已发请求，取消后续意图并释放占位。
 				lib.liked[id] = write.confirmed
+				bump(a.likesRev)
 				delete(lib.likeWrites, id)
 				return
 			}
@@ -192,6 +199,7 @@ func (a *app) sendLike(lib *library, id string, write *likeWrite) {
 			delete(lib.likeWrites, id)
 			if err != nil {
 				lib.liked[id] = write.confirmed
+				bump(a.likesRev)
 				if !quiet {
 					a.actionFailed(lib, err, T("That didn't work. Try again later."), "Like")
 					return
@@ -215,6 +223,10 @@ func (a *app) likedChanged(lib *library, tr music.Track, like bool) {
 		}
 	}
 	lib.likedList = list
+	// 心形会先乐观更新，列表只在来源确认后增删。
+	if a.library == lib && a.route.page == pageLiked {
+		bump(a.pageRev)
+	}
 	if like {
 		a.autoSuggestPlaylist(lib, tr)
 	}
@@ -245,57 +257,81 @@ func (a *app) likeCurrent() {
 // likeButton is a heart that likes tr: filled in red once liked. Liking
 // pops it in on a spring while a ring swells around it and confetti flies
 // out; unliking lets it give a little. A source that has no likes shows none.
-func (a *app) likeButton(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
+func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Element {
+	c := ui.Current()
 	lib := a.trackLib(tr)
 	if !lib.canLike(tr) {
 		return ui.Element{}
 	}
 	a.wantLike(tr)
-	liked := a.isLiked(tr)
-	icon, label := iconHeart, T("Like")
-	if liked {
-		icon, color, label = iconHeartFill, a.pal.accent, T("Unlike")
+	liked := ui.NewMemo(func() bool { return a.isLiked(tr) })
+	icon := func() *ui.SVG {
+		if liked.Get() {
+			return iconHeartFill
+		}
+		return iconHeart
+	}
+	ink := func() s.Color {
+		if liked.Get() {
+			return a.pal.accent
+		}
+		return color
+	}
+	label := func() string {
+		if liked.Get() {
+			return T("Unlike")
+		}
+		return T("Like")
 	}
 	// The burst goes on a wrapper, which the heart's pop does not scale.
-	wrap := ui.Box(c).Center()
+	wrap := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
 	var b ui.Element
-	wrap.Children(func() { b = iconButton(c, icon, size, color, label) })
-	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	b.Scale(scale, scale)
-	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
-	if b.Clicked() {
+	wrap.Children(func() { b = iconButtonDyn(icon, size, ink, label) })
+	scale := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	b.Style(s.Scale(scale.Get))
+	burst := ui.NewSignal(time.Time{})
+	b.OnClick(func() {
 		switch {
 		case lib.signedOut():
-		case liked:
-			b.Jump("pop", 0.8)
+		case liked.Get():
+			scale.Jump(0.8)
+			scale.Set(1)
 		default:
-			b.Jump("pop", 0.2)
-			*burst = c.Now()
+			scale.Jump(0.2)
+			scale.Set(1)
+			burst.Set(c.Now())
 		}
 		a.toggleLike(tr)
-	}
-	if !burst.IsZero() {
-		start, accent := *burst, a.pal.accent
-		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
-				p.AnimationFrame()
-			}
-		})
-	}
+	})
+	accent := a.pal.accent
+	ui.Effect(func() {
+		if !burst.Get().IsZero() {
+			wrap.Repaint()
+		}
+	})
+	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		start := burst.Peek()
+		if start.IsZero() {
+			return
+		}
+		if drawBurst(p, r, size, p.Now().Sub(start), accent) {
+			p.AnimationFrame()
+		}
+	})
 	return wrap
 }
 
 // burstColors are the confetti's colors, around the heart's red.
-var burstColors = []ui.Color{
-	ui.Hex("#ff4d6d"), ui.Hex("#ff9f1c"), ui.Hex("#ffd166"),
-	ui.Hex("#c77dff"), ui.Hex("#4cc9f0"), ui.Hex("#ff70a6"),
+var burstColors = []s.Color{
+	s.Hex("#ff4d6d"), s.Hex("#ff9f1c"), s.Hex("#ffd166"),
+	s.Hex("#c77dff"), s.Hex("#4cc9f0"), s.Hex("#ff70a6"),
 }
 
 const burstTime = 750 * time.Millisecond
 
 // drawBurst draws the burst of a heart of size in r, at elapsed since the
 // like, and reports whether it goes on.
-func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent ui.Color) bool {
+func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent s.Color) bool {
 	t := float32(elapsed) / float32(burstTime)
 	if t >= 1 || t < 0 {
 		return false

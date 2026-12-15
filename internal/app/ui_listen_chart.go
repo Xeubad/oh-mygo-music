@@ -4,41 +4,50 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
 )
 
-func (a *app) reportBlue() ui.Color {
+func (a *app) reportBlue() s.Color {
 	if a.pal.dark {
-		return ui.Hex("#4E95DF")
+		return s.Hex("#4E95DF")
 	}
-	return ui.Hex("#286CBD")
+	return s.Hex("#286CBD")
 }
 
-func (a *app) reportRhythm(c *ui.Context, view *listenView, week, month *music.Section, shown bool) {
-	a.reportPanel(c, func() {
-		ui.Row(c).Wrap().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			a.reportHeading(c, T("Listening rhythm"), T("Daily duration"))
+func (a *app) reportRhythm(view *listenView, week, month *music.Section, shown bool) {
+	period := ui.NewSignal(view.period)
+	a.reportPanel(func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			a.reportHeading(T("Listening rhythm"), T("Daily duration"))
 			if week != nil && month != nil {
-				segmented(c.Key("period"), &view.period, T("This week"), T("This month"))
+				segmented(&view.period, func(i int) {
+					view.period = i
+					period.Set(i)
+				}, T("This week"), T("This month")).Key("period")
 			}
 		})
-		sec := week
-		if week == nil || (month != nil && view.period == 1) {
-			sec = month
-		}
-		if week == nil || month == nil {
-			ui.Text(c, sec.Title).FontSize(13).TextColor(a.pal.muted)
-		}
-		ui.Column(c.Key(sec.Title)).Children(func() { a.reportChart(c, sec.Bars, shown) })
+		// 切换周期只替换图表，保留分段按钮的键盘焦点。
+		ui.DynamicOn(period.Get, func(index int) {
+			sec := week
+			if week == nil || month != nil && index == 1 {
+				sec = month
+			}
+			if week == nil || month == nil {
+				ui.Text(sec.Title).Style(s.FontSize(13), s.TextColor(a.pal.muted))
+			}
+			ui.Column().Key(sec.Title).Children(func() { a.reportChart(sec.Bars, shown) })
+		})
 	})
 }
 
 // 柱高只比较 Value；读数使用源端的 Text，年度的次数和时长不混用一把尺。
-func (a *app) reportChart(c *ui.Context, bars []music.Bar, shown bool) {
+func (a *app) reportChart(bars []music.Bar, shown bool) {
+	c := ui.Current()
 	if len(bars) == 0 {
-		a.empty(c, T("No records yet"))
+		a.empty(T("No records yet"))
 		return
 	}
 	peak := 0
@@ -47,26 +56,25 @@ func (a *app) reportChart(c *ui.Context, bars []music.Bar, shown bool) {
 			peak = i
 		}
 	}
-	chart := ui.Column(c.Key("chart")).Gap(6)
-	selected := ui.Local(chart, "selection", func() int { return peak })
-	*selected = min(*selected, len(bars)-1)
-	preview := -1
+	chart := ui.Column().Key("chart").Style(s.Gap(6))
+	selected := ui.NewSignal(peak)
+
+	preview := ui.NewSignal(-1)
 	blue := a.reportBlue()
 	const plotHeight = 84
 	chart.Children(func() {
-		plot := ui.Row(c).AlignItems(ui.End)
+		plot := ui.Row().Style(s.Align(s.End))
 		// 一个进度驱动整张图的错峰生长。切换周期时首次先落在基线，之后无需定时器。
-		mounted := ui.Local(plot, "mounted", func() bool { return false })
-		ready := shown && *mounted
-		if !*mounted {
-			*mounted = true
-			c.Invalidate()
-		}
-		progress := float32(1)
-		if !c.Preferences().ReduceMotion {
-			progress = plot.AnimateTo("grow", b2f(ready), ui.Animation{Duration: 460 * time.Millisecond})
-		}
-		width := a.pageWidth(c) - 40
+		progress := ui.NewAnimated(0, ui.Animation{Duration: 460 * time.Millisecond})
+		visible := plot.InView(ui.InViewOptions{Amount: 0.1})
+		ui.Watch(visible.Get, func(in, _ bool) {
+			if c.Preferences().ReduceMotion {
+				progress.Jump(1)
+			} else if in || shown {
+				progress.Set(1)
+			}
+		})
+		width := a.pageWidth() - 40
 		labels := max(1, int(width/48))
 		stride := (len(bars) + labels - 1) / labels
 		plot.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -80,41 +88,45 @@ func (a *app) reportChart(c *ui.Context, bars []music.Bar, shown bool) {
 					text = strconv.FormatFloat(bar.Value, 'f', -1, 64)
 				}
 				label := Tf("%s, %s", bar.Label, text)
-				cell := ui.ButtonBase(c.Key(i)).Label(label).Tooltip(label).Column().Padding(0).Gap(5).Basis(0).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Radius(4)
-				if cell.Clicked() {
-					*selected = i
+				cell := ui.ButtonBase().Key(i).Label(label).Tooltip(label).Style(s.Direction(s.Vertical), s.Padding(0), s.Gap(5), s.Basis(0), s.Grow(1), s.MinWidth(0), s.Align(s.Stretch), s.Radius(4))
+				cell.OnClick(func() {
+					selected.Set(i)
+				})
+				mark := func(on bool) {
+					if on {
+						preview.Set(i)
+					} else if preview.Peek() == i {
+						preview.Set(-1)
+					}
 				}
-				hot := cell.Hovered() || cell.FocusVisible()
-				if hot {
-					preview = i
-					cell.Background(blue.Alpha(0.12))
-				}
+				cell.OnHover(mark).OnFocus(mark).Style(s.Hover(s.Background(blue.Alpha(0.12))), s.FocusVisible(s.Background(blue.Alpha(0.12))))
 				cell.Children(func() {
 					h := float32(0)
 					if bar.Value > 0 && bars[peak].Value > 0 {
 						h = plotHeight * float32(bar.Value/bars[peak].Value)
 					}
-					phase := clamp01(progress*1.35 - 0.35*float32(i)/float32(max(1, len(bars)-1)))
-					fill := blue
-					if *selected == i || hot {
-						fill = blue.MixOklab(a.pal.text, 0.32)
+					fill := func() s.Color {
+						if selected.Get() == i || preview.Get() == i {
+							return blue.MixOklab(a.pal.text, 0.32)
+						}
+						return blue
 					}
-					ui.Column(c).Height(plotHeight).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+					ui.Column().Style(s.Height(plotHeight), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 						if h > 0 {
-							ui.Box(c).WidthPercent(66).MaxWidth(32).Height(h*phase).Radius(4, 4, 0, 0).Background(fill)
+							ui.Box().Style(s.Width(s.Percent(66)), s.MaxWidth(32), s.Height(func() float32 { return h * clamp01(progress.Get()*1.35-0.35*float32(i)/float32(max(1, len(bars)-1))) }), s.Background(fill), s.Radius(4, 4, 0, 0))
 						}
 					})
 					// 月底最多 31 个采样；刻度可跨柱占位，不能把两三个字挤进单柱宽度。
-					ui.Box(c).Height(16).Children(func() {
+					ui.Box().Style(s.Height(16)).Children(func() {
 						if i%stride == 0 {
-							tick := ui.Text(c, bar.Label).Absolute().Top(0).Width(46).FontSize(11).TextColor(a.pal.muted).SingleLine()
+							tick := ui.Text(bar.Label).Style(s.Position(s.Absolute), s.Top(0), s.Width(46), s.FontSize(11), s.TextColor(a.pal.muted), s.SingleLine(true))
 							switch {
 							case stride > 1 && i == 0:
-								tick.Left(0)
+								tick.Style(s.Left(0))
 							case stride > 1 && i == len(bars)-1:
-								tick.Right(0).TextAlign(ui.End)
+								tick.Style(s.Right(0), s.TextAlign(s.End))
 							default:
-								tick.LeftPercent(50).TranslatePercent(-50, 0).TextAlign(ui.Center)
+								tick.Style(s.Left(s.Percent(50)), s.TranslatePercent(-50, 0), s.TextAlign(s.Center))
 							}
 						}
 					})
@@ -122,17 +134,20 @@ func (a *app) reportChart(c *ui.Context, bars []music.Bar, shown bool) {
 			}
 		})
 		// 点击固定读数，悬停或键盘焦点只作预览；移开恢复上次选择。
-		if preview < 0 {
-			preview = *selected
-		}
-		bar := bars[preview]
-		text := bar.Text
-		if text == "" {
-			text = strconv.FormatFloat(bar.Value, 'f', -1, 64)
-		}
-		ui.Row(c).AlignItems(ui.Baseline).Gap(9).Children(func() {
-			ui.Text(c, bar.Label).FontSize(13).FontWeight(600).TextColor(a.pal.muted)
-			ui.Text(c, text).FontSize(16).FontWeight(650).FontFeatures("tnum")
+		ui.Dynamic(func() {
+			preview := preview.Get()
+			if preview < 0 {
+				preview = selected.Get()
+			}
+			bar := bars[preview]
+			text := bar.Text
+			if text == "" {
+				text = strconv.FormatFloat(bar.Value, 'f', -1, 64)
+			}
+			ui.Row().Style(s.Align(s.Baseline), s.Gap(9)).Children(func() {
+				ui.Text(bar.Label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(a.pal.muted))
+				ui.Text(text).Style(s.FontSize(16), s.FontWeight(650), s.FontFeatures("tnum"))
+			})
 		})
 	})
 }

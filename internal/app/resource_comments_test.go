@@ -319,7 +319,7 @@ func TestResourceCommentsSignedOut(t *testing.T) {
 	cs.draft = "保留草稿"
 	a.postComment(cs)
 	a.toggleResourceCommentLike(cs, "comment")
-	if !a.signIn.open || cs.draft != "保留草稿" || cs.posting || cs.list[0].Liked {
+	if !ensureSignal(&a.signIn.open).Peek() || cs.draft != "保留草稿" || cs.posting || cs.list[0].Liked {
 		t.Fatal("signed-out write did not retain its state and request sign-in")
 	}
 	tester := ui.NewTester(a.view, 1200, 800)
@@ -327,7 +327,7 @@ func TestResourceCommentsSignedOut(t *testing.T) {
 	if err := tester.Click(T("Cancel")); err != nil {
 		t.Fatal(err)
 	}
-	if a.signIn.open || a.resourceComments == nil || a.resourceComments.comments.draft != "保留草稿" {
+	if ensureSignal(&a.signIn.open).Peek() || a.resourceComments == nil || a.resourceComments.comments.draft != "保留草稿" {
 		t.Fatal("取消登录后应回到原来的评论草稿")
 	}
 }

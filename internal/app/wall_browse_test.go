@@ -14,7 +14,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	a := newTestApp()
 	tracks := []music.Track{song("1", "甲"), song("2", "乙"), song("3", "丙")}
 	a.browseWall("Results", tracks)
-	if !a.nowPlaying || a.npPane != paneWall || a.wallBrowse == nil {
+	if !a.nowPlaying.Get() || a.npPane.Peek() != paneWall || a.wallBrowse == nil {
 		t.Fatal("browsing did not open the wall")
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -24,7 +24,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	if !ok || r.W == 0 {
 		t.Fatalf("no card for the first song: %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if !a.wallState.expanded {
 		t.Fatal("the card did not open")
@@ -41,7 +41,7 @@ func TestWallBrowsePlaysList(t *testing.T) {
 	}
 }
 
-// 搜索结果可以一键以墙浏览，且不改变正在播放的歌。
+// 从搜索结果的更多菜单打开封面墙，不改变当前播放。
 func TestSearchBrowseWallEntry(t *testing.T) {
 	a := newTestApp()
 	tracks := []music.Track{song("1", "甲"), song("2", "乙")}
@@ -50,11 +50,14 @@ func TestSearchBrowseWallEntry(t *testing.T) {
 	a.route = r
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	if err := tt.Click(T("Browse as Wall")); err != nil {
+	if err := tt.Click(T("More search actions")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem(T("Browse as Wall")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.wallBrowse == nil || a.npPane != paneWall || !a.nowPlaying {
+	if a.wallBrowse == nil || a.npPane.Peek() != paneWall || !a.nowPlaying.Get() {
 		t.Fatal("the search results did not open on the wall")
 	}
 	if a.pl.Current() != nil {
@@ -70,7 +73,7 @@ func TestWallBrowseEscape(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.nowPlaying || a.wallBrowse != nil {
+	if a.nowPlaying.Get() || a.wallBrowse != nil {
 		t.Fatal("Escape left the wall browsing")
 	}
 }

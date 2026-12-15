@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -140,8 +141,8 @@ func TestPlaylistPickFrame(t *testing.T) {
 	defer i18n.SetLanguage(i18n.English)
 	i18n.SetLanguage(i18n.Chinese)
 	a := editTestApp()
-	giveCover(a, "cover:0", coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
-	giveCover(a, "cover:1", coverImage(ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)))
+	giveCover(a, "cover:0", coverImage(s.RGB(40, 90, 170), s.RGB(220, 120, 160)))
+	giveCover(a, "cover:1", coverImage(s.RGB(230, 150, 70), s.RGB(120, 40, 90)))
 	a.mine[0].ImageURL, a.mine[1].ImageURL = "cover:0", "cover:1"
 	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前", Mine: true, Tracks: []music.Track{
 		song("2", "宝船", "DOUDOU"),
@@ -274,14 +275,14 @@ func TestCreatePlaylistForSong(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != "2" {
+	if !a.naming.open.Peek() || a.naming.add == nil || a.naming.add.ID != "2" {
 		t.Fatalf("the dialog is %+v, want it open to add song 2", a.naming)
 	}
 	tt.Type("周末")
 	tt.Key(0, ui.KeyEnter)
 	runPost(t, ch)
-	if a.route != (route{page: pagePlaylist, src: "fake", id: "12"}) || a.naming.open || a.editable("12") == nil {
-		t.Fatalf("on %+v, dialog open %v, listed %+v", a.route, a.naming.open, a.mine)
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "12"}) || a.naming.open.Peek() || a.editable("12") == nil {
+		t.Fatalf("on %+v, dialog open %v, listed %+v", a.route, a.naming.open.Peek(), a.mine)
 	}
 	if got := wait(t, added, "the adding"); got != "12:2" {
 		t.Errorf("added %s", got)
@@ -468,7 +469,8 @@ func TestPlaylistEditsGoBack(t *testing.T) {
 	a := editTestApp()
 	ch := posts(a)
 	fake(a).rename = func(string, string) error { return offline }
-	a.naming = nameDialog{open: true, name: "助眠", rename: "11"}
+	a.startRename(a.editable("11"))
+	a.naming.name = "助眠"
 	a.submitName()
 	if a.mine[1].Name != "助眠" {
 		t.Fatal("not renamed at once")
@@ -481,7 +483,7 @@ func TestPlaylistEditsGoBack(t *testing.T) {
 	a = editTestApp()
 	ch = posts(a)
 	fake(a).remove = func(string) error { return offline }
-	a.deleting = deleteDialog{open: true, id: "11", name: "睡前"}
+	a.confirmDelete(a.editable("11"))
 	a.deleteChosen()
 	if a.editable("11") != nil {
 		t.Fatal("not deleted at once")
@@ -527,13 +529,13 @@ func TestPlaylistEditFrames(t *testing.T) {
 		save("playlist" + suffix)
 		a.newPlaylist(nil)
 		save("create" + suffix)
-		a.naming.open = false
+		a.naming.open.Set(false)
 		a.startRename(a.editable("11"))
 		save("rename" + suffix)
-		a.naming.open = false
+		a.naming.open.Set(false)
 		a.confirmDelete(a.editable("11"))
 		save("delete" + suffix)
-		a.deleting.open = false
+		a.deleting.open.Set(false)
 	}
 }
 
@@ -576,7 +578,10 @@ func TestFixedPlaylist(t *testing.T) {
 		t.Error("the sidebar offered to delete the fixed playlist")
 	}
 	tt.Frame()
-	a.route = route{page: pagePlaylist, src: "fake", id: "5"}
+	// 直接改 route 不会通知已挂载的页面，和用户一样从侧栏打开固定歌单。
+	if err := tt.Click("我喜欢的音乐"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.RightClick("晴天"); err != nil {
 		t.Fatal(err)
@@ -608,12 +613,18 @@ func TestPlaylistPickSearchesPinyin(t *testing.T) {
 	if err := tt.Click("Search Playlists"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("hc")
+	// 缩放不能重挂输入框，后一个字仍应参与同一次筛选。
+	tt.Type("h")
+	tt.Resize(880, 620)
+	tt.Type("c")
 	tt.Frame()
 	if a.playlistPick.query != "hc" {
 		t.Fatalf("typed %q", a.playlistPick.query)
 	}
-	if choices := playlistPickChoices(a.library, a.playlistPick.query); len(choices) != 1 || choices[0].Name != "红尘客栈" {
-		t.Fatalf("the panel's query chose %v", choices)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "睡前"); ok {
+		t.Fatal("the dialog still offers a filtered-out playlist")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "红尘客栈"); !ok {
+		t.Fatal("the matched playlist disappeared after resizing")
 	}
 }

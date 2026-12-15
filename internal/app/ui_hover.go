@@ -1,0 +1,55 @@
+package app
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// 常驻叠层只绑定透明度，悬停变化不重建整行，也不遮挡子控件的命中区。
+func fadeLayer(color s.Color, shown func() bool, radius float32) {
+	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+		s.Radius(radius), s.Background(color), s.Opacity(func() float32 {
+			if shown() {
+				return 1
+			}
+			return 0
+		}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}})).PassThrough(true)
+}
+
+// 按钮保持挂载和固定命中区；卡片或按钮自身悬停时显示，并保留放大反馈。
+func coverPlayLook(button ui.Element, shown func() bool) {
+	button.Style(s.Opacity(func() float32 {
+		if shown() {
+			return 1
+		}
+		return 0
+	}), s.Scale(func() float32 {
+		if shown() {
+			return 1
+		}
+		return 0.8
+	}), s.Y(func() float32 {
+		if shown() {
+			return 0
+		}
+		return 6
+	}), s.Hover(s.Opacity(1), s.Scale(1.05), s.Y(0)), ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Snappy}))
+}
+
+// 只缩进行内内容，不移动行的命中区，避免指针在边缘来回触发悬停。
+func statsRankHover(row ui.Element, tint s.Color) {
+	row.Style(s.Radius(6), s.Hover(s.Background(tint)))
+	if !ui.Current().Preferences().ReduceMotion {
+		hot := ui.NewSignal(false)
+		row.OnHover(hot.Set)
+		indent := ui.AnimateTo(func() float32 {
+			if hot.Get() {
+				return 3
+			}
+			return 0
+		}, ui.Animation{Duration: 130 * time.Millisecond})
+		row.Style(s.PaddingLeft(indent.Get))
+	}
+}

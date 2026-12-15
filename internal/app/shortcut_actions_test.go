@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -53,8 +54,8 @@ func TestShortcutMuteSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.volume, restarted.mutedFrom = restarted.settings.Volume, restarted.settings.MutedFrom
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Center().Children(func() { restarted.muteButton(c, white) })
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { restarted.muteButton(white) })
 	}, 200, 100)
 	tester.Frame()
 	clickShortcut(t, tester, "Mute")
@@ -105,6 +106,19 @@ func TestShortcutLikeAsksUnknownAccount(t *testing.T) {
 	runPost(t, post)
 }
 
+// 查询账号失败后，下一次手动重查不能自动执行之前未能确认归属的收藏按键。
+func TestShortcutLikeDropsFailedAccountCheck(t *testing.T) {
+	a, _ := quietLikeApp()
+	a.accountAsked, a.account = false, nil
+	ch := posts(a)
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	a.likeCurrentQuietly()
+	runPost(t, ch)
+	if a.shortcutLikePending != nil || !a.accountUnknown() {
+		t.Fatal("unconfirmed shortcut outlived the failed lookup")
+	}
+}
+
 // Background likes silently ignore unavailable sources, accounts and episode capabilities.
 func TestShortcutLikeUnavailable(t *testing.T) {
 	for _, reason := range []string{"source", "signedOut", "unknownAccount", "episode", "setup", "capability"} {
@@ -128,7 +142,7 @@ func TestShortcutLikeUnavailable(t *testing.T) {
 			}
 			a.pl.Cue([]music.Track{*track})
 			a.likeCurrentQuietly()
-			if a.liked[track.ID] || a.toast != "" || a.signIn.open || a.route.page == pageSettings {
+			if a.liked[track.ID] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.route.page != pageHome {
 				t.Fatal("unavailable background action changed state or opened UI")
 			}
 		})
@@ -145,7 +159,7 @@ func TestShortcutLikeFailureQuietly(t *testing.T) {
 		t.Fatal("did not optimistically like")
 	}
 	runPost(t, post)
-	if a.liked["7"] || a.toast != "" || a.signIn.open || a.needsSignIn {
+	if a.liked["7"] || a.toast != "" || ensureSignal(&a.signIn.open).Peek() || a.needsSignIn {
 		t.Fatal("failure did not quietly roll back")
 	}
 }
@@ -286,7 +300,7 @@ func TestShortcutLikeRapidFailure(t *testing.T) {
 			}
 			results <- errors.New("offline")
 			runPost(t, post)
-			if a.liked["7"] != !firstFails || a.toast != "" || a.signIn.open {
+			if a.liked["7"] != !firstFails || a.toast != "" || ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("failed toggles did not return to the confirmed state quietly")
 			}
 		})
@@ -323,7 +337,7 @@ func TestShortcutLikeAfterSourceReenable(t *testing.T) {
 			}
 			results <- nil
 			until(t, post, func() bool { return len(lib.likeWrites) == 0 })
-			if lib.liked["7"] != firstFails || a.signIn.open {
+			if lib.liked["7"] != firstFails || ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("re-enabled source did not finish the new like quietly")
 			}
 		})

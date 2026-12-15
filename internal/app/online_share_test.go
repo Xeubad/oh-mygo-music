@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -170,15 +171,17 @@ func TestShareClientProductionContract(t *testing.T) {
 // Shift 点击应从上次普通点击的歌词延伸连续选择，而不是只切换终点。
 func TestShareShiftClickSelectsContinuousLyrics(t *testing.T) {
 	a := newTestApp()
-	a.sharing = &shareDraft{open: true, selected: map[int]bool{}, onlineMode: "full", lines: []lyrics.Line{
+	a.sharing = &shareDraft{open: ui.NewSignal(true), selected: map[int]bool{}, onlineMode: "full", lines: []lyrics.Line{
 		{Text: "First"}, {Text: "Middle"}, {Text: "Last"},
 	}}
-	tester := ui.NewTester(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.shareDialog(c) }, 1200, 800)
+	tester := ui.NewTester(func() { c := ui.Current(); a.pal = paletteFor(c.Theme()); a.shareDialog() }, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("Select lyric 1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ClickWith(ui.Shift, "Select lyric 3"); err != nil {
+	tester.HoldModifiers(ui.Shift)
+	defer tester.HoldModifiers(0)
+	if err := tester.Click("Select lyric 3"); err != nil {
 		t.Fatal(err)
 	}
 	for index := range 3 {
@@ -197,9 +200,9 @@ func TestShareOnlineDialogFrame(t *testing.T) {
 	a := newTestApp()
 	posted := posts(a)
 	a.sharing = &shareDraft{
-		open: true, onlineMode: "clip", onlineQuality: "high", timingReliable: true,
+		open: ui.NewSignal(true), onlineMode: "clip", onlineQuality: "high", timingReliable: true,
 		track:    music.Track{ID: "visual", Source: "fake", Name: "Blue Hour", Artists: []music.Artist{{Name: "Oh MyGo Music"}}, Duration: 12000, URL: "https://example.com/song"},
-		cover:    coverImage(ui.RGB(39, 75, 95), ui.RGB(160, 103, 121)),
+		cover:    coverImage(s.RGB(39, 75, 95), s.RGB(160, 103, 121)),
 		selected: map[int]bool{0: true, 1: true},
 		lines: []lyrics.Line{
 			{Text: "A quiet echo, carried by the wind", At: time.Second, End: 3 * time.Second, AtSource: true, EndSource: true},
@@ -207,10 +210,11 @@ func TestShareOnlineDialogFrame(t *testing.T) {
 			{Text: "Until the night begins to glow", At: 8 * time.Second, End: 11 * time.Second, AtSource: true, EndSource: true},
 		},
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
-		a.backgroundTasksLayer(c)
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 850)
 	tester.SetDark(true)
 	tester.Frame()
@@ -257,11 +261,12 @@ func TestSharePublishRetriesAfterPollingFailure(t *testing.T) {
 		return &music.Stream{URL: "file:///" + filepath.ToSlash(path), Type: "mp3"}, nil
 	}
 	posted := posts(a)
-	a.sharing = &shareDraft{open: true, selected: map[int]bool{}, onlineMode: "full", onlineQuality: "high", track: music.Track{ID: "retry", Source: "fake", Name: "Retry", Duration: 12000}}
-	tester := ui.NewTester(func(c *ui.Context) {
+	a.sharing = &shareDraft{open: ui.NewSignal(true), selected: map[int]bool{}, onlineMode: "full", onlineQuality: "high", track: music.Track{ID: "retry", Source: "fake", Name: "Retry", Duration: 12000}}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
-		a.backgroundTasksLayer(c)
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 850)
 	tester.Frame()
 	if err := tester.Click("Create Listen Link"); err != nil {
@@ -352,11 +357,12 @@ func TestShareCardPublishesListeningLinkFromTheSelectedDownload(t *testing.T) {
 		Artists: []music.Artist{{Name: "A. Example"}}, Duration: 12_000,
 		URL: "https://catalog.example/songs/track-1",
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(c, &track, 22, a.pal.text)
-		a.shareDialog(c)
-		a.backgroundTasksLayer(c)
+		a.songMenu(&track, 22, a.pal.text)
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("More"); err != nil {

@@ -102,6 +102,7 @@ type settings struct {
 	PromptDownload bool `json:"promptDownload"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
+	Accent     string `json:"accent,omitempty"`
 	// 保存显式关闭的值，旧配置缺少此项时仍采用默认开启。
 	CoverBackdrop      bool               `json:"coverBackdrop"`
 	CoverBackdropStyle coverBackdropStyle `json:"coverBackdropStyle"`
@@ -123,10 +124,10 @@ type settings struct {
 	CardTemplate            string          `json:"cardTemplate,omitempty"`
 	CardSquare              bool            `json:"cardSquare,omitempty"`
 	CardDirectory           string          `json:"cardDirectory,omitempty"`
-	// UploadTargets 记住上次勾选的投稿平台（逗号分隔），导出面板据此预选。
-	UploadTargets string `json:"uploadTargets,omitempty"`
-	// UploadSkipPublicConfirm 关掉后不再每次公开投稿前确认；默认每次先问。
-	UploadSkipPublicConfirm bool `json:"uploadSkipPublicConfirm,omitempty"`
+	// 旧版平台与免确认设置仅保留兼容，不能授权公开投稿。
+	UploadTargets           string `json:"uploadTargets,omitempty"`
+	UploadSkipPublicConfirm bool   `json:"uploadSkipPublicConfirm,omitempty"`
+	UploadShowWindow        bool   `json:"uploadShowWindow,omitempty"`
 	// UploadPresets 是各平台的投稿预设，按平台 id 存。
 	UploadPresets map[string]*uploadPreset `json:"uploadPresets,omitempty"`
 	// UploadSignedIn 记录上次检查到的平台登录态，只用于设置页显示。
@@ -142,10 +143,12 @@ type settings struct {
 	StageBackgroundURL string                      `json:"stageBackgroundURL,omitempty"`
 	StageBeatMode      string                      `json:"stageBeatMode,omitempty"`
 	StageTunings       map[string]json.RawMessage  `json:"stageTunings,omitempty"`
+	StageFavorites     map[string]bool             `json:"stageFavorites,omitempty"`
+	StageLooks         []stageLook                 `json:"stageLooks,omitempty"`
+	StageAssignments   map[string]string           `json:"stageAssignments,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
-	// StageRandom 按歌曲身份为每首歌固定随机样式和背景；手动改过样式的
-	// 歌保持手动选择。AI 配色仍由「Generate Song Colors」单独触发。
+	// 保留旧版开关键名，已手动指定的歌曲始终优先于自动分配。
 	StageRandom bool `json:"stageRandom,omitempty"`
 	// 律动独立选择原文、译文或双语；空值保留原有双语呈现。
 	StageLanguage string `json:"stageLanguage,omitempty"`
@@ -239,8 +242,7 @@ type settings struct {
 	WallFollowOff bool `json:"wallFollowOff,omitempty"`
 	// WallTranslationOff 关掉墙里大卡的歌词翻译。只影响墙，不动播放页的译文。
 	WallTranslationOff bool `json:"wallTranslationOff,omitempty"`
-	// WallMode 让待播清单默认以墙打开：用户在上次选过墙模式后记住，
-	// 下次点「待播清单」直接进墙，不用再挑一次。关掉则默认列表。
+	// WallMode 记住从待播右栏展开封面墙时使用沉浸墙还是网格。
 	WallMode bool `json:"wallMode,omitempty"`
 	// WallReshuffle 让墙模式下手动切歌时重排待播：当前和已播的次序不动，
 	// 只换后面，墙不会一直是同一批封面。
@@ -250,7 +252,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "system", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "dark", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
 }
 
 type coverBackdropStyle struct {
@@ -262,6 +264,7 @@ func defaultCoverBackdropStyle() coverBackdropStyle {
 	return coverBackdropStyle{Blur: 70, Shade: 50}
 }
 
+// 遮罩最低档仍留一点暗色护底，避免封面高光冲掉白字。
 func (s coverBackdropStyle) shadeScale() float32 {
 	return 0.45 + 1.1*clamp01(float32(s.Shade/100))
 }

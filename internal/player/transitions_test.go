@@ -575,7 +575,7 @@ func TestTransitionDecodedFormatsKeepEverySample(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prepared, err := prepareCooperativeStream(context.Background(), decoded, 0)
+			prepared, err := prepareStream(context.Background(), decoded, 0)
 			if err != nil {
 				decoded.Close()
 				t.Fatal(err)

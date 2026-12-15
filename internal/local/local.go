@@ -534,8 +534,9 @@ func (s *Source) PostComment(trackID, text string) (*music.Comment, error) {
 var lrcTime = regexp.MustCompile(`\[\d+:\d{2}`)
 
 // 本地歌曲用真实路径建立覆盖键，不把扫描生成的短 ID 当成文件路径。
+
 func (s *Source) TrackPath(id string) string {
-	if item, found := s.cat.Load().byID[id]; found {
+	if item := s.cat.Load().byID[id]; item != nil {
 		return item.Path
 	}
 	return ""
@@ -544,8 +545,8 @@ func (s *Source) TrackPath(id string) string {
 // Lyrics answers the .lrc beside the file, or else what's in its tags if it's
 // timed: plain words can't follow the song.
 func (s *Source) Lyrics(id string) (*music.Lyrics, error) {
-	it, ok := s.cat.Load().byID[id]
-	if !ok {
+	it := s.cat.Load().byID[id]
+	if it == nil {
 		return nil, music.ErrUnavailable
 	}
 	base := strings.TrimSuffix(it.Path, filepath.Ext(it.Path))
@@ -571,8 +572,8 @@ func (s *Source) Lyrics(id string) (*music.Lyrics, error) {
 
 // Stream answers the file itself. The quality asked for doesn't come into it.
 func (s *Source) Stream(id, quality string) (*music.Stream, error) {
-	it, ok := s.cat.Load().byID[id]
-	if !ok {
+	it := s.cat.Load().byID[id]
+	if it == nil {
 		return nil, music.ErrUnavailable
 	}
 	f, err := os.Open(it.Path)
@@ -617,10 +618,11 @@ func (s *Source) RemoteUse(deviceID string) error          { return music.ErrUns
 // library is what library.json keeps: the IDs of tracks that may be away for
 // now, and back when their folder is.
 type library struct {
-	Folders   []string   `json:"folders,omitempty"`
-	Likes     []string   `json:"likes,omitempty"` // newest first
-	Playlists []playlist `json:"playlists,omitempty"`
-	Recent    []string   `json:"recent,omitempty"` // last played first
+	Folders   []string        `json:"folders,omitempty"`
+	Downloads map[string]bool `json:"downloads,omitempty"`
+	Likes     []string        `json:"likes,omitempty"` // newest first
+	Playlists []playlist      `json:"playlists,omitempty"`
+	Recent    []string        `json:"recent,omitempty"` // last played first
 }
 
 type playlist struct {

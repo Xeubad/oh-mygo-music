@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/buildinfo"
@@ -88,13 +89,16 @@ const pluginCheckEvery = 24 * time.Hour
 type pluginInstaller struct {
 	// open is whether the dialog shows: asking for a repository, with github,
 	// or about a plugin on its way, or what went wrong with one.
-	open, github bool
-	repo         string          // what's written in the field
-	busy         bool            // one's downloading
-	err          string          // what went wrong last
-	pending      *plugin.Pending // one downloaded, for the listener to allow
-	updating     map[string]bool
-	updateErr    map[string]string // what went wrong updating a plugin, by ID
+	open      *ui.Signal[bool]
+	dialogRev *ui.Signal[int]
+	github    bool
+	repo      string          // what's written in the field
+	busy      bool            // one's downloading
+	err       string          // what went wrong last
+	pending   *plugin.Pending // one downloaded, for the listener to allow
+	updateRev *ui.Signal[int] // 检查更新只替换按钮和提示，避免打断设置输入。
+	updating  map[string]bool
+	updateErr map[string]string // what went wrong updating a plugin, by ID
 	// checked is what checking a plugin for a new version came to, when the
 	// listener asked, by ID.
 	checked map[string]checkResult
@@ -124,12 +128,17 @@ const (
 func (a *app) askForRepo() {
 	in := &a.installer
 	a.cancelInstall()
-	in.open, in.github, in.err = true, true, ""
+	in.github, in.err = true, ""
+	ensureSignal(&in.open).Set(true)
 }
 
 // installFromRepo downloads what's written in the field, to ask about it.
 func (a *app) installFromRepo() {
 	in := &a.installer
+	if in.busy {
+		return
+	}
+	defer bump(in.dialogRev)
 	repo, err := plugin.ParseRepo(in.repo)
 	if err != nil {
 		in.err = T("Write a repository as owner/repo, or its address on GitHub")
@@ -139,14 +148,7 @@ func (a *app) installFromRepo() {
 	a.cancelInstall()
 	go func() {
 		pending, err := fetchPlugin(repo, pluginsDir())
-		a.post(func() {
-			in.busy = false
-			if err != nil {
-				in.err = installError(err)
-				return
-			}
-			in.pending = pending
-		})
+		a.post(func() { in.finishOpening(pending, err) })
 	}()
 }
 
@@ -179,10 +181,11 @@ func (a *app) installRepo(repo string) {
 	}
 	in := &a.installer
 	in.repo = repo
-	in.open, in.github = true, true
+	in.github = true
+	ensureSignal(&in.open).Set(true)
 	// A link opened in the browser leaves it in front: showMain brings the app.
 	// On the Plugins page, its tab stays.
-	if a.route.page == pagePlugins && !a.nowPlaying {
+	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
 		a.showMain()
 	} else {
 		a.openPlugins()
@@ -199,19 +202,30 @@ func (a *app) installFromDisk(folder bool) {
 	in := &a.installer
 	pickPlugin(a, folder, func(path string) {
 		a.cancelInstall()
-		in.open, in.github, in.busy, in.err = true, false, true, ""
+		in.github, in.busy, in.err = false, true, ""
+		ensureSignal(&in.open).Set(true)
 		go func() {
 			pending, err := openPlugin(path, pluginsDir())
-			a.post(func() {
-				in.busy = false
-				if err != nil {
-					in.err = installError(err)
-					return
-				}
-				in.pending = pending
-			})
+			a.post(func() { in.finishOpening(pending, err) })
 		}()
 	})
+}
+
+// 关闭弹窗后才返回的下载只能丢弃，不能留到下一次打开时确认。
+func (in *pluginInstaller) finishOpening(pending *plugin.Pending, err error) {
+	defer bump(in.dialogRev)
+	in.busy = false
+	if !in.open.Peek() {
+		if pending != nil {
+			go pending.Discard()
+		}
+		return
+	}
+	if err != nil {
+		in.err = installError(err)
+		return
+	}
+	in.pending = pending
 }
 
 // installError says what went wrong, in the listener's language if it can.
@@ -233,9 +247,11 @@ func (a *app) confirmInstall() {
 		return
 	}
 	in.pending, in.busy = nil, true
+	bump(in.dialogRev)
 	go func() {
 		err := pending.Install(pluginsDir())
 		a.post(func() {
+			defer bump(in.dialogRev)
 			in.busy = false
 			if err != nil {
 				in.err = installError(err)
@@ -246,7 +262,7 @@ func (a *app) confirmInstall() {
 				in.err = err.Error()
 				return
 			}
-			in.open = false
+			ensureSignal(&in.open).Set(false)
 			a.showInstalled(pending.Manifest.ID)
 		})
 	}()
@@ -255,12 +271,14 @@ func (a *app) confirmInstall() {
 // showInstalled shows a plugin just installed on the Plugins page's Installed
 // tab, from wherever it was installed, its card scrolled to and marked.
 func (a *app) showInstalled(id string) {
-	if a.route.page == pagePlugins && !a.nowPlaying {
-		a.choosePluginsTab(false)
+	a.pluginFilter = 0
+	if a.route.page == pagePlugins && !a.nowPlaying.Get() {
+		a.show(route{page: pagePlugins})
 	} else {
 		a.open(route{page: pagePlugins})
 	}
 	a.installer.marked, a.installer.reveal = id, true
+	bump(a.installer.updateRev)
 }
 
 // cancelInstall forgets the plugin the listener didn't want.
@@ -333,6 +351,9 @@ func (a *app) removePlugin(lib *library) {
 	delete(a.settings.PluginUpdates, lib.id)
 	delete(a.installer.found, lib.id)
 	a.settings.save()
+	if a.route.page == pagePlugins && a.route.id == sourcePrefix+lib.id {
+		a.show(route{page: pagePlugins})
+	}
 	go func() {
 		if err := p.Remove(trashItem); err != nil {
 			log.Printf("removing plugin %s: %v", lib.id, err)
@@ -382,7 +403,7 @@ func (a *app) checkPluginUpdates() {
 			a.installer.found = releases
 			a.settings.save()
 			a.autoUpdatePlugins()
-			a.redraw()
+			bump(a.installer.updateRev)
 		})
 	}()
 }
@@ -434,6 +455,7 @@ func (a *app) checkPluginUpdate(lib *library) {
 	}
 	in.checked[id] = checking
 	delete(in.updateErr, id)
+	bump(in.updateRev)
 	go func() {
 		rel, err := latestPlugin(o.Repo)
 		a.post(func() {
@@ -458,7 +480,7 @@ func (a *app) checkPluginUpdate(lib *library) {
 				delete(in.found, id)
 				a.settings.save()
 			}
-			a.redraw()
+			bump(in.updateRev)
 		})
 	}()
 }
@@ -484,6 +506,11 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 	}
 	in.updating[lib.id] = true
 	delete(in.updateErr, lib.id)
+	bump(in.updateRev)
+	finish := func() {
+		delete(in.updating, lib.id)
+		bump(in.updateRev)
+	}
 	id := lib.id
 	had := p.Permissions()
 	// The version the check found, which the Update button names, rather than
@@ -503,7 +530,7 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 		if err == nil && needsNewerApp(pending.Manifest) {
 			// 装上去也加载不了，还会顶掉能用的旧版；留着更新按钮等应用升级。
 			a.post(func() {
-				delete(in.updating, id)
+				finish()
 				in.updateErr[id] = installError(&plugin.NeedsNewerApp{Plugin: pending.Manifest.Name, Version: pending.Manifest.MinAppVersion})
 			})
 			return
@@ -511,13 +538,15 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 		if err == nil && asksForMore(had, pending.Manifest.Permissions) {
 			if auto {
 				// 自动更新不替听众答应新权限；更新按钮还在，点了会再问。
-				a.post(func() { delete(in.updating, id) })
+				a.post(finish)
 				return
 			}
 			a.post(func() {
-				delete(in.updating, id)
+				finish()
 				a.cancelInstall()
-				in.open, in.github, in.err, in.pending = true, false, "", pending
+				in.github, in.err, in.pending = false, "", pending
+				ensureSignal(&in.open).Set(true)
+				bump(in.dialogRev)
 			})
 			return
 		}
@@ -525,14 +554,14 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			// 下载期间可能刚开始播放，回主线程再确认一次。
 			a.post(func() {
 				if a.pl != nil && a.pl.Playing() {
-					delete(in.updating, id)
+					finish()
 					in.autoPending = true
 					return
 				}
 				go func() {
 					err := pending.Install(pluginsDir())
 					a.post(func() {
-						delete(in.updating, id)
+						finish()
 						if err == nil {
 							err = a.pluginInstalled(id)
 						}
@@ -548,7 +577,7 @@ func (a *app) updatePlugin(lib *library, auto bool) {
 			err = pending.Install(pluginsDir())
 		}
 		a.post(func() {
-			delete(in.updating, id)
+			finish()
 			if err == nil {
 				err = a.pluginInstalled(id)
 			}
@@ -583,108 +612,120 @@ func more(had, wants []string) bool {
 }
 
 // installMenu is the + by the Plugins page's heading: the ways to install one.
-func (a *app) installMenu(c *ui.Context, p palette) {
+func (a *app) installMenu(p palette) {
 	in := &a.installer
-	add := iconButton(c.Key("install-plugin"), iconPlus, 16, p.muted, T("Install a Plugin"))
+	add := iconButton(iconPlus, 16, p.muted, T("Install a Plugin")).Key("install-plugin")
 	add.Menu(func(m *ui.Menu) {
-		if m.Item(T("From GitHub…")).Disabled(in.busy).Chosen() {
+		m.Item(T("From GitHub…")).Disabled(in.busy).OnClick(func() {
 			a.askForRepo()
-		}
-		if m.Item(T("From a Folder…")).Disabled(in.busy).Chosen() {
+		})
+		m.Item(T("From a Folder…")).Disabled(in.busy).OnClick(func() {
 			a.installFromDisk(true)
-		}
-		if m.Item(T("From a Zip…")).Disabled(in.busy).Chosen() {
+		})
+		m.Item(T("From a Zip…")).Disabled(in.busy).OnClick(func() {
 			a.installFromDisk(false)
-		}
+		})
 		m.Separator()
-		if m.Item(T("Show Plugins Folder")).Chosen() {
+		m.Item(T("Show Plugins Folder")).OnClick(func() {
 			revealFolder(pluginsDir())
-		}
+		})
 	})
 }
 
 // installDialog asks for a repository to install from, and what's asked about a
 // plugin on its way, before it's in. Put away, it forgets the plugin.
-func (a *app) installDialog(c *ui.Context, p palette) {
+func (a *app) installDialog(p palette) {
 	in := &a.installer
-	if !in.open && in.pending != nil {
-		a.cancelInstall()
-	}
-	if !in.open && !in.busy {
-		in.err = ""
-	}
-	ui.DialogBase(c.Key("install-plugin-dialog"), &in.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(380).Padding(24).Radius(18).Gap(10).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+	open := ensureSignal(&in.open)
+	ui.Watch(open.Get, func(shown, _ bool) {
+		if !shown && in.pending != nil {
+			a.cancelInstall()
+		}
+		if !shown && !in.busy {
+			in.err = ""
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+		panel.Style(s.Width(380), s.Padding(24), s.Radius(18), s.Gap(10),
+			s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		buttons := func(action string, disabled bool, label string, do func()) {
-			ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-				if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
-					in.open = false
-				}
+			ui.Row().Style(s.Gap(10), s.Justify(s.End), s.Margin(8, 0, 0, 0)).Children(func() {
+				pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
+					ensureSignal(&in.open).Set(false)
+				})
 				if action == "" {
 					return
 				}
-				ok := pillButton(c.Key("ok"), nil, action, p.accent, p.onAccent).Label(label)
+				ok := pillButton(nil, action, p.accent, p.onAccent).Key("ok").Label(label)
 				if disabled {
-					ok.Disabled(true).Opacity(0.5)
+					ok.Disabled(true).Style(ui.LiveOpacity(0.5))
 				}
-				if ok.Clicked() && !disabled {
-					do()
-				}
+				ok.OnClick(func() {
+					if !disabled {
+						do()
+					}
+				})
 			})
 		}
 		problem := func() {
 			if in.err != "" {
-				ui.Text(c, in.err).FontSize(12.5).TextColor(p.accent).LineHeight(1.4)
+				ui.Text(in.err).Style(s.FontSize(12.5), s.TextColor(p.accent), s.LineHeight(1.4))
 			}
 		}
-		switch pending := in.pending; {
-		case pending != nil:
-			ui.Text(c, Tf("Install %s?", strings.TrimSpace(pending.Manifest.Name+" "+pending.Version))).FontSize(17).FontWeight(700)
-			from := pending.Repo
-			if from == "" {
-				from = pending.Path
-			}
-			ui.Text(c, Tf("From %s", from)).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-			perms := pending.Manifest.Permissions
-			switch {
-			case slices.Contains(perms.Network, "*"):
-				ui.Text(c, T("Can reach any website")).FontSize(13).TextColor(p.muted)
-			case len(perms.Network) > 0:
-				ui.Text(c, Tf("Can reach %s", strings.Join(perms.Network, ", "))).FontSize(13).TextColor(p.muted).LineHeight(1.45)
+		ui.DynamicOn(ensureSignal(&in.dialogRev).Get, func(int) {
+			switch pending := in.pending; {
+			case pending != nil:
+				ui.Text(Tf("Install %s?", strings.TrimSpace(pending.Manifest.Name+" "+pending.Version))).Style(s.FontSize(17), s.FontWeight(700))
+				from := pending.Repo
+				if from == "" {
+					from = pending.Path
+				}
+				ui.Text(Tf("From %s", from)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				perms := pending.Manifest.Permissions
+				switch {
+				case slices.Contains(perms.Network, "*"):
+					ui.Text(T("Can reach any website")).Style(s.FontSize(13), s.TextColor(p.muted))
+				case len(perms.Network) > 0:
+					ui.Text(Tf("Can reach %s", strings.Join(perms.Network, ", "))).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				default:
+					ui.Text(T("Asks for no network")).Style(s.FontSize(13), s.TextColor(p.muted))
+				}
+				if len(perms.Process) > 0 {
+					ui.Text(programsWarning(perms.Process)).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				}
+				problem()
+				buttons(T("Install"), in.busy, Tf("Install %s", pending.Manifest.Name), a.confirmInstall)
+			case in.github:
+				ui.Text(T("Install from GitHub")).Style(s.FontSize(17), s.FontWeight(700))
+				ui.Text(T("A repository with a plugin, as owner/repo or its address on GitHub")).Style(s.FontSize(13), s.TextColor(p.muted), s.LineHeight(1.45))
+				repo := ui.NewSignal(in.repo)
+				field := ui.TextInput(repo).OnChange(func() { in.repo = repo.Peek() })
+				field.Placeholder(T("owner/repo or URL")).Key("repo").Label(T("Install from GitHub")).Style(s.FontSize(14)).AutoFocus()
+				problem()
+				action := T("Install")
+				if in.busy {
+					action = T("Downloading…")
+				}
+				field.Disabled(in.busy)
+				field.OnSubmit(func() {
+					if strings.TrimSpace(in.repo) != "" {
+						a.installFromRepo()
+					}
+				})
+				ui.DynamicOn(func() bool { return strings.TrimSpace(repo.Get()) == "" }, func(empty bool) {
+					buttons(action, in.busy || empty, action, a.installFromRepo)
+				})
 			default:
-				ui.Text(c, T("Asks for no network")).FontSize(13).TextColor(p.muted)
+				// One from this computer on its way in, or what went wrong with it.
+				ui.Text(T("Install a Plugin")).Style(s.FontSize(17), s.FontWeight(700))
+				if in.busy {
+					ui.Text(T("Opening the plugin…")).Style(s.FontSize(13), s.TextColor(p.muted))
+				}
+				problem()
+				buttons("", false, "", nil)
 			}
-			if len(perms.Process) > 0 {
-				ui.Text(c, programsWarning(perms.Process)).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-			}
-			problem()
-			buttons(T("Install"), in.busy, Tf("Install %s", pending.Manifest.Name), a.confirmInstall)
-		case in.github:
-			ui.Text(c, T("Install from GitHub")).FontSize(17).FontWeight(700)
-			ui.Text(c, T("A repository with a plugin, as owner/repo or its address on GitHub")).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-			field := ui.TextInput(c.Key("repo"), &in.repo).Label(T("Install from GitHub")).Placeholder(T("owner/repo or URL")).FontSize(14).AutoFocus()
-			problem()
-			action := T("Install")
-			if in.busy {
-				action = T("Downloading…")
-			}
-			empty := strings.TrimSpace(in.repo) == ""
-			if field.Submitted() && !in.busy && !empty {
-				a.installFromRepo()
-			}
-			buttons(action, in.busy || empty, action, a.installFromRepo)
-		default:
-			// One from this computer on its way in, or what went wrong with it.
-			ui.Text(c, T("Install a Plugin")).FontSize(17).FontWeight(700)
-			if in.busy {
-				ui.Text(c, T("Opening the plugin…")).FontSize(13).TextColor(p.muted)
-			}
-			problem()
-			buttons("", false, "", nil)
-		}
+		})
 	})
 }
 
@@ -704,7 +745,7 @@ func pluginFrom(lib *library) (from, url string) {
 
 // pluginUpdateButton installs the new version of a plugin from GitHub, when
 // there's one.
-func (a *app) pluginUpdateButton(c *ui.Context, lib *library) {
+func (a *app) pluginUpdateButton(lib *library) {
 	plug := pluginOf(lib)
 	if plug == nil {
 		return
@@ -719,50 +760,50 @@ func (a *app) pluginUpdateButton(c *ui.Context, lib *library) {
 	if in.updating[lib.id] {
 		label = T("Updating…")
 	}
-	if ui.Button(c.Key("update"), label).Disabled(in.updating[lib.id]).Clicked() {
+	ui.Button(label).Key("update").Disabled(in.updating[lib.id]).OnClick(func() {
 		a.updatePlugin(lib, false)
-	}
+	})
 }
 
 // pluginUpdateError says what went wrong updating a plugin, if anything did,
 // or what checking it for a new version came to.
-func (a *app) pluginUpdateError(c *ui.Context, lib *library, p palette) {
+func (a *app) pluginUpdateError(lib *library, p palette) {
 	if msg := a.installer.updateErr[lib.id]; msg != "" {
-		ui.Text(c, msg).FontSize(12).TextColor(p.accent).LineHeight(1.4)
+		ui.Text(msg).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
 		return
 	}
 	switch a.installer.checked[lib.id] {
 	case checking:
-		ui.Text(c, T("Checking for updates…")).FontSize(12).TextColor(p.muted)
+		ui.Text(T("Checking for updates…")).Style(s.FontSize(12), s.TextColor(p.muted))
 	case upToDate:
-		ui.Text(c, T("Up to date")).FontSize(12).TextColor(p.muted)
+		ui.Text(T("Up to date")).Style(s.FontSize(12), s.TextColor(p.muted))
 	case checkFailed:
-		ui.Text(c, T("Couldn't check for updates")).FontSize(12).TextColor(p.accent)
+		ui.Text(T("Couldn't check for updates")).Style(s.FontSize(12), s.TextColor(p.accent))
 	}
 }
 
 // pluginMenu is what else can be done with a plugin: showing its folder, and
 // removing it, but the last one on, as there would be nothing to show.
-func (a *app) pluginMenu(c *ui.Context, lib *library, p palette) {
+func (a *app) pluginMenu(lib *library, p palette) {
 	plug := pluginOf(lib)
 	if plug == nil {
 		return
 	}
-	more := iconButton(c.Key("plugin-more"), iconMore, 16, p.muted, Tf("More for %s", lib.name()))
+	more := iconButton(iconMore, 16, p.muted, Tf("More for %s", lib.name())).Key("plugin-more")
 	more.Menu(func(m *ui.Menu) {
 		if plug.Origin() != nil {
 			busy := a.installer.checked[lib.id] == checking || a.installer.updating[lib.id]
-			if m.Item(T("Check for Updates")).Disabled(busy).Chosen() {
+			m.Item(T("Check for Updates")).Disabled(busy).OnClick(func() {
 				a.checkPluginUpdate(lib)
-			}
+			})
 		}
-		if m.Item(T("Show Folder")).Chosen() {
+		m.Item(T("Show Folder")).OnClick(func() {
 			revealFolder(plug.Dir())
-		}
+		})
 		m.Separator()
 		last := len(a.libs) == 1 && a.libs[0] == lib
-		if m.Item(T("Remove…")).Disabled(last || a.installer.updating[lib.id]).Chosen() {
+		m.Item(T("Remove…")).Disabled(last || a.installer.updating[lib.id]).OnClick(func() {
 			confirmRemovePlugin(a, lib.name(), func() { a.removePlugin(lib) })
-		}
+		})
 	})
 }

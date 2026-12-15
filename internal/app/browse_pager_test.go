@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -31,6 +32,35 @@ func TestPagerRendersInNarrowFirstFrame(t *testing.T) {
 	tt.Frame()
 	if ps := a.library.homePagers[0]; ps == nil || ps.count() != 6 {
 		t.Fatal("the narrow frame did not render the home pager")
+	}
+}
+
+// 缩窄首页时，第二页曾沿用宽窗的位移，导致该页最左侧的歌单消失。
+func TestPagerResizeKeepsFirstCardClickable(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	var lists []music.Playlist
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+		lists = append(lists, music.Playlist{ID: id, Name: "List " + id})
+	}
+	a.playlists["D"] = &lists[3]
+	a.home = &music.Browse{Sections: []music.Section{{Title: "Explore", Pager: true, Playlists: lists}}}
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	clickShortcut(t, tt, "Next page")
+	settled(tt)
+	tt.Resize(880, 780)
+	settled(tt)
+	// 每页从五张变为三张，原页首 F 应与 D、E 在同一页。
+	for _, name := range []string{"List D", "List F"} {
+		card, ok := tt.Find(name)
+		if !ok || card.X < navWidth(880) || card.X+card.W > 880 {
+			t.Fatalf("%s clipped after resize: %+v", name, card)
+		}
+	}
+	clickShortcut(t, tt, "List D")
+	if a.route.page != pagePlaylist || a.route.id != "D" {
+		t.Fatalf("wrong playlist after resize: %+v", a.route)
 	}
 }
 
@@ -110,7 +140,7 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
 	for range 6 {
-		tt.Scroll(x, y, 60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, 60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("2 / 2"); !ok {
@@ -121,11 +151,80 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	// The one before it comes back the same way, the other way.
 	for range 6 {
-		tt.Scroll(x, y, -60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, -60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("1 / 2"); !ok {
 		t.Fatalf("the swipe back shows %q, want 1 / 2", tt.Texts())
+	}
+}
+
+// Momentum after a swipe must not turn another page, but wheel notches still accumulate.
+func TestPagerMomentumAndWheel(t *testing.T) {
+	var ps pagerState
+	now := time.Unix(1, 0)
+	ps.scroll(ui.ScrollEvent{DX: 100, Precise: true}, now, 400, 4)
+	for _, dx := range []float32{200, -200} {
+		ps.scroll(ui.ScrollEvent{DX: dx, Precise: true, Momentum: true}, now, 400, 4)
+		if got := ps.page(400, 4); got != 1 {
+			t.Fatalf("momentum %v moved to page index %d", dx, got)
+		}
+	}
+	for range 6 {
+		ps.scroll(ui.ScrollEvent{DX: 40}, now, 400, 4)
+	}
+	if got := ps.page(400, 4); got != 3 {
+		t.Fatalf("wheel stopped at page index %d, want 3", got)
+	}
+}
+
+// A precise swipe turns one page and cannot borrow distance from an earlier gesture.
+func TestPagerSwipeGestures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// Each number counts events; zero inserts a quiet interval.
+		steps []int
+		want  string
+	}{
+		{"separate short swipes", []int{3, 0, 3}, "1 / 3"},
+		{"one long swipe", []int{24}, "2 / 3"},
+		{"immediate reversal", []int{6, -4}, "1 / 3"},
+		{"next swipe after silence", []int{6, 0, 4}, "3 / 3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			without(a, "isLiked")
+			a.home = &music.Browse{Sections: []music.Section{{
+				Title: "Explore", Pager: true,
+				Stations: pagerCards("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"),
+			}}}
+			tt := ui.NewTester(a.view, 1200, 800)
+			settled(tt)
+			card, ok := tt.Find("B")
+			if !ok {
+				t.Fatal("missing swipe target")
+			}
+			p := ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2}
+			step := a.library.homePagers[0].width / 16
+			for _, n := range tc.steps {
+				if n == 0 {
+					tt.Advance(300 * time.Millisecond)
+					continue
+				}
+				dx := step
+				if n < 0 {
+					n, dx = -n, -dx
+				}
+				for range n {
+					tt.Scroll(p, dx, 0)
+				}
+			}
+			settled(tt)
+			if _, ok := tt.Find(tc.want); !ok {
+				ps := a.library.homePagers[0]
+				t.Fatalf("want %s, landed on page %d", tc.want, ps.page(ps.width, ps.pages(ps.capacity))+1)
+			}
+		})
 	}
 }
 

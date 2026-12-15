@@ -545,3 +545,62 @@ func TestPlayNextResumesRadioWaitingForFeed(t *testing.T) {
 		t.Fatalf("manual insertion did not resume the radio: %+v", p.Current())
 	}
 }
+
+// 随机队列插播同一首后，自然结束仍回到原待播位置，不挤掉重复项。
+func TestPlayInsertedResumesShuffledQueue(t *testing.T) {
+	p := New(func(func()) {})
+	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}})
+	p.order, p.shuffle = []int{0, 2, 1}, true
+	next := p.QueueEntryID(2)
+	if shown, ok := p.UpNext(); !ok || shown.ID != "c" {
+		t.Fatalf("插播前预告的下一首没有遵循随机顺序：%v", shown)
+	}
+	p.PlayInserted(music.Track{ID: "c", PlaybackID: "old", StartAt: 1200})
+	if p.Current().ID != "c" || p.Current().PlaybackID != "" || p.Position() != 1200*time.Millisecond || p.QueueEntryID(p.order[p.at]) == next {
+		t.Fatalf("插播位置或续播点错误：%+v", p.Current())
+	}
+	p.ended()
+	if !p.Shuffle() || p.QueueEntryID(p.order[p.at]) != next || p.queue[p.order[p.at+1]].ID != "b" {
+		t.Fatalf("原待播顺序被改变：%v，位置 %d", p.order, p.at)
+	}
+}
+
+// 点播失败留在所选曲目，列表播放则跳过失败项，撤销恢复原来的暂停位置和电台。
+func TestPlayInOrderUndo(t *testing.T) {
+	p, ch, tracks := pickyQueue()
+	defer p.stop()
+	p.Restore(Session{Queue: tracks, Order: []int{2, 0, 1}, At: 1, Shuffle: true, Position: 1200})
+	settle(t, ch, p)
+	from := p.Position()
+	p.AttachRadio("radio", func(func([]music.Track)) {})
+	entry := p.QueueEntryID(0)
+	undo := p.PlayTrackInOrder(tracks, 1)
+	settle(t, ch, p)
+	if p.Shuffle() || p.Current().ID != "b" || p.Err() == "" || !undo() {
+		t.Fatal("点播失败时没有停在所选曲目或无法撤销")
+	}
+	if p.Current().ID != "a" || from <= 0 || p.Position() != from || p.Playing() || !p.Shuffle() || p.Radio() != "radio" || p.QueueEntryID(0) != entry || !reflect.DeepEqual(p.order, []int{2, 0, 1}) {
+		session, _ := p.Session()
+		t.Fatalf("撤销没有恢复原播放状态：%+v，撤销前进度 %s", session, from)
+	}
+	undo = p.PlayQueueInOrder(tracks, 1)
+	settle(t, ch, p)
+	if p.Current().ID != "c" || p.Shuffle() {
+		t.Fatal("顺播未跳过失败曲目")
+	}
+	p.PlayNext(tracks[0])
+	if undo() || len(p.Queue()) != 4 {
+		t.Fatal("过期撤销覆盖了新插入的位置")
+	}
+}
+
+// 原队列为空时撤销应直接停止，不能逐个移除并依次触发其它歌曲的加载。
+func TestPlayInOrderUndoEmptyQueue(t *testing.T) {
+	p := New(func(func()) {})
+	changes := 0
+	p.Changed = func() { changes++ }
+	undo := p.PlayTrackInOrder([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}}, 1)
+	if !undo() || undo() || changes != 2 || p.Current() != nil || len(p.Queue()) != 0 || p.Loading() {
+		t.Fatalf("撤销后切歌 %d 次，当前曲目 %+v", changes, p.Current())
+	}
+}

@@ -18,7 +18,8 @@ import (
 type Song struct {
 	// Type is its file's: one of songTypes, as its source said.
 	Type       string
-	PlaybackID string
+	Quality    string        // 音源实际返回的档位，未报告时留空。
+	PlaybackID string        // 已核验录音身份供下载任务固定后续重解析。
 	file       *os.File      // kept in the cache, or on disk
 	st         *music.Stream // or else where it streams from
 	prepared   stream
@@ -35,36 +36,21 @@ func (p *Player) FindSongContext(ctx context.Context, src music.Source, t music.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return p.FindSongWithStream(ctx, src, t, quality, nil)
+	return p.FindSongWithStream(src, t, quality, nil)
 }
 
 // FindSongWithStream 接收已经解析好的流，避免一次发布里对同一首歌重复解析。
 // st 为 nil 时才按 src 解析；缓存命中时仍优先用缓存，和 FindSongContext 一致。
-func (p *Player) FindSongWithStream(ctx context.Context, src music.Source, t music.Track, quality string, st *music.Stream) (*Song, error) {
+func (p *Player) FindSongWithStream(src music.Source, t music.Track, quality string, st *music.Stream) (*Song, error) {
 	if f, cached, ok := p.Cache.find(t.Source, t.ID, quality); ok {
 		if t.PlaybackID == "" || cached.PlaybackID == t.PlaybackID {
-			return &Song{Type: cached.Type, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
+			return &Song{Type: cached.Type, Quality: cached.Quality, PlaybackID: cached.PlaybackID, file: f, st: cached}, nil
 		}
 		f.Close()
 	}
 	if st == nil {
 		if src == nil {
 			return nil, errNoSource
-		}
-		if cooperative, ok := src.(music.CooperativeSource); ok && src.Can("playbackPlan") && src.Can("resolveCandidate") {
-			requested := t
-			if t.PlaybackID != "" {
-				requested.ID = t.PlaybackID
-			}
-			info, prepared, err := p.openCooperative(ctx, cooperative, requested, quality, nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			if t.PlaybackID != "" && info.PlaybackID != t.PlaybackID {
-				prepared.Close()
-				return nil, music.ErrRecordingSelectionRequired
-			}
-			return &Song{Type: songType(info.Type), PlaybackID: info.PlaybackID, st: info, prepared: prepared}, nil
 		}
 		var err error
 		st, err = src.Stream(t.ID, quality)
@@ -75,10 +61,7 @@ func (p *Player) FindSongWithStream(ctx context.Context, src music.Source, t mus
 	if st == nil || st.URL == "" {
 		return nil, music.ErrUnavailable
 	}
-	if t.PlaybackID != "" && st.PlaybackID != t.PlaybackID {
-		return nil, music.ErrRecordingSelectionRequired
-	}
-	s := &Song{Type: songType(st.Type), PlaybackID: st.PlaybackID, st: st}
+	s := &Song{Type: songType(st.Type), Quality: st.Quality, PlaybackID: st.PlaybackID, st: st}
 	if path, ok := music.PathOf(st.URL); ok {
 		var err error
 		if s.file, err = os.Open(path); err != nil {
@@ -145,7 +128,6 @@ func (s *Song) SaveToContext(ctx context.Context, path string) error {
 	return err
 }
 
-// WriteDownload streams a song and reports copied bytes to the download center.
 // copy writes all of the song to w.
 func (s *Song) copy(w io.Writer) error {
 	return s.copyContext(context.Background(), w)

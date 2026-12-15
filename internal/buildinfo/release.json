@@ -1,7 +1,7 @@
 {
-  "version": "0.0.64-0.0.17",
+  "version": "1.0.0-0.0.18",
   "upstreamVersion": "0.1.26",
-  "upstreamCommit": "42798bf4d6cd9a31372ec768b0a17da373139c8c",
+  "upstreamCommit": "8288f1caca45918f1abb5f8d2ddf406d4f6b65f6",
   "repository": "Xeubad/oh-mygo-music",
   "updatePublicKey": "GlIUv35z4LrbdmYiGopOEXD6t0Y6X5AEx0lzGvRuw8w="
 }

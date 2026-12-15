@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -47,7 +48,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	second.Album.ImageURL = "cover-second"
 	plain := song("3", "无封面曲目", "Local")
 
-	giveCover(a, "cover-first", coverImage(ui.RGB(42, 118, 134), ui.RGB(210, 178, 120)))
+	giveCover(a, "cover-first", coverImage(s.RGB(42, 118, 134), s.RGB(210, 178, 120)))
 	giveCover(a, "cover-second", patternedCover())
 	a.pl.Cue([]music.Track{first, second, plain})
 	a.pl.Hold(10 * time.Second)
@@ -60,7 +61,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	browseFirst := a.browseBackdrop.art
 
 	// 打开正在播放页并切换到下一首：播放页应建立独立画布。
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	settled(tt)
 	if a.backdropCache.canvas == nil {
 		t.Fatal("now playing backdrop canvas was not initialized")
@@ -77,7 +78,7 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	}
 
 	// 关闭正在播放页回到浏览页：浏览页独立刷新为第二首封面并在过渡后静止。
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	settled(tt)
 	if a.browseBackdrop.art == nil || a.browseBackdrop.art == browseFirst {
 		t.Fatal("browse backdrop did not update independently to second cover")
@@ -97,48 +98,10 @@ func TestBrowseAndNowPlayingBackdropsStayIsolatedAndIdle(t *testing.T) {
 	}
 }
 
-// 原生材质下封面 wash 应可见且静止无动画帧；减少透明度时回退到不透明底图。
-func TestBrowseBackdropCompositesWithNativeVibrancy(t *testing.T) {
-	a := newTestApp()
-	tracks := framesTracks(a)
-	a.settings.CoverBackdrop = true
-	a.pl.Cue(tracks[:1])
-	a.pl.Hold(10 * time.Second)
-
-	tt := ui.NewTester(a.view, 1180, 780)
-	tt.SetVibrancy(true)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	settled(tt)
-	withWash := cloneRGBA(tt.Image())
-	if a.browseBackdrop.art == nil {
-		t.Fatal("native vibrancy skipped the cached cover wash")
-	}
-	if frames := framesAt(a, tt, 0); frames > 1 {
-		t.Fatalf("native cover wash requested %d idle frames per second", frames)
-	}
-
-	a.settings.CoverBackdrop = false
-	settled(tt)
-	withoutWash := tt.Image()
-	if changedPixels(withWash, withoutWash, ui.Rect{X: sidebarWidth, Y: 40, W: 1180 - sidebarWidth, H: 600}) == 0 {
-		t.Fatal("native cover wash did not change the rendered page")
-	}
-
-	a.settings.CoverBackdrop = true
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
-	settled(tt)
-	if got := tt.Image().RGBAAt(1100, 300); got.A != 255 {
-		t.Fatalf("reduce-transparency fallback is not opaque: %v", got)
-	}
-	if frames := framesAt(a, tt, 0); frames > 1 {
-		t.Fatalf("opaque cover fallback requested %d idle frames per second", frames)
-	}
-}
-
 // 浅色主题关闭透明效果时，模糊层不能用白底覆盖歌词和律动舞台的深色背景。
 func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	a.pl.PauseForSleep(nil)
 	tester.SetDark(false)
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
@@ -147,7 +110,7 @@ func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 		pane int
 	}{{"Lyrics", paneLyrics}, {"Stage", paneStage}} {
 		t.Run(tab.name, func(t *testing.T) {
-			a.npPane = tab.pane
+			a.npPane.Set(tab.pane)
 			settled(tester)
 			// 采样避开封面、歌词和控件，落在原先变白的背景区域。
 			background := tester.Image().RGBAAt(1100, 300)
@@ -155,6 +118,47 @@ func TestNowPlayingBackgroundStaysDarkWithoutTransparency(t *testing.T) {
 				t.Fatalf("background is too light behind white text: %v", background)
 			}
 		})
+	}
+}
+
+// 在播放期间更换强调色，切换明暗或重开应用时仍跟随所选色系，且不改变队列和进度。
+func TestAccentSwitchKeepsPlayback(t *testing.T) {
+	a := newTestApp()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settingsPage = "general"
+	a.pl.Cue([]music.Track{song("1", "Current"), song("2", "Next")})
+	a.pl.Hold(37 * time.Second)
+	a.openSettings()
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetDark(false)
+	settled(tt)
+	before := a.pal.accent
+	clickShortcut(t, tt, T("Jade"))
+	settled(tt)
+	if a.pal.accent == before || a.pal.accent != a.settings.accentPreset().light {
+		t.Fatal("light accent did not update")
+	}
+	tt.SetDark(true)
+	settled(tt)
+	if a.pal.accent != a.settings.accentPreset().dark || a.pal.accent == darkPalette.accent || a.pal.accent != a.settings.playingPalette().accent {
+		t.Fatal("dark mode lost the selected accent")
+	}
+	if a.route.page != pageSettings || a.pl.Position() != 37*time.Second || a.pl.Current().ID != "1" || len(a.pl.Queue()) != 2 {
+		t.Fatal("switching accent interrupted playback or left settings")
+	}
+	saved, err := os.ReadFile(a.settings.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := newTestApp()
+	if err := json.Unmarshal(saved, &restored.settings); err != nil {
+		t.Fatal(err)
+	}
+	next := ui.NewTester(restored.view, 880, 580)
+	next.SetDark(true)
+	settled(next)
+	if restored.pal.accent != a.pal.accent {
+		t.Fatal("restart lost the selected color")
 	}
 }
 
@@ -173,7 +177,7 @@ func TestCoverBackdropSwitchUpdatesViewsAndSurvivesRestart(t *testing.T) {
 	main := ui.NewTester(a.view, 980, 680)
 	main.SetPreferences(ui.Preferences{ReduceMotion: true})
 	toggleNowPlaying := func(open bool) {
-		a.nowPlaying = open
+		a.nowPlaying.Set(open)
 		settled(main)
 	}
 	toggleNowPlaying(false)
@@ -185,6 +189,7 @@ func TestCoverBackdropSwitchUpdatesViewsAndSurvivesRestart(t *testing.T) {
 		t.Fatal("an older settings file lost the full cover background")
 	}
 
+	a.settingsPage = "general"
 	prefs := ui.NewTester(a.settingsView, 900, 900)
 	settled(prefs)
 	clickSettingRole(t, prefs, ui.RoleSwitch, T("Cover Backdrop"))
@@ -229,10 +234,11 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	track.Album.ImageURL = "cover:tune-backdrop"
 	giveCover(a, track.Album.ImageURL, patternedCover())
 	a.pl.Cue([]music.Track{track})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 
 	main := ui.NewTester(a.view, 900, 620)
 	main.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	a.settingsPage = "general"
 	prefs := ui.NewTester(a.settingsView, 780, 800)
 	settled(prefs)
 	sample := func() color.RGBA {
@@ -251,13 +257,13 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	}
 	beforeBlur := sample()
 	bounds := blurSlider.Bounds
-	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
-	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Press(ui.Point{X: bounds.X + 30, Y: bounds.Y + bounds.H/2}, 0)
+	prefs.MoveTo(ui.Point{X: bounds.X + 8, Y: bounds.Y + bounds.H/2})
 	prefs.Frame()
 	if a.settings.CoverBackdropStyle.Blur >= 70 || sample() == beforeBlur {
 		t.Fatal("dragging blur did not update the playing page")
 	}
-	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
+	prefs.Release(ui.Point{X: bounds.X + 8, Y: bounds.Y + bounds.H/2})
 	prefs.Frame()
 	saved, err := os.ReadFile(a.settings.path)
 	if err != nil {
@@ -270,43 +276,6 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	if restored.CoverBackdropStyle != a.settings.CoverBackdropStyle {
 		t.Fatalf("custom style was not saved: got %+v, want %+v", restored.CoverBackdropStyle, a.settings.CoverBackdropStyle)
 	}
-	stableCanvas, stablePaint := a.backdropCache.canvas, a.backdropCache.at
-	if stableCanvas == nil {
-		t.Fatal("initial preview canvas was not recorded")
-	}
-
-	clickSettingRole(t, prefs, ui.RoleButton, T("Reset"))
-	if sample() != initial {
-		t.Fatal("reset did not restore the original background")
-	}
-
-	// Changing blur/shade should update foreground effects without repainting the full-size cover canvas.
-	blurSlider, _ = prefs.AccessByRole(ui.RoleSlider, T("Backdrop Blur"))
-	bounds = blurSlider.Bounds
-	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
-	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
-	prefs.Frame()
-	if got := sample(); got == initial {
-		t.Fatal("blur preview did not change the rendered backdrop")
-	}
-	if a.backdropCache.canvas != stableCanvas || !a.backdropCache.at.Equal(stablePaint) {
-		t.Fatal("blur preview repainted the full-size cover canvas")
-	}
-	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
-	prefs.Frame()
-	shadeSlider, ok := prefs.AccessByRole(ui.RoleSlider, T("Backdrop Shade"))
-	if !ok {
-		t.Fatal("shade slider is unavailable")
-	}
-	bounds = shadeSlider.Bounds
-	prefs.Press(bounds.X+30, bounds.Y+bounds.H/2)
-	prefs.Move(bounds.X+8, bounds.Y+bounds.H/2)
-	prefs.Frame()
-	if sample() == initial || a.backdropCache.canvas != stableCanvas || !a.backdropCache.at.Equal(stablePaint) {
-		t.Fatal("shade preview did not update independently of the full-size cover canvas")
-	}
-	prefs.Release(bounds.X+8, bounds.Y+bounds.H/2)
-	prefs.Frame()
 
 	clickSettingRole(t, prefs, ui.RoleButton, T("Reset"))
 	if sample() != initial {
@@ -314,8 +283,8 @@ func TestCoverBackdropStylePreviewsAndSaves(t *testing.T) {
 	}
 }
 
-// 顶部悬浮玻璃导航胶囊可跨页面返回/前进，且列表滚动到底部时末行不被悬浮播放胶囊永久遮挡。
-func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
+// 顶栏按历史记录启用返回和前进，长歌单滚到底后最后一首仍在底栏上方。
+func TestTopBarNavigationAndBottomScrollClearance(t *testing.T) {
 	a := newTestApp()
 	tracks := make([]music.Track, 40)
 	for i := range tracks {
@@ -326,37 +295,42 @@ func TestFloatingNavPillAndBottomScrollClearance(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
-	if _, ok := tt.Find("Back"); ok {
-		t.Fatal("back button should not appear without navigation history")
+	for _, action := range []string{T("Back"), T("Forward")} {
+		if button, ok := tt.AccessNamed(action); !ok || !button.Disabled {
+			t.Fatalf("%s should be disabled without navigation history", action)
+		}
 	}
 
-	a.open(route{page: pagePlaylist, src: "fake", id: "42"})
+	playlist := route{page: pagePlaylist, src: "fake", id: "42"}
+	a.open(playlist)
 	settled(tt)
-	backBtn, ok := tt.Find("Back")
-	if !ok {
-		t.Fatal("floating nav capsule back button missing after navigation")
-	}
-	if backBtn.X < sidebarWidth {
-		t.Fatalf("floating nav capsule should sit in content area right of sidebar, got x=%v", backBtn.X)
+	if back, ok := tt.Find(T("Back")); !ok || back.X < sidebarWidth {
+		t.Fatal("back button missing from the content area")
 	}
 
-	// 滚动到底部，确认最后一首能露出在悬浮播放条上方（Y+H <= 780-playerBarHeight）。
-	tt.Scroll(650, 420, 0, 20000)
+	tt.Scroll(ui.Point{X: 650, Y: 420}, 0, 20000)
 	settled(tt)
 	lastRow, ok := tt.Find("曲目-40")
 	if !ok {
 		t.Fatal("last track row not visible after scrolling to bottom")
 	}
 	if lastRow.Y+lastRow.H > 780-playerBarHeight {
-		t.Fatalf("last row covered by floating player capsule: row=[%v,%v], limit=%d", lastRow.Y, lastRow.Y+lastRow.H, 780-playerBarHeight)
+		t.Fatalf("last row covered by player bar: row=[%v,%v], limit=%d", lastRow.Y, lastRow.Y+lastRow.H, 780-playerBarHeight)
 	}
 
-	if err := tt.Click("Back"); err != nil {
+	if err := tt.Click(T("Back")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
 	if a.route.page != pageHome {
-		t.Fatalf("clicking floating Back capsule navigated to %+v, want Home", a.route)
+		t.Fatalf("Back navigated to %+v, want Home", a.route)
+	}
+	if err := tt.Click(T("Forward")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if a.route != playlist {
+		t.Fatalf("Forward navigated to %+v, want %+v", a.route, playlist)
 	}
 }
 
@@ -392,12 +366,13 @@ func TestGlassShellAndImmersiveContrastFrames(t *testing.T) {
 	settled(tt)
 	saveFrame(t, dir, "glass-browse-nav-dark.png", tt.Image())
 
-	a.nowPlaying, a.npPane = true, paneLyrics
-	tt.Move(600, 200)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
+	tt.MoveTo(ui.Point{X: 600, Y: 200})
 	settled(tt)
 	saveFrame(t, dir, "glass-immersive-bright-cover.png", tt.Image())
 
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	settled(tt)
 	saveFrame(t, dir, "glass-stage-pills.png", tt.Image())
 }

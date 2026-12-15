@@ -2,11 +2,14 @@ package stagevideo
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // stageVideoCodec 选这份 ffmpeg 支持的 H.264 编码器；探测失败就按下载
@@ -34,7 +37,8 @@ func pickStageVideoCodec(list string) string {
 // 画面等比缩到宽度、上下用同一帧放大模糊后的背景填满，不留黑边。
 func stageVideoFilter(width, height int) string {
 	if width >= height {
-		return fmt.Sprintf("scale=%d:%d:flags=lanczos", width, height)
+		// 缩放会用非方形像素保留截图的微小尺寸偏差，输出应严格按所选画幅显示。
+		return fmt.Sprintf("scale=%d:%d:flags=lanczos,setsar=1", width, height)
 	}
 	// 背景先缩成 1/8 再模糊、放回原尺寸：够糊，也省掉全尺寸高斯模糊的开销。
 	smallWidth, smallHeight := width/8, height/8
@@ -47,8 +51,44 @@ func stageVideoFilter(width, height int) string {
 		width, height, width, height, smallWidth, smallHeight, width, height, width)
 }
 
+// CoverFrame 从成片开头选一张代表帧。缺少专辑封面或重启后补投时不用重新录制。
+func CoverFrame(ctx context.Context, ffmpeg, video string) ([]byte, error) {
+	return coverFrame(ctx, ffmpeg, video, -1)
+}
+
+// CoverFrameAt 按成片时间提取指定帧，零表示第一帧。
+func CoverFrameAt(ctx context.Context, ffmpeg, video string, at time.Duration) ([]byte, error) {
+	if at < 0 {
+		return nil, fmt.Errorf("invalid cover time")
+	}
+	return coverFrame(ctx, ffmpeg, video, at)
+}
+
+func coverFrame(ctx context.Context, ffmpeg, video string, at time.Duration) ([]byte, error) {
+	args := []string{"-nostdin", "-v", "error", "-threads", "2"}
+	if at >= 0 {
+		args = append(args, "-ss", strconv.FormatFloat(at.Seconds(), 'f', 3, 64))
+	}
+	args = append(args, "-i", video, "-an")
+	if at < 0 {
+		args = append(args, "-vf", "thumbnail=15")
+	}
+	args = append(args, "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "-")
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
+	hideWindow(cmd)
+	frame, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("extract video cover: %w", err)
+	}
+	if len(frame) == 0 {
+		return nil, fmt.Errorf("extract video cover: no video frame")
+	}
+	return frame, nil
+}
+
 // Encoder 把采样器写出的 JPEG 帧接给 ffmpeg，和音频一起封装成 MP4。
 type Encoder struct {
+	ctx    context.Context
 	cmd    *exec.Cmd
 	in     io.WriteCloser
 	stderr bytes.Buffer
@@ -59,15 +99,34 @@ type Encoder struct {
 
 // StartEncoder 启动 ffmpeg。输出先写临时文件，Close 成功后才原子替换
 // 目标，失败不会留下半成品。
-func StartEncoder(ffmpeg, audioPath, outputPath string, width, height, fps int, title, artist string) (*Encoder, error) {
+func StartEncoder(ctx context.Context, ffmpeg, audioPath, outputPath string, width, height, fps int, title, artist string) (*Encoder, error) {
+	return StartEncoderRange(ctx, ffmpeg, audioPath, outputPath, width, height, fps, title, artist, 0, 0)
+}
+
+// StartEncoderRange 从指定时间开始读取音频，时长为零时沿用整首。
+func StartEncoderRange(ctx context.Context, ffmpeg, audioPath, outputPath string, width, height, fps int, title, artist string, start, duration time.Duration) (*Encoder, error) {
+	if start < 0 || duration < 0 {
+		return nil, fmt.Errorf("invalid audio range")
+	}
 	if fps <= 0 {
 		fps = 30
 	}
-	temp := outputPath + ".part.mp4"
+	// 取消后可以立即重试。旧进程退出时只能清理自己的临时文件。
+	f, err := os.CreateTemp(filepath.Dir(outputPath), ".mygo-*.part.mp4")
+	if err != nil {
+		return nil, err
+	}
+	temp := f.Name()
+	if err := f.Close(); err != nil {
+		os.Remove(temp)
+		return nil, err
+	}
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-f", "image2pipe", "-framerate", strconv.Itoa(fps), "-i", "-",
-		"-i", audioPath,
+	}
+	args = append(args, audioRangeArgs(audioPath, start, duration)...)
+	args = append(args,
 		"-map", "0:v:0", "-map", "1:a:0",
 		// WebView 截图可能比目标少一两像素，统一缩放到输出画幅。
 		"-vf", stageVideoFilter(width, height),
@@ -75,23 +134,38 @@ func StartEncoder(ffmpeg, audioPath, outputPath string, width, height, fps int, 
 		"-c:v", stageVideoCodec(ffmpeg), "-b:v", "8M", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-b:a", "192k",
 		"-shortest", "-movflags", "+faststart",
-		"-metadata", "title=" + title, "-metadata", "artist=" + artist,
+		"-metadata", "title="+title, "-metadata", "artist="+artist,
 		temp,
-	}
-	cmd := exec.Command(ffmpeg, args...)
+	)
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	hideWindow(cmd)
-	encoder := &Encoder{cmd: cmd, output: outputPath, temp: temp}
+	encoder := &Encoder{ctx: ctx, cmd: cmd, output: outputPath, temp: temp}
 	cmd.Stderr = &encoder.stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
+		os.Remove(temp)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		os.Remove(temp)
 		in.Close()
 		return nil, err
 	}
 	encoder.in = in
 	return encoder, nil
+}
+
+// -ss 只定位第二路音频输入，-t 限制输出长度，两者都不能移动截图的时间轴。
+func audioRangeArgs(audioPath string, start, duration time.Duration) []string {
+	var args []string
+	if start > 0 {
+		args = append(args, "-ss", strconv.FormatFloat(start.Seconds(), 'f', 3, 64))
+	}
+	args = append(args, "-i", audioPath)
+	if duration > 0 {
+		args = append(args, "-t", strconv.FormatFloat(duration.Seconds(), 'f', 3, 64))
+	}
+	return args
 }
 
 // Write 交一帧 JPEG；ffmpeg 按固定帧率读 image2pipe。
@@ -120,6 +194,10 @@ func (e *Encoder) Close() error {
 		os.Remove(e.temp)
 		return fmt.Errorf("stagevideo: ffmpeg: %v: %s", err, tailText(e.stderr.String(), 2048))
 	}
+	if err := e.ctx.Err(); err != nil {
+		os.Remove(e.temp)
+		return err
+	}
 	if err := os.Rename(e.temp, e.output); err != nil {
 		os.Remove(e.temp)
 		return err
@@ -136,6 +214,7 @@ func (e *Encoder) Kill() {
 		e.in.Close()
 		e.in = nil
 	}
+	_ = e.cmd.Wait()
 	os.Remove(e.temp)
 }
 

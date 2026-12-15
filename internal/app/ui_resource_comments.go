@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -45,13 +46,13 @@ func canPostCommentOf(lib *library) bool {
 	return true
 }
 
-func (a *app) resourceCommentsButton(c *ui.Context, kind, id, title string) {
+func (a *app) resourceCommentsButton(kind, id, title string) {
 	if id == "" || resourceCommenter(a.library) == nil {
 		return
 	}
-	if pillButton(c.Key("resource-comments"), iconComment, T("Comments"), a.pal.hover.Over(a.pal.bg), a.pal.text).Clicked() {
+	a.collectionAction(iconComment, T("Comments")).Key("resource-comments").OnClick(func() {
 		a.openResourceComments(kind, id, title)
-	}
+	})
 }
 
 func (a *app) openResourceComments(kind, id, title string) {
@@ -60,10 +61,11 @@ func (a *app) openResourceComments(kind, id, title string) {
 		return
 	}
 	d := &resourceCommentsDialog{
-		comments: commentState{lib: lib, kind: kind, id: id, liking: map[string]bool{}},
+		comments: commentState{rev: ui.NewSignal(0), scroll: ui.NewScrollState(), lib: lib, kind: kind, id: id, liking: map[string]bool{}},
 		title:    title, route: a.route, epoch: lib.pageEpoch,
 	}
 	a.resourceComments = d
+	a.resourceCommentsOpen.Set(true)
 	a.loadResourceComments(&d.comments)
 }
 
@@ -80,12 +82,14 @@ func (a *app) loadResourceComments(cs *commentState) {
 	}
 	kind, id, offset := cs.kind, cs.id, cs.offset
 	cs.loading, cs.err = true, ""
+	bump(cs.rev)
 	go func() {
 		page, err := answered(source.CommentsOf(kind, id, offset))
 		a.post(func() {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			cs.loading = false
 			if err != nil {
 				cs.err = a.problem(cs.lib, err, T("Couldn't load the comments"), "Comments Of")
@@ -129,6 +133,7 @@ func (a *app) toggleResourceCommentLike(cs *commentState, commentID string) {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			delete(cs.liking, commentID)
 			if err != nil {
 				cs.setLiked(commentID, !like)
@@ -152,12 +157,14 @@ func (a *app) postResourceComment(cs *commentState) {
 	}
 	kind, id, draft := cs.kind, cs.id, cs.draft
 	cs.posting = true
+	bump(cs.rev)
 	go func() {
 		cm, err := source.PostCommentOf(kind, id, text)
 		a.post(func() {
 			if !a.resourceCommentsCurrent(cs) {
 				return
 			}
+			defer bump(cs.rev)
 			cs.posting = false
 			if err != nil {
 				a.actionFailed(cs.lib, err, T("Couldn't post your comment. Try again later."), "Post Comment Of")
@@ -180,57 +187,61 @@ func (a *app) postResourceComment(cs *commentState) {
 	}()
 }
 
-func (a *app) resourceCommentsView(c *ui.Context) {
-	d := a.resourceComments
-	open := d != nil && a.resourceCommentsCurrent(&d.comments)
+func (a *app) resourceCommentsView() {
+	c := ui.Current()
+	open := a.resourceCommentsOpen
+	ui.Watch(open.Get, func(shown, _ bool) {
+		if !shown {
+			a.resourceComments = nil
+		}
+	})
 	p := a.pal
-	ui.DialogBase(c.Key("resource-comments-dialog"), &open, func(backdrop, panel ui.Element) {
-		w, h := c.Size()
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(min(640, w-32)).Height(min(600, h-32)).Padding(20).Gap(12).Radius(14).
-			Background(p.bg).TextColor(p.text).Border(1, p.hairline).Label(T("Comments"))
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		d := a.resourceComments
+		if d == nil || !a.resourceCommentsCurrent(&d.comments) {
+			return
+		}
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+		panel.Style(s.Width(func() float32 { return min(640, c.Size().Get().Width-32) }), s.Height(func() float32 { return min(600, c.Size().Get().Height-32) }), s.Padding(20), s.Gap(12), s.Radius(14), s.Background(p.bg), s.TextColor(p.text), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Comments"))
 		panel.Children(func() {
 			cs := &d.comments
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Text(c, T("Comments")).FontSize(19).FontWeight(700)
-					ui.Text(c, d.title).FontSize(13).TextColor(p.muted).SingleLine()
+			ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					ui.Text(T("Comments")).Style(s.FontSize(19), s.FontWeight(700))
+					ui.Text(d.title).Style(s.FontSize(13), s.TextColor(p.muted), s.SingleLine(true))
 				})
-				if iconButton(c.Key("close-resource-comments"), iconX, 18, p.muted, T("Close")).Clicked() {
-					open = false
-				}
+				iconButton(iconX, 18, p.muted, T("Close")).Key("close-resource-comments").OnClick(func() {
+					open.Set(false)
+				})
 			})
-			a.commentBox(c, cs)
-			ui.Scroll(c.Key("resource-comment-list")).Grow(1).MinHeight(0).TrackScroll(&cs.scroll).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
+			a.commentBox(cs)
+			ui.ScrollView().Key("resource-comment-list").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(cs.scroll).Children(func() {
+				ui.DynamicOn(cs.rev.Get, func(int) {
 					now := c.Now()
 					for i := range cs.list {
-						a.commentRow(c.Key(cs.list[i].ID), cs, &cs.list[i], now)
+						a.commentRow(cs, &cs.list[i], now)
 					}
-					ui.Row(c.Key("resource-comment-foot")).Padding(16).Gap(10).Center().Children(func() {
+					ui.Row().Key("resource-comment-foot").Style(s.Padding(16), s.Gap(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						switch {
 						case cs.loading:
-							ui.Text(c, T("Loading…")).FontSize(13).TextColor(p.muted)
+							ui.Text(T("Loading…")).Style(s.FontSize(13), s.TextColor(p.muted))
 						case cs.err != "":
-							ui.Text(c, cs.err).FontSize(13).TextColor(p.muted).Shrink(1).MinWidth(0)
-							if ui.Button(c.Key("retry-resource-comments"), T("Retry")).Clicked() {
+							ui.Text(cs.err).Style(s.FontSize(13), s.TextColor(p.muted), s.Shrink(1), s.MinWidth(0))
+							ui.Button(T("Retry")).Key("retry-resource-comments").OnClick(func() {
 								a.loadResourceComments(cs)
-							}
+							})
 						case cs.more:
-							if ui.Button(c.Key("more-resource-comments"), T("Load More")).Clicked() {
+							ui.Button(T("Load More")).Key("more-resource-comments").OnClick(func() {
 								a.loadResourceComments(cs)
-							}
+							})
 						case len(cs.list) == 0:
-							ui.Text(c, T("No comments yet")).FontSize(14).TextColor(p.muted)
+							ui.Text(T("No comments yet")).Style(s.FontSize(14), s.TextColor(p.muted))
 						default:
-							ui.Text(c, T("That's all the comments")).FontSize(12).TextColor(p.muted)
+							ui.Text(T("That's all the comments")).Style(s.FontSize(12), s.TextColor(p.muted))
 						}
 					})
 				})
 			})
 		})
 	})
-	if !open {
-		a.resourceComments = nil
-	}
 }

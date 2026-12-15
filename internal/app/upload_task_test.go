@@ -1,8 +1,12 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"mygo-music/internal/music"
+	"mygo-music/internal/upload"
 )
 
 // 勾了投稿平台就先确认一次公开投递，取消则不导出也不上传。
@@ -33,10 +37,10 @@ func stageVideoDraftForTest(a *app) stageVideoDraft {
 func TestStageVideoUploadContinuesTheSameTask(t *testing.T) {
 	a := newTestApp()
 	previous := uploadFileFunc
-	var got map[string]uploadPostFields
-	uploadFileFunc = func(video string, cover []byte, targets []string, posts map[string]uploadPostFields) ([]string, []string, error) {
-		got = posts
-		return []string{"Bilibili"}, nil, nil
+	var got uploadAttempt
+	uploadFileFunc = func(ctx context.Context, attempt uploadAttempt, progress upload.Progress) error {
+		got = attempt
+		return progress(upload.Verifying)
 	}
 	t.Cleanup(func() { uploadFileFunc = previous })
 
@@ -47,17 +51,22 @@ func TestStageVideoUploadContinuesTheSameTask(t *testing.T) {
 	}
 	job.task = a.newBackgroundTask("甲", "Stage video")
 	job.task.status = T("Video exported")
+	finished := 1.0
+	job.task.progress = &finished
 	ch := posts(a)
 	a.updateStageVideoTask(job)
-	until(t, ch, func() bool { return job.uploaded })
+	if job.task.progress != nil || job.task.cancel == nil || job.task.state != backgroundTaskRunning {
+		t.Fatal("录制的进度或取消按钮没有切换到投稿")
+	}
+	until(t, ch, func() bool { return job.task.state != backgroundTaskRunning })
 
 	if job.task.state != backgroundTaskSucceeded {
 		t.Fatalf("任务卡停在 %v", job.task.state)
 	}
-	if !strings.Contains(job.task.status, "Bilibili") {
+	if job.task.upload.results["bilibili"].State != uploadConfirmed || len(a.backgroundTasks) != 1 {
 		t.Fatalf("结案状态没提到上传结果: %q", job.task.status)
 	}
-	if fields, ok := got["bilibili"]; !ok || fields.title != "甲" {
+	if got.platform != "bilibili" || got.fields.title != "甲" {
 		t.Fatalf("投稿字段没按平台给到: %+v", got)
 	}
 }
@@ -89,7 +98,41 @@ func TestUploadPresetFallsBackToTheTrackTitle(t *testing.T) {
 	if fields.title != "甲" {
 		t.Fatalf("默认标题不对: %q", fields.title)
 	}
-	if len(fields.tags) != 0 || fields.description != "" {
-		t.Fatalf("空预设不该带内容: %+v", fields)
+	if len(fields.tags) != 1 || fields.tags[0] != "音乐" || fields.description != "" {
+		t.Fatalf("B 站缺少默认音乐标签: %+v", fields)
+	}
+	if other := a.uploadFieldsFor("douyin", song("1", "甲")); len(other.tags) != 0 {
+		t.Fatalf("抖音不应补 B 站标签: %+v", other)
+	}
+}
+
+// 默认抖音标题过长时保留完整歌名和署名，其他平台与用户模板独立。
+func TestUploadDouyinDefaultTitle(t *testing.T) {
+	a := newTestApp()
+	tr := song("1", "Northern Lights")
+	tr.Artists = []music.Artist{{Name: "River"}, {Name: "Summer Orchestra"}}
+	full := "River, Summer Orchestra - Northern Lights"
+	d := a.uploadFieldsFor("douyin", tr)
+	if d.title != "River - Northern Lights" || d.description != full {
+		t.Fatalf("lost the song or the full credits: %+v", d)
+	}
+	if b := a.uploadFieldsFor("bilibili", tr); b.title != full || b.description != "" {
+		t.Fatalf("changed Bilibili: %+v", b)
+	}
+	a.uploadPreset("douyin").Description = "Live · {artist}"
+	if f := a.uploadFieldsFor("douyin", tr); f.description != "Live · River, Summer Orchestra" {
+		t.Fatalf("changed the description template: %q", f.description)
+	}
+	a.uploadPreset("douyin").Title = "{artist} / {song}"
+	if f := a.uploadFieldsFor("douyin", tr); f.title != "River, Summer Orchestra / Northern Lights" {
+		t.Fatalf("rewrote a custom title: %q", f.title)
+	}
+	tr.Name = strings.Repeat("歌", 30)
+	if short := shortDouyinTitle(tr); short != tr.Name {
+		t.Fatalf("did not keep the full song name: %q", short)
+	}
+	tr.Name += "🎵"
+	if short := shortDouyinTitle(tr); short != "" {
+		t.Fatalf("silently truncated the song name: %q", short)
 	}
 }

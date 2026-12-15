@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/audio"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -25,7 +26,7 @@ func TestNavigationFrameBudget(t *testing.T) {
 	tester := ui.NewTester(a.view, 1200, 800)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
-	tester.Scroll(650, 420, 0, 20000)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, 20000)
 	settled(tester)
 	a.open(route{page: pageAlbum, id: "detail"})
 	settled(tester)
@@ -41,10 +42,10 @@ func TestListenReportIdleFrameBudget(t *testing.T) {
 	a := openListenReportFixture(t)
 	var viewport ui.Rect
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		builds++
-		viewport = listenViewport(a, c)
-		a.view(c)
+		viewport = listenViewport(a)
+		a.view()
 	}, listenFixtureWidth, listenFixtureHeight)
 	settled(tt)
 	checkIdle := func(phase string) {
@@ -54,7 +55,7 @@ func TestListenReportIdleFrameBudget(t *testing.T) {
 		pending := 0
 		for range 60 {
 			tt.Advance(time.Second / 60)
-			if tt.FramePending() {
+			if tt.FrameRequested() {
 				pending++
 				tt.Frame()
 			}
@@ -76,6 +77,7 @@ func TestListenReportIdleFrameBudget(t *testing.T) {
 func playingApp() (*app, *ui.Tester, *int) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
+	a.syncPlayer()
 	// A line every 10 seconds, sung over the first 5 of them.
 	var lrc string
 	for i := range 12 {
@@ -90,7 +92,7 @@ func playingApp() (*app, *ui.Tester, *int) {
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -104,7 +106,7 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -124,14 +126,15 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// Its rows still, the wall asks for no more than the lyrics beside it
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	lyricsFrames := framesAt(a, tt, 12*time.Second)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
 		t.Errorf("the wall, still: %d frames a second, the lyrics %d", n, lyricsFrames)
 	}
 	tt.SetPreferences(ui.Preferences{})
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.settings.StageSparks = true
 	for _, s := range stageStyles {
 		a.settings.StageStyle = s.id
@@ -145,17 +148,17 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 func TestStageControlsIdleFrameBudget(t *testing.T) {
 	a, _ := stagePreviewSong()
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		builds++
-		a.view(c)
+		a.view()
 	}, 1200, 800)
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	tt.Advance(3 * time.Second)
 	before := builds
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			tt.Frame()
 		}
 	}
@@ -177,7 +180,8 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	a.pl.Attach(out)
 	defer out.Close()
 	out.Seek(12 * time.Second)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
 	if a.pl.Loading() {
@@ -194,9 +198,7 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	// 暂停前的逐字帧可能仍在队列中，先推进一个周期清空再测稳定预算。
 	tt.Advance(time.Second)
 	tt.Frame()
-	if err := tt.Click("Lyric Timing"); err != nil {
-		t.Fatal(err)
-	}
+	openLyricTiming(t, tt, paneLyrics)
 	settled(tt)
 	if err := tt.Click("Earlier 100 ms"); err != nil {
 		t.Fatal(err)
@@ -205,7 +207,7 @@ func TestLyricTimingPausedFrameBudget(t *testing.T) {
 	frames := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			frames++
 			tt.Frame()
 		}
@@ -227,7 +229,7 @@ func TestHomeFrameBudget(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("Home asks for frames while idle")
 	}
 }
@@ -236,8 +238,8 @@ func TestHomeFrameBudget(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.art.art[sized("a", 600)+"#backdrop"] = &artwork{tint: ui.RGB(200, 40, 40)}
-	a.art.art[sized("b", 600)+"#backdrop"] = &artwork{tint: ui.RGB(40, 40, 200)}
+	a.art.art[sized("a", 600)+"#backdrop"] = &artwork{tint: mygostyle.RGB(200, 40, 40)}
+	a.art.art[sized("b", 600)+"#backdrop"] = &artwork{tint: mygostyle.RGB(40, 40, 200)}
 	q := a.pl.Queue()
 	q[1].Album.ImageURL, q[2].Album.ImageURL = "a", "b"
 	tt.Frame()
@@ -261,13 +263,14 @@ func TestRetroPlayerPausedFrameBudget(t *testing.T) {
 		a.settings.PlayerStyle = style.id
 		a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
 		a.pl.Seek(12 * time.Second) // cued, not playing
-		a.nowPlaying, a.npPane = true, paneQueue
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneQueue)
 		tt := ui.NewTester(a.view, 1200, 800)
 		settled(tt)
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s paused: asks for frames", style.id)
 		}
 	}
@@ -283,23 +286,24 @@ func TestBackgroundTaskIdleFrameBudget(t *testing.T) {
 		tester := ui.NewTester(a.view, 1200, 800)
 		settled(tester)
 		tester.Advance(time.Second)
-		if tester.FramePending() {
+		if tester.FrameRequested() {
 			t.Fatalf("idle task state %d keeps requesting frames", state)
 		}
 	}
 }
 
-// 首页特色卡播放时继续请求唱片动画帧。
-func TestHomeFeatureCardPlayingFrameBudget(t *testing.T) {
+// 首页同时展示续播与推荐时，暂停后不再持续请求整张封面的动画帧。
+func TestHomeFeatureCardIdleFrameBudget(t *testing.T) {
 	a := newTestApp()
 	tracks := framesTracks(a)
 	a.pl.Cue(tracks[:1])
-	a.pl.Hold(10 * time.Second)
+	a.pl.Seek(10 * time.Second)
 	a.home = &music.Browse{Sections: []music.Section{{Title: "For You", Tracks: a.pl.Queue()}}}
 	tester := ui.NewTester(a.view, 1180, 780)
+	settled(tester)
 	tester.Advance(time.Second)
-	if !tester.FramePending() || a.dailySpin.speed <= 0 {
-		t.Fatal("the feature card stopped requesting frames while its record plays")
+	if tester.FrameRequested() {
+		t.Fatal("the paused home page keeps redrawing")
 	}
 }
 
@@ -313,12 +317,12 @@ func TestQueueDrawerIdleFrameBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("paused queue drawer continuously requests frames")
 	}
 	a.pl.RemoveQueued(a.pl.QueueEntryID(0))
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("empty queue drawer continuously requests frames")
 	}
 }

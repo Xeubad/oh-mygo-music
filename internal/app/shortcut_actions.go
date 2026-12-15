@@ -69,7 +69,11 @@ func (a *app) setPlayerVolume(value float64) {
 		a.mutedFrom = value
 	}
 	a.volume = value
+	a.volumeSignal().Set(value)
 	a.pl.SetVolume(value)
+	if p := a.videoPreview; p != nil && p.audio != nil {
+		p.audio.SetVolume(value, a.settings.Normalize)
+	}
 	if draft := a.sharing; draft != nil && draft.clipPreview != nil {
 		draft.clipPreview.SetVolume(value, a.settings.Normalize)
 	}
@@ -215,6 +219,7 @@ func (a *app) saveShortcutConfig(cfg shortcutConfig) error {
 }
 
 func (a *app) applyShortcutConfig(cfg shortcutConfig, partial bool, row shortcutAction) {
+	defer bump(a.settingsRev)
 	err := a.globalShortcuts.apply(cfg, partial, a.saveShortcutConfig)
 	if row == "" {
 		a.shortcutEdit.error = err

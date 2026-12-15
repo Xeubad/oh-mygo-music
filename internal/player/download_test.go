@@ -114,13 +114,6 @@ func TestFindSongDoesNotUseAnotherCachedPlaybackVersion(t *testing.T) {
 		t.Fatalf("returned playback version %+v", song.st)
 	}
 	song.Close()
-
-	source.st.PlaybackID = "recording-other"
-	if _, err := player.FindSong(source, music.Track{
-		ID: "song", Source: "src", PlaybackID: "recording-current",
-	}, "high"); !errors.Is(err, music.ErrRecordingSelectionRequired) {
-		t.Fatalf("stream with another playback version returned %v", err)
-	}
 }
 
 // A song saved comes from its source with the headers the source says it

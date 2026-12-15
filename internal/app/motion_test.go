@@ -7,19 +7,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 窗格切换有入场动画，结束后不再请求帧。
+// 点底栏打开待播时，检查右栏自身的位移，避免把歌词跟随请求的帧误当成入场动画。
 func TestPaneEntranceSettles(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	settled(tester)
 
-	a.npPane = paneQueue
-	tester.Frame()
-	if !tester.FramePending() {
-		t.Fatal("switching panes asked for no frame, so the pane swapped at once")
+	if err := tester.Click("Queue"); err != nil {
+		t.Fatal(err)
+	}
+	first, ok := tester.Find("Close Queue")
+	if !ok || !tester.FrameRequested() {
+		t.Fatal("queue drawer did not start its entrance")
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if last, ok := tester.Find("Close Queue"); !ok || last.X >= first.X {
+		t.Fatal("queue drawer did not slide in from the right")
+	}
+	if tester.FrameRequested() {
 		t.Fatal("the pane entrance kept asking for frames after it ended")
 	}
 }
@@ -27,17 +33,20 @@ func TestPaneEntranceSettles(t *testing.T) {
 // 减少动效时窗格直接到位：切过去的第一帧就是最终画面。
 func TestPaneSwitchUnderReduceMotionShowsItsResultAtOnce(t *testing.T) {
 	a, tester, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
 
-	a.npPane = paneQueue
-	tester.Frame()
+	if err := tester.Click("Queue"); err != nil {
+		t.Fatal(err)
+	}
 	first := cloneRGBA(tester.Image())
 	settled(tester)
 	bounds := first.Bounds()
-	whole := ui.Rect{X: float32(bounds.Min.X), Y: float32(bounds.Min.Y), W: float32(bounds.Dx()), H: float32(bounds.Dy())}
-	if changedPixels(first, tester.Image(), whole) != 0 {
+	// 底栏按钮有独立的按下反馈，只对比播放正文和右栏。
+	body := ui.Rect{W: float32(bounds.Dx()), H: float32(bounds.Dy()) - playerBarHeight}
+	if imagesDifferWithin(first, tester.Image(), body) {
 		t.Fatal("reduce motion still eased the pane into place")
 	}
 }
@@ -52,7 +61,7 @@ func TestSelectionFeedbackSettles(t *testing.T) {
 	if !ok {
 		t.Fatal("the first track is not on screen")
 	}
-	tester.Move(row.X+row.W/2, row.Y+row.H/2)
+	tester.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	tester.Frame()
 	mid := cloneRGBA(tester.Image())
 	tester.Advance(60 * time.Millisecond)
@@ -60,9 +69,9 @@ func TestSelectionFeedbackSettles(t *testing.T) {
 	if !imagesDifferWithin(mid, tester.Image(), row) {
 		t.Fatal("hovering a track row changed nothing")
 	}
-	tester.Move(4, 4)
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatal("the row kept asking for frames after the pointer left")
 	}
 }

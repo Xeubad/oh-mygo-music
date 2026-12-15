@@ -196,6 +196,10 @@ func TestWallKeepsCoversInPlaceAsTheQueueGrows(t *testing.T) {
 			t.Fatalf("the new song %d landed on a cover already up", k+1)
 		}
 	}
+	// 视角没变时，分批补进的歌和一次铺完整份队列应落在相同的格子。
+	if !slices.Equal(ws.cells, wallFilled(48, 0, 0).cells) {
+		t.Fatal("loading the same queue in batches changed the order of the outer covers")
+	}
 }
 
 // 墙只画同一段录音的一份；Live 等不同版本各留一份；正在播的那份顶替更早的重复项。

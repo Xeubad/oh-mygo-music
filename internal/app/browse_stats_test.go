@@ -73,7 +73,7 @@ func TestBrowseStatsAndBars(t *testing.T) {
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
 		saveFrame(t, dir, "listen.png", tt.Image())
 	}
-	tt.SetSize(680, 760)
+	tt.Resize(680, 760)
 	settled(tt)
 	first, ok1 = tt.Find(stats[0].Value)
 	last, ok2 = tt.Find(stats[3].Value)

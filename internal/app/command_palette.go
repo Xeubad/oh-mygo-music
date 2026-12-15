@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,11 +12,11 @@ import (
 // 命令标题按当前语言显示，匹配同时认英文、中文和拼音（textMatches）。
 
 type commandPaletteState struct {
-	open      bool
+	open      *ui.Signal[bool]
 	query     string
 	at        int
 	lastQuery string
-	box       ui.Handle
+	box       ui.Element
 	focus     bool
 	matches   []paletteItem
 }
@@ -34,16 +35,18 @@ const (
 
 func (a *app) openCommandPalette() {
 	st := &a.commandPalette
-	if st.open {
+	if ensureSignal(&st.open).Get() {
 		return
 	}
-	st.open, st.query, st.at, st.lastQuery = true, "", 0, ""
+	ensureSignal(&st.open).Set(true)
+	st.query, st.at, st.lastQuery = "", 0, ""
 	st.focus = true
 }
 
 func (a *app) closeCommandPalette() {
 	st := &a.commandPalette
-	st.open, st.matches, st.focus = false, nil, false
+	ensureSignal(&st.open).Set(false)
+	st.matches, st.focus = nil, false
 }
 
 // paletteCommands 是面板里的命令，随当前状态变化（没有歌就不列播控）。
@@ -63,7 +66,7 @@ func (a *app) paletteCommands() []paletteItem {
 		out = append(out, paletteItem{title: n.label, run: func() { a.open(r) }})
 	}
 	out = append(out, paletteItem{T("Settings…"), paletteShortcut(","), a.openSettings})
-	out = append(out, paletteItem{T("Search"), paletteShortcut("F"), func() { a.wantSearchFocus = true }})
+	out = append(out, paletteItem{T("Search"), paletteShortcut("F"), func() { a.nowPlaying.Set(false); a.searchBox.Focus() }})
 	if src := a.playSource; src != nil && src.title != "" {
 		source := *src
 		out = append(out, paletteItem{Tf("Playing from %s", source.title), T("Locate"), func() {
@@ -75,7 +78,7 @@ func (a *app) paletteCommands() []paletteItem {
 		for _, t := range a.npTabs() {
 			pane := t.pane
 			out = append(out, paletteItem{title: t.label, hint: T("Now Playing"), run: func() {
-				a.nowPlaying = true
+				a.nowPlaying.Set(true)
 				a.choosePane(pane)
 			}})
 		}
@@ -163,34 +166,22 @@ func (a *app) runCommandAt(i int) {
 }
 
 // commandPaletteView 把面板画在所有页面之上。
-func (a *app) commandPaletteView(c *ui.Context) {
+func (a *app) commandPaletteView() {
+	c := ui.Current()
 	st := &a.commandPalette
-	if !st.open {
-		return
-	}
 	p := a.pal
-	w, h := c.Size()
-	if st.query != st.lastQuery {
-		st.at, st.lastQuery = 0, st.query
-	}
-	st.matches = a.paletteMatches(st.query)
-	if st.at >= len(st.matches) {
-		st.at = max(0, len(st.matches)-1)
-	}
+	size := c.Size()
+	query := ui.NewSignal(st.query)
+	selection := ui.NewSignal(0)
 	// 遮罩吃掉指针，点空白处关闭面板。
-	ui.Box(c.Key("command-overlay")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		Background(ui.RGBA(0, 0, 0, 0.45)).
-		HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
+	ui.Box().Key("command-overlay").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Background(s.RGBA(0, 0, 0, 0.45))).
+		OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
 				a.closeCommandPalette()
 			}
-			return true
 		})
-	panelW := min(float32(560), w-80)
-	panel := ui.Column(c.Key("command-panel")).Absolute().Top(min(float32(96), h*0.14)).
-		Left((w-panelW)/2).Width(panelW).Radius(14).
-		Background(p.bg).Border(1, p.hairline).Shadow(0, 18, 48, -8, ui.RGBA(0, 0, 0, 0.45)).
-		Clip().HandleInput(func(ui.InputEvent) bool { return true })
+	panelW := func() float32 { return min(560, size.Get().Width-80) }
+	panel := ui.Column().Key("command-panel").Style(s.Position(s.Absolute), s.Top(func() float32 { return min(96, size.Get().Height*0.14) }), s.Left(func() float32 { return (size.Get().Width - panelW()) / 2 }), s.Width(panelW), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: -8, Color: s.RGBA(0, 0, 0, 0.45)}), s.Overflow(s.Clip)).OnPointer(func(ui.PointerEvent) {})
 	panel.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind != ui.InputKeyDown {
 			return
@@ -198,8 +189,10 @@ func (a *app) commandPaletteView(c *ui.Context) {
 		switch ev.Key {
 		case ui.KeyUp:
 			st.at = max(0, st.at-1)
+			bump(selection)
 		case ui.KeyDown:
 			st.at = min(max(0, len(st.matches)-1), st.at+1)
+			bump(selection)
 		case ui.KeyEnter:
 			if !ev.Repeat {
 				a.runCommandAt(st.at)
@@ -209,44 +202,52 @@ func (a *app) commandPaletteView(c *ui.Context) {
 		}
 	})
 	panel.Children(func() {
-		ui.Row(c).Height(52).Padding(0, 16).AlignItems(ui.Center).Background(p.hover).Children(func() {
-			ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted)
-			ui.TextInputBase(c.Key("command-query"), &st.query).Bind(&st.box).Grow(1).MinWidth(0).
-				FontSize(16).PaddingStart(10).Placeholder(T("Type a command or song")).Label(T("Search"))
+		ui.Row().Style(s.Height(52), s.Padding(0, 16), s.Align(s.Center), s.Background(p.hover)).Children(func() {
+			ui.Icon(iconSearch).Style(s.Width(16), s.Height(16), s.TextColor(p.muted))
+			ui.TextInputBase(query).
+				Placeholder(T("Type a command or song")).Key("command-query").Ref(&st.box).Style(s.Grow(1), s.MinWidth(0), s.FontSize(16), s.PaddingStart(10)).Label(T("Search"))
 			if st.focus {
-				st.box.Focus(c)
+				st.box.Focus()
 				st.focus = false
 			}
 		})
-		ui.Box(c).Height(1).Margin(0, 4).Background(p.hairline)
-		if len(st.matches) == 0 {
-			ui.Row(c).Height(64).Padding(0, 16).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, T("Nothing found")).FontSize(13).TextColor(p.muted)
-			})
-		}
-		for i, item := range st.matches {
-			index := i
-			row := ui.ButtonBase(c.Key("command-"+item.title)).Row().Gap(10).Height(38).Padding(0, 16).
-				AlignItems(ui.Center).FocusRing(false).Label(item.title)
-			switch {
-			case i == st.at:
-				row.Background(p.accent.Alpha(0.14))
-			case row.Hovered():
-				row.Background(p.hover)
+		ui.Box().Style(s.Height(1), s.Margin(0, 4), s.Background(p.hairline))
+		// 只更新候选列表，输入框保留焦点和输入法状态。
+		ui.Dynamic(func() {
+			selection.Get()
+			st.query = query.Get()
+			if st.query != st.lastQuery {
+				st.at, st.lastQuery = 0, st.query
 			}
-			row.Children(func() {
-				ui.Text(c, item.title).FontSize(13.5).FontWeight(600).TextColor(p.text).SingleLine().Grow(1)
-				if item.hint != "" {
-					ui.Text(c, item.hint).FontSize(11.5).FontWeight(500).TextColor(p.muted).SingleLine()
+			st.matches = a.paletteMatches(st.query)
+			st.at = min(st.at, max(0, len(st.matches)-1))
+			if len(st.matches) == 0 {
+				ui.Row().Style(s.Height(64), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+					ui.Text(T("Nothing found")).Style(s.FontSize(13), s.TextColor(p.muted))
+				})
+			}
+			for i, item := range st.matches {
+				index := i
+				row := ui.ButtonBase().Key("command-"+item.title).Style(s.Direction(s.Horizontal), s.Gap(10), s.Height(38), s.Padding(0, 16), s.Align(s.Center)).FocusRing(false).Label(item.title)
+				if i == st.at {
+					row.Style(s.Background(p.accent.Alpha(0.14)))
+				} else {
+					row.Style(s.Hover(s.Background(p.hover)))
 				}
-			})
-			if row.Clicked() {
-				a.runCommandAt(index)
+				row.Children(func() {
+					ui.Text(item.title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true), s.Grow(1))
+					if item.hint != "" {
+						ui.Text(item.hint).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.muted), s.SingleLine(true))
+					}
+				})
+				row.OnClick(func() {
+					a.runCommandAt(index)
+				})
 			}
-		}
-		ui.Box(c).Height(1).Margin(0, 4).Background(p.hairline)
-		ui.Row(c).Height(32).Padding(0, 16).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, T("↑↓ to choose · ↵ to run · Esc to close")).FontSize(11.5).TextColor(p.muted)
+		})
+		ui.Box().Style(s.Height(1), s.Margin(0, 4), s.Background(p.hairline))
+		ui.Row().Style(s.Height(32), s.Padding(0, 16), s.Align(s.Center)).Children(func() {
+			ui.Text(T("↑↓ to choose · ↵ to run · Esc to close")).Style(s.FontSize(11.5), s.TextColor(p.muted))
 		})
 	})
 }

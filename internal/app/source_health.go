@@ -39,8 +39,8 @@ func (h *sourceHealth) record(operation string, err error, at time.Time) {
 		}
 		r.detail = sourceDiagnosticDetail(err, r.category)
 		h.failure = r
-	} else if h.failure.operation == operation {
-		// 后台账号探测成功不能掩盖尚未恢复的搜索故障。
+	} else if h.failure.operation == operation || h.failure.operation == "Account" && (operation == "Sign In" || operation == "Sign Out") {
+		// 登录或退出成功也能确认账号状态，其他操作的故障仍需各自重试。
 		h.failure = sourceRequest{}
 	}
 	h.last = r
@@ -110,6 +110,9 @@ func sourceDiagnosticHost(raw string) string {
 }
 
 func sourceFailureSummary(r sourceRequest, now time.Time) string {
+	if r.operation == "Account" {
+		return T("Account check failed") + " · " + i18n.Ago(r.at, now)
+	}
 	return fmt.Sprintf("%s · %s · %s", T("Failed"), T(r.operation), i18n.Ago(r.at, now))
 }
 

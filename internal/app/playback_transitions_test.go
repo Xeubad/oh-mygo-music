@@ -50,7 +50,7 @@ func TestPlaybackTransitionsSaveSwitchChoices(t *testing.T) {
 	if !ok {
 		t.Fatal("播放淡变开关不可操作")
 	}
-	tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: control.Bounds.X + control.Bounds.W/2, Y: control.Bounds.Y + control.Bounds.H/2})
 	tester.Frame()
 	if a.settings.PlaybackFadeEnabled {
 		t.Fatal("关闭操作未生效")
@@ -79,7 +79,7 @@ func TestAutoMixSwitchSaves(t *testing.T) {
 	if !ok {
 		t.Fatal("自动混音开关不可操作")
 	}
-	tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: control.Bounds.X + control.Bounds.W/2, Y: control.Bounds.Y + control.Bounds.H/2})
 	tester.Frame()
 	if a.settings.AutoMixEnabled {
 		t.Fatal("关闭自动混音未生效")
@@ -104,7 +104,7 @@ func TestPlaybackTransitionsSaveFailureIsVisible(t *testing.T) {
 	if !ok {
 		t.Fatal("交叉淡化开关不可操作")
 	}
-	tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: control.Bounds.X + control.Bounds.W/2, Y: control.Bounds.Y + control.Bounds.H/2})
 	tester.Frame()
 	if a.toast == "" {
 		t.Fatal("保存失败没有反馈")
@@ -156,7 +156,7 @@ func TestPlaybackTransitionsFrame(t *testing.T) {
 		a.settingsPage = "playback"
 		a.settings.CrossfadeEnabled = scenario.enabled
 		a.settings.PlaybackFadeEnabled = scenario.enabled
-		tester := ui.NewTester(a.settingsView, scenario.width, scenario.height)
+		tester := ui.NewTester(a.settingsView, float32(scenario.width), float32(scenario.height))
 		settled(tester)
 		saveFrame(t, directory, scenario.name, tester.Image())
 	}
@@ -181,7 +181,7 @@ func TestSettingsCategoriesFrame(t *testing.T) {
 		a := newTestApp()
 		a.settingsPage = scenario.page
 		a.settings.CrossfadeEnabled = true
-		tester := ui.NewTester(a.settingsView, scenario.width, scenario.height)
+		tester := ui.NewTester(a.settingsView, float32(scenario.width), float32(scenario.height))
 		tester.SetDark(scenario.dark)
 		settled(tester)
 		saveFrame(t, directory, scenario.name, tester.Image())

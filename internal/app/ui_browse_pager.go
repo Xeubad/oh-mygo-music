@@ -1,9 +1,9 @@
 package app
 
 import (
-	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -30,7 +30,11 @@ type pagerState struct {
 	loading  bool     // the next batch is being asked for
 	err      string   // why the next batch didn't come
 	off      ui.Point // where the cards rest, dragged sideways
-	by       float32  // how far a swipe across them has gone
+	wheel    float32  // accumulated wheel distance
+	gesture  pagerGesture
+	// offSig is the row's place as the view sees it: the arrows and swipes
+	// move it too, or nothing redraws and the page label stays behind.
+	offSig *ui.Signal[ui.Point]
 }
 
 // seed takes the cards the section came with, once.
@@ -71,8 +75,16 @@ func (ps *pagerState) page(width float32, pages int) int {
 // turn goes dir pages on, or back, as far as the pages reach.
 func (ps *pagerState) turn(dir int, width float32, pages int) {
 	at := min(max(ps.page(width, pages)+dir, 0), pages-1)
-	ps.off = ui.Point{X: -float32(at) * width}
-	ps.by = 0
+	ps.rest(ui.Point{X: -float32(at) * width})
+}
+
+// rest puts the cards down at p, which the view hears of: a place written
+// behind its back leaves the page label and the arrows as they were.
+func (ps *pagerState) rest(p ui.Point) {
+	ps.off, ps.wheel, ps.gesture = p, 0, pagerGesture{}
+	if ps.offSig != nil {
+		ps.offSig.Set(p)
+	}
 }
 
 // 缩放后按原页首卡重新对齐；旧像素偏移不能直接当作新宽度的整页。
@@ -83,24 +95,61 @@ func (ps *pagerState) reflow(width float32, capacity int) {
 	if ps.capacity > 0 {
 		first := ps.page(ps.width, ps.pages(ps.capacity)) * ps.capacity
 		ps.off = ui.Point{X: -float32(first/capacity) * width}
-		ps.by = 0
+		ps.wheel, ps.gesture = 0, pagerGesture{}
 	}
 	ps.width, ps.capacity = width, capacity
+	// 尺寸变化时页码和卡片一起重建，避免把旧拖动动画带进新布局。
+	ps.offSig = ui.NewSignal(ps.off)
 }
 
-// swipe turns a page once a swipe across the cards has gone far enough: to the
-// left for the one after, to the right for the one before.
-func (ps *pagerState) swipe(dx, width float32, pages int) {
-	if width <= 0 {
-		return
+// ScrollEvent has no phase. A pause or reversal starts a new gesture.
+const pagerSwipeGap = 150 * time.Millisecond
+
+type pagerGesture struct {
+	last   time.Time
+	dir    int
+	by     float32
+	turned bool
+}
+
+func (ps *pagerState) scroll(ev ui.ScrollEvent, now time.Time, width float32, pages int) bool {
+	if ev.Momentum {
+		ps.gesture = pagerGesture{}
+		return false
 	}
-	ps.by -= dx
-	switch {
-	case ps.by <= -width/4:
-		ps.turn(1, width, pages)
-	case ps.by >= width/4:
-		ps.turn(-1, width, pages)
+	if width <= 0 || ev.DX*ev.DX <= ev.DY*ev.DY {
+		return false
 	}
+	if !ev.Precise {
+		ps.gesture = pagerGesture{}
+		ps.wheel += ev.DX
+		switch {
+		case ps.wheel >= width/4:
+			ps.turn(1, width, pages)
+		case ps.wheel <= -width/4:
+			ps.turn(-1, width, pages)
+		}
+		return true
+	}
+	ps.wheel = 0
+	dir := 1
+	if ev.DX < 0 {
+		dir = -1
+	}
+	g := &ps.gesture
+	if g.dir != dir || now.Sub(g.last) >= pagerSwipeGap {
+		*g = pagerGesture{dir: dir}
+	}
+	g.last = now // Even the tail of a long swipe extends the quiet deadline.
+	if !g.turned {
+		g.by += float32(dir) * ev.DX
+		if g.by >= width/4 {
+			ps.turn(dir, width, pages)
+			// turn resets input state; keep this direction locked until release.
+			*g = pagerGesture{last: now, dir: dir, turned: true}
+		}
+	}
+	return true
 }
 
 // pagerSnap comes to rest a page at a time.
@@ -113,15 +162,6 @@ func pagerSnap(width float32, pages int) func(ui.Point) ui.Point {
 		points[i] = ui.Point{X: -float32(i) * width}
 	}
 	return ui.Nearest(points...)
-}
-
-// pageWidth is how wide a pager's page is: the row's cards across, from edge to
-// edge of the page.
-// pageWidth 在窗口刚创建、尺寸还没测出来时会是负数；取正值，
-// 否则分页器的可拖动范围会得到负宽度而 panic。
-func (a *app) pageWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
-	return max(1, w-sidebarWidth-2*pagePad)
 }
 
 // pagerStores is where a page's pagers keep their places, made as it shows.
@@ -146,7 +186,7 @@ func (a *app) pagerStores(lib *library, pageID string) map[int]*pagerState {
 }
 
 // pagerOf is the place of a section's pager, made with the cards it came with.
-func (a *app) pagerOf(lib *library, pageID string, section int, sec *music.Section) *pagerState {
+func (a *app) pagerOf(lib *library, pageID string, section, capacity int, sec *music.Section) *pagerState {
 	store := a.pagerStores(lib, pageID)
 	if store == nil {
 		return nil
@@ -157,6 +197,8 @@ func (a *app) pagerOf(lib *library, pageID string, section int, sec *music.Secti
 		ps.seed(sec)
 		store[section] = ps
 	}
+	// 外层按窗口宽度计算列数并更新列表，虚拟行只取这一轮的宽度。
+	ps.reflow(ui.Untrack(a.listWidth), capacity)
 	return ps
 }
 
@@ -176,6 +218,7 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 			if !a.libraryCurrent(lib, epoch) || a.pagerStores(lib, pageID)[section] != ps {
 				return
 			}
+			defer bump(a.pageRev)
 			ps.loading = false
 			if err != nil {
 				ps.err = a.problem(lib, err, T("Couldn't load more of these cards"), "Browse")
@@ -195,7 +238,8 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 					// pages over rather than showing them after the new first
 					// batch.
 					if sec.ResetPager {
-						ps.cards, ps.off, ps.by = nil, ui.Point{}, 0
+						ps.cards = nil
+						ps.rest(ui.Point{})
 					}
 					ps.seed(&sec)
 					return
@@ -206,64 +250,75 @@ func (a *app) loadPager(lib *library, pageID string, section int, page string) {
 	}()
 }
 
+// askPager asks for the batch after the last page once that page shows, once.
+// A batch that failed waits for the arrow to ask for it again rather than
+// asking every frame.
+func (a *app) askPager(lib *library, pageID string, section int, ps *pagerState, width float32, pages int) {
+	if ps.next == "" || ps.loading || ps.err != "" || ps.page(width, pages) < pages-1 {
+		return
+	}
+	a.loadPager(lib, pageID, section, ps.next)
+}
+
 // cardPager shows a section's cards a page at a time.
-func (a *app) cardPager(c *ui.Context, pageID string, section, cols, capacity int, sec *music.Section) {
+func (a *app) cardPager(pageID string, section, cols, capacity int, rowHeight float32, sec *music.Section) {
 	lib := a.library
-	ps := a.pagerOf(lib, pageID, section, sec)
+	ps := a.pagerOf(lib, pageID, section, capacity, sec)
 	if ps == nil {
 		return
 	}
-	n, width := ps.count(), a.pageWidth(c)
+	n, width := ps.count(), ps.width
 	pages := ps.pages(capacity)
-	at := ps.page(width, pages)
 	// What comes after the last page is asked for as it shows, so turning to
-	// it finds the cards there. A batch that failed waits for the arrow to ask
-	// for it again rather than asking every frame.
-	if ps.next != "" && !ps.loading && ps.err == "" && at >= pages-1 {
-		a.loadPager(lib, pageID, section, ps.next)
-	}
+	// it finds the cards there.
+	a.askPager(lib, pageID, section, ps, width, pages)
 	// No room under it: the list keeps its own, and the page's rows fit a
 	// window with the one the row above takes already.
-	box := ui.Box(c.Key(pagerKey{pageID, section})).Width(width).Shrink(0).Clip().Margin(0, 12, 0, 12)
+	box := ui.Box().Key(pagerKey{pageID, section}).Style(s.Width(width), s.NoShrink(true), s.Overflow(s.Clip), s.Margin(0, 12, 0, 12))
 	// The keys turn the pages of the pager a page shows, whatever the focus is
 	// on, as the app's own keys do. A field taking them still comes first.
-	c.OnWindowShortcut(0, ui.KeyLeft, func() { ps.turn(-1, width, pages) })
-	c.OnWindowShortcut(0, ui.KeyRight, func() { ps.turn(1, width, pages) })
+	ui.Shortcut(0, ui.KeyLeft, func() {
+		ps.turn(-1, width, pages)
+		a.askPager(lib, pageID, section, ps, width, pages)
+	})
+	ui.Shortcut(0, ui.KeyRight, func() {
+		ps.turn(1, width, pages)
+		a.askPager(lib, pageID, section, ps, width, pages)
+	})
 	box.Children(func() {
-		row := ui.Row(c.Key(pagerRowKey{pageID, section})).Width(float32(pages) * width).Shrink(0)
-		if ps.capacity > 0 {
-			row.AlignItems(ui.Start) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
+		row := ui.Row().Key(pagerRowKey{pageID, section}).Style(s.Width(float32(pages)*width), s.NoShrink(true))
+		if rowHeight > 0 {
+			row.Style(s.Align(s.Start)) // 续批末页只有一行时也从标题下方开始，不随前页高度垂直居中。
 		}
-		row.Draggable(&ps.off, ui.DraggableOptions{
-			Axis:      ui.Horizontal,
+		offset := ps.offSig
+		ui.Watch(offset.Get, func(at, _ ui.Point) { ps.off = at })
+		row.Draggable(offset, ui.DraggableOptions{
+			Axis:      s.Horizontal,
 			Bounds:    &ui.Rect{X: -float32(pages-1) * width, W: float32(pages-1) * width},
 			Snap:      pagerSnap(width, pages),
 			Animation: pagerGlide,
 		})
 		// A swipe across the cards, two fingers on the trackpad, turns them too.
-		row.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputScroll || ev.Momentum || ev.DX*ev.DX <= ev.DY*ev.DY {
-				return false
-			}
-			ps.swipe(ev.DX, width, pages)
-			return true
+		c := ui.Current()
+		row.OnScroll(func(ev ui.ScrollEvent) bool {
+			return ps.scroll(ev, c.Now(), width, pages)
 		})
 		row.Children(func() {
-			var tracks []ui.Track
-			if ps.capacity > 0 {
+			var tracks []s.Track
+			if rowHeight > 0 {
 				for range (min(capacity, n) + cols - 1) / cols {
-					tracks = append(tracks, ui.Fixed(modeRowHeight(width, cols)))
+					tracks = append(tracks, s.Fixed(rowHeight))
 				}
 			}
 			for p := range pages {
 				from, to := p*capacity, min((p+1)*capacity, n)
-				ui.Box(c).Width(width).Shrink(0).Children(func() {
-					grid := ui.Grid(c).Columns(cols).GapX(20).GapY(modeRowGap)
+				ui.Box().Style(s.Width(width), s.NoShrink(true)).Children(func() {
+					grid := ui.Box().Style(s.Columns(s.Repeat(cols, s.Fr(1))), s.GapX(20), s.GapY(modeRowGap))
 					if len(tracks) != 0 {
-						grid.RowTracks(tracks[:(to-from+cols-1)/cols]...)
+						grid.Style(s.Rows(s.Tracks(tracks[:(to-from+cols-1)/cols]...)))
 					}
 					grid.Children(func() {
-						a.pagerCards(c, ps, from, to)
+						a.pagerCards(ps, from, to)
 					})
 				})
 			}
@@ -273,17 +328,17 @@ func (a *app) cardPager(c *ui.Context, pageID string, section, cols, capacity in
 
 // pagerCards shows the cards of a page, from up to, those of the section first
 // and then those of the batches asked for after it.
-func (a *app) pagerCards(c *ui.Context, ps *pagerState, from, to int) {
+func (a *app) pagerCards(ps *pagerState, from, to int) {
 	for i := from; i < to && i < ps.count(); i++ {
 		switch card := ps.cards[i].(type) {
 		case music.Station:
-			a.stationCard(c.Key(card.ID), &card)
+			a.stationCard(&card)
 		case music.Playlist:
-			a.playlistCard(c.Key(card.ID), &card)
+			a.playlistCard(&card)
 		case music.Link:
-			if a.coverCard(c.Key(card.Page), card.Title, card.ImageURL, card.Subtitle, nil) {
+			a.coverCard(card.Title, card.ImageURL, card.Subtitle, nil).OnClick(func() {
 				a.open(route{page: pageBrowse, id: card.Page})
-			}
+			})
 		}
 	}
 }
@@ -302,55 +357,64 @@ type pagerRowKey struct {
 
 // pagerControls are the arrows that turn a pager's pages, and the page it shows
 // of them, beside the section's title.
-func (a *app) pagerControls(c *ui.Context, pageID string, section, capacity int, sec *music.Section) {
+func (a *app) pagerControls(pageID string, section, capacity int, sec *music.Section) {
 	lib := a.library
-	ps := a.pagerOf(lib, pageID, section, sec)
+	ps := a.pagerOf(lib, pageID, section, capacity, sec)
 	if ps == nil {
 		return
 	}
-	width := a.pageWidth(c)
+	width := ps.width
 	pages := ps.pages(capacity)
-	at := ps.page(width, pages)
 	// More cards may come, so the last page is still a page to turn to.
 	more := ps.next != "" || ps.loading || ps.err != ""
 	if pages < 2 && !more {
 		return
 	}
-	a.pageArrows(c, "", at, pages, ps.err, at < pages-1 || (more && !ps.loading), func(dir int) {
-		if dir > 0 && ps.err != "" {
-			a.loadPager(lib, pageID, section, ps.next)
-			return
+	// 箭头和页码跟着卡片的位移走：翻页只写信号，行自己滑过去，页面不必重建。
+	ui.Dynamic(func() {
+		if ps.offSig != nil {
+			ps.offSig.Get()
 		}
-		ps.turn(dir, width, pages)
+		at := ps.page(width, pages)
+		a.pageArrows("", at, pages, ps.err, at < pages-1 || (more && !ps.loading), func(dir int) {
+			if dir > 0 && ps.err != "" {
+				a.loadPager(lib, pageID, section, ps.next)
+				return
+			}
+			ps.turn(dir, width, pages)
+			a.askPager(lib, pageID, section, ps, width, pages)
+		})
 	})
 }
 
-func (a *app) pageArrows(c *ui.Context, prefix string, at, pages int, problem string, next bool, turn func(int)) {
+func (a *app) pageArrows(prefix string, at, pages int, problem string, next bool, turn func(int)) {
 	p := a.pal
 	arrow := func(key, label, glyph string, on bool, dir int) {
-		b := ui.ButtonBase(c.Key(key)).Padding(2, 8).Radius(6).FocusRing(false).Label(prefix + T(label))
+		b := ui.ButtonBase().Key(key).Style(s.Padding(2, 8), s.Radius(6)).FocusRing(false).Label(prefix + T(label))
 		if !on {
 			b.Disabled(true)
-		} else if b.Hovered() {
-			b.Background(p.hover)
+		} else {
+			b.Style(s.Hover(s.Background(p.hover)))
 		}
 		b.Children(func() {
 			color := p.muted
 			if !on {
 				color = p.faint
 			}
-			ui.Text(c, glyph).FontSize(15).TextColor(color)
+			ui.Text(glyph).Style(s.FontSize(15), s.TextColor(color))
 		})
-		if on && b.Clicked() {
-			turn(dir)
+		if on {
+			b.OnClick(func() {
+				turn(dir)
+			})
 		}
 	}
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		arrow("pager-back", "Previous page", "‹", at > 0, -1)
 		if problem != "" {
-			ui.Text(c, problem).FontSize(12).TextColor(p.muted).MaxLines(1).Margin(0, 8, 0, 0)
+			ui.Text(problem).Style(s.FontSize(12), s.TextColor(p.muted), s.MaxLines(1), s.Margin(0, 8, 0, 0))
 		}
-		ui.Text(c, fmt.Sprintf("%d / %d", at+1, pages)).FontSize(12).TextColor(p.muted).Margin(0, 6, 0, 6)
+		ui.Textf("%d / %d", at+1, pages).Style(s.FontSize(12), s.TextColor(p.muted), s.Margin(0, 6, 0, 6))
 		arrow("pager-on", "Next page", "›", next, 1)
 	})
 }

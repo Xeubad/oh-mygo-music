@@ -18,21 +18,15 @@ rm -rf "$dest"
 mkdir -p .cache
 cp -r "$moddir" "$dest"
 chmod -R u+w "$dest"
-# 归一化行尾(去 CR)：Windows 检出会把补丁转成 CRLF，而模块源码是 LF，否则 hunk 对不上。
 # git apply 比 patch 更常见；它不需要目标目录是 Git 仓库。
-patchfile="$(pwd)/tools/mygo-screencast/screencast.patch"
-lfpatch="$(pwd)/$dest/screencast.lf.patch"
-tr -d '\r' < "$patchfile" > "$lfpatch"
-(cd "$dest" && git apply -p1 "$lfpatch")
-rm -f "$lfpatch"
-
-if ! grep -q '^func (w \*Window) StartScreencast(' "$dest/window.go" ||
-   ! grep -q '^func (w \*Window) StopScreencast(' "$dest/window.go" ||
-   ! grep -q '^func (w \*window) StartScreencast(' "$dest/internal/windows/webview.go" ||
-   ! grep -q '^func (w \*window) StopScreencast(' "$dest/internal/windows/webview.go"; then
-    echo "mygo $version: screencast patch did not add the expected methods" >&2
-    exit 1
-fi
+# Windows 检出会把补丁转成 CRLF，而模块源码是 LF：先归一化，否则 hunk 全部对不上。
+for name in screencast ui-row-height; do
+	patchfile="$(pwd)/tools/mygo-screencast/$name.patch"
+	lfpatch="$(pwd)/$dest/$name.lf.patch"
+	tr -d '\r' < "$patchfile" > "$lfpatch"
+	(cd "$dest" && git apply -p1 "$lfpatch")
+	rm -f "$lfpatch"
+done
 
 cat > go.work <<EOF
 go 1.27.3

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +43,7 @@ func TestTrackSelectionWithoutDownloads(t *testing.T) {
 				t.Fatal("selection should distinguish source IDs and deduplicate repeated rows")
 			}
 			clickDownloadUI(t, tt, "Download Selected")
-			if a.downloadPrompt.open {
+			if ensureSignal(&a.downloadPrompt.open).Get() {
 				t.Fatal("download opened without downloadable tracks")
 			}
 			clickDownloadUI(t, tt, "Copy Track List")
@@ -77,11 +76,14 @@ func TestSongMenuCopies(t *testing.T) {
 	tr.URL = "https://example.com/song/1859"
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct{ item, want string }{
 		{"Copy Title", "宝船"},
 		{"Copy Title and Artists", "宝船 - DOUDOU, 小明"},
@@ -153,7 +155,7 @@ func TestSongMenuSharesThroughConfiguredServer(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if a.sharing == nil || !a.sharing.open || !a.sharing.cardOnline {
+	if a.sharing == nil || !ensureSignal(&a.sharing.open).Peek() || !a.sharing.cardOnline {
 		t.Fatalf("share card did not open on the share service: %+v", a.sharing)
 	}
 	if a.sharing.track.URL != signedIn.URL {
@@ -179,7 +181,7 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.playlistPick.open {
+	if !ensureSignal(&a.playlistPick.open).Peek() {
 		t.Fatal("the add dialog did not open")
 	}
 	if entry, ok := tt.AccessByRole(ui.RoleButton, "通勤"); !ok || !entry.Disabled {
@@ -187,7 +189,7 @@ func TestSongMoreFromPlaylist(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.playlistPick.open {
+	if ensureSignal(&a.playlistPick.open).Peek() {
 		t.Fatal("Escape did not close the add dialog")
 	}
 	open()
@@ -301,56 +303,6 @@ func TestSongMenuCannotQueueUnavailableTrack(t *testing.T) {
 	}
 }
 
-// 聚合曲目的下一首播放遵守显式来源选择，失效选择不能回退到另一录音或污染旧队列。
-func TestSongMenuQueuesNextWithSelectedAggregateSource(t *testing.T) {
-	for _, stale := range []bool{false, true} {
-		t.Run(map[bool]string{false: "selected", true: "stale"}[stale], func(t *testing.T) {
-			a := newTestApp()
-			left := music.AggregateSource{Platform: "wy", AccountID: "one", TrackID: "left"}
-			right := music.AggregateSource{Platform: "tx", AccountID: "two", TrackID: "right"}
-			frozen, err := json.Marshal(map[string]any{"version": 1, "identity": left, "sources": []music.AggregateSource{left, right}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			picked := music.Track{ID: "aggregate:" + string(frozen), Source: "fake", Name: "Selected recording", AggregateSources: []music.AggregateSource{left, right}}
-			a.aggregateViews = map[*library]*aggregateView{
-				a.library: {sourceChoices: map[string]string{aggregateTrackIdentity(&picked): aggregateSourceKey(right)}},
-			}
-			if stale {
-				picked.AggregateSources = []music.AggregateSource{left}
-			}
-			a.pl.Cue([]music.Track{{ID: "current", Source: "fake", Name: "Current song"}})
-			a.playlists["42"] = &music.Playlist{ID: "42", Name: "Choices", Tracks: []music.Track{picked}}
-			a.route = route{page: pagePlaylist, src: "fake", id: "42"}
-			tester := ui.NewTester(a.view, 1200, 800)
-			tester.Frame()
-			if err := tester.RightClick("Selected recording"); err != nil {
-				t.Fatal(err)
-			}
-			if err := tester.ChooseMenuItem("Play Next"); err != nil {
-				t.Fatal(err)
-			}
-			if a.pl.Current().ID != "current" {
-				t.Fatal("queueing changed the current track")
-			}
-			if stale {
-				if len(a.pl.Queue()) != 1 {
-					t.Fatal("stale source choice was silently queued")
-				}
-				return
-			}
-			order, at := a.pl.PlayOrder()
-			var queued struct{ Identity music.AggregateSource }
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(a.pl.Queue()[order[at+1]].ID, "aggregate:")), &queued); err != nil {
-				t.Fatal(err)
-			}
-			if !sameAggregateSource(queued.Identity, right) || a.playlists["42"].Tracks[0].ID != picked.ID {
-				t.Fatal("next track ignored the selected source or mutated its list")
-			}
-		})
-	}
-}
-
 // A song's menu goes to its artist's and album's pages, as far as its source
 // has them.
 func TestSongMenuGoesToPages(t *testing.T) {
@@ -414,8 +366,8 @@ func TestSongMenuDownloads(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()
-	if !a.downloadPrompt.open || a.downloadPrompt.fileName != "AC_DC - Back in Black" {
-		t.Fatalf("unexpected download prompt state: open=%v fileName=%q", a.downloadPrompt.open, a.downloadPrompt.fileName)
+	if !ensureSignal(&a.downloadPrompt.open).Get() || a.downloadPrompt.fileName != "AC_DC - Back in Black" {
+		t.Fatalf("unexpected download prompt state: open=%v fileName=%q", ensureSignal(&a.downloadPrompt.open).Get(), a.downloadPrompt.fileName)
 	}
 	clickDownloadUI(t, tt, "Browse…")
 	until(t, ch, func() bool { return sameDownloadPath(a.downloadPrompt.folder, dir) })

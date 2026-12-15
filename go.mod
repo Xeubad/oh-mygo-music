@@ -9,7 +9,7 @@ require (
 	github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse v0.0.0-20261102202333-5d7f00f8e902
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.11.1
+	github.com/egoist/mygo v1.0.0-beta.4.0.20261207093928-763afc089178
 	github.com/go-ole/go-ole v1.3.0
 	github.com/go-text/typesetting v0.3.5
 	github.com/hajimehoshi/go-mp3 v0.3.4

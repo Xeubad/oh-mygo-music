@@ -200,13 +200,13 @@ func TestShortcutInputKey(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("positions matter on macOS")
 	}
-	if got := shortcutInputKey(ui.InputEvent{Key: ui.KeyR, PhysicalKey: ui.KeyP}); got != ui.KeyP {
+	if got := shortcutInputKey(ui.InputEvent{Key: ui.KeyR, Physical: ui.KeyP}); got != ui.KeyP {
 		t.Fatalf("used the layout character: %v", got)
 	}
 	if got := shortcutInputKey(ui.InputEvent{Key: ui.KeyP}); got != ui.KeyP {
 		t.Fatalf("lost a key with no position: %v", got)
 	}
-	if got := shortcutInputKey(ui.InputEvent{PhysicalKey: ui.KeyP}); got != ui.KeyP {
+	if got := shortcutInputKey(ui.InputEvent{Physical: ui.KeyP}); got != ui.KeyP {
 		t.Fatalf("lost a position with no key: %v", got)
 	}
 }

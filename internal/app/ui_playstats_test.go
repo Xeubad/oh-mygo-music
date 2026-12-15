@@ -327,8 +327,8 @@ func TestPlayStatsBarInspection(t *testing.T) {
 	values := []int64{180000, 0, 12000}
 	title := T("Listening Trend")
 	peak := Tf("Peak: %s", statsBarDuration(values[0]))
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.statsCard(c, "chart", func() { a.statsBars(c, title, peak, values, labels, 90, -1) })
+	tt := ui.NewTester(func() {
+		a.statsCard("chart", func() { a.statsBars(title, peak, values, labels, 90, -1) })
 	}, 470, 240)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	for _, i := range []int{1, 2, 0} {
@@ -337,13 +337,13 @@ func TestPlayStatsBarInspection(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing sample: %s", reading)
 		}
-		tt.Move(cell.X+cell.W/2, cell.Y+2)
+		tt.MoveTo(ui.Point{X: cell.X + cell.W/2, Y: cell.Y + 2})
 		// 柱子的辅助标签也包含读数；只有标题位置出现它才算预览成功。
 		if note, ok := tt.Find(reading); !ok || note.Y >= cell.Y || tt.HasText(peak) {
 			t.Fatalf("missing header preview for %q: %v", reading, tt.Texts())
 		}
 	}
-	tt.Move(1, 1)
+	tt.MoveTo(ui.Point{X: 1, Y: 1})
 	if !tt.HasText(peak) {
 		t.Fatal("leaving the plot did not restore the peak")
 	}
@@ -369,7 +369,7 @@ func TestPlayStatsSwitchDuringLoad(t *testing.T) {
 		return data, nil
 	})
 	tt := ui.NewTester(a.view, 1000, 900)
-	if err := tt.Click("Remote"); err != nil {
+	if err := tt.Click(T("Listening Stats") + " · Remote"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, posted, func() bool { return a.statsPage.remote["remote"]["today"].data != nil })
@@ -421,6 +421,6 @@ func TestPlayStatsPageFrame(t *testing.T) {
 	if !ok {
 		t.Fatal("yearly sample missing")
 	}
-	tt.Move(bar.X+bar.W/2, bar.Y+4)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + 4})
 	saveFrame(t, dir, "listening-stats-trend-hover-dark.png", tt.Image())
 }

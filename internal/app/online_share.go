@@ -23,6 +23,7 @@ import (
 )
 
 func (a *app) publishOnlineShare(draft *shareDraft) {
+	defer a.shareChanged(draft)
 	if draft.onlinePublishing || a.quitting {
 		return
 	}
@@ -70,7 +71,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		if existing != draft.backgroundTask && existing.key == taskKey &&
 			existing.state == backgroundTaskRunning && !existing.removed && existing.open != nil {
 			existing.open()
-			a.sharing.open = false
+			ensureSignal(&a.sharing.open).Set(false)
 			existing.hidden = false
 			return
 		}
@@ -130,6 +131,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 		}
 		// 只停止本机处理和等待，不能把已交给服务端的分享冒充为已撤销。
 		draft.onlinePublishing = false
+		defer a.shareChanged(draft)
 		draft.onlineError, draft.status = context.Canceled, task.status
 		task.retry = func() { a.retryBackgroundShare(draft) }
 	}
@@ -144,7 +146,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			return draft.exporting || len(draft.png) == 0 || draft.pngURL != a.shareCardURL(draft)
 		}},
 	}
-	draft.open = false
+	ensureSignal(&draft.open).Set(false)
 	go func() {
 		defer cancel()
 		// 查询放在下载之前，重新打开面板或重启应用也能直接复用服务端的有效快照。
@@ -167,6 +169,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				draft.onlineURL = ""
 				draft.status = T("Preparing online share…")
 				task.status = draft.status
+				if a.sharing == draft {
+					bump(a.shareRev)
+				}
 			}
 		})
 		tempDir, err := os.MkdirTemp("", "mygo-share-")
@@ -197,7 +202,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			if err := prepareCtx.Err(); err != nil {
 				return "", err
 			}
-			song, err := player.FindSongWithStream(prepareCtx, source, track, quality, resolved)
+			song, err := player.FindSongWithStream(source, track, quality, resolved)
 			if err != nil {
 				return "", err
 			}
@@ -218,6 +223,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 			}
 			if task.update(generation, backgroundTaskRunning, status) {
 				draft.status = task.status
+				if a.sharing == draft {
+					bump(a.shareRev)
+				}
 			}
 		})
 
@@ -238,6 +246,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				if !a.quitting && task.update(generation, backgroundTaskRunning, T("Processing online share…")) {
 					draft.status = T("Processing online share…")
 					task.status = draft.status
+					if a.sharing == draft {
+						bump(a.shareRev)
+					}
 				}
 			})
 			fallbackUploaded := false
@@ -262,6 +273,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 					a.post(func() {
 						if !a.quitting && task.update(generation, backgroundTaskRunning, T("Uploading online share…")) {
 							draft.status = task.status
+							if a.sharing == draft {
+								bump(a.shareRev)
+							}
 						}
 					})
 					uploaded, uploadErr := client.uploadAudioFor(ctx, result.ID, prepareAudio, uploadProgress)
@@ -299,6 +313,7 @@ func (a *app) stopSharePreview(draft *shareDraft) {
 }
 
 func (a *app) previewShareClip(draft *shareDraft) {
+	defer a.shareChanged(draft)
 	if draft.clipPreviewLoading {
 		return
 	}
@@ -318,31 +333,13 @@ func (a *app) previewShareClip(draft *shareDraft) {
 	serial, track, quality, source, currentPlayer := draft.clipPreviewSerial, draft.track, draft.onlineQuality, lib.src, a.pl
 	go func() {
 		defer cancel()
-		directory, err := os.MkdirTemp("", "mygo-clip-preview-")
-		if err != nil {
-			a.post(func() {
-				if a.sharing == draft && serial == draft.clipPreviewSerial {
-					draft.clipPreviewLoading = false
-					draft.clipPreviewCancel = nil
-					draft.status = T("Could not preview clip")
-				}
-			})
-			return
-		}
-		var preview *player.ClipPreview
-		song, err := currentPlayer.FindSongContext(ctx, source, track, quality)
-		if err == nil {
-			path := filepath.Join(directory, "preview."+song.Type)
-			err = song.SaveToContext(ctx, path)
-			if err == nil {
-				preview, err = song.OpenClipPreview(path, start, end)
-			}
-		}
+		preview, path, err := openAudioPreview(ctx, currentPlayer, source, track, quality, start, end)
 		workerErr := ctx.Err()
 		a.post(func() {
 			// 被取消的试听不能改动主播放器，当前请求则使用载入期间调整过的边界。
-			if a.quitting || a.sharing != draft || !draft.open || serial != draft.clipPreviewSerial || err != nil || workerErr != nil {
-				if a.sharing == draft && draft.open && serial == draft.clipPreviewSerial {
+			if a.quitting || a.sharing != draft || !ensureSignal(&draft.open).Get() || serial != draft.clipPreviewSerial || err != nil || workerErr != nil {
+				if a.sharing == draft && ensureSignal(&draft.open).Get() && serial == draft.clipPreviewSerial {
+					defer a.shareChanged(draft)
 					draft.clipPreviewLoading = false
 					draft.clipPreviewCancel = nil
 					draft.status = T("Could not preview clip")
@@ -350,22 +347,48 @@ func (a *app) previewShareClip(draft *shareDraft) {
 				if preview != nil {
 					preview.Close()
 				}
-				os.RemoveAll(directory)
+				if path != "" {
+					os.RemoveAll(filepath.Dir(path))
+				}
 				return
 			}
+			defer a.shareChanged(draft)
 			draft.clipPreviewLoading = false
 			draft.status = ""
 			draft.clipPreview = preview
-			draft.clipPreviewCancel = func() { preview.Close(); os.RemoveAll(directory) }
+			draft.clipPreviewCancel = func() { preview.Close(); os.RemoveAll(filepath.Dir(path)) }
 			a.playSharePreview(draft)
 		})
 	}()
+}
+
+// 分享与制作页共用独立解码器。仅成功时把临时文件的释放责任交给调用方。
+func openAudioPreview(ctx context.Context, pl *player.Player, src music.Source, tr music.Track, quality string, start, end time.Duration) (*player.ClipPreview, string, error) {
+	dir, err := os.MkdirTemp("", "mygo-clip-preview-")
+	if err != nil {
+		return nil, "", err
+	}
+	song, err := pl.FindSongContext(ctx, src, tr, quality)
+	if err == nil {
+		path := filepath.Join(dir, "preview."+song.Type)
+		if err = song.SaveToContext(ctx, path); err == nil {
+			var clip *player.ClipPreview
+			if clip, err = song.OpenClipPreview(path, start, end); err == nil {
+				return clip, path, nil
+			}
+		}
+	}
+	os.RemoveAll(dir)
+	return nil, "", err
 }
 
 func (a *app) playSharePreview(draft *shareDraft) {
 	start, end, _ := draft.clipRange()
 	if draft.clipHead < start || draft.clipHead >= end {
 		draft.clipHead = start
+	}
+	if p := a.videoPreview; p != nil && p.active() {
+		p.pause(a, false)
 	}
 	a.pl.PauseForPreview()
 	draft.clipPreview.SetRange(start, end, draft.clipHead)
@@ -396,6 +419,7 @@ func (a *app) shareUploadProgress(task *backgroundTask, generation uint64) func(
 		a.post(func() {
 			if !a.quitting && task.generation == generation && task.state == backgroundTaskRunning {
 				task.progress = &value
+				bump(a.tasksRev)
 			}
 		})
 	}
@@ -407,6 +431,7 @@ func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err erro
 		if task == nil || task.removed || task.generation != generation || task.state != backgroundTaskRunning || a.quitting {
 			return
 		}
+		defer a.shareChanged(draft)
 		draft.onlinePublishing = false
 		draft.onlineError = err
 		if err != nil {
@@ -486,11 +511,6 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 	stage := a.shareStageFor(&draft.track)
 	metadata.StageStyle, metadata.StageAppearance, metadata.StageBg = stage.Style, stage.Appearance, stage.Bg
 	metadata.StageTheme, metadata.StageTuning, metadata.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
-	if draft.recordingSource != nil {
-		metadata.SourceID = draft.recordingSource.Platform
-		metadata.AccountID = draft.recordingSource.AccountID
-		metadata.TrackID = draft.recordingSource.TrackID
-	}
 	// 只附带本曲已加载且用户启用的真实热评，不能把上一首的评论写入分享快照。
 	if a.settings.HotComments && a.comments.track == draft.track.Source+"\x00"+draft.track.ID {
 		for _, comment := range a.comments.topComments() {

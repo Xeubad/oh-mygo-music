@@ -112,6 +112,7 @@ func TestSearchPlaylists(t *testing.T) {
 		res:  music.SearchResult{Playlists: []music.Playlist{{ID: "42", Name: "迷途人偶", TrackCount: 52}}},
 		page: paged{loaded: true},
 	}
+	bump(a.pageRev)
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "迷途人偶"} // so its page loads nothing
 	tt.Frame()
 	if err := tt.Click("迷途人偶"); err != nil {
@@ -156,7 +157,11 @@ func TestSearchHistoryChoice(t *testing.T) {
 		a.settings.SearchHistory = []string{"迷星叫", "壱雫空"}
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
-		if err := tt.Click("Search"); err != nil {
+		// 侧栏只聚焦输入框，顶部则直接点击；两条路径都要能展开历史。
+		if keys {
+			r := a.searchBox.Bounds()
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+		} else if err := tt.Click(T("Songs, artists, albums")); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -177,26 +182,24 @@ func TestSearchHistoryChoice(t *testing.T) {
 	}
 }
 
-// A click anywhere on the sidebar's search field focuses it: only the text
+// A click anywhere on the top search field focuses it: only the text
 // in the middle took the click, not the icon, the padding or the edges.
 func TestSearchFieldClickFocuses(t *testing.T) {
 	for _, at := range []struct {
 		name   string
 		dx, dy float32 // from the field's center
 	}{
-		{"icon", -(sidebarWidth-28)/2 + 12, 0},
-		{"end", (sidebarWidth-28)/2 - 4, 0},
+		{"icon", -1, 0},
+		{"end", 1, 0},
 		{"top", 0, -13},
 		{"bottom", 0, 13},
 	} {
 		a := newTestApp()
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
-		r, ok := tt.Find("Search")
-		if !ok {
-			t.Fatal("no search field")
-		}
-		tt.ClickAt(sidebarWidth/2+at.dx, r.Y+r.H/2+at.dy)
+		// 侧栏也有同名文字，直接取顶栏输入框，确保测到图标和边缘。
+		r := a.searchBox.Bounds()
+		tt.ClickAt(ui.Point{X: r.X + r.W/2 + at.dx*(r.W/2-6), Y: r.Y + r.H/2 + at.dy})
 		tt.Frame()
 		tt.Type("迷星叫")
 		tt.Frame()
@@ -363,8 +366,8 @@ func TestPlayEpisode(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !a.nowPlaying || a.npPane != paneShow || !tt.HasText("第一期的简介") {
-		t.Fatalf("Now Playing open %v on pane %d", a.nowPlaying, a.npPane)
+	if !a.nowPlaying.Peek() || a.npPane.Peek() != paneShow || !tt.HasText("第一期的简介") {
+		t.Fatalf("Now Playing open %v on pane %d", a.nowPlaying.Peek(), a.npPane.Peek())
 	}
 }
 
@@ -377,7 +380,8 @@ func TestEpisodeOpensShow(t *testing.T) {
 	d := a.shows["5"]
 	a.playEpisodes(d)
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneShow
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneShow)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -385,10 +389,10 @@ func TestEpisodeOpensShow(t *testing.T) {
 	if !ok {
 		t.Fatal("no host")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.nowPlaying || a.route != (route{page: pageShow, src: "fake", id: "5"}) {
-		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying, a.route)
+	if a.nowPlaying.Peek() || a.route != (route{page: pageShow, src: "fake", id: "5"}) {
+		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying.Peek(), a.route)
 	}
 }
 
@@ -406,7 +410,7 @@ func TestShowOpensPublisher(t *testing.T) {
 	if !ok {
 		t.Fatal("no publisher")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
 	if want := (route{page: pageBrowse, src: "fake", id: "user:7"}); a.route != want {
 		t.Fatalf("route %+v", a.route)
@@ -445,15 +449,15 @@ func TestShowCard(t *testing.T) {
 	// The button shows under the pointer, in the corner of the square
 	// cover.
 	x, y := r.X+r.W-29, r.Y+r.W-29
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if cur := a.pl.Current(); cur == nil || cur.ID != "40" || a.route.page != pageShows {
 		t.Fatalf("playing %+v on %+v", cur, a.route)
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.W/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.W/2})
 	tt.Frame()
 	if a.route != (route{page: pageShow, src: "fake", id: "5"}) {
 		t.Fatalf("opened %+v", a.route)
@@ -502,6 +506,10 @@ func TestSubscribeShow(t *testing.T) {
 	if !show.Subscribed || len(a.subscribed) != 1 {
 		t.Errorf("a change the source refused stayed: subscribed %v, listed %+v", show.Subscribed, a.subscribed)
 	}
+	tt.Frame()
+	if _, ok := tt.Find("Subscribed"); !ok {
+		t.Error("failed unsubscribe left the action out of sync with the subscription")
+	}
 }
 
 // Subscribing signed out asks the listener to sign in, not the source.
@@ -514,8 +522,8 @@ func TestSubscribeSignedOut(t *testing.T) {
 	if err := tt.Click("Subscribe"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.signIn.open || a.shows["5"].show.Subscribed {
-		t.Errorf("dialog open %v, subscribed %v", a.signIn.open, a.shows["5"].show.Subscribed)
+	if !a.signIn.open.Peek() || a.shows["5"].show.Subscribed {
+		t.Errorf("dialog open %v, subscribed %v", a.signIn.open.Peek(), a.shows["5"].show.Subscribed)
 	}
 }
 
@@ -533,7 +541,7 @@ func TestAlbumLinkInRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) || a.pl.Current() != nil {
 		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
@@ -550,7 +558,7 @@ func TestAlbumKeyboardInRow(t *testing.T) {
 	settled(tester)
 	for range tester.AccessAll() {
 		tester.Key(0, ui.KeyTab)
-		album, ok := tester.Access(track.Album.Name)
+		album, ok := tester.AccessNamed(track.Album.Name)
 		if ok && album.Focused {
 			tester.Key(0, ui.KeyEnter)
 			settled(tester)
@@ -681,7 +689,7 @@ func TestCatalogFrameBudget(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s asks for frames while idle", s.name)
 		}
 	}

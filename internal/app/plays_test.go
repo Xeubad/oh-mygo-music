@@ -54,6 +54,7 @@ func TestTrackPlayCounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.playlists["ranking"].Tracks = ordinary
+			bump(a.pageRev)
 			settled(tt)
 			if _, ok := tt.Find(ordinary[0].Name); !ok {
 				t.Fatal("the ordinary track list is not visible")

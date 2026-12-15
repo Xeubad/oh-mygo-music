@@ -1,8 +1,7 @@
 package app
 
 import (
-	"fmt"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -19,73 +18,79 @@ func lyricOffsetLabel(value int) string {
 	return T("No offset")
 }
 
-func (a *app) lyricTimingControls(c *ui.Context, track *music.Track, global bool) {
-	value := a.settings.LyricsOffsetMs
-	key := a.lyricTimingKey(track)
-	_, overridden := a.settings.SongLyricsOffsets[key]
-	if !global {
-		value = int(a.lyricOffset(track).Milliseconds())
-	}
-	ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-		for _, step := range []struct {
-			label string
-			delta int
-		}{{"Earlier 100 ms", -100}, {"Later 100 ms", 100}} {
-			disabled := !global && key == "" || step.delta < 0 && value <= -lyricOffsetLimit || step.delta > 0 && value >= lyricOffsetLimit
-			if ui.Button(c.Key(step.label), T(step.label)).Height(30).Disabled(disabled).Clicked() {
-				a.setLyricOffset(track, value+step.delta, global, false)
+func (a *app) lyricTimingControls(track *music.Track, global bool) {
+	ui.DynamicOn(a.ps.lyricsRev.Get, func(int) {
+		value := a.settings.LyricsOffsetMs
+		key := a.lyricTimingKey(track)
+		_, overridden := a.settings.SongLyricsOffsets[key]
+		if !global {
+			value = int(a.lyricOffset(track).Milliseconds())
+		}
+		ui.Row().Style(s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+			for _, step := range []struct {
+				label string
+				delta int
+			}{{"Earlier 100 ms", -100}, {"Later 100 ms", 100}} {
+				disabled := !global && key == "" || step.delta < 0 && value <= -lyricOffsetLimit || step.delta > 0 && value >= lyricOffsetLimit
+				ui.Button(T(step.label)).Key(step.label).Style(s.Height(30)).Disabled(disabled).OnClick(func() {
+					a.setLyricOffset(track, value+step.delta, global, false)
+				})
 			}
-		}
-		label, disabled := "Restore Default Timing", !overridden
-		if global {
-			label, disabled = "Reset Timing to Zero", value == 0
-		}
-		if ui.Button(c.Key("reset"), T(label)).Height(30).Disabled(disabled).Clicked() {
-			a.setLyricOffset(track, 0, global, true)
-		}
+			label, disabled := "Restore Default Timing", !overridden
+			if global {
+				label, disabled = "Reset Timing to Zero", value == 0
+			}
+			ui.Button(T(label)).Key("reset").Style(s.Height(30)).Disabled(disabled).OnClick(func() {
+				a.setLyricOffset(track, 0, global, true)
+			})
+		})
 	})
 }
 
-func (a *app) lyricTimingButton(c *ui.Context, track *music.Track) {
-	button := a.npStageGlassControl(ui.ButtonBase(c.Key("lyric-timing")).Padding(6, 12).FocusRing(false).
-		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing")))
+func (a *app) lyricTimingButton(track *music.Track, narrow bool) {
+	hot := ui.NewSignal(false)
+	button := a.npStageGlassControl(ui.ButtonBase().Key("lyric-timing").Style(s.Padding(0, 9), s.Align(s.Center)).FocusRing(false).
+		Label(T("Lyric Timing")).Tooltip(T("Lyric Timing"))).OnHover(hot.Set)
 	button.Children(func() {
-		ui.Text(c, T("Lyric Timing")).FontSize(12).FontWeight(600).TextColor(a.npStageControlText(button))
+		fg := func() s.Color { return a.npStageControlText(hot) }
+		if narrow {
+			ui.Icon(iconHistory).Style(s.Width(15), s.Height(15), s.TextColor(fg))
+		} else {
+			ui.Text(T("Lyric Timing")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(fg))
+		}
 	})
-	open := ui.Local(button, "open", func() bool { return false })
+	open := ui.NewSignal(false)
+	button.OnClick(func() { open.Set(!open.Peek()) })
+	a.holdStageControls(open)
+	a.lyricTimingPopover(track, button, open)
+}
+
+func (a *app) lyricTimingPopover(track *music.Track, button ui.Element, open *ui.Signal[bool]) {
 	key := a.lyricTimingKey(track)
-	previous := ui.Local(button, "song", func() string { return key })
-	if *previous != key {
-		*previous, *open = key, false
-	}
-	if button.Clicked() {
-		*open = !*open
-	}
-	if a.npPane == paneStage && *open {
-		a.stageControls.popup = true
-	}
 	pop := popoverColors(true)
-	ui.PopoverBase(c.Key("lyric-timing-popover"), button, open, func(panel ui.Element) {
-		panel.AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(8, 0, 0, 0).
-			Width(360).Padding(14).Gap(10).Radius(12).Background(pop.fill).Border(.5, pop.edge).TextColor(white)
-		ui.Text(c, track.Name).FontSize(13).FontWeight(600).SingleLine()
-		_, overridden := a.settings.SongLyricsOffsets[key]
-		scope := T("Following default timing")
-		if overridden {
-			scope = T("Timing for this version")
-		}
-		ui.Text(c, fmt.Sprintf("%s · %s", scope, lyricOffsetLabel(int(a.lyricOffset(track).Milliseconds())))).FontSize(12).TextColor(white.Alpha(.7))
-		lines, _ := a.pl.Lyrics()
-		lines = a.displayedLyrics(track, lines)
-		if current := lyrics.Index(lines, a.lyricPosition()); current >= 0 {
-			ui.Text(c, lines[current].Text).FontSize(15).FontWeight(600).MaxLines(2)
-		}
-		a.lyricTimingControls(c, track, false)
+	ui.PopoverBase(button, open, func(panel ui.Element) {
+		panel.Key("lyric-timing-popover").Style(s.Margin(8, 0, 0, 0), s.Width(360), s.Padding(14), s.Gap(10), s.Radius(12),
+			s.Background(pop.fill), s.BorderWidth(.5), s.BorderColor(pop.edge), s.TextColor(white))
+		ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
+		ui.DynamicOn(a.ps.lyricsRev.Get, func(int) {
+			_, overridden := a.settings.SongLyricsOffsets[key]
+			scope := T("Following default timing")
+			if overridden {
+				scope = T("Timing for this version")
+			}
+			ui.Textf("%s · %s", scope, lyricOffsetLabel(int(a.lyricOffset(track).Milliseconds()))).Style(s.FontSize(12), s.TextColor(white.Alpha(.7)))
+			lines, _ := a.pl.Lyrics()
+			lines = a.displayedLyrics(track, lines)
+			if current := lyrics.Index(lines, a.lyricPosition()); current >= 0 {
+				ui.Text(lines[current].Text).Style(s.FontSize(15), s.FontWeight(600), s.MaxLines(2))
+			}
+		})
+		a.lyricTimingControls(track, false)
 		if key == "" {
-			ui.Text(c, T("A stable song ID is required to remember timing")).FontSize(11).TextColor(white.Alpha(.65))
+			ui.Text(T("A stable song ID is required to remember timing")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
 		}
-		ui.Text(c, T("Applies immediately and saves automatically. Audio and MV timing stay unchanged.")).FontSize(11).TextColor(white.Alpha(.65))
-		ui.Text(c, T("BetterLyrics receives this timing; keep its extra offset at zero.")).FontSize(11).TextColor(white.Alpha(.65))
-		ui.Text(c, T("Exports and shared audio keep the original timestamps.")).FontSize(11).TextColor(white.Alpha(.65))
-	})
+		ui.Text(T("Applies immediately and saves automatically. Audio and MV timing stay unchanged.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
+		ui.Text(T("BetterLyrics receives this timing; keep its extra offset at zero.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
+		ui.Text(T("Exports and shared audio keep the original timestamps.")).Style(s.FontSize(11), s.TextColor(white.Alpha(.65)))
+	}, popoverPlace(ui.SideBottom, s.End))
 }

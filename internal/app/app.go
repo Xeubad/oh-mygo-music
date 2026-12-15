@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,12 +16,253 @@ import (
 	"mygo-music/internal/betterlyrics"
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
+	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
 	"mygo-music/internal/recognition"
 )
+
+// bump 让依赖某个修订号的视图重新运行：信号写入后，读过它的绑定会跟着更新。
+func bump(s *ui.Signal[int]) {
+	if s != nil {
+		s.Set(s.Peek() + 1)
+	}
+}
+
+// watchPlaybackClock 在播放时每秒推进一次 a.ps.pos，视图按秒更新即可。
+func (a *app) watchPlaybackClock() {
+	c := ui.Current()
+	ui.Watch(func() bool {
+		return a.ps.playing.Get() && a.ps.ready.Get()
+	}, func(live, _ bool) {
+		if !live {
+			return
+		}
+		var cancel func()
+		var schedule func()
+		schedule = func() {
+			pos := a.pl.Position()
+			a.ps.pos.Set(pos)
+			if !a.pl.Playing() || !a.pl.Ready() {
+				return
+			}
+			d := time.Second - pos%time.Second + 10*time.Millisecond
+			cancel = c.After(d, schedule)
+		}
+		pos := a.pl.Position()
+		cancel = c.After(time.Second-pos%time.Second+10*time.Millisecond, schedule)
+		ui.OnCleanup(func() {
+			if cancel != nil {
+				cancel()
+			}
+		})
+	})
+}
+
+// watchTimedIndex 跟着歌词行和播放位置走，返回当前该点亮那一行的信号。
+func (a *app) watchTimedIndex(linesFn func() []lyrics.Line, adjust func(lines []lyrics.Line, pos time.Duration, i int) int) *ui.Signal[int] {
+	c := ui.Current()
+	pl := a.pl
+	eval := func(lines []lyrics.Line, pos time.Duration) (int, int) {
+		raw := lyrics.Index(lines, pos)
+		shown := raw
+		if adjust != nil {
+			shown = adjust(lines, pos, raw)
+		}
+		return raw, shown
+	}
+	_, initShown := eval(ui.Untrack(linesFn), pl.Position())
+	cur := ui.NewSignal(initShown).OwnedWrite()
+	tick := ui.NewSignal(0).OwnedWrite()
+
+	type snap struct {
+		n       int
+		playing bool
+		seek    int
+		tick    int
+	}
+	ui.Watch(func() snap {
+		lines := linesFn()
+		return snap{
+			n:       len(lines),
+			playing: a.ps.playing.Get(),
+			seek:    a.ps.seekRev.Get(),
+			tick:    tick.Get(),
+		}
+	}, func(st, _ snap) {
+		lines := ui.Untrack(linesFn)
+		pos := pl.Position()
+		raw, shown := eval(lines, pos)
+		cur.Set(shown)
+		if st.playing && raw+1 < len(lines) {
+			wait := max(time.Millisecond, lines[raw+1].At-pos+20*time.Millisecond)
+			cancel := c.After(wait, func() {
+				tick.Set(tick.Peek() + 1)
+			})
+			ui.OnCleanup(cancel)
+		}
+	})
+	return cur
+}
+
+// playerState 把 player.Player 镜像成信号，视图读一次也能跟着播放变化，
+// 不用每帧轮询。syncPlayer 是唯一写入方。
+type playerState struct {
+	track     *ui.Signal[*music.Track]
+	playing   *ui.Signal[bool]
+	loading   *ui.Signal[bool]
+	ready     *ui.Signal[bool]
+	err       *ui.Signal[string]
+	shuffle   *ui.Signal[bool]
+	repeat    *ui.Signal[player.RepeatMode]
+	radio     *ui.Signal[string]
+	stream    *ui.Signal[*music.Stream]
+	lyricsRev *ui.Signal[int]
+	queueRev  *ui.Signal[int]
+	seekRev   *ui.Signal[int]
+	pos       *ui.Signal[time.Duration]
+	dur       *ui.Signal[time.Duration]
+	rev       *ui.Signal[int]
+
+	lastLyricsLen    int
+	lastLyricsLoaded bool
+	lastLyricsFailed bool
+	noLyricsLayout   bool
+	lastLyricsPtr    *lyrics.Line
+	lastQueueLen     int
+	lastOrderLen     int
+	lastAt           int
+	lastQueuePtr     *music.Track
+	lastOrderPtr     *int
+	lastShuffle      bool
+	lastSeekRev      int
+}
+
+func newPlayerState() playerState {
+	return playerState{
+		track: ui.NewSignalFunc[*music.Track](nil, func(a, b *music.Track) bool {
+			return (a == nil && b == nil) || sameTrack(a, b)
+		}),
+		playing:   ui.NewSignal(false),
+		loading:   ui.NewSignal(false),
+		ready:     ui.NewSignal(false),
+		err:       ui.NewSignal(""),
+		shuffle:   ui.NewSignal(false),
+		repeat:    ui.NewSignal(player.RepeatOff),
+		radio:     ui.NewSignal(""),
+		stream:    ui.NewSignal[*music.Stream](nil),
+		lyricsRev: ui.NewSignal(0),
+		queueRev:  ui.NewSignal(0),
+		seekRev:   ui.NewSignal(0),
+		pos:       ui.NewSignal(time.Duration(0)),
+		dur:       ui.NewSignal(time.Duration(0)),
+		rev:       ui.NewSignal(0),
+		lastAt:    -1,
+	}
+}
+
+func (a *app) initViewState() {
+	a.ps = newPlayerState()
+	a.pageScroll = ui.NewScrollState()
+	a.lyricScroll = ui.NewScrollState()
+	a.lyricReading, a.lyricReadActivity = ui.NewSignal(false), ui.NewSignal(0)
+	a.pageRev = ui.NewSignal(0)
+	a.likesRev = ui.NewSignal(0)
+	a.shareRev, a.candidatesRev, a.tasksRev = ui.NewSignal(0), ui.NewSignal(0), ui.NewSignal(0)
+	a.comments.rev = ui.NewSignal(0)
+	a.captions.rev = ui.NewSignal(0)
+	a.aiRev = ui.NewSignal(0)
+	a.resourceCommentsOpen = ui.NewSignal(false)
+	a.signIn.open = ui.NewSignal(false)
+	a.nowPlaying = ui.NewSignal(false)
+	a.npDrawer = ui.NewSignal(0)
+	a.stagePanelOpen, a.stageTrialRev = ui.NewSignal(false), ui.NewSignal(0)
+	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
+	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
+	a.settingEditsRev = ui.NewSignal(0)
+	a.updaterRev = ui.NewSignal(0)
+	a.sleep.rev = ui.NewSignal(0)
+	a.queueOpen = ui.NewSignal(false)
+	a.volumeOpen = ui.NewSignal(false)
+	a.exportRev = ui.NewSignal(0)
+	a.accountOpen = ui.NewSignal(false)
+	a.speedOpen = ui.NewSignal(false)
+	a.voiceOpen = ui.NewSignal(false)
+	a.npPane = ui.NewSignal(a.lyricsPaneChosen())
+	a.npT, a.npShift = ui.NewSignal(float32(0)), ui.NewSignal(float32(0))
+	a.npHeld, a.npStill = ui.NewSignal(false), ui.NewSignal(false)
+}
+
+// syncPlayer 把播放器的当前状态写进信号，只在真的变了时推进修订号。
+func (a *app) syncPlayer() {
+	pl := a.pl
+	if pl == nil || a.ps.track == nil {
+		return
+	}
+	ps := &a.ps
+	prevTrack := ps.track.Peek()
+	prevPos := ps.pos.Peek()
+	tr := pl.Current()
+	// 切歌时即使还没有歌词，也要结束上一首的手动阅读。
+	if !sameTrack(prevTrack, tr) {
+		a.lyricReading.Set(false)
+	}
+	if p := a.videoPreview; p != nil && p.active() && !p.samePlayback(pl) {
+		// 用户在底栏切歌、定位或重新开播后，迟到的试听也不能接管播放器。
+		p.pause(a, false)
+	}
+	ps.track.Set(tr)
+	ps.playing.Set(pl.Playing())
+	ps.loading.Set(pl.Loading())
+	ps.ready.Set(pl.Ready())
+	ps.err.Set(pl.Err())
+	ps.shuffle.Set(pl.Shuffle())
+	ps.repeat.Set(pl.Repeat())
+	ps.radio.Set(pl.Radio())
+	ps.stream.Set(pl.Stream())
+	pos := pl.Position()
+	ps.pos.Set(pos)
+	ps.dur.Set(pl.Duration())
+	seekGen := pl.SeekRev()
+	if pos != prevPos || seekGen != ps.lastSeekRev || !sameTrack(prevTrack, tr) {
+		ps.lastSeekRev = seekGen
+		bump(ps.seekRev)
+	}
+
+	lines, loaded := pl.Lyrics()
+	var lptr *lyrics.Line
+	if len(lines) > 0 {
+		lptr = &lines[0]
+	}
+	failed := pl.LyricsFailed()
+	// 切歌后先沿用原来的封面尺寸，歌词返回再决定是否腾出歌词栏，避免封面先缩再放。
+	if loaded || failed || tr == nil {
+		ps.noLyricsLayout = tr != nil && loaded && len(lines) == 0 && !failed
+	}
+	if len(lines) != ps.lastLyricsLen || loaded != ps.lastLyricsLoaded || failed != ps.lastLyricsFailed || lptr != ps.lastLyricsPtr {
+		ps.lastLyricsLen, ps.lastLyricsLoaded, ps.lastLyricsFailed, ps.lastLyricsPtr = len(lines), loaded, failed, lptr
+		bump(ps.lyricsRev)
+	}
+
+	q := pl.Queue()
+	order, at := pl.PlayOrder()
+	var qptr *music.Track
+	if len(q) > 0 {
+		qptr = &q[0]
+	}
+	var optr *int
+	if len(order) > 0 {
+		optr = &order[0]
+	}
+	if len(q) != ps.lastQueueLen || len(order) != ps.lastOrderLen || at != ps.lastAt || qptr != ps.lastQueuePtr || optr != ps.lastOrderPtr || pl.Shuffle() != ps.lastShuffle {
+		ps.lastQueueLen, ps.lastOrderLen, ps.lastAt = len(q), len(order), at
+		ps.lastQueuePtr, ps.lastOrderPtr, ps.lastShuffle = qptr, optr, pl.Shuffle()
+		bump(ps.queueRev)
+	}
+	bump(ps.rev)
+}
 
 // vibrancyForPlatform 决定窗口背景材质。Windows 上系统透明关闭时 Mica 会画成
 // 实心白标题栏，和内容区割裂，索性让内容自绘；macOS 保留侧栏玻璃。
@@ -29,6 +271,15 @@ func vibrancyForPlatform() mygo.Vibrancy {
 		return mygo.VibrancyNone
 	}
 	return mygo.VibrancySidebar
+}
+
+// Windows 的原生主窗口不启动 WebView2。首个网页决定整个进程的限速策略，
+// 预览、登录等入口先打开时，也要让后续隐藏的投稿页能持续上传。
+func webViewThrottling() mygo.BackgroundThrottling {
+	if runtime.GOOS == "windows" {
+		return mygo.ThrottlingOff
+	}
+	return mygo.ThrottlingOn
 }
 
 type pageKind int
@@ -48,11 +299,16 @@ const (
 	pageSavedAlbums
 	pageBrowse
 	pageSection
+	pageRecent
+	pagePlaylists
 	pageDownloads
-	pagePlugins    // the plugins others made, of no source
+	pageSettings
+	pagePlugins    // 音源列表、详情与添加页
 	pagePlayStats  // 本机听歌统计，与来源无关
 	pageStatsRecap // 年度/周期回顾，独立深色故事页
-	pageSettings
+	pageVideoWorks
+	pageVideoEditor
+	pageVideoPublish
 )
 
 type route struct {
@@ -69,15 +325,20 @@ type route struct {
 	kind  music.SearchKind
 }
 
-// app is the state the windows show. Everything in it is read and changed
+// app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
-	win   *mygo.Window
-	notch *notch
-	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art   *artCache
-	pl    *player.Player
-	pal   palette
+	win                     *mygo.Window
+	notch                   *notch
+	tray                    *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art                     *artCache
+	pl                      *player.Player
+	ps                      playerState
+	settingsRev, previewRev *ui.Signal[int]
+	mvRev, webStageRev      *ui.Signal[int]
+	settingEditsRev         *ui.Signal[int]
+	updaterRev              *ui.Signal[int]
+	pal                     palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
 	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
@@ -99,18 +360,26 @@ type app struct {
 	community communityState  // the plugins others made, for the Plugins page
 	// links are the app's links opened before its window was made, macOS
 	// handing over the one it was started with first.
-	links []string
+	links                             []string
+	pageRev, likesRev                 *ui.Signal[int]
+	shareRev, candidatesRev, tasksRev *ui.Signal[int]
+	taskScroll                        *ui.ScrollState
+
+	revealPlaylist bool // 只在打开歌单时定位一次，刷新不能覆盖手动滚动。
 
 	route   route
 	history []route
 	forward []route // the pages gone back from, the last first to go to
 
-	accountOpen bool         // the dropdown of the account row shows
-	signIn      signInDialog // signing in to a source
+	accountOpen *ui.Signal[bool] // the dropdown of the account row shows
+	signIn      signInDialog     // signing in to a source
 	// signInPages are the windows of plugins' sign-in pages showing, by
 	// plugin. Main thread only.
-	signInPages    map[string]*mygo.Window
-	naming         nameDialog                   // the name of a playlist asked for
+	signInPages map[string]*mygo.Window
+	// 在主线程记录登录弹窗的父窗口，供插件线程读取。
+	signInOver     *atomic.Pointer[mygo.Window]
+	naming         nameDialog // the name of a playlist asked for
+	aiRev          *ui.Signal[int]
 	aiSuggestion   aiSuggestionState            // the AI's pick for a song, asked
 	aiToast        *ui.Toast                    // the AI's pick after a like, shown once
 	aiAsked        map[string]bool              // songs already asked about after a like
@@ -119,43 +388,31 @@ type app struct {
 	aiPrefs        *preferenceStore             // what the AI learned from adopted suggestions
 	deleting       deleteDialog                 // whether to delete a playlist, asked
 	toast          string                       // a message to show once
-	dailySpin      spinState                    // the record on the feature card
 	dailyBars      barState                     // the bars on its play button
 	settingText    map[string]*string           // the settings of sources, as being typed
-	aggregateEdits map[*library]*aggregateEdit  // 来源各自持有联合设置草稿，凭据只在编辑期间暂存
-	aggregateViews map[*library]*aggregateView  // 仅页面筛选，不改变队列和来源快照
-	aggregateWrite aggregateWrite               // 云端写入确认与在途状态，不触碰播放队列
 	settingEdits   map[string]*settingEdit      // pending typed-setting saves, main thread only
 	settingSaves   map[*library]<-chan struct{} // source save order, main thread only
 	settingPending map[string]*settingWrite     // last queued value per source/key
 
-	trackList        ui.ListState
+	trackList        trackList
 	rowKeys          trackRowKeys
 	pageFocus        trackRowFocus
-	pageFocusHandle  ui.Handle
 	artistTab        int
 	restoreArtistTab bool
-	// Where the page and the sidebar are scrolled, kept while Now Playing
-	// covers them, unbuilt.
-	pageScroll ui.ScrollState
-	navScroll  ui.ScrollState
+	// 播放页完全展开时浏览区会卸载，回来时恢复原位置。
+	pageScroll *ui.ScrollState
 	scrolled   pageIdentity // the page trackList and pageScroll are of
 	positions  []pagePosition
 
-	mineCollapsed, savedCollapsed bool
-
-	query     string
-	searchBox ui.Handle
+	searchBox ui.Element
 	// localSearch 是歌单页或喜欢页顶部的搜索栏，只过滤本页歌曲。
 	localSearch localSearchState
 
+	pluginFilter          int
 	settingsPage          string // the settings' page that shows
 	settingsQuery         string // what's searched for in the settings
-	settingsSearchBox     ui.Handle
-	settingsTop           float32 // where the settings' content starts under its header
-	settingsTOCAt         string  // the section the page's table of contents marks
-	settingsJump          string  // the section a table of contents click asked to show
-	settingsScroll        ui.ScrollState
+	settingsSearchFocus   bool
+	settingsSearchBox     ui.Element
 	playbackSettingsError string
 	betterLyricsServer    *betterlyrics.Server
 	betterLyricsOverrides *betterlyrics.OverrideStore
@@ -168,8 +425,8 @@ type app struct {
 	startupBackgroundFailed bool
 	startupTray             bool
 
-	suggestions suggestState   // what the search field's query may be after
-	hot         hotSearchState // what people search for now, for the empty field
+	suggestions suggestState // what the search field's query may be after
+	suggestRev  *ui.Signal[int]
 	// cross 是“全部来源”这次搜索的分组结果；epoch 用来丢弃上一轮的迟到响应。
 	cross      *crossSearch
 	crossEpoch uint64
@@ -180,23 +437,30 @@ type app struct {
 	recognitionCapture func(recSource) (audioCapture, error)
 
 	npWindowTheme  mygo.ThemeSource // 播放页上一次设置的窗口按钮配色。
-	stagePanelOpen bool
+	stagePanelOpen *ui.Signal[bool]
+	stageTrial     *stageTrialState
+	stageTrialRev  *ui.Signal[int]
 	stagePreview   stagePreviewMotion
 	stageControls  stageControlState
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
-	nowPlaying      bool
-	npT             float32 // how far open Now Playing last showed, 0 to 1
-	npShift         float32 // how far down it last showed, pulled
-	npPull          float32 // how far the pointer has pulled it down
-	npHeld          bool    // whether the pointer presses on it, to pull it
-	npStill         bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom          ui.Rect // the player bar's cover, which it grows out of
-	npPane          int     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
-	npPrevPane      int     // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
-	lyricScroll     ui.ScrollState
-	lyricGlide      lyricGlide
+	nowPlaying                     *ui.Signal[bool]
+	controlsVisible, controlsPopup *ui.Signal[bool]
+	npT                            *ui.Signal[float32] // how far open Now Playing last showed, 0 to 1
+	npShift                        *ui.Signal[float32] // how far down it last showed, pulled
+	npPull                         float32             // how far the pointer has pulled it down
+	npHeld                         *ui.Signal[bool]    // whether the pointer presses on it, to pull it
+	npStill                        *ui.Signal[bool]    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npPane                         *ui.Signal[int]     // paneLyrics, paneQueue, paneStage, paneMV, paneComments or paneShow
+	npDrawer                       *ui.Signal[int]
+	npWallReturn                   int
+	npWallFromPlaying              bool
+	npPrevPane                     int // 上一帧的窗格，用于歌词与律动舞台之间的切换动画
+	lyricScroll                    *ui.ScrollState
+	lyricReading                   *ui.Signal[bool]
+	lyricReadActivity              *ui.Signal[int]
+
 	lyricAt         int
 	lyricTrack      string
 	lyricDisplay    lyricDisplayCache
@@ -206,17 +470,23 @@ type app struct {
 	stagePalette    stagePaletteState
 	stageWeb        stageWebHost
 	stageVideo      *stageVideoJob // 后台律动视频导出，一次一个
+	stageVideoQueue []stageVideoPending
+	exportRev       *ui.Signal[int]
 	stageVideoDraft stageVideoDraft
+	videoPreview    *videoPreview
+	videoWorks      []*videoWork
+	videoWorkPath   string
+	nextVideoWork   uint64
 	sharing         *shareDraft
-	queueOpen       bool
-	queueButton     ui.Handle
+	queueOpen       *ui.Signal[bool]
+	queueButton     ui.Element
 	queueDrawer     queueViewState
 	queuePaneView   queueViewState
-	queueAt         int // the row of the queue pane last scrolled to, -1 while it is hidden
 	comments        commentState
 	tabCount        rollState // the count on the comments' tab, as it rolls
 
-	resourceComments *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
+	resourceCommentsOpen *ui.Signal[bool]
+	resourceComments     *resourceCommentsDialog // 资源评论独立保存，保留歌曲草稿、分页与滚动位置。
 
 	// mv 是在线 MV 背景：绑定、解析结果与正在播放的静音视频。
 	mv                mvState
@@ -240,8 +510,10 @@ type app struct {
 	downloads             downloadCenter
 	downloadPrompt        downloadPromptState
 	// statsPage 缓存统计页的记录；进页面读一次，周期切换只重算。
-	statsPage  playStatsPageState
-	statsRecap statsRecapState
+	statsPage        playStatsPageState
+	recentTracks     []music.Track // 本机已实际听过的记录，按来源和歌曲编号去重
+	recentGeneration uint64
+	statsRecap       statsRecapState
 	// clearStatsConfirm 是设置页里“清空听歌统计”的二次确认状态。
 	clearStatsConfirm bool
 	trackSelect       trackSelectState
@@ -250,6 +522,7 @@ type app struct {
 	// capabilitiesOpen 记录设置页中展开的来源，避免停用来源点击后状态随重绘丢失。
 	capabilitiesOpen       map[string]bool
 	sourceDiagnosis        *library
+	diagnosisOpen          *ui.Signal[bool]
 	sourcePlaybackID       uint64
 	playbackDetailsOpen    bool
 	playbackDetailsAnchor  string
@@ -264,12 +537,13 @@ type app struct {
 	roam          roamState
 
 	volume              float64
-	volumeOpen          bool // the volume popover of the player bar shows
+	volumeValue         *ui.Signal[float64]
+	volumeOpen          *ui.Signal[bool] // the volume popover of the player bar shows
 	mutedFrom           float64
 	sleep               sleepTimerState
-	speedOpen           bool
+	speedOpen           *ui.Signal[bool]
 	speedAnchor         string
-	voiceOpen           bool
+	voiceOpen           *ui.Signal[bool]
 	voiceAnchor         string
 	now                 func() time.Time
 	globalShortcuts     *shortcutManager
@@ -282,21 +556,19 @@ type app struct {
 	underTop, underBottom bool
 	barScrub              scrubState
 	npScrub               scrubState
-	backdropCache         backdropCache        // 正在播放页独立背景缓存
-	browseBackdrop        browseBackdropCache  // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
-	browseInput           browseInputState     // 浏览页输入行正在填的文本，按页面与分区区分
-	npArt                 *artwork             // the cover whose colors Now Playing shows
-	npCoverState          coverState           // the cover of Now Playing, as it is tilted and flicked
-	wallState             wallState            // the wall of the queue's covers, as it is dragged
-	wallBrowse            *wallBrowse          // 墙正在浏览的列表；nil 时是播放队列
-	stageVideoDownload    *stageVideoPending   // 等待用户确认下载编码器的导出
-	commandPalette        commandPaletteState  // ⌘K 的命令面板
-	wantSearchFocus       bool                 // 命令面板选了「搜索」，下一帧把焦点给搜索框
-	playSource            *playSource          // 队列从哪一页开始播，用来「播放自」和回到来源
-	locate                *locateRequest       // 来源页打开后要滚到的歌，消费一次
-	rowCovers             map[trackKey]ui.Rect // 列表行封面在窗口里的位置，供封面转场起飞
-	coverFlight           *coverFlight         // 正在飞的封面
-	quiet                 quietState           // the quiet parts of the song playing, for its top comments
+	backdropCache         backdropCache       // 正在播放页独立背景缓存
+	browseBackdrop        browseBackdropCache // 浏览页轻封面氛围独立缓存，与播放页互不踩踏
+	browseInput           browseInputState    // 浏览页输入行正在填的文本，按页面与分区区分
+	npArt                 *artwork            // the cover whose colors Now Playing shows
+	npCoverState          coverState          // the cover of Now Playing, as it is tilted and flicked
+	wallState             wallState           // the wall of the queue's covers, as it is dragged
+	wallBrowse            *wallBrowse         // 墙正在浏览的列表；nil 时是播放队列
+	stageVideoDownload    *stageVideoPending  // 等待用户确认下载编码器的导出
+	commandPalette        commandPaletteState // ⌘K 的命令面板
+	playSource            *playSource         // 队列从哪一页开始播，用来「播放自」和回到来源
+	locate                *locateRequest      // 来源页打开后要滚到的歌，消费一次
+	barCover              ui.Element          // 播放栏当前的封面，布局完成后读取转场终点
+	quiet                 quietState          // the quiet parts of the song playing, for its top comments
 	sig                   playerSig
 	quitting              bool
 
@@ -304,14 +576,14 @@ type app struct {
 	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
 	updates         bool  // the update plugin is used (useUpdater)
 	shareTokenDraft string
-	aiKeyDraft      string
+	aiKeyDraft      *ui.Signal[string]
 	aiStatus        string
 	aiTesting       bool
 	// aiPrefDraft is the text of a preference being added by hand in the
 	// settings, and aiPrefOpen whether its input row shows.
-	aiPrefDraft         string
+	aiPrefDraft         *ui.Signal[string]
 	aiPrefOpen          bool
-	aiWebKeyDraft       string
+	aiWebKeyDraft       *ui.Signal[string]
 	aiWebStatus         string
 	shareTokenTemp      string
 	shareTokenTempKey   string
@@ -322,6 +594,8 @@ type app struct {
 	shareListError      string
 	uploadAccounts      map[string]*uploadAccount
 	uploadAsk           *uploadAsk
+	uploadQueue         []*videoUpload
+	uploadHistoryPath   string
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -332,7 +606,7 @@ type app struct {
 	postFn func(func())
 }
 
-// post runs fn on the main thread and redraws the windows. Without a
+// post runs fn on the main thread and redraws both windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
 	if a.postFn != nil {
@@ -458,6 +732,8 @@ func (a *app) enabledChanged() {
 	}
 	// 停用的插件不能再当 MV 源，和它的歌曲一起消失。
 	mvPluginSources = a.mvSources()
+	// 插件增删或升级后，侧栏和设置页需要改用新的来源实例。
+	bump(a.pageRev)
 }
 
 // setPluginEnabled turns a plugin on or off. Off, it stops, its pages go, and if
@@ -504,32 +780,20 @@ func (a *app) closeSources() {
 
 // Run runs the app until it quits.
 func Run() error {
-	// 视图动画的整棵视图重建一帧要 20–40ms，而 120Hz ProMotion 屏默认按显示器刷新率每 8.3ms
-	// 要一帧，帧永远赶不上刷新，动画越跑越卡。把视图动画限到 60 帧（16.7ms 预算），
-	// 帧与帧的节奏稳定下来（mygo 的 AnimationFrameRate，见 tools/mygo-screencast/screencast.patch）。
-	ui.AnimationFrameRate = 60
 	// 日志先于一切：后面任何一步崩了，现场都还在日志里。
 	logPath, closeLogs := setupLogs()
 	defer closeLogs()
 	preserveLegacyAppData()
-	// Look up the pre-rename lock before taking it, so launching the new app
-	// still focuses an older instance instead of starting a second player.
-	name := mygo.App.Name()
-	if legacy, ok := legacyLockName(name); ok {
-		mygo.App.SetName(legacy)
-	}
-	// The second instance exits before it changes paths or touches app data:
-	// opening the app again shows the running one's window, where Linux and
-	// Windows would start another, with a second tray icon.
+	// Opening the app again shows the running one's window: Linux and
+	// Windows would start another, with a second tray icon. Asked before
+	// anything else, so the second one touches no data on its way out.
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	mygo.App.SetName(name)
-	keepOldDataDirs()
 	a := &app{
+		signInOver:  new(atomic.Pointer[mygo.Window]),
 		settingText: map[string]*string{},
 		lyricAt:     -1,
-		queueAt:     -1,
 		cacheUsed:   -1,
 		logPath:     logPath,
 	}
@@ -543,10 +807,7 @@ func Run() error {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()
 		}
 		a.startupTray = initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
-		a.npPane = a.lyricsPaneChosen()
-		if a.settings.PlayerStyle != "" {
-			go retroBitmaps() // rendered before Now Playing first shows them
-		}
+		a.initViewState()
 		a.makeSources()
 		// 登录 Cookie 只从系统凭据库读入内存；失败时按未登录继续。
 		a.loadMVLogin()
@@ -561,7 +822,12 @@ func Run() error {
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
-		a.pl = player.New(a.post)
+		a.pl = player.New(func(fn func()) {
+			a.post(func() {
+				fn()
+				a.syncPlayer()
+			})
+		})
 		a.pl.LyricsOverride = func(track music.Track) *music.Lyrics {
 			return a.betterLyricsOverrides.Get(a.betterLyricsSongKey(track))
 		}
@@ -575,7 +841,11 @@ func Run() error {
 		a.pl.SetSpeed(a.settings.PlaybackSpeed)
 		a.pl.SleepEnded = func() { a.clearSleepTimer() }
 		a.restoreDownloads()
+		a.restoreUploads(userDataDir("pending-uploads.json"))
+		a.restoreVideoWorks(userDataDir("video-works.json"))
 		a.pl.Changed = func() {
+			// 同步直接操作产生的状态变化，后台回调另由 post 包装同步。
+			a.syncPlayer()
 			a.sourcePlaybackSucceeded()
 			a.bindLyricOffsetToRecording(a.pl.Current())
 			a.mv.forceSync = true
@@ -621,11 +891,7 @@ func Run() error {
 			// macOS 保留侧栏玻璃。
 			Vibrancy:        vibrancyForPlatform(),
 			BackgroundColor: "light-dark(#ffffff, #141416)",
-			// 投稿要在隐藏窗口里把视频传完，而网页被判定为看不见时上传会停住。
-			// WebView2 的「关掉后台节流」参数在创建内核时定死，只有第一个页面能设，
-			// 所以放在主窗口上；代价是窗口最小化后也照常渲染。
-			Page:    mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
-			Content: ui.View(a.safeView),
+			Content:         ui.View(a.safeView),
 		})
 		a.pl.StartSystemMedia()
 		a.setMenu()
@@ -644,16 +910,10 @@ func Run() error {
 			a.syncDock()
 			a.checkSleepTimer()
 		})
-		a.win.OnBlur(a.endShortcutRecording)
+		a.win.OnHide(a.syncDock)
 		// 窗口隐藏或最小化时，识曲面板所依赖的可见状态与设备都该停下。
 		a.win.OnHide(func() { a.stopRecognition(); a.leaveWebStage() })
 		a.win.OnMinimize(func() { a.stopRecognition(); a.leaveWebStage() })
-		a.win.OnHide(func() {
-			if a.route.page == pageSettings {
-				a.leaveSettings()
-			}
-			a.syncDock()
-		})
 		// Hidden, it draws nothing for a while: what the heap took for
 		// the pages it showed goes back to the system, which Go would
 		// keep for minutes.
@@ -693,6 +953,9 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if p := a.videoPreview; p != nil {
+			p.close(a)
+		}
 		if stop := a.stageWeb.beats.cancel; stop != nil {
 			stop()
 		}

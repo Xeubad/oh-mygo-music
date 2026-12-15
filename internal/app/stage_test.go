@@ -11,7 +11,6 @@ import (
 
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 // 模组样式在浅色外观下仍用深色舞台，内置样式跟随应用明暗。
@@ -26,30 +25,52 @@ func TestModStylesStayDarkInLightAppearance(t *testing.T) {
 	}
 }
 
-// 在面板切换样式和强度后，保存重载仍保留选择、火花和原歌词时间。
+// 律动调整保存在本曲配置，重载后仍保留火花和原歌词时间。
 func TestStageChoicesSurviveRestart(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageSparks = true
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.Frame()
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	tester.Advance(time.Second)
 	if err := tester.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
-	// 场景组在首屏外，先滚过去。
-	tester.Scroll(600, 350, 0, 500)
-	settled(tester)
-	for _, choice := range []string{"Fume", "Gentle", "Lively"} {
-		if err := tester.Click(choice); err != nil {
-			t.Fatal(err)
-		}
-		tester.Frame()
-		wantIntensity := map[string]string{"Gentle": "gentle", "Lively": "lively"}[choice]
-		if wantIntensity != "" && a.settings.StageIntensity != wantIntensity {
-			t.Fatalf("chose %s: intensity %q, want %q", choice, a.settings.StageIntensity, wantIntensity)
-		}
+	if err := tester.Click("Filter"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Scenes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Fume"); err != nil {
+		t.Fatal(err)
+	}
+	if a.stageStyleFor(a.pl.Current()) != "fume" {
+		t.Fatal("trial style was not visible")
+	}
+	if err := tester.Click("Adjust"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Gentle"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Lively"); err != nil {
+		t.Fatal(err)
+	}
+	if a.stageLookFor(a.pl.Current()).Intensity != "lively" {
+		t.Fatal("trial intensity was not visible")
+	}
+	if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
+		t.Fatal("trial persisted before applying")
+	}
+	if err := tester.Click("Apply to this song"); err != nil {
+		t.Fatal(err)
+	}
+	entry := a.songStagePalette(a.stageSong(a.pl.Current()))
+	if entry.Style != "fume" || entry.Intensity != "lively" || !entry.Locked || !a.settings.StageSparks {
+		t.Fatalf("lost choices: %+v", entry)
 	}
 	data, err := os.ReadFile(a.settings.path)
 	if err != nil {
@@ -59,15 +80,8 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(data, &restarted.settings); err != nil {
 		t.Fatal(err)
 	}
-	if restarted.songStagePalette(a.stageSong(a.pl.Current())).Style != "fume" || !restarted.settings.StageSparks {
-		t.Fatalf("lost choices after restart: %+v", restarted.settings)
-	}
-	var stored map[string]any
-	if err := json.Unmarshal(data, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored["stageIntensity"] != "lively" {
-		t.Fatalf("lost intensity: %s", data)
+	if got := restarted.settings.SongStagePalettes[a.stageSong(a.pl.Current()).key]; got.Style != "fume" || got.Intensity != "lively" || !restarted.settings.StageSparks {
+		t.Fatal("settings did not survive restart")
 	}
 	if lines, _ := a.pl.Lyrics(); lines[1].At != 10*time.Second || lines[1].Words[0].Start != 10*time.Second {
 		t.Fatal("display choices changed lyric timing")
@@ -82,7 +96,8 @@ func TestStageStylesUseDisplayedLyrics(t *testing.T) {
 	a.settings.ChineseLyrics[a.lyricKey(a.pl.Current())] = true
 	a.pl.SetLyrics(lyrics.Build("[00:01]我們一起看風景\n[00:10]那是我們的旅程", "[00:01]讓我們一起看風景\n[00:10]那是我們的旅程"))
 	a.pl.Hold(2 * time.Second)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	for _, style := range []string{"", "partita", "cadenza", "fume"} {
 		a.settings.StageStyle = style
@@ -107,57 +122,71 @@ func TestStageBoundaryWaitTracksLyrics(t *testing.T) {
 	}
 }
 
-// 样式即时切换，滚动到底仍可选，Escape 只收起面板。
+// 律动在试用期间实时变化，只有应用才保存，Escape 放弃未应用的变化。
 func TestStageStylePanel(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
-	a.pl.Seek(2 * time.Second)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
+	tt.Advance(time.Second)
+	original := a.stageStyleFor(a.pl.Current())
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Stage background"); err != nil {
+	if err := tt.Click("Background"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Common"); err != nil || a.stageBackgroundFor(a.pl.Current()) != "common" {
-		t.Fatalf("background option did not apply: %q, %v", a.stageBackgroundFor(a.pl.Current()), err)
+	if err := tt.Click("Common"); err != nil || a.stageBackgroundFor(a.pl.Current()) != "common" {
+		t.Fatalf("trial background = %q, %v", a.stageBackgroundFor(a.pl.Current()), err)
+	}
+	if err := tt.Click("Adjust"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("Beat effects"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
+	if err := tt.Click("Cached analysis only"); err != nil || a.settings.StageBeatMode != "cached" {
 		t.Fatalf("beat option did not apply: %q, %v", a.settings.StageBeatMode, err)
 	}
-	// 面板按律动方式分节，首屏能看到第一组的卡片。
-	for _, c := range []struct{ item, want string }{{"Hanabi", "hanabi"}, {"IronTime", "mod:iron-time:iron-time"}} {
-		if err := tt.Click(c.item); err != nil {
+	if err := tt.Click("Styles"); err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range []struct{ item, want string }{{"Hanabi", "hanabi"}, {"IronTime", "mod:iron-time:iron-time"}} {
+		if err := tt.Click(choice.item); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if a.stageStyleFor(a.pl.Current()) != c.want {
-			t.Errorf("chose %s: style %q, want %q", c.item, a.stageStyleFor(a.pl.Current()), c.want)
+		if a.stageStyleFor(a.pl.Current()) != choice.want {
+			t.Errorf("chose %s: style %q, want %q", choice.item, a.stageStyleFor(a.pl.Current()), choice.want)
 		}
 	}
-	tt.Scroll(600, 350, 0, 4000)
+	card, ok := tt.Find("Hanabi")
+	if !ok {
+		t.Fatal("style grid disappeared on selection")
+	}
+	tt.Scroll(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2}, 0, 4000)
 	settled(tt)
 	last := stageStyles[len(stageStyles)-1]
-	if err := tt.Click(last.label); err != nil || stageStyleID(a.stageStyleFor(a.pl.Current())) != last.id {
+	if err := tt.Click(last.label); err != nil || a.stageStyleFor(a.pl.Current()) != stageStyleID(last.id) {
 		t.Fatalf("scroll did not reach the last style: %q, %v", a.stageStyleFor(a.pl.Current()), err)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.stagePanelOpen || !a.nowPlaying {
+	if a.stagePanelOpen.Get() || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
+	}
+	if a.stageStyleFor(a.pl.Current()) != original || a.stageBackgroundFor(a.pl.Current()) == "common" {
+		t.Fatal("Escape did not discard the trial")
 	}
 }
 
 // 分组标题可折叠：收起后这一组的卡片不再出现，只影响这一组，重开面板仍保持。
 func TestStageStyleGroupCollapse(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
@@ -200,9 +229,10 @@ func TestStageStyleGroupCollapse(t *testing.T) {
 // 模组样式的 ID 带冒号，动态预览按换成短横线的文件名读取并播放。
 func TestModStagePreviewPlays(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
@@ -211,7 +241,7 @@ func TestModStagePreviewPlays(t *testing.T) {
 	if !ok || card.W == 0 {
 		t.Fatal("missing IronTime card")
 	}
-	tt.Move(card.X+card.W/2, card.Y+card.H/2)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tt.Advance(stagePreviewDelay + time.Second/2)
 	if a.stagePreview.candidate != "mod:iron-time:iron-time" || a.stagePreview.strip == nil {
 		t.Fatalf("mod preview did not play: %+v", a.stagePreview)
@@ -221,22 +251,27 @@ func TestModStagePreviewPlays(t *testing.T) {
 // 悬停只播放一张卡，移出即停，减少动效时始终显示静图。
 func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
-	// 滚到场景组：Fume 和 Monet 都有动态预览，且同屏可见。
-	tt.Scroll(600, 350, 0, 500)
-	settled(tt)
+	// 按组过滤后，Fume 和 Monet 的动态预览可以直接访问。
+	if err := tt.Click("Filter"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Scenes"); err != nil {
+		t.Fatal(err)
+	}
 	card, ok := tt.Find("Fume")
 	if !ok || card.W == 0 {
 		t.Fatal("missing Fume preview")
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if a.stagePreview.strip != nil {
 		t.Fatal("hover started the preview before the dwell time")
@@ -252,56 +287,63 @@ func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	if !tt.Focused("Monet") || a.stagePreview.candidate != "monet" || a.stagePreview.strip == nil || a.stageStyleFor(a.pl.Current()) == "monet" {
 		t.Fatalf("keyboard focus did not preview the card independently of selection: %q", a.stagePreview.candidate)
 	}
-	tt.Move(2, 2)
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
 	if a.stagePreview.strip != nil {
 		t.Fatal("preview continued after leaving the card")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	if a.stagePreview.candidate != "" || a.stagePreview.strip != nil {
 		t.Fatal("reduced motion started a hover preview")
 	}
 }
 
-// 两个快捷按钮各自修改对应主题的参数，和高级设置共用存盘值，保留其他调节项。
+// 快捷调整曾在试用时直接改写全局参数，应用后重开应只在本曲生效并保留其他调节项。
 func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settings.StageTunings = map[string]json.RawMessage{"fume": json.RawMessage(`{"cameraSpeed":1.2}`)}
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.stageWeb.ready = true
 	tt.Frame()
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
+	song := a.stageSong(a.pl.Current())
 	for _, sample := range []struct {
-		card, initial, changed, id string
-		scroll                     float32
+		card, group, initial, changed, id string
 	}{
-		{"Fume", "Camera: Smooth", "Camera: Stepped", "fume", 500},
-		{"Steps", "Guide lines: On", "Guide lines: Off", "partita", 1200},
+		{"Fume", "Scenes", "Camera: Smooth", "Camera: Stepped", "fume"},
+		{"Steps", "Typography", "Guide lines: On", "Guide lines: Off", "partita"},
 	} {
-		for _, label := range []string{"Stage Style", sample.card, sample.initial} {
-			if label == sample.card {
-				// 卡片在首屏外，先滚到它所在的分组。
-				tt.Scroll(600, 350, 0, sample.scroll)
-				settled(tt)
-			}
+		for _, label := range []string{"Stage Style", "Filter", sample.group, sample.card, "Adjust", sample.initial} {
 			if err := tt.Click(label); err != nil {
 				t.Fatal(err)
 			}
 		}
-		tt.Key(0, ui.KeyEscape)
+		if _, err := os.Stat(a.settings.path); sample.id == "fume" && !os.IsNotExist(err) {
+			t.Fatalf("trial wrote preferences before applying: %v", err)
+		}
+		if a.settings.SongStagePalettes[song.key].Tunings[sample.id] != nil {
+			t.Fatal("trial edited the saved parameters in place")
+		}
+		if err := tt.Click("Apply to this song"); err != nil {
+			t.Fatal(err)
+		}
 		data, err := os.ReadFile(a.settings.path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.settings.StageTunings = nil
-		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.StageTunings[sample.id] == nil {
+		a.settings.SongStagePalettes = nil
+		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.SongStagePalettes[song.key].Tunings[sample.id] == nil {
 			t.Fatalf("lost %s tuning on reload: %v", sample.id, err)
 		}
 		if err := tt.Click("Stage Style"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click("Adjust"); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := tt.Find(sample.changed); !ok {
@@ -314,9 +356,17 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 		CameraTrackingMode string
 	}
 	var partita struct{ ShowGuideLines *bool }
-	if json.Unmarshal(a.settings.StageTunings["fume"], &fume) != nil || fume.CameraSpeed != 1.2 || fume.CameraTrackingMode != "stepped" ||
-		json.Unmarshal(a.settings.StageTunings["partita"], &partita) != nil || partita.ShowGuideLines == nil || *partita.ShowGuideLines {
-		t.Fatalf("saved values differed from the renderer settings: %s", a.settings.StageTunings)
+	tunings := a.settings.SongStagePalettes[song.key].Tunings
+	if json.Unmarshal(tunings["fume"], &fume) != nil || fume.CameraSpeed != 1.2 || fume.CameraTrackingMode != "stepped" ||
+		json.Unmarshal(tunings["partita"], &partita) != nil || partita.ShowGuideLines == nil || *partita.ShowGuideLines {
+		t.Fatalf("saved values differed from the renderer settings: %s", tunings)
+	}
+	var other struct {
+		CameraSpeed        float64
+		CameraTrackingMode string
+	}
+	if json.Unmarshal(a.settings.StageTunings["fume"], &other) != nil || other.CameraSpeed != 1.2 || other.CameraTrackingMode != "" || a.settings.StageTunings["partita"] != nil {
+		t.Fatalf("trial changed global parameters: %s", a.settings.StageTunings)
 	}
 }
 
@@ -324,27 +374,31 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 func TestFumeSeekRestoresPrintedGrapheme(t *testing.T) {
 	lines := []lyrics.Line{{At: time.Second, End: 5 * time.Second, WordsSource: true, Text: "e\u0301👩‍👧风",
 		Words: []lyrics.Word{{Text: "e\u0301", Start: time.Second, End: 2 * time.Second}, {Text: "👩‍👧风", Start: 2 * time.Second, End: 5 * time.Second}}}}
-	page := newFumePage(lines, 900, 480, 1)
+	page := newFumePage(lines, 900, 480, 1, 1)
 	block := page.typeFor(0, &lines[0], "")
 	before, camera := block.reading(1500 * time.Millisecond)
 	middle, _ := block.reading(2200 * time.Millisecond)
 	block.reading(4900 * time.Millisecond)
 	after, returned := block.reading(1500 * time.Millisecond)
-	if before != 2 || middle != 7 || after != before || returned != camera {
+	// 排版光标按 rune 计数，家庭表情的三个码点须同时点亮。
+	if before != 2 || middle != 5 || after != before || returned != camera {
 		t.Fatalf("printed offsets %d, %d, %d; camera %+v → %+v", before, middle, after, camera, returned)
 	}
 }
 
-// Sparks in the stage's menu turns the sparks on, and again off, whatever
-// the style.
+// 调整页可以反复切换全局火花效果，不改当前样式。
 func TestStageSparksControl(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = ""
 	tt.Frame()
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
+	tt.Advance(time.Second)             // Now Playing slides into place
 	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Adjust"); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []bool{true, false} {
@@ -372,8 +426,7 @@ func TestRemovedStageStylesFallBackToFlow(t *testing.T) {
 func TestTimedLyricsReachTheStage(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	fake(a).lyrics = func(string) (*music.Lyrics, error) {
 		return &music.Lyrics{Lines: []music.LyricLine{
 			{Start: 1000, End: 3000, Translation: "你好世界", Words: []music.LyricWord{{Start: 1000, End: 2000, Text: "hello "}, {Start: 2000, End: 3000, Text: "world"}}},
@@ -393,7 +446,8 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	}
 
 	a.pl.Hold(2500 * time.Millisecond)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)

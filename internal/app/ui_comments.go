@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -14,6 +15,7 @@ import (
 // commentState is the comments of the song or episode Now Playing shows,
 // loaded a page at a time as they scroll, for a source that has them.
 type commentState struct {
+	rev     *ui.Signal[int]
 	track   string // whose comments they are: its source and ID
 	lib     *library
 	id      string          // its ID
@@ -26,7 +28,7 @@ type commentState struct {
 	loaded  bool
 	loading bool
 	err     string
-	scroll  ui.ScrollState
+	scroll  *ui.ScrollState
 	draft   string // what the listener is writing
 	posting bool
 }
@@ -37,7 +39,7 @@ type commentState struct {
 func (a *app) commentsFor(tr *music.Track) *commentState {
 	cs := &a.comments
 	if key := tr.Source + "\x00" + tr.ID; cs.track != key {
-		*cs = commentState{track: key, lib: a.trackLib(tr), id: tr.ID}
+		*cs = commentState{rev: cs.rev, track: key, lib: a.trackLib(tr), id: tr.ID}
 		if cs.lib.can("comments") {
 			a.loadComments()
 		}
@@ -59,6 +61,7 @@ func (a *app) loadComments() {
 			if cs.track != track {
 				return
 			}
+			defer bump(cs.rev)
 			cs.loading = false
 			if err != nil {
 				cs.err = a.problem(lib, err, T("Couldn't load the comments"), "Comments")
@@ -109,127 +112,104 @@ func (a *app) commentCount() int {
 }
 
 // rollState is a count as it rolls from one value to another.
-type rollState struct {
-	n    int
-	up   bool       // whether it went up, last it changed
-	exit *ui.Motion // where the characters shown go as it changes
-}
+type rollState struct{ n int }
 
-// rollLine is how far a character rolls, about a line of the tab's text.
-const rollLine = 16
-
-// rollCount shows n as text, each character in a slot of its own, as
-// the wheels of a counter: one that changes rolls out as the next rolls
-// in, upward as n grows and downward as it shrinks, the others staying.
-func rollCount(c *ui.Context, st *rollState, n int, text string, fg ui.Color) {
-	if n != st.n {
-		st.up = n > st.n
-		dir := float32(1)
-		if !st.up {
-			dir = -1
+// 分页和换歌只刷新计数，不应重新挂载歌词或抢走输入框的焦点。
+func (a *app) commentBadge(fg style.Color) {
+	ui.DynamicOn(a.comments.rev.Get, func(int) {
+		n := a.commentCount()
+		a.tabCount.n = n
+		text := ""
+		if n > 0 {
+			text = count(n)
 		}
-		if st.exit != nil {
-			// The characters shown leave from this frame on, which first
-			// knows the way.
-			st.exit.Y = -dir * rollLine
-		}
-		st.n, st.exit = n, &ui.Motion{}
-	}
-	dir := float32(1)
-	if !st.up {
-		dir = -1
-	}
-	chars := []rune(text)
-	// Clipped to its line, a character leaves out of sight.
-	ui.Row(c).ClipY().Children(func() {
-		for i, ch := range chars {
-			// Slots go by their place from the right, as the wheels of a
-			// counter do: the units are always the last.
-			k := len(chars) - 1 - i
-			roll := ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}, Delay: time.Duration(k) * 30 * time.Millisecond}
-			slot := ui.Box(c.Key(k)).Transition(ui.ElementTransition{
-				Animation: &roll, Size: true,
-				Enter: &ui.Motion{Y: dir * rollLine, Collapse: true},
-				Exit:  &ui.Motion{Collapse: true},
-			})
-			slot.Children(func() {
-				ui.Text(c.Key(ch), string(ch)).FontSize(13).FontWeight(600).FontFeatures("tnum").TextColor(fg).
-					Transition(ui.ElementTransition{Animation: &roll, Colors: true, Enter: &ui.Motion{Y: dir * rollLine}, Exit: st.exit})
-			})
-		}
+		ui.Text(text).Style(style.FontSize(12), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg), style.SingleLine(true)).
+			ContentTransition(ui.ContentTransition{Numeric: true, Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.15}}})
 	})
 }
 
-// count formats a count shortly, as people read it in the listener's language.
+// rollLine is how far a character rolls, about a line of the tab's text.
 func count(n int) string { return i18n.Count(n) }
 
 // commentsPane lists the comments of tr, which load on as they scroll into
 // view, under a place to write one, if the source takes them.
-func (a *app) commentsPane(c *ui.Context, tr *music.Track) {
+func (a *app) commentsPane(tr *music.Track) {
+	c := ui.Current()
 	cs := a.commentsFor(tr)
 	if cs.lib.can("postComment") {
-		a.commentBox(c, cs)
+		a.commentBox(cs)
 	}
+	ui.DynamicOn(ensureSignal(&cs.rev).Get, func(int) { a.songCommentList(c, cs) })
+}
+
+func (a *app) songCommentList(c *ui.Context, cs *commentState) {
 	if len(cs.list) == 0 {
 		if cs.loading || !cs.loaded && cs.err == "" {
-			ui.Column(c).Grow(1).Padding(4, 8, 0, 0).Gap(2).Children(func() {
-				s := npShimmer(c)
-				s.text(c, 13, 1.3).Width(56).Margin(18, 12, 6, 12)
-				commentSkeleton(c, s, 6)
+			ui.Column().Style(style.Grow(1), style.Padding(4, 8, 0, 0), style.Gap(2)).Children(func() {
+				s := npShimmer()
+				s.text(13, 1.3).Style(style.Width(56), style.Margin(18, 12, 6, 12))
+				commentSkeleton(s, 6)
 			})
 			return
 		}
-		ui.Column(c).Grow(1).Center().Gap(14).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(14)).Children(func() {
 			switch {
 			case cs.err != "":
-				ui.Text(c, cs.err).FontSize(15).TextColor(white.Alpha(0.5))
-				if pillButton(c.Key("retry"), iconComment, T("Retry"), white.Alpha(0.14), white).Clicked() {
+				ui.Text(cs.err).Style(style.FontSize(15), style.TextColor(white.Alpha(0.5)))
+				pillButton(iconComment, T("Retry"), white.Alpha(0.14), white).Key("retry").OnClick(func() {
 					a.loadComments()
-				}
+				})
 			default:
-				ui.Icon(c, iconComment).Size(40, 40).TextColor(white.Alpha(0.3))
-				ui.Text(c, T("No comments yet")).FontSize(17).FontWeight(600).TextColor(white.Alpha(0.45))
+				ui.Icon(iconComment).Style(style.Width(40), style.Height(40), style.TextColor(white.Alpha(0.3)))
+				ui.Text(T("No comments yet")).Style(style.FontSize(17), style.FontWeight(600), style.TextColor(white.Alpha(0.45)))
 			}
 		})
 		return
 	}
 	now := c.Now()
-	scroll := ui.Scroll(c.Key("comments")).Grow(1).TrackScroll(&cs.scroll).Padding(4, 8, 48, 0)
-	var end ui.Rect
+	if cs.scroll == nil {
+		cs.scroll = ui.NewScrollState()
+	}
+	scroll := ui.ScrollView().Key("comments").Style(style.Grow(1), style.Padding(4, 8, 48, 0)).TrackScroll(cs.scroll)
 	scroll.Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column().Style(style.Gap(2)).Children(func() {
 			for i := range cs.list {
-				a.commentRow(c.Key(cs.list[i].ID), cs, &cs.list[i], now)
+				a.commentRow(cs, &cs.list[i], now)
 			}
 			if cs.loading {
-				commentSkeleton(c.Key("more"), npShimmer(c), 2)
+				commentSkeleton(npShimmer(), 2)
 			}
-			ui.Row(c.Key("foot")).Height(56).Center().Children(func() {
+			foot := ui.Row().Key("foot").Style(style.Height(56), style.Align(style.Center), style.Justify(style.Center))
+			foot.Children(func() {
 				switch {
 				case cs.loading:
 				case cs.err != "":
-					retry := ui.ButtonBase(c.Key("retry")).Padding(6, 14).Radius(999).Background(white.Alpha(0.1)).Label(T("Retry"))
+					retry := ui.ButtonBase().Key("retry").Style(style.Padding(6, 14), style.Radius(999), style.Background(white.Alpha(0.1))).Label(T("Retry"))
 					retry.Children(func() {
-						ui.Text(c, T("Couldn't load. Click to try again.")).FontSize(12.5).TextColor(white.Alpha(0.7))
+						ui.Text(T("Couldn't load. Click to try again.")).Style(style.FontSize(12.5), style.TextColor(white.Alpha(0.7)))
 					})
-					if retry.Clicked() {
+					retry.OnClick(func() {
 						a.loadComments()
-					}
+					})
 				case !cs.more:
-					ui.Text(c, T("That's all the comments")).FontSize(12).TextColor(white.Alpha(0.35))
+					ui.Text(T("That's all the comments")).Style(style.FontSize(12), style.TextColor(white.Alpha(0.35)))
 				}
 			})
-			end = ui.Box(c.Key("end")).Height(0).Bounds()
+			// 刚挂载时尚无布局，等页脚进入预加载范围后再请求下一页。
+			if cs.more && !cs.loading && cs.err == "" {
+				near := foot.InView(ui.InViewOptions{Margin: style.Pad(0, 0, c.Size().Peek().Height, 0)})
+				ui.Watch(near.Get, func(visible, _ bool) {
+					if visible {
+						a.loadComments()
+					}
+				})
+			}
 		})
 	})
-	// The next page, once the foot is within a screen of coming into view.
-	if box := scroll.Bounds(); cs.more && !cs.loading && cs.err == "" && end.W > 0 && end.Y < box.Y+box.H*2 {
-		a.loadComments()
-	}
 }
 
 // commentBox is where the listener writes a comment.
-func (a *app) commentBox(c *ui.Context, cs *commentState) {
+func (a *app) commentBox(cs *commentState) {
 	// 只读书评的音源没有发言接口，不显示输入框。
 	if cs.kind != "" && !canPostCommentOf(cs.lib) {
 		return
@@ -238,15 +218,21 @@ func (a *app) commentBox(c *ui.Context, cs *commentState) {
 	if cs.kind != "" {
 		bg, fg = a.pal.hover.Over(a.pal.bg), a.pal.text
 	}
-	ui.Row(c.Key("comment-box")).Gap(8).AlignItems(ui.Center).Margin(0, 8, 8, 0).Children(func() {
-		in := ui.TextInput(c.Key("draft"), &cs.draft).Placeholder(T("Write a comment…")).Label(T("Write a comment…")).FontSize(13.5).Grow(1).Shrink(1).MinWidth(0)
-		send := pillButton(c.Key("send"), nil, T("Post"), bg, fg)
-		if strings.TrimSpace(cs.draft) == "" || cs.posting {
-			send.Disabled(true).Opacity(0.5)
+	ui.Row().Key("comment-box").Style(style.Gap(8), style.Align(style.Center), style.Margin(0, 8, 8, 0)).Children(func() {
+		draft := ui.NewSignal(cs.draft)
+		in := ui.TextInput(draft).OnChange(func() { cs.draft = draft.Peek() })
+		ui.Watch(ensureSignal(&cs.rev).Get, func(_, _ int) { draft.Set(cs.draft) })
+		in.Placeholder(T("Write a comment…")).Key("draft").Label(T("Write a comment…")).Style(style.FontSize(13.5), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+		// 歌曲评论始终在深色播放页，资源评论仍跟随曲库主题。
+		if cs.kind == "" {
+			p := a.settings.playingPalette()
+			in.Style(style.Background(p.subtle), style.TextColor(p.text), style.PlaceholderColor(p.muted), style.CaretColor(p.accent),
+				style.BorderColor(p.hairline), style.Hover(style.BorderColor(p.muted)), style.Focused(style.BorderColor(p.accent)))
 		}
-		if send.Clicked() || in.Submitted() {
-			a.postComment(cs)
-		}
+		send := pillButton(nil, T("Post"), bg, fg).Key("send")
+		send.Disabled(func() bool { cs.rev.Get(); return strings.TrimSpace(draft.Get()) == "" || cs.posting })
+		send.OnClick(func() { a.postComment(cs) })
+		in.OnSubmit(func() { a.postComment(cs) })
 	})
 }
 
@@ -266,20 +252,25 @@ func (a *app) postComment(cs *commentState) {
 		a.promptSignIn(lib)
 		return
 	}
+	before := cs.draft
 	cs.posting = true
+	bump(cs.rev)
 	go func() {
 		cm, err := lib.src.PostComment(id, text)
 		a.post(func() {
 			if cs.track != track {
 				return
 			}
+			defer bump(cs.rev)
 			cs.posting = false
 			if err != nil {
 				a.actionFailed(lib, err, T("Couldn't post your comment. Try again later."), "Post Comment")
 				return
 			}
 			a.sourceResult(lib, "Post Comment", nil)
-			cs.draft = ""
+			if cs.draft == before {
+				cs.draft = ""
+			}
 			if cm != nil {
 				cs.list = append([]music.Comment{*cm}, cs.list...)
 				cs.total++
@@ -290,22 +281,24 @@ func (a *app) postComment(cs *commentState) {
 
 // commentRow is a comment: who wrote it, what, when, and how many liked it,
 // with a thumb to like it too.
-func (a *app) commentRow(c *ui.Context, cs *commentState, cm *music.Comment, now time.Time) {
+func (a *app) commentRow(cs *commentState, cm *music.Comment, now time.Time) {
 	text, muted := white.Alpha(0.92), white.Alpha(0.6)
 	if cs.kind != "" {
 		text, muted = a.pal.text, a.pal.muted
 	}
-	ui.Row(c).Padding(12).Gap(12).Radius(12).AlignItems(ui.Start).Children(func() {
-		a.avatar(c, cm.AvatarURL, 34, white.Alpha(0.1))
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, cm.Author).FontSize(13).FontWeight(600).TextColor(muted).SingleLine().Shrink(1).MinWidth(0)
-				ui.Spacer(c)
-				a.commentLike(c.Key("like"), cs, cm)
+	ui.Row().Style(style.Padding(12), style.Gap(12), style.Radius(12), style.Align(style.Start)).Children(func() {
+		if cm.AvatarURL != "" {
+			a.avatar(cm.AvatarURL, 34, white.Alpha(0.1))
+		}
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(6)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(cm.Author).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				ui.Spacer()
+				a.commentLike(cs, cm)
 			})
-			ui.Text(c, cm.Text).FontSize(15).LineHeight(1.55).TextColor(text)
+			ui.Text(cm.Text).Style(style.FontSize(15), style.LineHeight(1.55), style.TextColor(text))
 			if cm.Time > 0 {
-				ui.Text(c, i18n.Ago(time.UnixMilli(cm.Time), now)).FontSize(11.5).TextColor(muted.Alpha(0.7))
+				ui.Text(i18n.Ago(time.UnixMilli(cm.Time), now)).Style(style.FontSize(11.5), style.TextColor(muted.Alpha(0.7)))
 			}
 		})
 	})
@@ -313,7 +306,7 @@ func (a *app) commentRow(c *ui.Context, cs *commentState, cm *music.Comment, now
 
 // commentLike is a comment's thumb, with how many liked it, which likes it
 // or unlikes it, if the source lets it: in red once liked.
-func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
+func (a *app) commentLike(cs *commentState, cm *music.Comment) {
 	can := cs.lib.can("likeComment")
 	if cs.kind != "" {
 		can = resourceCommenter(cs.lib) != nil && canLikeCommentOf(cs.lib)
@@ -328,34 +321,35 @@ func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
 	if cm.Liked {
 		label, fg = T("Unlike"), a.pal.accent
 	}
-	b := ui.ButtonBase(c).Gap(4).Padding(3, 6).Margin(-3, -6).Radius(999).AlignItems(ui.Center).FocusRing(false).Label(label).Disabled(!can)
-	if b.Hovered() && !cm.Liked && can {
-		fg = white.Alpha(0.75)
+	b := ui.ButtonBase().Style(style.Gap(4), style.Padding(3, 6), style.Margin(-3, -6), style.Radius(999), style.Align(style.Center)).FocusRing(false).Label(label).Disabled(!can)
+	b.Style(style.TextColor(fg), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
+	if !cm.Liked && can {
+		hover := white.Alpha(0.75)
 		if cs.kind != "" {
-			fg = a.pal.text
+			hover = a.pal.text
 		}
+		b.Style(style.Hover(style.TextColor(hover)))
 	}
-	b.TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
 	b.Children(func() {
 		icon := iconThumb
 		if cm.Liked {
 			icon = iconThumbFill
 		}
-		ui.Icon(c, icon).Size(13, 13)
+		ui.Icon(icon).Style(style.Width(13), style.Height(13))
 		if cm.Likes > 0 {
-			ui.Text(c, count(cm.Likes)).FontSize(12).FontFeatures("tnum")
+			ui.Text(count(cm.Likes)).Style(style.FontSize(12), style.FontFeatures("tnum"))
 		}
 	})
 	if cs.liking[cm.ID] {
 		b.Disabled(true)
 	}
-	if b.Clicked() {
+	b.OnClick(func() {
 		if cs.kind != "" {
 			a.toggleResourceCommentLike(cs, cm.ID)
 		} else {
 			a.toggleCommentLike(cm.ID)
 		}
-	}
+	})
 }
 
 // toggleCommentLike likes a comment, or unlikes it, at once in the app and
@@ -403,6 +397,7 @@ func (cs *commentState) find(id string) *music.Comment {
 // out.
 func (cs *commentState) setLiked(id string, like bool) {
 	if cm := cs.find(id); cm != nil && cm.Liked != like {
+		defer bump(cs.rev)
 		cm.Liked = like
 		if like {
 			cm.Likes++

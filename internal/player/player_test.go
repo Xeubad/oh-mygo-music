@@ -316,6 +316,24 @@ func TestPickedTrackStays(t *testing.T) {
 	}
 }
 
+// 连播到第三个不可用的位置就暂停，手动下一首仍能接着播放。
+func TestStopAfterConsecutiveFailures(t *testing.T) {
+	p, posted, tracks := pickyQueue()
+	defer p.stop()
+	p.PlayQueue([]music.Track{tracks[0], tracks[1], tracks[1], tracks[1], tracks[2]}, 0)
+	settle(t, posted, p)
+	p.Next()
+	settle(t, posted, p)
+	if p.Playing() || p.at != 3 || p.Feedback().PausedAfter != 3 || p.Err() == "" || len(p.Queue()) != 5 {
+		t.Fatalf("did not stop at third failure: position=%d playing=%v err=%q", p.at, p.Playing(), p.Err())
+	}
+	p.Next()
+	settle(t, posted, p)
+	if !p.Playing() || p.Current().ID != "c" || p.Err() != "" {
+		t.Fatal("could not continue after the failed entries")
+	}
+}
+
 // Previous passes a song that can't play going back, as Next does going
 // forward. It used to skip forward, back onto the song playing, so Previous
 // seemed to do nothing.

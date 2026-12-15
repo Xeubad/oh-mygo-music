@@ -50,6 +50,7 @@ func TestPluginSourceDiagnosticsCopyAndClose(t *testing.T) {
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
 		saveFrame(t, dir, "source-health-card.png", tt.Image())
 	}
+	click("Manage Example Music")
 	click("Source diagnostics")
 	if a.sourceDiagnosis != lib {
 		t.Fatal("the card opened diagnostics for the wrong source")

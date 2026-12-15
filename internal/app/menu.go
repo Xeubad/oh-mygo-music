@@ -42,7 +42,7 @@ func (a *app) setMenu() {
 		{Label: T("File"), Submenu: []*mygo.MenuItem{
 			{Label: T("New Playlist…"), Accelerator: "CmdOrCtrl+N", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = false
+				a.nowPlaying.Set(false)
 				a.newPlaylist(nil)
 			})},
 		}},
@@ -67,24 +67,13 @@ func (a *app) setMenu() {
 			mygo.Separator(),
 			{Label: T("Now Playing"), Accelerator: "CmdOrCtrl+L", Click: run(func() {
 				a.showMain()
-				a.nowPlaying = !a.nowPlaying && a.pl.Current() != nil
+				a.nowPlaying.Set(!a.nowPlaying.Peek() && a.pl.Current() != nil)
 			})},
 		}},
 		{Label: T("Window"), Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleMinimize, Label: T("Minimize")},
 			{Role: mygo.RoleZoom, Label: T("Zoom")},
-			{Label: T("Close"), Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, win *mygo.Window) {
-				if win != nil && win == a.win && a.route.page == pageSettings && !a.nowPlaying {
-					if !a.signIn.open && a.shortcutEdit.recording == "" {
-						a.back()
-						a.redraw()
-					}
-					return
-				}
-				if win != nil {
-					win.Close()
-				}
-			}},
+			{Role: mygo.RoleClose, Label: T("Close")},
 			mygo.Separator(),
 			{Label: name, Accelerator: "CmdOrCtrl+0", Click: run(a.showMain)},
 			{Role: mygo.RoleFront, Label: T("Bring All to Front")},

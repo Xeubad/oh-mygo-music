@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/http"
 	"strings"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/ai"
 	"mygo-music/internal/lyrics"
@@ -23,9 +25,13 @@ type songStagePalette struct {
 	Theme   *ai.StageTheme  `json:"theme,omitempty"`
 	Cover   bool            `json:"cover,omitempty"`
 	// v3：锁定的舞台配置。Locked 表示用户手动改过，随机不再覆盖这首歌。
-	Style      string `json:"style,omitempty"`
-	Background string `json:"background,omitempty"`
-	Locked     bool   `json:"locked,omitempty"`
+	Style      string                     `json:"style,omitempty"`
+	Background string                     `json:"background,omitempty"`
+	Locked     bool                       `json:"locked,omitempty"`
+	Intensity  string                     `json:"intensity,omitempty"`
+	Language   *string                    `json:"language,omitempty"`
+	FontScale  float32                    `json:"fontScale,omitempty"`
+	Tunings    map[string]json.RawMessage `json:"tunings,omitempty"`
 }
 
 type stageSong struct {
@@ -37,6 +43,7 @@ type stageSong struct {
 type stagePaletteJob struct{ useWhenReady bool }
 type stagePaletteState struct {
 	jobs         map[stageSong]*stagePaletteJob
+	picks        []stagePick
 	excerptFor   stageSong
 	temporaryFor stageSong
 	temporary    songStagePalette
@@ -44,7 +51,7 @@ type stagePaletteState struct {
 	lastColors   ai.StagePalette
 	lastInk      stageInk
 }
-type stageInk struct{ bg, primary, secondary, accent ui.Color }
+type stageInk struct{ bg, primary, secondary, accent mygostyle.Color }
 
 func (a *app) stageSong(tr *music.Track) stageSong {
 	if tr == nil {
@@ -61,6 +68,9 @@ func (a *app) stageSong(tr *music.Track) stageSong {
 }
 
 func (a *app) songStagePalette(song stageSong) songStagePalette {
+	if a.tryingStage(song) {
+		return a.stageTrial.palette
+	}
 	if song.key != "" {
 		return a.settings.SongStagePalettes[song.key]
 	}
@@ -71,6 +81,13 @@ func (a *app) songStagePalette(song stageSong) songStagePalette {
 }
 
 func (a *app) storeStagePalette(song stageSong, entry songStagePalette) error {
+	// 暂停时没有下一帧可等，配色和舞台样式也要立刻生效。
+	defer bump(a.webStageRev)
+	if a.tryingStage(song) {
+		a.stageTrial.palette = entry
+		a.changeStageTrial()
+		return nil
+	}
 	if song.key == "" {
 		if song == a.stageSong(a.pl.Current()) {
 			a.stagePalette.temporaryFor, a.stagePalette.temporary = song, entry
@@ -121,7 +138,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	coverLabel := T("Use Cover Colors")
 	savedLabel := T("Use Saved Colors")
 	cover := menu.Item(coverLabel).Radio(!exists || entry.Cover)
-	if cover.Chosen() {
+	cover.OnClick(func() {
 		if job != nil {
 			job.useWhenReady = false
 		}
@@ -131,12 +148,12 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 				a.toast = T("Colors applied for this session; could not save")
 			}
 		}
-	}
+	})
 	selected, selectedLabel := cover, coverLabel
 	active := songStagePalette{}
 	if exists {
 		saved := menu.Item(savedLabel).Radio(!entry.Cover)
-		if saved.Chosen() {
+		saved.OnClick(func() {
 			if job != nil {
 				job.useWhenReady = true
 			}
@@ -144,7 +161,7 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 			if a.storeStagePalette(song, entry) != nil {
 				a.toast = T("Colors applied for this session; could not save")
 			}
-		}
+		})
 		if !entry.Cover {
 			selected, selectedLabel, active = saved, savedLabel, entry
 		}
@@ -154,41 +171,39 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	line, word := stagePaletteSample(a.stageLyrics(tr, lines), active.Theme)
 	// 在当前选项里显示实际颜色；禁用菜单项会把整张色样一起调灰。
 	selected.Content(func(item ui.MenuItemContent) {
-		c := item.Context
-		ui.Column(c).Gap(6).Padding(4, 0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, selectedLabel).FontSize(13).TextColor(item.Text).Grow(1)
-				for i, color := range []ui.Color{ink.bg, ink.primary, ink.secondary, ink.accent} {
-					ui.Box(c.Key(i)).Size(14, 14).Radius(4).Background(color).Border(1, item.Muted.Alpha(0.45))
+		ui.Column().Style(mygostyle.Gap(6), mygostyle.Padding(4, 0)).Children(func() {
+			ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				ui.Text(selectedLabel).Style(mygostyle.FontSize(13), mygostyle.Grow(1))
+				for i, color := range []mygostyle.Color{ink.bg, ink.primary, ink.secondary, ink.accent} {
+					ui.Box().Key(i).Style(mygostyle.Width(14), mygostyle.Height(14), mygostyle.Radius(4), mygostyle.Background(color), mygostyle.BorderWidth(1), mygostyle.BorderColor(a.pal.muted.Alpha(0.45)))
 				}
 			})
 			if word.Word != "" {
 				before, after, _ := strings.Cut(line, word.Word)
-				ui.RichText(c).Padding(7, 9).Radius(6).Background(ink.bg).FontSize(13).TextColor(ink.primary).
-					Children(func() {
-						ui.Text(c, before)
-						ui.Text(c, word.Word).TextColor(readableOn(ink.bg, ui.Hex(word.Color))).FontWeight(650)
-						ui.Text(c, after)
-					})
+				ui.Spans([]ui.Span{
+					{Text: before},
+					{Text: word.Word, Style: mygostyle.Of(mygostyle.TextColor(readableOn(ink.bg, mygostyle.Hex(word.Color))), mygostyle.FontWeight(650))},
+					{Text: after},
+				}).Style(mygostyle.Padding(7, 9), mygostyle.Radius(6), mygostyle.Background(ink.bg), mygostyle.FontSize(13), mygostyle.TextColor(ink.primary))
 			}
 		})
 	})
 	menu.Separator()
 	if strings.TrimSpace(a.settings.AIBaseURL) == "" || strings.TrimSpace(a.settings.AIModel) == "" {
-		if menu.Item(T("Configure AI Connection")).Chosen() {
+		menu.Item(T("Configure AI Connection")).OnClick(func() {
 			a.settingsPage, a.settingsQuery = "ai", ""
-			a.stagePanelOpen = false
+			a.stagePanelOpen.Set(false)
 			a.openSettings()
-		}
+		})
 		return
 	}
 	include := a.stagePalette.excerptFor == song
-	if menu.Item(T("Include Lyric Excerpt")).Subtitle(T("Up to 8 lines and 300 characters")).Checked(include).Disabled(job != nil || len(lines) == 0).Chosen() {
+	menu.Item(T("Include Lyric Excerpt")).Subtitle(T("Up to 8 lines and 300 characters")).Checked(include).Disabled(job != nil || len(lines) == 0).OnClick(func() {
 		a.stagePalette.excerptFor = song
 		if include {
 			a.stagePalette.excerptFor = stageSong{}
 		}
-	}
+	})
 	label := T("Generate Song Colors")
 	if exists {
 		label = T("Regenerate Song Colors")
@@ -196,9 +211,9 @@ func (a *app) stagePaletteMenu(menu *ui.Menu) {
 	if job != nil {
 		label = T("Generating Colors…")
 	}
-	if menu.Item(label).Subtitle(T("Uses your configured model and may incur a charge")).Disabled(job != nil || strings.TrimSpace(tr.Name) == "").Chosen() {
+	menu.Item(label).Subtitle(T("Uses your configured model and may incur a charge")).Disabled(job != nil || strings.TrimSpace(tr.Name) == "").OnClick(func() {
 		a.generateStagePalette(tr)
-	}
+	})
 }
 
 // 预览只用当前显示歌词里实际命中的词，避免用另一首或原文已隐藏的摘录。
@@ -237,6 +252,7 @@ func (a *app) generateStagePalette(tr *music.Track) {
 	if a.stagePalette.jobs == nil {
 		a.stagePalette.jobs = make(map[stageSong]*stagePaletteJob)
 	}
+	trial := a.stageTrial
 	job := &stagePaletteJob{useWhenReady: true}
 	a.stagePalette.jobs[song] = job
 	a.toast = T("Generating Colors…")
@@ -249,6 +265,10 @@ func (a *app) generateStagePalette(tr *music.Track) {
 				return
 			}
 			delete(a.stagePalette.jobs, song)
+			// 已退出的试用不能因为异步配色晚到而写入设置。
+			if trial != nil && trial != a.stageTrial && !trial.applied {
+				return
+			}
 			current := song == a.stageSong(a.pl.Current())
 			if err != nil {
 				if current {
@@ -295,7 +315,7 @@ func stagePaletteError(err error) string {
 	return T("Could not reach the color service. Try again.")
 }
 
-func stageLuminance(c ui.Color) float64 {
+func stageLuminance(c mygostyle.Color) float64 {
 	linear := func(b uint8) float64 {
 		v := float64(b) / 255
 		if v <= 0.04045 {
@@ -307,14 +327,14 @@ func stageLuminance(c ui.Color) float64 {
 }
 
 func readableStageInk(colors ai.StagePalette) stageInk {
-	bg := ui.Hex(colors.Background)
+	bg := mygostyle.Hex(colors.Background)
 	// 原生舞台的按钮是浅色。适配模型给的亮底，同时给极亮视频透出的 10% 预留对比度。
 	for stageLuminance(bg) > 0.075 {
-		bg = bg.Mix(ui.RGB(0, 0, 0), 0.16)
+		bg = bg.Mix(mygostyle.RGB(0, 0, 0), 0.16)
 	}
 	worst := stageLuminance(bg.Alpha(0.90).Over(white))
-	ink := func(s string) ui.Color {
-		c := ui.Hex(s)
+	ink := func(s string) mygostyle.Color {
+		c := mygostyle.Hex(s)
 		for (stageLuminance(c)+0.05)/(worst+0.05) < 4.5 {
 			c = c.Mix(white, 0.18)
 		}
@@ -323,7 +343,7 @@ func readableStageInk(colors ai.StagePalette) stageInk {
 	return stageInk{bg: bg, primary: ink(colors.Primary), secondary: ink(colors.Secondary), accent: ink(colors.Accent)}
 }
 
-func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
+func (a *app) resolveStageInk(tr *music.Track, accent mygostyle.Color) stageInk {
 	base := stageInk{primary: white, secondary: white.Alpha(0.72), accent: accent}
 	if len(a.settings.SongStagePalettes) == 0 && a.stagePalette.temporary.Version == 0 {
 		return base
@@ -340,19 +360,8 @@ func (a *app) resolveStageInk(tr *music.Track, accent ui.Color) stageInk {
 	return a.stagePalette.lastInk
 }
 
-// stageStyleFor 取当前曲实际使用的样式：手动改过的歌用手动设置，
-// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageStyleFor(tr *music.Track) string {
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if entry.Locked && entry.Style != "" && stageStylePick(entry.Style) {
-		return entry.Style
-	}
-	// 旧版只保存了锁，无法恢复当时选的样式，仍沿用全局默认。
-	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
-		return randomStageStyle(song)
-	}
-	return a.stageStyleSetting()
+	return a.stageLookFor(tr).Style
 }
 
 func (a *app) stageStyleSetting() string {
@@ -362,18 +371,8 @@ func (a *app) stageStyleSetting() string {
 	return a.settings.StageStyle
 }
 
-// stageBackgroundFor 取当前曲实际使用的背景：手动改过的歌用手动设置，
-// 否则随机开关打开时按歌曲身份固定随机。
 func (a *app) stageBackgroundFor(tr *music.Track) string {
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if entry.Locked && entry.Background != "" && stageBackgroundPick(entry.Background) {
-		return entry.Background
-	}
-	if a.settings.StageRandom && (!entry.Locked || entry.Style != "" || entry.Background != "") {
-		return randomStageBackground(song)
-	}
-	return a.stageBackgroundSetting()
+	return a.stageLookFor(tr).Background
 }
 
 func (a *app) stageBackgroundSetting() string {
@@ -388,36 +387,16 @@ func (a *app) stageBeatsFor(*music.Track) string {
 	return a.settings.StageBeatMode
 }
 
-// saveStageChoice 同一首歌可分别指定样式和背景，另一项继续按舞台设置决定。
-func (a *app) saveStageChoice(style, background string) {
-	tr := a.pl.Current()
-	if tr == nil {
-		return
-	}
-	song := a.stageSong(tr)
-	entry := a.songStagePalette(song)
-	if style != "" {
-		entry.Style = style
-	}
-	if background != "" {
-		entry.Background = background
-	}
-	entry.Locked = true
-	if entry.Version == 0 {
-		entry.Version = 3
-	}
-	if err := a.storeStagePalette(song, entry); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
-}
-
 func (a *app) resetStageChoice() {
-	song := a.stageSong(a.pl.Current())
-	entry := a.songStagePalette(song)
+	trial := a.stageTrial
+	entry := &trial.palette
 	entry.Style, entry.Background, entry.Locked = "", "", false
-	if err := a.storeStagePalette(song, entry); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
+	entry.Intensity, entry.Language, entry.FontScale, entry.Tunings = "", nil, 0, nil
+	trial.address = nil
+	trial.look = a.storedStageLook(trial.song, *entry)
+	trial.look.Tunings = maps.Clone(trial.look.Tunings)
+	trial.changed, trial.reset = true, true
+	bump(a.stageTrialRev)
 }
 
 func (e songStagePalette) hasColors() bool {
@@ -444,12 +423,13 @@ type shareStageLook struct {
 }
 
 func (a *app) shareStageFor(tr *music.Track) shareStageLook {
-	style := a.stageStyleFor(tr)
+	current := a.stageLookFor(tr)
+	style := current.Style
 	// 桌面内部用 classic 表示经典流光，分享契约用空 ID 表示同一样式。
 	if style == "classic" {
 		style = ""
 	}
-	bg := a.stageBackgroundFor(tr)
+	bg := current.Background
 	// 嵌入网页背景是一个私人地址，分享出去等于公开，分享页沙箱里也多半加载不出来。
 	if bg == "url" {
 		bg = "latent"
@@ -463,10 +443,10 @@ func (a *app) shareStageFor(tr *music.Track) shareStageLook {
 		look.Appearance = "light"
 	}
 	// 参数按样式分开存；只带当前样式和当前背景两份，其余样式在分享页用默认值。
-	if raw := a.settings.StageTunings[style]; len(raw) > 0 {
+	if raw := a.stageTuning(current, style); len(raw) > 0 {
 		look.Tuning = raw
 	}
-	if raw := a.settings.StageTunings["bg:"+bg]; len(raw) > 0 {
+	if raw := a.stageTuning(current, "bg:"+bg); len(raw) > 0 {
 		look.BgTuning = raw
 	}
 	return look
@@ -514,11 +494,11 @@ func stageBackgroundPick(id string) bool {
 	return false
 }
 
-func readableOn(bg, fg ui.Color) ui.Color {
+func readableOn(bg, fg mygostyle.Color) mygostyle.Color {
 	l := stageLuminance(bg)
 	end := white
 	if l > 0.179 {
-		end = ui.RGB(0, 0, 0)
+		end = mygostyle.RGB(0, 0, 0)
 	}
 	for {
 		f := stageLuminance(fg)
@@ -543,21 +523,21 @@ func stageThemeInk(key stageWebKey, entry songStagePalette) (stageInk, ai.StageP
 		}
 	}
 	if !p.Valid() || key.light && !entry.Theme.Valid() {
-		tint := ui.Hex("#6377a2")
+		tint := mygostyle.Hex("#6377a2")
 		if key.art != nil && !key.art.failed {
 			tint = key.art.tint
 		}
 		if entry.Colors.Valid() {
-			tint = ui.Hex(entry.Colors.Accent)
+			tint = mygostyle.Hex(entry.Colors.Accent)
 		}
 		if key.light {
 			p = ai.StagePalette{Background: stageCSSColor(tint.Mix(white, .89)), Primary: "#192432", Secondary: "#435469", Accent: stageCSSColor(tint)}
 		} else {
-			p = ai.StagePalette{Background: stageCSSColor(tint.Mix(ui.Hex("#080c16"), .86)), Primary: "#f0f1ef", Secondary: "#c6ceda", Accent: stageCSSColor(tint.Mix(ui.Hex("#ffdf98"), .55))}
+			p = ai.StagePalette{Background: stageCSSColor(tint.Mix(mygostyle.Hex("#080c16"), .86)), Primary: "#f0f1ef", Secondary: "#c6ceda", Accent: stageCSSColor(tint.Mix(mygostyle.Hex("#ffdf98"), .55))}
 		}
 	}
-	bg := ui.Hex(p.Background)
-	ink := stageInk{bg: bg, primary: readableOn(bg, ui.Hex(p.Primary)), secondary: readableOn(bg, ui.Hex(p.Secondary)), accent: readableOn(bg, ui.Hex(p.Accent))}
+	bg := mygostyle.Hex(p.Background)
+	ink := stageInk{bg: bg, primary: readableOn(bg, mygostyle.Hex(p.Primary)), secondary: readableOn(bg, mygostyle.Hex(p.Secondary)), accent: readableOn(bg, mygostyle.Hex(p.Accent))}
 	return ink, p
 }
 
@@ -575,7 +555,7 @@ func (a *app) webStageTheme(key stageWebKey, entry songStagePalette) map[string]
 	if entry.Theme.Valid() {
 		words := make([]ai.StageWordColor, 0, len(entry.Theme.WordColors))
 		for _, w := range entry.Theme.WordColors {
-			w.Color = stageCSSColor(readableOn(ink.bg, ui.Hex(w.Color)))
+			w.Color = stageCSSColor(readableOn(ink.bg, mygostyle.Hex(w.Color)))
 			words = append(words, w)
 		}
 		t["wordColors"], t["lyricsIcons"] = words, entry.Theme.Icons

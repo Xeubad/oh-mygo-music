@@ -3,6 +3,8 @@
 package upload
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -143,5 +145,136 @@ func TestBilibiliCover(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		t.Logf("cover preview evidence: %v", v)
+	}
+}
+
+// 站点的标签组件用 keyCode 判定回车；旧实现只发 key:'Enter'，标签会被静默丢掉，
+// 直到公开投稿前的核对才发现已选区里没有它。
+func TestBilibiliTagNeedsKeyCode(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<body>
+<div>基本设置</div>
+<div>标签</div><div id="selected"></div><div>还可以添加7个标签</div>
+<input id="tag" placeholder="按回车键Enter创建标签">
+<script>
+	const input = document.getElementById('tag');
+	input.addEventListener('keydown', event => {
+		if (window.swallow || event.keyCode !== 13) return;
+		const tag = input.value.trim();
+		if (!tag) return;
+		const chip = document.createElement('div');
+		chip.textContent = tag;
+		document.getElementById('selected').appendChild(chip);
+		input.value = '';
+	});
+	window.ready = true;
+</script></body>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := addBilibiliTag(ctx, w, "音乐"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := w.Page().Eval(`document.getElementById('selected').innerText.trim()`); err != nil || v != "音乐" {
+		t.Fatalf("selected tags = %v, %v", v, err)
+	}
+	// 组件吞掉回车时应当报错，不能因为发过事件就当成已添加。
+	if _, err := w.Page().Eval(`window.swallow = true`); err != nil {
+		t.Fatal(err)
+	}
+	if err := addBilibiliTag(ctx, w, "歌词视频"); !errors.Is(err, FormTags) {
+		t.Fatalf("expected a tag error after swallowed input, got %v", err)
+	}
+}
+
+// 标签框重绘曾清掉两次脚本调用之间的输入，已选标签也不能因重填而重复。
+func TestBilibiliTagsDuringRedraw(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<body>
+<div>基本设置</div><div>标签</div><div id="selected"><div>音乐</div></div>
+<input placeholder="按回车键Enter创建标签"><div>还可以添加9个标签</div>
+<div>推荐标签：</div><div>歌词视频</div><input hidden placeholder="按回车键Enter创建标签">
+<script>
+	const input = document.querySelector('input');
+	input.oninput = () => queueMicrotask(() => { input.value = ''; });
+	input.onkeydown = event => {
+		if (event.keyCode !== 13 || !input.value) return;
+		const chip = document.createElement('div');
+		chip.textContent = input.value;
+		document.getElementById('selected').appendChild(chip);
+		input.value = '';
+	};
+	window.ready = true;
+</script></body>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"音乐", "歌词视频", "律动视频", "音乐可视化"} {
+		if err := addBilibiliTag(ctx, w, tag); err != nil {
+			t.Fatalf("add %q: %v", tag, err)
+		}
+	}
+	if v, err := w.Page().Eval(`document.getElementById('selected').innerText`); err != nil || v != "音乐\n歌词视频\n律动视频\n音乐可视化" {
+		t.Fatalf("selected tags = %v, %v", v, err)
+	}
+}
+
+// 创作声明是公开投稿的必填项，自绘下拉必须先点开再选；选项不在时不能当成已选。
+func TestBilibiliStatementIsSelected(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<body>
+<div class="statement-main"><div class="bcc-select">
+<input type="text" readonly class="bcc-select-input-inner" placeholder="请选择符合您视频内容的创作声明">
+<div class="bcc-select-list-wrap" style="display:none"><ul>
+<li class="bcc-option"><span>内容无需标注</span></li>
+<li class="bcc-option"><span>含AI生成内容</span></li>
+</ul></div></div></div>
+<script>
+	const select = document.querySelector('.bcc-select');
+	const list = document.querySelector('.bcc-select-list-wrap');
+	const input = document.querySelector('.bcc-select-input-inner');
+	select.addEventListener('click', () => { list.style.display = 'block'; });
+	for (const option of document.querySelectorAll('.bcc-option')) {
+		option.addEventListener('click', () => { input.value = option.innerText.trim(); list.style.display = 'none'; });
+	}
+	window.ready = true;
+</script></body>`, "")
+	if err := waitJS(ctx, w, `window.ready === true`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectBilibiliStatement(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := w.Page().Eval(`document.querySelector('.bcc-select-input-inner').value`); err != nil || v != "内容无需标注" {
+		t.Fatalf("statement = %v, %v", v, err)
+	}
+	// 选项没了应当报错，不能因为输入框里有值就认为选好了。
+	if _, err := w.Page().Eval(`(() => {
+		document.querySelector('.bcc-select-input-inner').value = '';
+		document.querySelectorAll('.bcc-option').forEach(e => e.remove());
+		return true;
+	})()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectBilibiliStatement(ctx, w); !errors.Is(err, FormStatement) {
+		t.Fatalf("expected a declaration error after missing option, got %v", err)
 	}
 }

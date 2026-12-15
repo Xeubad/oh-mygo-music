@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/ai"
 	"mygo-music/internal/i18n"
@@ -42,6 +43,7 @@ type stageWebHost struct {
 	open, opening, ready, failed bool
 	presented                    bool
 	settingsOpen                 bool
+	onPointer                    func()
 	ink                          stageInk
 	epoch, coverID               uint64
 	instance                     uint64
@@ -64,6 +66,7 @@ type stageWebHost struct {
 // 可比较的键让频段和播放位置更新时不必重新序列化整首歌词或封面。
 type stageWebKey struct {
 	beatMode                                            string
+	fontScale                                           float32
 	modelsReady                                         bool
 	style, bg, url, language, intensity, tuning, locale string
 	bgTuning                                            string
@@ -72,6 +75,8 @@ type stageWebKey struct {
 	colors                                              ai.StagePalette
 	art                                                 *artwork
 	reduced, light, loaded, controls                    bool
+	lyricsMessage                                       string
+	retryLyrics                                         bool
 	duration                                            time.Duration
 	title, artist, album                                string
 }
@@ -122,9 +127,6 @@ func (a *app) registerStageProtocol() {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/analysis/"):
-			if a.serveStageVideoAnalysis(w, r) {
-				return
-			}
 			a.serveStageAnalysis(w, r)
 		case strings.HasPrefix(r.URL.Path, "/action/") && r.Method == http.MethodPost:
 			token, ok := stageVideoActionPath(r.URL.Path)
@@ -143,7 +145,11 @@ func (a *app) registerStageProtocol() {
 				return
 			}
 			a.post(func() {
-				// 导出实例和主舞台各有自己的令牌，动作不能串台。
+				// 制作预览、后台导出和主舞台各有独立令牌，旧页面不能控制新作品。
+				if p := a.videoPreview; p != nil && p.job.token == token && msg.Instance == p.job.instance {
+					a.previewAction(p, msg.Action, msg.Epoch, msg.Value)
+					return
+				}
 				if job := a.stageVideo; job != nil && job.token == token {
 					if msg.Instance == job.instance {
 						a.stageVideoAction(job, msg.Action, msg.Epoch, msg.Value)
@@ -209,6 +215,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 	}
 	if action == "ready" {
 		s.ready, s.force = true, true
+		bump(a.webStageRev)
 		return
 	}
 	if action == "error" {
@@ -227,9 +234,15 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 			return
 		}
 		s.presented = true
+		bump(a.webStageRev)
 		if s.deadline != nil {
 			s.deadline.Stop()
 			s.deadline = nil
+		}
+	case "retry-lyrics":
+		// 只允许当前曲目失败后重试，连续点击不会并发重载。
+		if a.pl.LyricsFailed() && s.last.retryLyrics {
+			a.pl.ReloadLyrics()
 		}
 	case "seek":
 		var seconds float64
@@ -241,7 +254,9 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 	case "fullscreen":
 		a.toggleStageFullScreen()
 	case "pointer":
-		a.stageControls.wake, a.stageControls.keyboard = true, false
+		if s.onPointer != nil {
+			s.onPointer()
+		}
 	case "toggle":
 		a.pl.TogglePlay()
 	case "events":
@@ -250,6 +265,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 		a.toast = T("Audio analysis unavailable for this track or device")
 	case "settings-close":
 		s.settingsOpen = false
+		bump(a.webStageRev)
 	case "background-url":
 		var address string
 		if s.settingsOpen && s.last.bg == "url" && json.Unmarshal(value, &address) == nil {
@@ -271,16 +287,24 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 }
 
 func (a *app) saveStageTuning(target string, value json.RawMessage) {
-	if a.settings.StageTunings == nil {
-		a.settings.StageTunings = make(map[string]json.RawMessage)
+	if !a.tryingStage(a.stageSong(a.pl.Current())) {
+		return
 	}
-	a.settings.StageTunings[target] = value
-	a.saveStageDisplay()
+	look := &a.stageTrial.look
+	if target != look.Style && target != "bg:"+look.Background {
+		return
+	}
+	if look.Tunings == nil {
+		look.Tunings = make(map[string]json.RawMessage)
+	}
+	look.Tunings[target] = value
+	a.changeStageTrial()
 }
 
 func (a *app) webStageFailure() {
 	a.leaveWebStage()
 	a.stageWeb.failed = true
+	bump(a.webStageRev)
 	a.toast = T("Full lyric stage unavailable. Using native lyrics.")
 }
 
@@ -316,19 +340,27 @@ func (a *app) openWebStage() {
 		a.webStageFailure()
 		return
 	}
-	if s.session == nil {
-		s.session = mygo.NewSession("folia-stage")
-	}
-	view, err := a.win.NewWebView(mygo.WebViewOptions{
-		URL: "about:blank", BackgroundColor: "#10141d",
-		Page: mygo.PageOptions{Untrusted: true, Session: s.session},
-	})
+	view, err := a.newStageView()
 	if err != nil || view == nil {
 		a.webStageFailure()
 		return
 	}
 	s.view = view
-	page := view.Page()
+	a.connectWebStage(view.Page())
+}
+
+func (a *app) newStageView() (*mygo.WebView, error) {
+	if a.stageWeb.session == nil {
+		a.stageWeb.session = mygo.NewSession("folia-stage")
+	}
+	return a.win.NewWebView(mygo.WebViewOptions{
+		URL: "about:blank", BackgroundColor: "#10141d",
+		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling(), Session: a.stageWeb.session},
+	})
+}
+
+// 三种舞台都只允许加载内置入口，禁止弹窗和请求系统权限。
+func loadStagePage(page *mygo.Page, instance uint64, token string) error {
 	page.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -337,8 +369,15 @@ func (a *app) openWebStage() {
 			e.PreventDefault()
 		}
 	})
+	return page.LoadURL(fmt.Sprintf("%s/mygo/index.html?obs=1&instance=%d#%s", stageOrigin, instance, token))
+}
+
+// 页面的加载、首帧确认和时钟共用同一个实例，旧页面的回调不能影响新舞台。
+func (a *app) connectWebStage(page *mygo.Page) {
+	s := &a.stageWeb
+	view := s.view
 	s.instance++
-	if err := page.LoadURL(fmt.Sprintf("%s/mygo/index.html?obs=1&instance=%d#%s", stageOrigin, s.instance, s.token)); err != nil {
+	if err := loadStagePage(page, s.instance, s.token); err != nil {
 		a.webStageFailure()
 		return
 	}
@@ -376,7 +415,7 @@ func (a *app) openWebStage() {
 }
 
 func (a *app) webStageVisible() bool {
-	return a.stageWeb.open && a.stageWeb.ready && a.npPane == paneStage
+	return a.stageWeb.open && a.stageWeb.ready && a.npPane.Get() == paneStage
 }
 
 // 模组样式一律按深色舞台渲染，内置样式跟随应用明暗。
@@ -406,11 +445,12 @@ func webLines(source []lyrics.Line) []stageWebLine {
 	return out
 }
 
-func stageCSSColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+func stageCSSColor(c mygostyle.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
-func (a *app) mountWebStage(c *ui.Context, tr *music.Track) bool {
+func (a *app) mountWebStage(tr *music.Track, w float32) bool {
+	c := ui.Current()
 	s := &a.stageWeb
-	if a.win == nil || s.failed || c.WindowHidden() || !a.nowPlaying {
+	if a.win == nil || s.failed || c.WindowHidden().Peek() || !a.nowPlaying.Peek() {
 		return false
 	}
 	if !s.open {
@@ -418,7 +458,7 @@ func (a *app) mountWebStage(c *ui.Context, tr *music.Track) bool {
 		a.win.Update(func() {
 			if s.open && s.opening {
 				a.openWebStage()
-				a.redraw()
+				bump(a.webStageRev)
 			}
 		})
 	}
@@ -426,22 +466,37 @@ func (a *app) mountWebStage(c *ui.Context, tr *music.Track) bool {
 		return false
 	}
 	// 画面铺到窗口四边，标题栏仅保留透明的原生拖动命中区。
-	web := ui.WebView(c.Key("folia-stage"), s.view).Absolute().Top(0).Bottom(0).Left(0).Right(0)
+	tick := ui.NewSignal(0)
+	ui.Dynamic(func() {
+		// 先让网页完成首帧回调，避免直接打开在间奏的歌曲时一直停在加载页。
+		if s.presented && a.settings.HotComments && !s.settingsOpen {
+			tick.Get()
+			a.ps.seekRev.Get()
+			a.ps.playing.Get()
+			a.ps.lyricsRev.Get()
+			a.comments.rev.Get()
+			lines, loaded := a.pl.Lyrics()
+			dim, quiet, wait := a.quietShown(tr, lines, loaded)
+			scheduleIn(tick, wait)
+			if quiet {
+				// 透明网页仍会截获点击。间奏只保留网页实例，恢复歌词时再挂回原处。
+				a.stageQuiet(dim, min(64, max(36, w*.045)), w)
+				return
+			}
+		}
+		ui.WebView(s.view).Key("folia-stage").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Bottom(0), mygostyle.Left(0), mygostyle.Right(func() float32 {
+			return a.stageSideInset(c.Size().Get().Width)
+		}))
+	})
 	if !a.stageControls.fullScreen {
-		ui.Box(c.Key("stage-top-drag")).Absolute().Top(0).Left(0).Right(0).Height(topBar(c)).DragWindow()
+		ui.Box().Key("stage-top-drag").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(topBar())).DragWindow()
 	}
-	if !s.ready {
-		return false
-	}
-	lines, loaded := a.pl.Lyrics()
-	dim, _ := a.quietShown(c, web, tr, lines, loaded)
-	quietUnder(web, dim)
-	w, _ := c.Size()
-	a.stageQuiet(c, dim, min(64, max(36, w*.045)), w)
-	return true
+	return s.ready
 }
 
-func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
+// updateWebStage 把舞台时钟推给网页，返回下一次推送前要等的时长（0 表示不需要）。
+func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
+	c := ui.Current()
 	s := &a.stageWeb
 	song := a.stageSong(tr)
 	playbackID := a.pl.StagePlaybackID()
@@ -453,8 +508,10 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 			s.songSeed = tr.Name + "|" + tr.ArtistNames() + "|" + strconv.FormatUint(song.entry, 10)
 		}
 	}
+	a.stageTrialRev.Get()
+	look := a.stageLookFor(tr)
 	source, loaded := a.pl.Lyrics()
-	lines := a.stageLyrics(tr, source)
+	lines := a.stageLyricsWith(tr, source, look.Language)
 	var first *lyrics.Line
 	if len(lines) > 0 {
 		first = &lines[0]
@@ -463,15 +520,24 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 	if entry.Cover || !entry.hasColors() {
 		entry = songStagePalette{}
 	}
-	style := a.stageStyleFor(tr)
-	key := stageWebKey{style: style, bg: a.stageBackgroundFor(tr), url: a.settings.StageBackgroundURL, language: a.settings.StageLanguage,
-		intensity: a.settings.StageIntensity, tuning: string(a.settings.StageTunings[style]), locale: i18n.Language(),
+	style := look.Style
+	key := stageWebKey{style: style, bg: look.Background, url: a.settings.StageBackgroundURL, language: look.Language,
+		intensity: look.Intensity, tuning: string(a.stageTuning(look, style)), locale: i18n.Language(),
 		theme: entry.Theme, colors: entry.Colors, art: art, reduced: c.Preferences().ReduceMotion, light: stageWebLight(style, c.Theme().Dark), loaded: loaded, controls: a.stageControls.shown,
 		duration: a.pl.Duration(), title: tr.Name, artist: tr.ArtistNames(), album: tr.Album.Name}
+	if len(lines) == 0 && loaded && style != "mod:blank:blank" {
+		key.lyricsMessage = a.emptyLyricsLabel(tr)
+		key.retryLyrics = a.pl.LyricsFailed()
+	}
 	if key.bg == "" {
 		key.bg = "latent"
 	}
-	key.bgTuning = string(a.settings.StageTunings["bg:"+key.bg])
+	// 试用网页背景不加载外部地址，确认用于本曲后再交给渲染器。
+	if key.bg == "url" && a.tryingStage(song) && (a.stageTrial.address != nil || a.storedStageLook(song, a.stageTrial.palette).Background != "url") {
+		key.url = ""
+	}
+	key.fontScale = look.FontScale
+	key.bgTuning = string(a.stageTuning(look, "bg:"+key.bg))
 	key.settingsOpen = s.settingsOpen
 	key.beatMode, key.modelsReady = a.stageBeatsFor(tr), s.beats.ready.Load()
 	if newSong || key.beatMode != s.last.beatMode || key.modelsReady != s.last.modelsReady {
@@ -480,11 +546,12 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 	pos, rate, playing := a.lyricPosition(), a.pl.Speed(), a.pl.Playing()
 	now := time.Now()
 	changed := newSong || s.force || key != s.last || first != s.lines || len(lines) != s.count
+	next := time.Duration(0)
 	if playing {
-		c.After(100 * time.Millisecond)
+		next = 100 * time.Millisecond // 播放时每秒十次把时钟推给网页
 	}
 	if !changed && s.playing == playing && s.rate == rate && (pos == s.pos || playing && now.Sub(s.lastTick) < 75*time.Millisecond && math.Abs(float64(pos-s.pos)) < float64(160*time.Millisecond)) {
-		return
+		return next
 	}
 	update := stageWebUpdate{clock: stageWebClock{Epoch: s.epoch, Pos: pos.Seconds(), Rate: rate, Playing: playing}}
 	update.clock.Media = a.pl.Position().Seconds()
@@ -514,8 +581,14 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 		s.ink = a.stagePalette.ink
 		update.scene = map[string]any{"epoch": s.epoch, "seed": s.songSeed, "mode": style, "bg": bg, "url": key.url, "lang": key.locale, "cover": coverURL,
 			"title": key.title, "artist": key.artist, "album": key.album, "duration": key.duration.Seconds(), "reduced": key.reduced, "theme": theme, "light": key.light,
-			"subtitle": key.language == "", "fontScale": 1, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
+			"subtitle": key.language == "", "fontScale": key.fontScale, "loading": !loaded, "controls": key.controls, "awaitingFirstFrame": !s.presented,
 			"settingsAccent": stageCSSColor(a.pal.accent)}
+		if key.lyricsMessage != "" {
+			update.scene["lyricsMessage"] = key.lyricsMessage
+			if key.retryLyrics {
+				update.scene["retryLyrics"] = T("Retry")
+			}
+		}
 		if key.tuning != "" {
 			update.scene["tuning"] = json.RawMessage(key.tuning)
 		}
@@ -539,38 +612,37 @@ func (a *app) updateWebStage(c *ui.Context, tr *music.Track, art *artwork) {
 	default:
 		// 合并拥塞期间的时钟，下一次发送完整快照，暂停时也要补上最后一帧。
 		s.force = true
-		c.After(32 * time.Millisecond)
+		return 32 * time.Millisecond
 	}
+	return next
 }
 
 var stageBackgrounds = []struct{ id, label string }{
 	{"latent", N("Latent")}, {"common", N("Common")}, {"monet", N("Monet")}, {"nomand", N("Nomand")}, {"sora", N("Sora")}, {"url", N("Embedded webpage")},
 }
 
-func (a *app) stageBackgroundMenu(c *ui.Context, menu *ui.Menu) {
-	bg := a.stageBackgroundFor(a.pl.Current())
-	for _, item := range stageBackgrounds {
-		if menu.Item(T(item.label)).Radio(bg == item.id).Disabled(item.id == "url" && a.settings.StageBackgroundURL == "").Chosen() {
-			a.saveStageChoice("", item.id)
-		}
+func (a *app) stageBackgroundURL(song stageSong) string {
+	if a.tryingStage(song) && a.stageTrial.address != nil {
+		return *a.stageTrial.address
 	}
-	if menu.Item(T("Use HTTPS address from clipboard")).Chosen() {
-		a.setStageBackgroundURL(c.Services().ReadClipboard())
-	}
+	return a.settings.StageBackgroundURL
 }
 
 func (a *app) setStageBackgroundURL(raw string) {
+	if !a.tryingStage(a.stageSong(a.pl.Current())) {
+		return
+	}
 	address := strings.TrimSpace(raw)
 	if address == "" && a.stageWeb.settingsOpen {
-		a.settings.StageBackgroundURL = ""
-		a.saveStageDisplay()
-		return
+		a.stageTrial.look.Background = "latent"
+	} else {
+		u, err := url.Parse(address)
+		if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			a.toast = T("Use a valid HTTPS webpage address")
+			return
+		}
+		a.stageTrial.look.Background = "url"
 	}
-	u, err := url.Parse(address)
-	if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		a.toast = T("Use a valid HTTPS webpage address")
-		return
-	}
-	a.settings.StageBackgroundURL = address
-	a.saveStageChoice("", "url")
+	a.stageTrial.address = &address
+	a.changeStageTrial()
 }

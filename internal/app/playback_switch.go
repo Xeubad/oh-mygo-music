@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -13,117 +15,180 @@ import (
 type playbackSwitchDialog struct {
 	failure player.PlaybackFeedback
 	search  crossSearch
+	title   string
+	artist  string
 }
 
-func (a *app) playbackSwitchButton(c *ui.Context, tr *music.Track, fb player.PlaybackFeedback, fg, bg ui.Color) {
+func (a *app) playbackSwitchButton(tr *music.Track, fb player.PlaybackFeedback, fg, bg s.Color) {
 	if tr == nil || tr != a.pl.Current() || !a.pl.CanSwitchSource(fb) || strings.TrimSpace(tr.Name) == "" {
 		return
 	}
-	btn := ui.ButtonBase(c.Key("switch-source")).Height(24).PaddingX(8).Radius(6).Shrink(0).
-		Center().Background(bg).TextColor(fg).Label(T("Switch source"))
-	btn.Children(func() { ui.Text(c, T("Switch source")).FontSize(11).FontWeight(600).SingleLine() })
-	if !btn.Clicked() {
-		return
+	btn := ui.ButtonBase().Key("switch-source").Style(s.Height(24), s.Padding(0, 8, 0, 8), s.Radius(6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(bg), s.TextColor(fg)).Label(T("Switch source"))
+	btn.Children(func() { ui.Text(T("Switch source")).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true)) })
+	btn.OnClick(func() {
+		a.playbackDetailsOpen = false
+		d := &playbackSwitchDialog{failure: fb, title: strings.TrimSpace(tr.Name), artist: strings.TrimSpace(tr.ArtistNames())}
+		d.search.query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
+		d.search.kind = music.SearchTracks
+		a.playbackSwitch = d
+		bump(a.candidatesRev)
+		for _, lib := range a.libs {
+			// 外部播放器可能另行接管队列，此处只提供应用内可验证的音频。
+			if lib.id != tr.Source && lib.id != fb.Source && lib.can("search") && lib.can("stream") && lib.src.Info().Playback != music.PlaybackRemote {
+				g := &crossGroup{lib: lib, epoch: lib.pageEpoch, page: paged{loading: true}}
+				d.search.groups = append(d.search.groups, g)
+				go a.loadCrossGroup(&d.search, g, 0, func() bool {
+					return a.playbackSwitch == d && a.libraryCurrent(lib, g.epoch) && a.playbackSwitchCurrent(d)
+				}, func(err error) string {
+					a.sourceResult(lib, "Search", err)
+					return T("The search failed")
+				})
+			}
+		}
+	})
+}
+
+// 每组只有一个来源，组内按 ID 去重。先取同名曲，再取同艺人的明确版本。
+func (d *playbackSwitchDialog) candidates(g *crossGroup) []music.Track {
+	var exact, versions []music.Track
+	for _, tr := range g.res.Tracks {
+		if strings.TrimSpace(tr.ID) == "" || tr.Source != g.lib.id || tr.Unavailable {
+			continue
+		}
+		name := strings.TrimSpace(tr.Name)
+		if name == "" {
+			continue
+		}
+		// 只对搜索返回的曲目做相关性判断，预置候选不经过搜索。
+		if d.title != "" {
+			artist := strings.TrimSpace(tr.ArtistNames())
+			if !strings.EqualFold(artist, d.artist) && !sameArtists(tr.Artists, []music.Artist{{Name: d.artist}}) {
+				continue
+			}
+			if !strings.EqualFold(name, d.title) {
+				if artist != "" && strings.EqualFold(name, d.title+" (Live)") {
+					versions = append(versions, tr)
+				}
+				continue
+			}
+		}
+		exact = append(exact, tr)
 	}
-	a.playbackDetailsOpen = false
-	d := &playbackSwitchDialog{failure: fb}
-	d.search.query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
-	d.search.kind = music.SearchTracks
-	a.playbackSwitch = d
-	for _, lib := range a.libs {
-		// 外部播放器可能另行接管队列，此处只提供应用内可验证的音频。
-		if lib.id != tr.Source && lib.id != fb.Source && lib.can("search") && lib.can("stream") && lib.src.Info().Playback != music.PlaybackRemote {
-			g := &crossGroup{lib: lib, epoch: lib.pageEpoch, page: paged{loading: true}}
-			d.search.groups = append(d.search.groups, g)
-			go a.loadCrossGroup(&d.search, g, 0, func() bool {
-				return a.playbackSwitch == d && a.libraryCurrent(lib, g.epoch) && a.playbackSwitchCurrent(d)
-			}, func(err error) string {
-				a.sourceResult(lib, "Search", err)
-				return T("The search failed")
-			})
+	seen := make(map[string]bool)
+	var matches []music.Track
+	for _, tr := range append(exact, versions...) {
+		if !seen[tr.ID] {
+			seen[tr.ID] = true
+			matches = append(matches, tr)
 		}
 	}
+	return matches
 }
 
 func (a *app) playbackSwitchCurrent(d *playbackSwitchDialog) bool {
 	return a.pl.CanSwitchSource(d.failure)
 }
 
-func (a *app) playbackSwitchView(c *ui.Context) {
-	d := a.playbackSwitch
-	open := d != nil && a.playbackSwitchCurrent(d)
-	p := a.pal
-	ui.DialogBase(c.Key("playback-source-switch"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		w, h := c.Size()
-		panel.Width(min(480, w-24)).Height(min(380, h-24)).Padding(16).Gap(10).Radius(12).
-			Background(p.bg).Border(1, p.hairline).Label(T("Switch source"))
-		panel.Children(func() {
-			ui.Text(c, T("Switch source")).FontSize(15).FontWeight(700)
-			ui.Text(c, T("The selected version will play from the beginning.")).FontSize(13).TextColor(p.muted)
-			ui.Scroll(c.Key("switch-candidates")).Grow(1).MinHeight(0).Gap(6).Children(func() {
-				found, searching := false, false
-				for _, g := range d.search.groups {
-					if !a.libraryCurrent(g.lib, g.epoch) {
-						continue
+func (a *app) playbackSwitchView() {
+	ui.DynamicOn(a.candidatesRev.Get, func(int) {
+		c := ui.Current()
+		d := a.playbackSwitch
+		if d == nil {
+			return
+		}
+		open := ui.NewSignal(a.playbackSwitchCurrent(d))
+		// 切歌或重试后使旧候选失效，迟到的结果仍按原播放代次校验。
+		ui.Watch(a.ps.rev.Get, func(_, _ int) {
+			if !a.playbackSwitchCurrent(d) {
+				open.Set(false)
+			}
+		})
+		ui.Watch(open.Get, func(show, _ bool) {
+			if !show && a.playbackSwitch == d {
+				a.playbackSwitch = nil
+				bump(a.candidatesRev)
+			}
+		})
+		p := a.pal
+		ui.DialogBase(open, func(backdrop, panel ui.Element) {
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+			panel.Style(s.Width(func() float32 { return min(480, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(380, c.Size().Get().Height-24) }), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Switch source"))
+			panel.Children(func() {
+				ui.Text(T("Switch source")).Style(s.FontSize(15), s.FontWeight(700))
+				if d.title != "" {
+					context := d.title
+					if d.artist != "" {
+						context += " · " + d.artist
 					}
-					group := c.Key(g.lib.id)
-					ui.Text(group, g.lib.name()).FontSize(12).FontWeight(700)
-					switch {
-					case g.page.loading:
-						searching = true
-						ui.Text(group, T("Searching…")).FontSize(12).TextColor(p.muted)
-					case g.page.err != "":
-						ui.Text(group, g.page.err).FontSize(12).TextColor(p.muted)
-					}
-					for i, track := range g.res.Tracks {
-						if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
+					ui.Text(context).Style(s.Width(s.Fill), s.FontSize(13), s.SingleLine(true)).Tooltip(context)
+				}
+				ui.Text(T("The selected version will play from the beginning.")).Style(s.FontSize(13), s.TextColor(p.muted))
+				ui.ScrollView().Key("switch-candidates").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
+					found, searching := false, false
+					for _, g := range d.search.groups {
+						if !a.libraryCurrent(g.lib, g.epoch) {
 							continue
 						}
-						found = true
-						meta := []string{g.lib.name()}
-						for _, value := range []string{track.ArtistNames(), track.Album.Name} {
-							if value != "" {
-								meta = append(meta, value)
+						tracks := d.candidates(g)
+						if len(tracks) == 0 && !g.page.loading && g.page.err == "" {
+							continue
+						}
+						ui.Text(g.lib.name()).Key("source:"+g.lib.id).Style(s.Width(s.Fill), s.SingleLine(true), s.FontSize(12), s.FontWeight(700))
+						switch {
+						case g.page.loading:
+							searching = true
+							ui.Text(T("Searching…")).Style(s.FontSize(12), s.TextColor(p.muted))
+						case g.page.err != "":
+							ui.Text(g.page.err).Style(s.FontSize(12), s.TextColor(p.muted))
+						}
+						for i, track := range tracks {
+							found = true
+							meta := []string{g.lib.name()}
+							if artist := track.ArtistNames(); artist != "" {
+								meta = append(meta, artist)
 							}
-						}
-						if track.Duration > 0 {
-							meta = append(meta, clock(track.Length()))
-						}
-						label := strings.Join(meta, " · ")
-						row := ui.ButtonBase(group.Key(i)).Fill().Column().AlignItems(ui.Start).
-							Padding(6, 8).Radius(6).Gap(2).Label(track.Name + " · " + label)
-						if row.Hovered() {
-							row.Background(p.hover)
-						}
-						row.Children(func() {
-							ui.Text(group, track.Name).FontSize(13).FontWeight(600).SingleLine()
-							ui.Text(group, label).FontSize(11).TextColor(p.muted).SingleLine()
-						})
-						if open && row.Clicked() && a.pl.SwitchSource(d.failure, track, func(err error) {
-							if errors.Is(err, player.ErrSourceSwitchRemoteNotStopped) {
-								a.toast = T("Couldn't confirm the original source stopped. Pause it and try switching again.")
-							} else {
-								a.toast = T("Couldn't play the selected source.")
+							// 来源和艺人已在分组与当前曲中显示，辅助功能标签仍保留完整信息。
+							detailStart := len(meta)
+							if track.Album.Name != "" {
+								meta = append(meta, track.Album.Name)
 							}
-						}) {
-							a.toast = T("Switching source…")
-							open = false
+							if track.Duration > 0 {
+								meta = append(meta, clock(track.Length()))
+							}
+							label := strings.Join(meta, " · ")
+							row := ui.ButtonBase().Key(fmt.Sprintf("candidate:%s:%d", g.lib.id, i)).Style(s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
+							row.Style(s.Hover(s.Background(p.hover)))
+							row.Children(func() {
+								ui.Text(track.Name).Style(s.Width(s.Fill), s.FontSize(13), s.FontWeight(600), s.SingleLine(true)).Tooltip(track.Name)
+								detail := meta[detailStart:]
+								if len(detail) > 0 {
+									ui.Text(strings.Join(detail, " · ")).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+								}
+							})
+							row.OnClick(func() {
+								if open.Peek() && a.pl.SwitchSource(d.failure, track, func(err error) {
+									if errors.Is(err, player.ErrSourceSwitchRemoteNotStopped) {
+										a.toast = T("Couldn't confirm the original source stopped. Pause it and try switching again.")
+									} else {
+										a.toast = T("Couldn't play the selected source.")
+									}
+								}) {
+									a.toast = T("Switching source…")
+									open.Set(false)
+								}
+							})
 						}
 					}
-				}
-				if !found && !searching {
-					ui.Text(c, T("No playable alternatives found.")).FontSize(13).TextColor(p.muted)
-				}
-			})
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if ui.Button(c.Key("close"), T("Close")).Clicked() {
-					open = false
-				}
+					if !found && !searching {
+						ui.Text(T("No playable alternatives found.")).Style(s.FontSize(13), s.TextColor(p.muted))
+					}
+				})
+				ui.Row().Style(s.Justify(s.End)).Children(func() {
+					ui.Button(T("Close")).Key("close").OnClick(func() {
+						open.Set(false)
+					})
+				})
 			})
 		})
 	})
-	if !open {
-		a.playbackSwitch = nil
-	}
 }

@@ -1,8 +1,7 @@
 package app
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -67,16 +66,22 @@ func (a *app) saveLyricChoices() {
 	a.redraw()
 }
 
-func (a *app) lyricScriptItems(menu *ui.Menu, track *music.Track) {
-	for _, option := range lyricScripts {
-		if menu.Item(T(option.label)).Radio(a.settings.LyricsScript == option.id).Chosen() {
-			a.settings.LyricsScript = option.id
-			a.saveLyricChoices()
+func (a *app) lyricScriptItems(menu *ui.Menu, track *music.Track, changed func()) {
+	save := func() {
+		a.saveLyricChoices()
+		if changed != nil {
+			changed()
 		}
+	}
+	for _, option := range lyricScripts {
+		menu.Item(T(option.label)).Radio(a.settings.LyricsScript == option.id).OnClick(func() {
+			a.settings.LyricsScript = option.id
+			save()
+		})
 	}
 	menu.Separator()
 	key := a.lyricKey(track)
-	if menu.Item(T("Treat Lyrics as Chinese")).Checked(a.settings.ChineseLyrics[key]).Chosen() {
+	menu.Item(T("Treat Lyrics as Chinese")).Checked(a.settings.ChineseLyrics[key]).OnClick(func() {
 		if a.settings.ChineseLyrics == nil {
 			a.settings.ChineseLyrics = make(map[string]bool)
 		}
@@ -85,25 +90,25 @@ func (a *app) lyricScriptItems(menu *ui.Menu, track *music.Track) {
 		} else {
 			a.settings.ChineseLyrics[key] = true
 		}
-		a.saveLyricChoices()
-	}
+		save()
+	})
 }
 
-func (a *app) lyricDisplayButton(c *ui.Context, track *music.Track) {
-	button := npGlassControl(ui.ButtonBase(c.Key("lyrics-display")).Padding(6, 12).FocusRing(false).Label(T("Lyrics Display")).Tooltip(T("Lyrics Display")))
-	foreground := white.Alpha(0.84)
-	if button.Hovered() {
-		foreground = white
-	}
-	pose := ui.Pose{}
-	if button.Pressed() {
-		pose.Scale = 0.97
-	}
-	button.AnimatePose(pose, ui.Snappy)
-	button.Children(func() {
-		ui.Text(c, T("Lyrics Display")).FontSize(12).FontWeight(600).
-			TextColor(button.AnimateColor("fg", foreground, ui.Animation{Duration: 120 * time.Millisecond}))
+func (a *app) lyricDisplayButton(track *music.Track) {
+	button := iconButton(iconSettings, 17, white.Alpha(0.84), T("Lyrics Display")).Key("lyrics-display").
+		Tooltip(T("Lyrics Display") + " · " + T("Lyric Timing"))
+	timing := ui.NewSignal(false)
+	// 原生菜单在按下时就清除按钮的 Pressed 状态，指针松开前仍应显示反馈。
+	pressed := ui.NewSignal(false)
+	button.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			pressed.Set(ev.Button == 0)
+		case ui.PointerRelease, ui.PointerCancel:
+			pressed.Set(false)
+		}
 	})
+	button.Style(s.Scale(func() float32 { return 1 - 0.03*b2f(pressed.Get()) }), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}))
 	button.Menu(func(menu *ui.Menu) {
 		lines, _ := a.pl.Lyrics()
 		available := hasTranslation(lines)
@@ -111,11 +116,14 @@ func (a *app) lyricDisplayButton(c *ui.Context, track *music.Track) {
 		if !available {
 			item.Subtitle(T("No translation available"))
 		}
-		if item.Chosen() {
+		item.OnClick(func() {
 			a.settings.HidePlaybackTranslation = !a.settings.HidePlaybackTranslation
 			a.saveLyricChoices()
-		}
+		})
 		menu.Separator()
-		a.lyricScriptItems(menu, track)
+		a.lyricScriptItems(menu, track, nil)
+		menu.Separator()
+		menu.Item(T("Lyric Timing")).OnClick(func() { timing.Set(true) })
 	})
+	a.lyricTimingPopover(track, button, timing)
 }

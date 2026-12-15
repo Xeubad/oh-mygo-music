@@ -10,6 +10,7 @@ import (
 // in it, and choosing Cover goes back to the cover.
 func TestChoosePlayerStyle(t *testing.T) {
 	a := newTestApp()
+	a.settingsPage = "lyrics"
 	const width, height = 780, 800
 	tt := ui.NewTester(a.settingsView, width, height)
 	settled(tt)
@@ -18,7 +19,7 @@ func TestChoosePlayerStyle(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Now Playing Style")
 	}
-	tt.Scroll(width-80, height/2, 0, row.Y+row.H/2-height/2)
+	tt.Scroll(ui.Point{X: width - 80, Y: height / 2}, 0, row.Y+row.H/2-height/2)
 	settled(tt)
 	row, ok = tt.Find(T("Now Playing Style"))
 	if !ok || row.Y < 0 || row.Y+row.H > height {

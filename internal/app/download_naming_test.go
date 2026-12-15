@@ -108,6 +108,7 @@ func TestDownloadConcurrentSingleAndBatchKeepExistingPair(t *testing.T) {
 	single.downloadPrompt.fileName = "X.flac"
 	single.confirmDownloadPrompt()
 	batch.downloadBatch([]music.Track{song("batch", "X")})
+	batch.confirmDownloadPrompt()
 	defer func() {
 		// 断言提前失败也要结束等待歌词的协程，避免干扰后续测试。
 		for _, a := range []*app{single, batch} {
@@ -169,7 +170,7 @@ func TestDownloadNamingSettingsApplyToSingleAndBatch(t *testing.T) {
 	fake(a).stream = func(id, _ string) (*music.Stream, error) {
 		return &music.Stream{URL: srv.URL + "/" + id, Type: "M4A"}, nil
 	}
-	a.settingsPage = "playback"
+	a.settingsPage = "downloads"
 	settingsView := ui.NewTester(a.settingsView, 850, 800)
 	settled(settingsView)
 	clickSettingRole(t, settingsView, ui.RolePopUpButton, "Download File Name")
@@ -182,6 +183,7 @@ func TestDownloadNamingSettingsApplyToSingleAndBatch(t *testing.T) {
 	a.confirmDownloadPrompt()
 	a.settings.PromptDownload = false
 	a.downloadBatch([]music.Track{song("two", "Shared Title", "Artist B"), song("three", "Shared Title", "Artist C")})
+	a.confirmDownloadPrompt()
 	until(t, ch, func() bool { return a.downloads.active == nil })
 	if len(a.downloads.tasks) != 3 {
 		t.Fatalf("queued %d of 3 tracks", len(a.downloads.tasks))

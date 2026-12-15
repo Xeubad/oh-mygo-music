@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -85,11 +86,12 @@ var stageIntensities = []struct{ id, label string }{
 	{"gentle", N("Gentle")}, {"standard", N("Balanced")}, {"lively", N("Lively")},
 }
 
-func (a *app) stageMotion(c *ui.Context) float32 {
+func (a *app) stageMotion() float32 {
+	c := ui.Current()
 	if c.Preferences().ReduceMotion {
 		return 0
 	}
-	switch a.settings.StageIntensity {
+	switch a.stageLookFor(a.pl.Current()).Intensity {
 	case "gentle":
 		return 0.45
 	case "lively":
@@ -122,18 +124,32 @@ func stageStyleID(id string) string {
 	return id
 }
 
-func (a *app) stageStyleButton(c *ui.Context) {
-	selected := stageStyleChoice(a.stageStyleFor(a.pl.Current()))
-	b := a.npStageGlassControl(ui.ButtonBase(c.Key("stage-style")).Padding(6, 12).Gap(4).AlignItems(ui.Center).
-		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style")))
-	fg := a.npStageControlText(b)
+func (a *app) stageStyleButton(narrow bool) {
+	hot := ui.NewSignal(false)
+	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-style").Style(style.Padding(0, 6), style.Shrink(1), style.Justify(style.Center), style.Gap(3), style.Align(style.Center)).
+		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style"))).OnHover(hot.Set)
+	fg := ui.AnimateColorTo(func() style.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	b.Children(func() {
-		ui.Text(c, T(selected.label)).FontSize(13).FontWeight(600).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
-		ui.Icon(c, iconDown).Size(12, 12).TextColor(b.AnimateColor("fg", fg, ui.Animation{Duration: 120 * time.Millisecond}))
+		if narrow {
+			b.Style(style.MinWidth(32))
+			ui.Icon(iconWaveform).Style(style.Width(16), style.Height(16), style.TextColor(fg.Get))
+			return
+		}
+		b.Style(style.MinWidth(84))
+		ui.Text(func() string {
+			a.stageTrialRev.Get()
+			return T(stageStyleChoice(a.stageStyleFor(a.pl.Current())).label)
+		}).Style(style.SingleLine(true), style.MinWidth(0), style.Shrink(1), style.FontSize(13), style.FontWeight(600), style.TextColor(fg.Get))
+		ui.Icon(iconDown).Style(style.Width(12), style.Height(12), style.TextColor(fg.Get))
 	})
-	if b.Clicked() {
-		a.stagePanelOpen = true
-	}
+	b.OnClick(func() {
+		a.closeNowPlayingDrawer()
+		if a.stageTrial != nil && a.stageTrial.expanded {
+			a.stageBack()
+			return
+		}
+		a.stagePanelOpen.Set(true)
+	})
 }
 
 // sparkTime is how long a word's sparks fly.
@@ -144,7 +160,7 @@ const sparkTime = 0.6
 // accent, white-hot at first, fly out from its edge, slowing, shortening
 // and fading; more and farther off a line's last word. They are drawn only
 // while they fly, in frames the stage draws for the word anyway.
-func stageSparks(e ui.Element, since float32, seed float64, last bool, accent ui.Color) {
+func stageSparks(e ui.Element, since float32, seed float64, last bool, accent style.Color) {
 	if since < 0 || since >= sparkTime {
 		return
 	}
@@ -269,14 +285,13 @@ func partitaRows(l *lyrics.Line, h float32) []partitaRow {
 // middle, each sliding in from the side of its guide as its first word is
 // due, the words in it springing in as classic's do. The whole line is at
 // opacity fade, swelling a little as it goes.
-func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
+func (a *app) partitaLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent style.Color) {
 	const lookahead = 80 * time.Millisecond
-	motion := a.stageMotion(c)
-	layout := a.lineLayout(c, l, f, w, h)
+	motion := a.stageMotion()
+	layout := a.lineLayout(l, f, w, h)
 	rows, f := layout.rows, layout.size
 	grow := 1 + 0.05*(1-fade)*motion
-	ui.Column(c.Key(l)).Absolute().Top(0).Left(0).Right(0).Bottom(60).Center().
-		Opacity(fade).Scale(grow, grow).PassThrough().Children(func() {
+	ui.Column().Key(l).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(60), style.Align(style.Center), style.Justify(style.Center), style.Opacity(fade)).Style(style.Scale(grow)).PassThrough(true).Children(func() {
 		for ri, row := range rows {
 			words := l.Words[row.from:row.to]
 			since := float32((pos - (words[0].Start - lookahead)).Seconds())
@@ -307,8 +322,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w
 			shapes := layout.shapes[row.from:row.to]
 
 			pad := f * (row.scale*1.4 - 1) / 2
-			ui.Row(c.Key(ri)).AlignItems(ui.Center).Padding(3, 8).Margin(max(0, pad), 0, max(0, pad)+10, 0).
-				Translate(x*motion, row.y*motion).Scale(1+(scale-1)*motion, 1+(scale-1)*motion).Opacity(opacity).
+			ui.Row().Key(ri).Style(style.Align(style.Center), style.Padding(3, 8), style.Margin(max(0, pad), 0, max(0, pad)+10, 0), style.Opacity(opacity)).Style(style.Translate(x*motion, row.y*motion), style.Scale(1+(scale-1)*motion)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					if guide <= 0 {
 						return
@@ -325,7 +339,7 @@ func (a *app) partitaLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w
 				}).
 				Children(func() {
 					for i, w := range words {
-						a.stageWord(c.Key(i), w, shapes[i], pos, f, accent, !l.WordsSource)
+						a.stageWord(w, shapes[i], pos, f, motion, accent, !l.WordsSource)
 					}
 				})
 		}

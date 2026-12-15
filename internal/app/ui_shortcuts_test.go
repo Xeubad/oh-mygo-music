@@ -43,7 +43,7 @@ func TestShortcutUIRecord(t *testing.T) {
 	if len(registrar.keys) != 0 || a.shortcutEdit.recording != shortcutPlay {
 		t.Fatal("recording did not suspend all actions")
 	}
-	tester.KeyRepeat(ui.Ctrl|ui.Alt, ui.KeyQ)
+	a.recordShortcut(ui.InputEvent{Kind: ui.InputKeyDown, Mods: ui.Ctrl | ui.Alt, Key: ui.KeyQ, Repeat: true})
 	if a.shortcutEdit.candidate != "" {
 		t.Fatal("auto-repeat became a recorded key")
 	}
@@ -90,7 +90,8 @@ func TestShortcutUIRecordPhysicalKey(t *testing.T) {
 	}
 	a, registrar, tester := shortcutSettingsTester(t)
 	clickShortcut(t, tester, "Change Play / Pause shortcut")
-	tester.KeyAt(ui.Super, ui.KeyP)
+	a.recordShortcut(ui.InputEvent{Kind: ui.InputKeyDown, Mods: ui.Super, Physical: ui.KeyP})
+	a.recordShortcut(ui.InputEvent{Kind: ui.InputKeyUp, Mods: ui.Super, Physical: ui.KeyP})
 	if a.globalShortcuts.config.Bindings[shortcutPlay].Key != "Super+P" || registrar.keys["Super+P"] == nil {
 		t.Fatalf("did not record the position: editor=%+v", a.shortcutEdit)
 	}
@@ -113,7 +114,7 @@ func TestShortcutUICancelAndFocusLoss(t *testing.T) {
 				tester.SetWindowActive(false)
 				tester.Frame()
 			case "page":
-				clickShortcut(t, tester, "General")
+				clickShortcut(t, tester, "General and Appearance")
 			}
 			if a.shortcutEdit.recording != "" || len(registrar.keys) != 8 || a.globalShortcuts.config.Bindings[shortcutPlay].Key != "Ctrl+Alt+P" {
 				t.Fatal("cancel did not preserve and restore original keys")
@@ -190,6 +191,9 @@ func TestShortcutUIRestoreConfirmation(t *testing.T) {
 	cfg.Bindings[shortcutPlay] = shortcutBinding{"Alt+Q", false}
 	a.applyShortcutConfig(cfg, true, "")
 	tester.Frame()
+	// 恢复按钮在长列表末尾，和真实操作一样先滚到可见区域。
+	a.pageScroll.ScrollTo(0, a.pageScroll.MaxY())
+	settled(tester)
 	clickShortcut(t, tester, "Restore All Default Keys")
 	if a.globalShortcuts.config.Bindings[shortcutPlay].Key != "Alt+Q" {
 		t.Fatal("restored before confirmation")
@@ -245,7 +249,7 @@ func TestShortcutSettingsFrames(t *testing.T) {
 		cfg := a.globalShortcuts.config.clone()
 		cfg.Bindings[shortcutUp] = shortcutBinding{"Ctrl+Alt+Shift+PageUp", true}
 		a.applyShortcutConfig(cfg, false, shortcutUp)
-		tester := ui.NewTester(a.settingsView, width, 720)
+		tester := ui.NewTester(a.settingsView, float32(width), 720)
 		settled(tester)
 		saveFrame(t, dir, fmt.Sprintf("shortcuts-%d.png", width), tester.Image())
 		clickShortcut(t, tester, Tf("Change %s shortcut", T("Play / Pause")))

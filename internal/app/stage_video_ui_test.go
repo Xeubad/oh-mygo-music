@@ -1,7 +1,6 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,26 +13,20 @@ func stageVideoTestTrack() music.Track {
 	return music.Track{Source: "fake", ID: "video-ui", Name: "导出一首", Artists: []music.Artist{{Name: "歌手"}}, Duration: 30000}
 }
 
-// 曲目菜单的导出入口打开面板，取消后不再挡住主界面。
-func TestStageVideoExportDialog(t *testing.T) {
+// 从曲目进入制作页后切换画幅，离开再从视频作品继续编辑仍能还原两版草稿。
+func TestStageVideoEditorNavigation(t *testing.T) {
 	a := newTestApp()
-	a.settings.StageStyle = "cadenza"
-	a.settings.StageBackground = "latent"
 	a.openStageVideoExport(stageVideoTestTrack())
-	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
-	if _, ok := tt.Find(T("Export Stage Video")); !ok {
-		t.Fatal("the export dialog did not open")
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	for _, label := range []string{T("Tall 9:16"), "720p", T("Use Frame as Cover"), T("View Projects"), T("Continue Editing")} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
 	}
-	if dir := os.Getenv("MM_FRAMES"); dir != "" {
-		saveFrame(t, dir, "stage-video-dialog.png", tt.Image())
-	}
-	if err := tt.Click(T("Cancel")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.stageVideoDraft.open {
-		t.Fatal("cancel did not close the dialog")
+	if len(a.videoWorks) != 1 || a.stageVideoDraft.portrait || a.stageVideoDraft.height != 1080 || a.videoWorks[0].Versions[1].Height != 720 || a.videoWorks[0].Versions[1].Cover != "frame" {
+		t.Fatal("重新打开作品丢失了独立的画幅、画质或封面")
 	}
 }
 
@@ -63,12 +56,12 @@ func TestStageVideoExportStartsTask(t *testing.T) {
 	a.stageVideoDraft.language = "original"
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if err := tt.Click(T("Export")); err != nil {
+	if err := tt.Click(Tf("Export %s", videoShape(false))); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.stageVideoDraft.open {
-		t.Fatal("the dialog stayed open")
+	if a.stageVideoDraft.work.Versions[0].State != videoRunning {
+		t.Fatal("作品没有进入导出中")
 	}
 	if len(a.backgroundTasks) != 1 {
 		t.Fatalf("got %d background tasks, want 1", len(a.backgroundTasks))

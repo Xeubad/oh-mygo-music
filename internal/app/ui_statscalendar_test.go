@@ -13,8 +13,8 @@ import (
 // 移过闰日、空日和年外空格时，标题应跟随实际命中；离开后不能留下旧读数。
 func TestStatsCalendarHover(t *testing.T) {
 	a := newTestApp()
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.statsCalendarCard(c, []playStatsDay{{Date: "2020-02-29", Ms: 15000}}, 2020)
+	tt := ui.NewTester(func() {
+		a.statsCalendarCard([]playStatsDay{{Date: "2020-02-29", Ms: 15000}}, 2020)
 	}, 920, 360)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)
@@ -38,7 +38,7 @@ func TestStatsCalendarHover(t *testing.T) {
 		{8*step + mid, 5*step + mid, leap},
 		{-5, -5, "2020"},
 	} {
-		tt.Move(r.X+left+probe.x, r.Y+probe.y)
+		tt.MoveTo(ui.Point{X: r.X + left + probe.x, Y: r.Y + probe.y})
 		if _, found := tt.Find(probe.want); !found {
 			t.Fatalf("pointer at %.1f, %.1f: want %q; got %v", probe.x, probe.y, probe.want, tt.Texts())
 		}
@@ -68,7 +68,7 @@ func TestStatsCalendarHoverFrame(t *testing.T) {
 	i := offset + day.YearDay() - 1
 	columns := (offset + jan.AddDate(1, 0, -1).YearDay() + 6) / 7
 	size, left := calendarGeometry(grid, columns)
-	tt.Move(grid.X+left+float32(i/7)*(size+statsDayGap)+size/2, grid.Y+float32(i%7)*(size+statsDayGap)+size/2)
+	tt.MoveTo(ui.Point{X: grid.X + left + float32(i/7)*(size+statsDayGap) + size/2, Y: grid.Y + float32(i%7)*(size+statsDayGap) + size/2})
 	if !tt.HasText(day.Format(time.DateOnly)) {
 		t.Fatal("hovered date missing from calendar header")
 	}

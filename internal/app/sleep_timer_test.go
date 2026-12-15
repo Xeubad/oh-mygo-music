@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 )
 
 type remoteSleepSource struct {
@@ -38,11 +37,14 @@ func TestSleepTimerPanelCustomInputAndCancel(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.sleep.open {
+	if !ensureSignal(&a.sleep.open).Peek() {
 		t.Fatal("sleep timer popover did not open")
 	}
 
@@ -103,6 +105,8 @@ func TestSleepTimerCountdownAcrossPauseAndSleepWake(t *testing.T) {
 
 	// Simulate computer sleep jumping 20 minutes past the deadline.
 	now = now.Add(20 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 	if a.sleep.active {
 		t.Fatal("sleep timer remained active after waking past deadline")
@@ -125,6 +129,8 @@ func TestSleepTimerAfterTrackPausedAtDeadlineEndsCleanly(t *testing.T) {
 
 	a.startSleepTimer(15, sleepModeEndOfTrack)
 	now = now.Add(15 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 
 	if a.sleep.active || a.sleep.waitingForEnd || a.pl.StopAfterTrack() {
@@ -138,8 +144,7 @@ func TestSleepTimerAfterTrackPausedAtDeadlineEndsCleanly(t *testing.T) {
 func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.pl.SleepEnded = func() { a.clearSleepTimer() }
 
 	now := time.Date(2026, 11, 22, 22, 0, 0, 0, time.UTC)
@@ -158,13 +163,16 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 	a.sleep.waitingForEnd = true
 	a.pl.SetStopAfterTrack(true)
 
-	a.nowPlaying = true
-	a.npPane = paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +205,8 @@ func TestSleepTimerSharedPanelInNowPlayingAndRemoteMode(t *testing.T) {
 
 	a.startSleepTimer(15, sleepModeAtDeadline)
 	now = now.Add(16 * time.Minute)
+	// 无头窗口没有后台墙钟定时器，模拟唤醒时执行同一到期检查。
+	a.checkSleepTimer()
 	tt.Frame()
 	<-remoteSrc.pauses
 	until(t, ch, func() bool { return a.toast != "" })
@@ -214,7 +224,7 @@ func TestSleepTimerDoesNotStopSharePreview(t *testing.T) {
 	tr := song("1", "Song One", "Artist")
 	a.pl.Cue([]music.Track{tr})
 	a.sharing = &shareDraft{
-		open:              true,
+		open:              ui.NewSignal(true),
 		track:             tr,
 		clipPreviewActive: true,
 	}
@@ -250,6 +260,9 @@ func TestSleepTimerFrame(t *testing.T) {
 	a.startSleepTimer(30, sleepModeEndOfTrack)
 	now = now.Add(15*time.Minute + 15*time.Second)
 	tt.Frame()
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
@@ -259,12 +272,15 @@ func TestSleepTimerFrame(t *testing.T) {
 	saveFrame(t, dir, "sleep-timer-bar-light.png", tt.Image())
 
 	tt.SetDark(true)
-	a.sleep.open = false
-	a.nowPlaying = true
-	a.npPane = paneLyrics
+	ensureSignal(&a.sleep.open).Set(false)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
+	if err := tt.Click("More playback options"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Sleep Timer"); err != nil {
 		t.Fatal(err)
 	}
