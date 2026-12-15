@@ -73,6 +73,21 @@ func (a *app) uploadPostsFor(tr music.Track, targets []string) map[string]upload
 	return posts
 }
 
+// 优先保留整首歌名，连歌名也放不下时交给用户改写，不截断文字或表情。
+func shortDouyinTitle(tr music.Track) string {
+	song := strings.TrimSpace(tr.Name)
+	if song == "" || upload.DouyinTitleLength(song) > upload.DouyinTitleLimit {
+		return ""
+	}
+	if len(tr.Artists) > 0 {
+		artist := strings.TrimSpace(tr.Artists[0].Name)
+		if title := artist + " - " + song; artist != "" && upload.DouyinTitleLength(title) <= upload.DouyinTitleLimit {
+			return title
+		}
+	}
+	return song
+}
+
 // uploadFieldsFor 把设置里的预设套到这首歌上，得到这个平台要填的字段。
 func (a *app) uploadFieldsFor(platform string, tr music.Track) uploadPostFields {
 	preset := a.settings.UploadPresets[platform]
@@ -84,11 +99,18 @@ func (a *app) uploadFieldsFor(platform string, tr music.Track) uploadPostFields 
 	if platform == "bilibili" && len(tags) == 0 {
 		tags = []string{upload.BilibiliMusicTag}
 	}
-	return uploadPostFields{
-		title:       uploadPresetText(preset.Title, stageVideoUploadTitle(tr), tr),
-		description: uploadPresetText(preset.Description, "", tr),
-		tags:        tags,
+	title := uploadPresetText(preset.Title, stageVideoUploadTitle(tr), tr)
+	description := uploadPresetText(preset.Description, "", tr)
+	// 只调整新稿的默认标题。已保存的标题和自定义模板必须由用户决定怎样缩短。
+	if platform == "douyin" && strings.TrimSpace(preset.Title) == "" && upload.DouyinTitleLength(title) > upload.DouyinTitleLimit {
+		if short := shortDouyinTitle(tr); short != "" {
+			if description == "" {
+				description = title
+			}
+			title = short
+		}
 	}
+	return uploadPostFields{title: title, description: description, tags: tags}
 }
 
 // uploadPostFields 是一个平台这次要填的标题、简介和标签，模板已经展开。

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"mygo-music/internal/music"
 	"mygo-music/internal/upload"
 )
 
@@ -102,5 +103,36 @@ func TestUploadPresetFallsBackToTheTrackTitle(t *testing.T) {
 	}
 	if other := a.uploadFieldsFor("douyin", song("1", "甲")); len(other.tags) != 0 {
 		t.Fatalf("抖音不应补 B 站标签: %+v", other)
+	}
+}
+
+// 默认抖音标题过长时保留完整歌名和署名，其他平台与用户模板独立。
+func TestUploadDouyinDefaultTitle(t *testing.T) {
+	a := newTestApp()
+	tr := song("1", "Northern Lights")
+	tr.Artists = []music.Artist{{Name: "River"}, {Name: "Summer Orchestra"}}
+	full := "River, Summer Orchestra - Northern Lights"
+	d := a.uploadFieldsFor("douyin", tr)
+	if d.title != "River - Northern Lights" || d.description != full {
+		t.Fatalf("lost the song or the full credits: %+v", d)
+	}
+	if b := a.uploadFieldsFor("bilibili", tr); b.title != full || b.description != "" {
+		t.Fatalf("changed Bilibili: %+v", b)
+	}
+	a.uploadPreset("douyin").Description = "Live · {artist}"
+	if f := a.uploadFieldsFor("douyin", tr); f.description != "Live · River, Summer Orchestra" {
+		t.Fatalf("changed the description template: %q", f.description)
+	}
+	a.uploadPreset("douyin").Title = "{artist} / {song}"
+	if f := a.uploadFieldsFor("douyin", tr); f.title != "River, Summer Orchestra / Northern Lights" {
+		t.Fatalf("rewrote a custom title: %q", f.title)
+	}
+	tr.Name = strings.Repeat("歌", 30)
+	if short := shortDouyinTitle(tr); short != tr.Name {
+		t.Fatalf("did not keep the full song name: %q", short)
+	}
+	tr.Name += "🎵"
+	if short := shortDouyinTitle(tr); short != "" {
+		t.Fatalf("silently truncated the song name: %q", short)
 	}
 }

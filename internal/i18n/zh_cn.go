@@ -514,6 +514,8 @@ var zhCN = map[string]string{
 	"Video missing or changed · export again":                                     "视频丢失或已更改，请重新导出",
 	"Cannot save progress · check disk space":                                     "进度保存失败，请检查磁盘空间",
 	"Could not verify the post title":                                             "未能确认投稿标题",
+	"Douyin titles can have up to %d characters":                                  "抖音标题最多 %d 个字符",
+	"Use short title":                                                             "使用短标题",
 	"Could not locate the description editor":                                     "无法定位平台的简介框",
 	"The editor did not accept the description":                                   "简介框未接受输入",
 	"Description differs from your draft":                                         "平台简介与原稿不一致",

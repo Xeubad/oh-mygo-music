@@ -38,6 +38,7 @@ type FormError string
 
 const (
 	FormTitle             FormError = "title"
+	FormDouyinTitleLimit  FormError = "douyin-title-too-long"
 	FormDescriptionEditor FormError = "description-editor"
 	FormDescriptionInput  FormError = "description-input"
 	FormDescription       FormError = "description"

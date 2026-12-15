@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 )
 
 const (
+	DouyinTitleLimit  = 30
 	douyinUploadURL   = "https://creator.douyin.com/creator-micro/content/upload"
 	douyinTitle       = `input[placeholder^="填写作品标题"]`
 	douyinDescription = `div.zone-container.editor-kit-container.editor`
@@ -32,9 +34,17 @@ type Post struct {
 	Progress Progress
 }
 
+// 抖音输入框按 JavaScript 的 string.length 截断，一个补充平面字符占两个 UTF-16 单元。
+func DouyinTitleLength(title string) int {
+	return len(utf16.Encode([]rune(title)))
+}
+
 // PublishDouyin 在给定窗口里把视频发到抖音：塞文件、进编辑页、填标题、点发布。
 // 窗口可以隐藏，全程不抢焦点；调用方负责在没登录时把窗口交给听众扫码。
 func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post) error {
+	if DouyinTitleLength(post.Title) > DouyinTitleLimit {
+		return FormDouyinTitleLimit
+	}
 	if err := post.Progress.advance(ctx, Checking); err != nil {
 		return err
 	}

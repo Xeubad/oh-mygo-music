@@ -54,6 +54,8 @@ func uploadProblem(err error, step upload.Step) string {
 		return T("Video missing or changed · export again")
 	case errors.Is(err, errUploadCheckpoint):
 		return T("Cannot save progress · check disk space")
+	case errors.Is(err, upload.FormDouyinTitleLimit):
+		return Tf("Douyin titles can have up to %d characters", upload.DouyinTitleLimit)
 	case errors.Is(err, upload.FormTitle):
 		return T("Could not verify the post title")
 	case errors.Is(err, upload.FormDescriptionEditor):

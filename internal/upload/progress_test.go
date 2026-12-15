@@ -4,8 +4,28 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// 抖音用 JS 字符串长度截断标题，超限要在接触网页和传文件前拒绝，不能丢掉末尾的歌名。
+func TestDouyinTitleBeforeUpload(t *testing.T) {
+	for _, tc := range []struct {
+		title string
+		want  error
+	}{
+		{strings.Repeat("歌", 28) + "🎵", context.Canceled},
+		{strings.Repeat("歌", 29) + "🎵", FormDouyinTitleLimit},
+		{strings.Repeat("A", 31), FormDouyinTitleLimit},
+	} {
+		// 到达账号检查即停止，测试不创建网页。
+		post := Post{Title: tc.title, Progress: func(Step) error { return context.Canceled }}
+		err := PublishDouyin(t.Context(), nil, "", post)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("title %q: got %v, want %v", tc.title, err, tc.want)
+		}
+	}
+}
 
 // 标签是完整话题，同名前缀不能吞掉用户选中的短标签。
 func TestDouyinDescriptionTopics(t *testing.T) {
