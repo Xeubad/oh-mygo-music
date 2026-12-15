@@ -15,6 +15,8 @@ import (
 type playbackSwitchDialog struct {
 	failure player.PlaybackFeedback
 	search  crossSearch
+	title   string
+	artist  string
 }
 
 func (a *app) playbackSwitchButton(tr *music.Track, fb player.PlaybackFeedback, fg, bg s.Color) {
@@ -25,7 +27,7 @@ func (a *app) playbackSwitchButton(tr *music.Track, fb player.PlaybackFeedback, 
 	btn.Children(func() { ui.Text(T("Switch source")).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true)) })
 	btn.OnClick(func() {
 		a.playbackDetailsOpen = false
-		d := &playbackSwitchDialog{failure: fb}
+		d := &playbackSwitchDialog{failure: fb, title: strings.TrimSpace(tr.Name), artist: strings.TrimSpace(tr.ArtistNames())}
 		d.search.query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
 		d.search.kind = music.SearchTracks
 		a.playbackSwitch = d
@@ -44,6 +46,43 @@ func (a *app) playbackSwitchButton(tr *music.Track, fb player.PlaybackFeedback, 
 			}
 		}
 	})
+}
+
+// 每组只有一个来源，组内按 ID 去重。先取同名曲，再取同艺人的明确版本。
+func (d *playbackSwitchDialog) candidates(g *crossGroup) []music.Track {
+	var exact, versions []music.Track
+	for _, tr := range g.res.Tracks {
+		if strings.TrimSpace(tr.ID) == "" || tr.Source != g.lib.id || tr.Unavailable {
+			continue
+		}
+		name := strings.TrimSpace(tr.Name)
+		if name == "" {
+			continue
+		}
+		// 只对搜索返回的曲目做相关性判断，预置候选不经过搜索。
+		if d.title != "" {
+			artist := strings.TrimSpace(tr.ArtistNames())
+			if !strings.EqualFold(artist, d.artist) && !sameArtists(tr.Artists, []music.Artist{{Name: d.artist}}) {
+				continue
+			}
+			if !strings.EqualFold(name, d.title) {
+				if artist != "" && strings.EqualFold(name, d.title+" (Live)") {
+					versions = append(versions, tr)
+				}
+				continue
+			}
+		}
+		exact = append(exact, tr)
+	}
+	seen := make(map[string]bool)
+	var matches []music.Track
+	for _, tr := range append(exact, versions...) {
+		if !seen[tr.ID] {
+			seen[tr.ID] = true
+			matches = append(matches, tr)
+		}
+	}
+	return matches
 }
 
 func (a *app) playbackSwitchCurrent(d *playbackSwitchDialog) bool {
@@ -76,6 +115,13 @@ func (a *app) playbackSwitchView() {
 			panel.Style(s.Width(func() float32 { return min(480, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(380, c.Size().Get().Height-24) }), s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(T("Switch source"))
 			panel.Children(func() {
 				ui.Text(T("Switch source")).Style(s.FontSize(15), s.FontWeight(700))
+				if d.title != "" {
+					context := d.title
+					if d.artist != "" {
+						context += " · " + d.artist
+					}
+					ui.Text(context).Style(s.Width(s.Fill), s.FontSize(13), s.SingleLine(true)).Tooltip(context)
+				}
 				ui.Text(T("The selected version will play from the beginning.")).Style(s.FontSize(13), s.TextColor(p.muted))
 				ui.ScrollView().Key("switch-candidates").Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
 					found, searching := false, false
@@ -83,7 +129,11 @@ func (a *app) playbackSwitchView() {
 						if !a.libraryCurrent(g.lib, g.epoch) {
 							continue
 						}
-						ui.Text(g.lib.name()).Key("source:"+g.lib.id).Style(s.FontSize(12), s.FontWeight(700))
+						tracks := d.candidates(g)
+						if len(tracks) == 0 && !g.page.loading && g.page.err == "" {
+							continue
+						}
+						ui.Text(g.lib.name()).Key("source:"+g.lib.id).Style(s.Width(s.Fill), s.SingleLine(true), s.FontSize(12), s.FontWeight(700))
 						switch {
 						case g.page.loading:
 							searching = true
@@ -91,16 +141,16 @@ func (a *app) playbackSwitchView() {
 						case g.page.err != "":
 							ui.Text(g.page.err).Style(s.FontSize(12), s.TextColor(p.muted))
 						}
-						for i, track := range g.res.Tracks {
-							if track.ID == "" || track.Source != g.lib.id || track.Unavailable {
-								continue
-							}
+						for i, track := range tracks {
 							found = true
 							meta := []string{g.lib.name()}
-							for _, value := range []string{track.ArtistNames(), track.Album.Name} {
-								if value != "" {
-									meta = append(meta, value)
-								}
+							if artist := track.ArtistNames(); artist != "" {
+								meta = append(meta, artist)
+							}
+							// 来源和艺人已在分组与当前曲中显示，辅助功能标签仍保留完整信息。
+							detailStart := len(meta)
+							if track.Album.Name != "" {
+								meta = append(meta, track.Album.Name)
 							}
 							if track.Duration > 0 {
 								meta = append(meta, clock(track.Length()))
@@ -109,8 +159,11 @@ func (a *app) playbackSwitchView() {
 							row := ui.ButtonBase().Key(fmt.Sprintf("candidate:%s:%d", g.lib.id, i)).Style(s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Padding(6, 8), s.Radius(6), s.Gap(2)).Label(track.Name + " · " + label)
 							row.Style(s.Hover(s.Background(p.hover)))
 							row.Children(func() {
-								ui.Text(track.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
-								ui.Text(label).Style(s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+								ui.Text(track.Name).Style(s.Width(s.Fill), s.FontSize(13), s.FontWeight(600), s.SingleLine(true)).Tooltip(track.Name)
+								detail := meta[detailStart:]
+								if len(detail) > 0 {
+									ui.Text(strings.Join(detail, " · ")).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(p.muted), s.SingleLine(true))
+								}
 							})
 							row.OnClick(func() {
 								if open.Peek() && a.pl.SwitchSource(d.failure, track, func(err error) {

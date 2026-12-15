@@ -116,6 +116,91 @@ func TestPlaybackSwitchDiscardsSearchAfterJump(t *testing.T) {
 	}
 }
 
+// 跨平台合唱名单顺序和分隔符可以不同，但不能只靠歌名匹配另一组艺人。
+func TestPlaybackSwitchArtistCredits(t *testing.T) {
+	a := newTestApp()
+	d := playbackSwitchDialog{title: "夜空", artist: "甲, 乙"}
+	g := &crossGroup{lib: a.library}
+	g.res.Tracks = []music.Track{song("same", "夜空", "乙 / 甲"), song("other", "夜空", "甲", "丙")}
+	for i := range g.res.Tracks {
+		g.res.Tracks[i].Source = g.lib.id
+	}
+	if got := d.candidates(g); len(got) != 1 || got[0].ID != "same" {
+		t.Fatalf("wrong candidates for reordered artist credits: %+v", got)
+	}
+}
+
+// 底栏换源不能把原始搜索结果中的无关曲目、重复项和空分组直接列出来。
+func TestPlaybackSwitchFiltersSearchResults(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
+	a.pl.Source = a.sourceByID
+	original := song("original", "Northern Lights", "Polar Lights")
+	original.Source = "fake"
+	fake(a).stream = func(_, _ string) (*music.Stream, error) { return nil, music.ErrUnavailable }
+	alternate := newFakeSource("Other source")
+	alternate.search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		exact := song("exact", original.Name, "Polar Lights")
+		duplicate, blocked := exact, exact
+		duplicate.Album.Name = "Duplicate"
+		blocked.ID, blocked.Album.Name, blocked.Unavailable = "blocked", "Blocked", true
+		return &music.SearchResult{Tracks: []music.Track{
+			song("noise", "Unrelated", "Polar Lights"),
+			song("cover", original.Name, "Someone Else"),
+			song("unknown", original.Name),
+			song("suffix", "Northern Lights (Part Two)", "Polar Lights"),
+			song("live", "Northern Lights (Live)", "Polar Lights"),
+			exact, duplicate, blocked,
+		}}, nil
+	}
+	empty := newFakeSource("Empty source")
+	empty.search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{song("noise", "Noise")}}, nil
+	}
+	addFake(a, alternate)
+	addFake(a, empty)
+	a.pl.Restore(player.Session{Queue: []music.Track{original}, Order: []int{0}})
+	until(t, ch, func() bool { return a.pl.Err() != "" })
+	tt := ui.NewTester(func() {
+		a.pal = paletteFor(ui.Current().Theme())
+		a.playerBar()
+		a.playbackSwitchView()
+	}, 920, 480)
+	tt.Frame()
+	if err := tt.Click(T("Switch source")); err != nil {
+		t.Fatal(err)
+	}
+	groups := a.playbackSwitch.search.groups
+	if len(groups) != 2 {
+		t.Fatalf("expected two search groups, got %d", len(groups))
+	}
+	until(t, ch, func() bool { return !groups[0].page.loading && !groups[1].page.loading })
+	tt.Frame()
+	for _, label := range []string{
+		"Unrelated · Other source · Polar Lights · 3:20",
+		"Northern Lights · Other source · Someone Else · 3:20",
+		"Northern Lights · Other source · 3:20",
+		"Northern Lights (Part Two) · Other source · Polar Lights · 3:20",
+		"Northern Lights · Other source · Polar Lights · Duplicate · 3:20",
+		"Northern Lights · Other source · Polar Lights · Blocked · 3:20",
+		"Empty source",
+	} {
+		if _, ok := tt.Find(label); ok {
+			t.Errorf("unexpected switch result: %s", label)
+		}
+	}
+	if _, ok := tt.Find("Northern Lights · Polar Lights"); !ok {
+		t.Error("missing current track context")
+	}
+	exact, ok := tt.Find("Northern Lights · Other source · Polar Lights · 3:20")
+	live, liveOK := tt.Find("Northern Lights (Live) · Other source · Polar Lights · 3:20")
+	if !ok || !liveOK || exact.Y >= live.Y {
+		t.Errorf("expected exact match before live: %v, %v", exact, live)
+	}
+}
+
 // 失败后选中的其他版本应按其来源请求播放，选择前须说明从头播放。
 func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 	a := newTestApp()
