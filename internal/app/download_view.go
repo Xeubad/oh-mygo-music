@@ -461,19 +461,42 @@ func (a *app) checkPromptExisting() {
 		return
 	}
 	p.checking = true
-	generation := p.generation
+	generation, folder := p.generation, p.folder
 	go func() {
+		// 入队时会解析真实目录。历史路径可能含系统短名或符号链接，每个目录只在后台解析一次。
+		dirs := make(map[string]string)
+		resolve := func(dir string) string {
+			if real, ok := dirs[dir]; ok {
+				return real
+			}
+			real, err := downloadDir(dir)
+			if err != nil {
+				real = dir
+			}
+			dirs[dir] = real
+			return real
+		}
+		target := resolve(folder)
 		for i, copies := range checks {
-			checks[i] = slices.DeleteFunc(slices.Clone(copies), func(c downloadCopy) bool {
+			var valid []downloadCopy
+			for _, c := range copies {
 				info, err := os.Lstat(c.path)
-				return err != nil || !info.Mode().IsRegular() || info.Size() == 0
-			})
+				if err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					c.path = filepath.Join(resolve(filepath.Dir(c.path)), filepath.Base(c.path))
+					valid = append(valid, c)
+				}
+			}
+			checks[i] = valid
 		}
 		a.post(func() {
 			if p.generation != generation || !ensureSignal(&p.open).Get() {
 				return
 			}
 			p.checking = false
+			// 浏览目录也可先返回，不能用检查开始时的旧选择覆盖它。
+			if p.folder == folder {
+				p.folder = target
+			}
 			for i, copies := range checks {
 				if len(copies) > 0 {
 					p.items[i].copies = copies

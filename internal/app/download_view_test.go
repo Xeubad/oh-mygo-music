@@ -18,6 +18,8 @@ import (
 // 清掉下载任务后仍能复用同一录音，较低音质、不同录音和用户取消勾选的曲目分别处理。
 func TestDownloadBatchReusesArchivedRecording(t *testing.T) {
 	dir := t.TempDir()
+	// 历史路径与确认后解析出的目录写法不同时，也应认出同一个文件。
+	t.Chdir(dir)
 	old := downloadHistoryPath
 	downloadHistoryPath = func() string { return filepath.Join(dir, "history.json") }
 	defer func() { downloadHistoryPath = old }()
@@ -26,7 +28,7 @@ func TestDownloadBatchReusesArchivedRecording(t *testing.T) {
 	one, two, three := song("one", "Saved"), song("two", "Upgrade"), song("three", "Other version")
 	for _, tr := range []music.Track{one, two, three} {
 		tr.Source = "fake"
-		d := &downloadTask{track: tr, path: filepath.Join(dir, tr.ID+".flac"), quality: "lossless", actualQuality: "lossless"}
+		d := &downloadTask{track: tr, path: tr.ID + ".flac", quality: "lossless", actualQuality: "lossless"}
 		if tr.ID == "two" {
 			d.actualQuality = "standard"
 		}

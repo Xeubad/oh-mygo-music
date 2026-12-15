@@ -1755,7 +1755,8 @@ func TestDownloadPromptSingleAndBatchDefaultsAndCustomize(t *testing.T) {
 		t.Fatalf("batch must account for all three selected tracks, got %+v", a.downloadPrompt)
 	}
 	clickDownloadUI(t, tt, "Browse…")
-	until(t, ch, func() bool { return sameDownloadPath(a.downloadPrompt.folder, dir2) })
+	// 选目录和核对旧文件分别在后台执行，两者都完成后才能确认。
+	until(t, ch, func() bool { return !a.downloadPrompt.checking && sameDownloadPath(a.downloadPrompt.folder, dir2) })
 	clickSettingRole(t, tt, ui.RolePopUpButton, "Download Quality")
 	clickDownloadUI(t, tt, "Standard")
 	clickDownloadUI(t, tt, "Save folder and quality as default")
