@@ -95,6 +95,8 @@ func TestAlternativesSelectReplacesQueue(t *testing.T) {
 		return []music.Track{{}, unavailable, studio, live}, nil
 	}
 	a.library.src = alternativesFake{src}
+	// 测试直接替换音源，与真实播放器的状态通知保持一致。
+	a.syncPlayer()
 	tt.Frame()
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
 		saveFrame(t, dir, "alternatives-entry.png", tt.Image())

@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/lyrics"
 )
@@ -17,23 +17,27 @@ import (
 type fumeBlock struct {
 	x, y, width, size float32
 }
+
 type fumeType struct {
-	index  int
-	layout *ui.TextLayout
-	ends   []int           // 每个完整字素的 UTF-16 结束位置
-	times  []time.Duration // 对齐原始词时间的印字时刻
+	index         int
+	width, height float32
+	draw          func(*ui.Painter, float32, float32, s.Color)
+	caret         func(int) ui.Rect
+	selection     func(int) []ui.Rect
+	ends          []int           // 每个完整字素的 rune 结束位置
+	times         []time.Duration // 对齐原始词时间的印字时刻
 }
 type fumePage struct {
-	first      *lyrics.Line
-	w, h, zoom float32
-	extent     ui.Rect
-	blocks     []fumeBlock
-	types      [12]fumeType
-	next       int
+	first                 *lyrics.Line
+	w, h, zoom, fontScale float32
+	extent                ui.Rect
+	blocks                []fumeBlock
+	types                 [12]fumeType
+	next                  int
 }
 
-func newFumePage(lines []lyrics.Line, w, h, zoom float32) fumePage {
-	page := fumePage{first: &lines[0], w: w, h: h, zoom: zoom, blocks: make([]fumeBlock, len(lines))}
+func newFumePage(lines []lyrics.Line, w, h, zoom, fontScale float32) fumePage {
+	page := fumePage{first: &lines[0], w: w, h: h, zoom: zoom, fontScale: fontScale, blocks: make([]fumeBlock, len(lines))}
 	// 跳到任意一行前不必顺次量整首的字。每格按保守的中日韩字宽预留纵向空间。
 	gap, col := max(28, w*0.065), max(180, w*0.53)
 	y := gap
@@ -45,7 +49,7 @@ func newFumePage(lines []lyrics.Line, w, h, zoom float32) fumePage {
 		height := float32(0)
 		for j := range count {
 			l := lines[i+j]
-			size := min(68, max(27, w*0.045))
+			size := min(68, max(27, w*0.045)) * fontScale
 			width := col
 			if count == 1 {
 				width = 2*col + gap
@@ -65,16 +69,35 @@ func newFumePage(lines []lyrics.Line, w, h, zoom float32) fumePage {
 
 func (page *fumePage) typeFor(index int, line *lyrics.Line, lang string) *fumeType {
 	for i := range page.types {
-		if page.types[i].layout != nil && page.types[i].index == index {
+		if page.types[i].draw != nil && page.types[i].index == index {
 			return &page.types[i]
 		}
 	}
 	b := page.blocks[index]
 	t := &page.types[page.next]
 	page.next = (page.next + 1) % len(page.types)
-	*t = fumeType{index: index, layout: ui.ShapeText(line.Text, ui.Font{Size: b.size, Weight: 650, Lang: lang}, b.width)}
+	layout := ui.ShapeText(line.Text, s.Of(s.FontSize(b.size), s.FontWeight(650)), b.width)
+	// 只在段落进入缓存时排版。字形沿用逐句语言，光标和选区共用同一份换行结果。
+	glyphs := make([][]ui.Glyph, len(layout.Lines))
+	for i, row := range layout.Lines {
+		glyphs[i] = ui.Shape(string(layout.Runes[row.Start:row.End]), ui.Font{Size: b.size, Weight: 650, Lang: lang})
+	}
+	*t = fumeType{index: index, width: layout.Width, height: layout.Height, draw: func(p *ui.Painter, x, y float32, color s.Color) {
+		for i, row := range layout.Lines {
+			p.Glyphs(glyphs[i], x+row.X, y+row.Baseline, color)
+		}
+	}, caret: func(at int) ui.Rect {
+		x, y, h := layout.Caret(at)
+		return ui.Rect{X: x, Y: y, H: h}
+	}, selection: func(end int) []ui.Rect {
+		var out []ui.Rect
+		for _, r := range layout.Selection(0, end) {
+			out = append(out, ui.Rect(r))
+		}
+		return out
+	}}
 	for at := 0; ; {
-		next := t.layout.NextBoundary(at)
+		next := layout.NextBoundary(at)
 		if next <= at {
 			break
 		}
@@ -100,14 +123,10 @@ func (page *fumePage) typeFor(index int, line *lyrics.Line, lang string) *fumeTy
 		if off < 0 {
 			continue
 		}
-		for _, r := range line.Text[cursor : cursor+off] {
-			units += utf16.RuneLen(r)
-		}
+		units += utf8.RuneCountInString(line.Text[cursor : cursor+off])
 		cursor += off + len(text)
 		from, _ := slices.BinarySearch(t.ends, units+1)
-		for _, r := range text {
-			units += utf16.RuneLen(r)
-		}
+		units += utf8.RuneCountInString(text)
 		to, _ := slices.BinarySearch(t.ends, units+1)
 		for j := from; j < to; j++ {
 			t.times[j] = word.Start + (word.End-word.Start)*time.Duration(j-from)/time.Duration(to-from)
@@ -125,36 +144,37 @@ func (t *fumeType) reading(pos time.Duration) (int, ui.Point) {
 	if n > 0 {
 		end = t.ends[n-1]
 	}
-	caret := t.layout.Caret(end)
+	caret := t.caret(end)
 	x, y := caret.X, caret.Y+caret.H/2
 	if n > 0 && n < len(t.times) {
-		next := t.layout.Caret(t.ends[n])
+		next := t.caret(t.ends[n])
 		k := easeOutCubic(float32((pos - t.times[n-1]).Seconds() / max(0.001, (t.times[n]-t.times[n-1]).Seconds())))
 		x, y = lerp(x, next.X, k), lerp(y, next.Y+next.H/2, k)
 	}
 	return end, ui.Point{X: x, Y: y}
 }
 
-func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Duration, w, h float32, accent ui.Color) {
+func (a *app) fumeStage(lines []lyrics.Line, cur int, pos time.Duration, w, h, fontScale float32, accent s.Color) {
+	c := ui.Current()
 	page := &a.fumePage
-	if page.first != &lines[0] || page.w != w || page.h != h || page.zoom != c.Zoom() {
-		*page = newFumePage(lines, w, h, c.Zoom())
+	if page.first != &lines[0] || page.w != w || page.h != h || page.zoom != c.Zoom() || page.fontScale != fontScale {
+		*page = newFumePage(lines, w, h, c.Zoom(), fontScale)
 	}
 	lang := a.stageDisplay.textLang
 	current := page.typeFor(cur, &lines[cur], lang)
 	end, focus := current.reading(pos)
 	block := page.blocks[cur]
-	if motion := a.stageMotion(c); motion > 0 {
+	if motion := a.stageMotion(); motion > 0 {
 		// 轻柔档让镜头在词与行中心之间缓行，强烈档更紧地贴住印字位置。
-		lineWidth, _ := current.layout.Size()
+		lineWidth := current.width
 		focus.X = lerp(lineWidth/2, focus.X, min(1, motion))
 	}
 	focus.X += block.x
 	focus.Y += block.y
-	motion := a.stageMotion(c)
+	motion := a.stageMotion()
 	scale := 1 + max(0, motion-1)*0.28
 	if motion == 0 {
-		tw, th := current.layout.Size()
+		tw, th := current.width, current.height
 		focus = ui.Point{X: block.x + tw/2, Y: block.y + th/2}
 		scale = min(1, w*0.88/max(1, tw), h*0.72/max(1, th))
 	} else {
@@ -176,7 +196,7 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 			focus.X, focus.Y = lerp(focus.X, page.extent.W/2, k), lerp(focus.Y, page.extent.H/2, k)
 		}
 	}
-	layer := ui.Box(c.Key("fume-page")).Absolute().Top(0).Left(0).Right(0).Bottom(84).Clip().Label(lines[cur].Text).PassThrough()
+	layer := ui.Box().Key("fume-page").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(84), s.Overflow(s.Clip)).Label(lines[cur].Text).PassThrough(true)
 	layer.Draw(func(p *ui.Painter, r ui.Rect) {
 		ox, oy := r.X+r.W/2-focus.X*scale, r.Y+r.H/2-focus.Y*scale
 		top, bottom := (r.Y-oy)/scale, (r.Y+r.H-oy)/scale
@@ -196,7 +216,7 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 				continue
 			}
 			t := page.typeFor(i, &lines[i], lang)
-			p.Transform(ui.Scaling(scale, scale), x, y, func() {
+			p.Transform(ui.Scaling(scale, scale).Around(x, y), func() {
 				paper := float32(0.19)
 				if i < cur {
 					// 唱过的句子先保留浓墨，再随媒体时间淡为纸面上的余痕。
@@ -209,20 +229,20 @@ func (a *app) fumeStage(c *ui.Context, lines []lyrics.Line, cur int, pos time.Du
 				if i == cur && a.stagePalette.ink.bg.A != 0 {
 					body = a.stagePalette.ink.secondary
 				}
-				p.TextLayout(t.layout, x, y, body)
+				t.draw(p, x, y, body)
 				if i != cur {
 					return
 				}
 				if motion == 0 || !lines[i].WordsSource || pos >= lines[i].End {
-					p.TextLayout(t.layout, x, y, accent)
+					t.draw(p, x, y, accent)
 					return
 				}
-				for _, lit := range t.layout.SelectionRects(ui.TextInputRange{Start: 0, End: end}) {
+				for _, lit := range t.selection(end) {
 					lit.X += x
 					lit.Y += y
-					p.Clip(lit, 0, func() { p.TextLayout(t.layout, x, y, accent) })
+					p.Clip(lit, 0, func() { t.draw(p, x, y, accent) })
 				}
-				caret := t.layout.Caret(end)
+				caret := t.caret(end)
 				p.Fill(ui.Rect{X: x + caret.X, Y: y + caret.Y + caret.H*0.88, W: max(3, b.size*0.27), H: max(2, b.size*0.055)}, accent, 1)
 			})
 		}

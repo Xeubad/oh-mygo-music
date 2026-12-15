@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -231,7 +233,7 @@ func TestLikeEpisodeRow(t *testing.T) {
 		t.Fatal("a heart shows with the pointer on no episode")
 	}
 	r, _ := tt.Find(a.shows["5"].episodes[2].Name)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("Like"); err != nil {
 		t.Fatal(err)
@@ -354,7 +356,8 @@ func TestStageFrames(t *testing.T) {
 	for _, s := range stageStyles {
 		name := "stage.png"
 		if s.id != "" {
-			name = "stage-" + s.id + ".png"
+			// 模组 ID 的冒号在 Windows 文件名中无效，渲染仍使用原始 ID。
+			name = "stage-" + strings.ReplaceAll(s.id, ":", "-") + ".png"
 		}
 		stageFrames(t, s.id, filepath.Join(dir, name))
 	}
@@ -376,7 +379,8 @@ func stageFrames(t *testing.T, style, path string) {
 		}},
 		{Start: 30560, End: 37140, Text: "曾经的那些发生过的开心和难过", Translation: "The joy and sorrow that once happened"},
 	}}))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	tt.Advance(time.Second)
@@ -406,7 +410,7 @@ func stageFrames(t *testing.T, style, path string) {
 func coveredSong(a *app) music.Track {
 	tr := song("7", "Northern Lights", "Solveig")
 	tr.Album = music.Album{ID: "8", Name: "Polar Night", ImageURL: "cover:polar"}
-	giveCover(a, tr.Album.ImageURL, coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, tr.Album.ImageURL, coverImage(mygostyle.RGB(40, 90, 170), mygostyle.RGB(220, 120, 160)))
 	return tr
 }
 
@@ -421,7 +425,7 @@ func TestBackdropFrame(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:00.00]Written by Solveig\n[00:15.00]The sky goes green at the edges\n[00:20.00]And everyone stops to look\n[00:25.00]Nobody says a word\n[00:30.00]Nobody needs to",
 		"[00:15.00]天边泛起了绿光\n[00:20.00]所有人都停下来看\n[00:25.00]没有人说话\n[00:30.00]也不需要说话"))
 	a.pl.Seek(2500 * time.Millisecond)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1000, 680)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -465,9 +469,9 @@ func TestSmokeFrames(t *testing.T) {
 		}
 		saveFrame(t, dir, name+".png", strip)
 	}
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	shots("smoke-np", true)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	shots("smoke-bar", false)
 }
 
@@ -486,13 +490,13 @@ func TestPlayerBarWidths(t *testing.T) {
 	var strip *image.RGBA
 	y := 0
 	for i, w := range widths {
-		tt := ui.NewTester(a.view, w, 600)
+		tt := ui.NewTester(a.view, float32(w), 600)
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)
-		bar := image.Rect(int(float32(sidebarWidth)*s), int(float32(600-playerBarHeight)*s), img.Bounds().Dx(), img.Bounds().Dy())
+		bar := image.Rect(0, int(float32(600-playerBarHeight)*s), img.Bounds().Dx(), img.Bounds().Dy())
 		if i == 0 {
-			strip = image.NewRGBA(image.Rect(0, 0, int(float32(1180-sidebarWidth)*s), bar.Dy()*len(widths)))
+			strip = image.NewRGBA(image.Rect(0, 0, int(1180*s), bar.Dy()*len(widths)))
 			draw.Draw(strip, strip.Bounds(), image.NewUniform(color.RGBA{60, 60, 60, 255}), image.Point{}, draw.Src)
 		}
 		draw.Draw(strip, image.Rect(0, y, bar.Dx(), y+bar.Dy()), img, bar.Min, draw.Src)
@@ -511,7 +515,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("7", "迷星叫", "MyGO!!!!!")})
 		a.volume = 0.63
-		tt := ui.NewTester(a.view, 1000, 600)
+		tt := ui.NewTester(a.view, 760, 600)
 		tt.SetDark(dark)
 		tt.Frame()
 		r, ok := tt.Find("Volume")
@@ -521,11 +525,11 @@ func TestVolumePopoverFrames(t *testing.T) {
 		tt.Click("Volume")
 		tt.Advance(time.Second)
 		tt.Frame()
-		if !a.volumeOpen || !tt.HasText("63%") {
-			t.Fatalf("popover not open: %v %q", a.volumeOpen, tt.Texts())
+		if !a.volumeOpen.Peek() || !tt.HasText("63%") {
+			t.Fatalf("popover not open: %v %q", a.volumeOpen.Peek(), tt.Texts())
 		}
 		img := tt.Image()
-		s := float32(img.Bounds().Dx()) / 1000
+		s := float32(img.Bounds().Dx()) / 760
 		cx := int((r.X + r.W/2) * s)
 		crop := image.Rect(cx-int(70*s), int((r.Y-240)*s), cx+int(70*s), int((r.Y+r.H+6)*s))
 		out := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))

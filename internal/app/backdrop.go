@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -114,9 +115,12 @@ type backdropCache struct {
 	before  *ui.Canvas // the song before's, fading out over it
 	fadeAt  time.Time  // when it began to
 	art     *artwork
-	tint    ui.Color
+	tint    mygostyle.Color
 	fog     bool
-	hasBmp  bool      // 当前画布是否显示清晰封面，用于在封面就绪或开关变化后重绘。
+	hasBmp  bool // 当前画布是否已取得封面。
+	reading bool // 普通歌词用局部取色，不能复用律动或封面墙的整张背景。
+	soft    float32
+	shade   float32
 	at      time.Time // when it was painted
 	drift   float64   // the clouds' time, in seconds, which stops on pause
 	speed   float64   // how fast drift goes: 1 playing, 0 paused
@@ -133,13 +137,14 @@ type browseBackdropCache struct {
 }
 
 // browseBackdropView 在主界面底层绘制克制的封面漫射氛围，切歌平滑过渡、静止零动画开销。
-func (a *app) browseBackdropView(c *ui.Context, native bool) {
-	tr := a.pl.Current()
+func (a *app) browseBackdropView() {
+	c := ui.Current()
+	tr := a.ps.track.Get()
 	var art *artwork
 	key := ""
 	if tr != nil && tr.Album.ImageURL != "" {
 		key = tr.Source + "\x00" + tr.ID + "\x00" + tr.Album.ImageURL
-		art = a.art.get(sized(tr.Album.ImageURL, 600), true)
+		art = a.art.watch(sized(tr.Album.ImageURL, 600), true)
 	}
 	bb := &a.browseBackdrop
 	// 仅在已知封面已加载完毕或当前切到无封面曲目时更新目标，加载期间保持上一首氛围防闪烁。
@@ -164,18 +169,9 @@ func (a *app) browseBackdropView(c *ui.Context, native bool) {
 	}
 
 	bg := a.pal.bg
-	dark := a.pal.dark
 	reduce := c.Preferences().ReduceMotion
-	washAlpha := float32(1)
-	if native {
-		// Native vibrancy already supplies the expensive frost; the cached cover
-		// only supplies color, so keep it deliberately light and avoid flattening it.
-		washAlpha = 0.34
-	}
-	ui.Box(c.Key("browse-backdrop")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-		if !native {
-			p.Fill(r, bg, 0)
-		}
+	ui.Box().Key("browse-backdrop").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(r, bg, 0)
 		now := p.Now()
 		alpha := float32(1)
 		if bb.before != nil {
@@ -184,65 +180,35 @@ func (a *app) browseBackdropView(c *ui.Context, native bool) {
 			} else if k := float32(now.Sub(bb.fadeAt)) / float32(backdropFade); k < 1 {
 				k = 1 - (1-k)*(1-k)*(1-k)
 				alpha = k
-				drawBrowseWash(p, r, bb.before, (1-k)*washAlpha, bg, dark, native)
+				drawBrowseWash(p, r, bb.before, 1-k)
 				p.AnimationFrame()
 			} else {
 				bb.before = nil
 			}
 		}
 		if bb.art != nil {
-			drawBrowseWash(p, r, bb.art, alpha*washAlpha, bg, dark, native)
+			drawBrowseWash(p, r, bb.art, alpha)
 		}
 	})
 }
 
-// drawBrowseWash 将模糊封面漫射光晕铺满整个浏览页背景，并叠加与主题一致的柔和保护渐变。
-func drawBrowseWash(p *ui.Painter, r ui.Rect, art *artwork, alpha float32, bg ui.Color, dark, native bool) {
+// 封面色只延伸到顶栏，续播卡片和列表下方保持主题纯色。
+func drawBrowseWash(p *ui.Painter, r ui.Rect, art *artwork, alpha float32) {
 	if art == nil || art.failed || alpha <= 0.004 {
 		return
 	}
-	img := art.backdrop
-	if img == nil {
-		img = art.bmp
-	}
-	if img != nil {
-		p.ImageRegion(img, ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(alpha)})
-	} else {
-		p.Fill(r, art.tint.Mix(bg, 0.45).Alpha(alpha), 0)
-	}
-	if native {
-		// Do not paint an opaque theme wash over the system material: its job is
-		// only to keep the cover's hue visible while macOS keeps the frosted depth.
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: bg.Alpha(0.14 * alpha), At: 0},
-			{Color: bg.Alpha(0.34 * alpha), At: 0.55},
-			{Color: bg.Alpha(0.48 * alpha), At: 1},
-		}}, 0)
-		return
-	}
-	// 浅色主题顶部轻透封面色并迅速融回纯净浅底；深色主题略加深氛围以衬托玻璃面板层次。
-	if dark {
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: bg.Alpha(0.68 * alpha), At: 0},
-			{Color: bg.Alpha(0.84 * alpha), At: 0.42},
-			{Color: bg.Alpha(0.94 * alpha), At: 1},
-		}}, 0)
-		return
-	}
-	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: bg.Alpha(0.74 * alpha), At: 0},
-		{Color: bg.Alpha(0.89 * alpha), At: 0.42},
-		{Color: bg.Alpha(0.96 * alpha), At: 1},
-	}}, 0)
+	r.H = min(r.H, 72)
+	p.FillGradient(r, ui.LinearGradient{Angle: 180, From: art.tint.Alpha(0.08 * alpha), To: art.tint.Alpha(0)}, 0)
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.
-func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur bool) {
+func (a *app) backdrop(art *artwork, tint mygostyle.Color, materialBlur, reading bool) {
+	c := ui.Current()
 	pl := a.pl
 	fog, still := a.settings.Fog, c.Preferences().ReduceMotion
 	coverBackdrop := a.settings.CoverBackdrop
 	style := a.settings.CoverBackdropStyle
-	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		// 默认关闭雾效且已有清晰封面时，使用窗口分辨率画布保留封面细节；仅雾效或回退渐变降采样绘制。
 		gpu := p.Accelerated()
 		hasBmp := !fog && coverBackdrop && art != nil && !art.failed && art.bmp != nil
@@ -257,7 +223,7 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur 
 		div := float32(8)
 		if fog && gpu {
 			div = 2
-		} else if hasBmp {
+		} else if hasBmp && (!reading || soft < 0.7) {
 			div = 1
 		}
 		cw, ch := max(1, int(r.W/div)+1), max(1, int(r.H/div)+1)
@@ -276,18 +242,32 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur 
 		lv, live := pl.Levels()
 		moved := bd.step(now, pl.Playing() && moving, lv, live && moving)
 		due := now.Sub(bd.at) >= backdropFrame-2*time.Millisecond
-		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.hasBmp != hasBmp || moved && due {
+		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.hasBmp != hasBmp ||
+			bd.reading != reading || bd.soft != soft || bd.shade != shade || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
 			bd.art, bd.tint, bd.fog, bd.hasBmp, bd.at = art, tint, fog, hasBmp, now
+			bd.soft, bd.shade, bd.reading = soft, shade, reading
 			bass := bd.level.group(0, 6)
 			bd.canvas.Draw(p, func(cp *ui.Painter) {
 				box := ui.Rect{W: float32(cw), H: float32(ch)}
 				if fog {
 					drawFog(cp, box, tint, float32(bd.drift), bass)
+				} else if reading && hasBmp {
+					// 用封面主色定明暗，再叠缓存的模糊图。歌词侧保留色调，亮封面也不会冲掉白字。
+					top, foot := backdropColors(tint)
+					cp.FillGradient(box, ui.LinearGradient{Angle: 120, From: top, To: foot.Mix(darkPalette.bg, 0.52)}, 0)
+					if art.backdrop != nil {
+						cp.ImageRegion(art.backdrop, ui.Rect{}, coverRect(box, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.38 - soft*0.2)})
+					}
+					if soft < 0.7 {
+						bw, bh := art.bmp.Size()
+						cp.ImageRegion(art.bmp, ui.Rect{}, coverRect(box, float32(bw), float32(bh)), ui.ImageOptions{Tint: white.Alpha(0.36 * (1 - soft/0.7))})
+					}
+					cp.FillGradient(box, ui.LinearGradient{Angle: 165, From: mygostyle.RGBA(0, 0, 0, 0.12*shade), To: mygostyle.RGBA(0, 0, 0, 0.52*shade)}, 0)
 				} else {
-					drawBackdropBase(cp, box, art, tint, hasBmp)
+					drawBackdrop(cp, box, art, tint, hasBmp, soft, shade)
 				}
 			})
 		}
@@ -302,10 +282,6 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur 
 		} else {
 			p.Image(bd.canvas.Bitmap(), r, ui.FillBox)
 		}
-		// 模糊与压暗是可在设置里实时调整的，每帧叠加，不写进缓存画布。
-		if !fog && hasBmp {
-			drawBackdropEffects(p, r, art, soft, shade)
-		}
 		if bd.before != nil {
 			if k := float32(now.Sub(bd.fadeAt)) / float32(backdropFade); k < 1 {
 				// Eased out, as it fades.
@@ -317,7 +293,7 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, materialBlur 
 			}
 		}
 		if moved {
-			p.After(backdropFrame)
+			p.RepaintAfter(backdropFrame)
 		}
 	})
 }
@@ -344,49 +320,43 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]floa
 	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
 }
 
-// drawBackdrop paints the cached base. Adjustable blur and shade are overlaid every frame.
-func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, hasBmp bool, _, _ float32) {
+// drawBackdrop paints the still backdrop in r.
+func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color, hasBmp bool, soft, shade float32) {
 	if hasBmp {
-		drawBackdropBase(p, r, art, tint, true)
+		// 清晰封面满铺底层，同时叠温和压暗梯度保护左侧边缘、顶部胶囊、右侧歌词与底部播控对比度。
+		top, foot := backdropColors(tint)
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{
+			{Color: top, At: 0}, {Color: foot, At: 1},
+		}}, 0)
+		p.Image(art.bmp, r, ui.Cover)
+		if soft > 0 && art.backdrop != nil {
+			p.ImageRegion(art.backdrop, ui.Rect{}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(soft)})
+		}
+		mask := func(alpha float32) mygostyle.Color { return mygostyle.RGBA(8, 9, 13, min(1, alpha*shade)) }
+		p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+			{Color: mask(0.18), At: 0},
+			{Color: mask(0.36), At: 0.42},
+			{Color: mask(0.62), At: 1},
+		}}, 0)
+		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: mask(0.36), At: 0},
+			{Color: mask(0.18), At: 0.25},
+			{Color: mask(0.28), At: 0.62},
+			{Color: mask(0.68), At: 1},
+		}}, 0)
 		return
 	}
-	drawBackdropBase(p, r, art, tint, false)
-}
-
-func drawBackdropBase(p *ui.Painter, r ui.Rect, art *artwork, tint ui.Color, hasBmp bool) {
 	top, foot := backdropColors(tint)
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{
 		{Color: top, At: 0}, {Color: foot, At: 1},
 	}}, 0)
-	if hasBmp && art != nil && art.bmp != nil {
-		p.Image(art.bmp, r, ui.Cover)
-	} else if art != nil && art.backdrop != nil {
+	if art != nil && art.backdrop != nil {
 		// The cover, blurred, as a faint wash of its own colors.
 		p.ImageRegion(art.backdrop, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.1)})
 	}
-	if !hasBmp {
-		p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: ui.RGBA(0, 0, 0, 0), At: 0.55}, {Color: ui.RGBA(0, 0, 0, 0.18), At: 1},
-		}}, 0)
-	}
-}
-
-// drawBackdropEffects reapplies only adjustable effects, avoiding a full-resolution canvas rebuild while a slider moves.
-func drawBackdropEffects(p *ui.Painter, r ui.Rect, art *artwork, soft, shade float32) {
-	if soft > 0 && art != nil && art.backdrop != nil {
-		p.ImageRegion(art.backdrop, ui.Rect{}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(soft)})
-	}
-	mask := func(alpha float32) ui.Color { return ui.RGBA(8, 9, 13, min(1, alpha*shade)) }
-	p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-		{Color: mask(0.18), At: 0},
-		{Color: mask(0.36), At: 0.42},
-		{Color: mask(0.62), At: 1},
-	}}, 0)
+	// Darker toward the foot, under the controls.
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: mask(0.36), At: 0},
-		{Color: mask(0.18), At: 0.25},
-		{Color: mask(0.28), At: 0.62},
-		{Color: mask(0.68), At: 1},
+		{Color: mygostyle.RGBA(0, 0, 0, 0), At: 0.55}, {Color: mygostyle.RGBA(0, 0, 0, 0.18), At: 1},
 	}}, 0)
 }
 
@@ -400,7 +370,7 @@ func coverRect(r ui.Rect, w, h float32) ui.Rect {
 // for a cover of tint: its hue, deep and rich, at the same depth whatever
 // the cover, so that white reads over it.
 // A gray cover stays gray.
-func backdropColors(tint ui.Color) (top, foot ui.Color) {
+func backdropColors(tint mygostyle.Color) (top, foot mygostyle.Color) {
 	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.45), 0.66)
@@ -409,7 +379,7 @@ func backdropColors(tint ui.Color) (top, foot ui.Color) {
 }
 
 // drawFog paints the fog of tint in r at drift seconds, lit by bass.
-func drawFog(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32) {
+func drawFog(p *ui.Painter, r ui.Rect, tint mygostyle.Color, drift, bass float32) {
 	deep, fog := fogColors(tint)
 	fogShader().Draw(p, r, shader.Options{Uniforms: map[string]any{
 		"Time": drift, "Bass": min(bass, 1), "Deep": deep, "Fog": fog,
@@ -419,7 +389,7 @@ func drawFog(p *ui.Painter, r ui.Rect, tint ui.Color, drift, bass float32) {
 // fogColors returns the deep shade behind the fog and the fog's own for a
 // cover of tint: its hue, rich, at the same depths whatever the cover, so
 // that white reads over them. A gray cover stays gray.
-func fogColors(tint ui.Color) (deep, fog ui.Color) {
+func fogColors(tint mygostyle.Color) (deep, fog mygostyle.Color) {
 	h, s, _ := hsv(float64(tint.R)/255, float64(tint.G)/255, float64(tint.B)/255)
 	if s > 0.12 {
 		s = min(max(s*1.3, 0.6), 0.85)
@@ -428,7 +398,7 @@ func fogColors(tint ui.Color) (deep, fog ui.Color) {
 }
 
 // hsvColor is the color of hue h (degrees), saturation s and value v.
-func hsvColor(h, s, v float64) ui.Color {
+func hsvColor(h, s, v float64) mygostyle.Color {
 	c := v * s
 	x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
 	var r, g, b float64
@@ -447,7 +417,7 @@ func hsvColor(h, s, v float64) ui.Color {
 		r, b = c, x
 	}
 	m := v - c
-	return ui.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
+	return mygostyle.RGB(uint8((r+m)*255+0.5), uint8((g+m)*255+0.5), uint8((b+m)*255+0.5))
 }
 
 // backdropOver paints the backdrop again over band, a strip of win, the

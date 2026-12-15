@@ -12,67 +12,6 @@ import (
 	"mygo-music/internal/music"
 )
 
-// A signed-out source keeps a separate Settings entry so the account row never
-// forces a login when the listener only wants to open Settings.
-func TestSignedOutAccountRowKeepsSettingsEntry(t *testing.T) {
-	for _, unknown := range []bool{true, false} {
-		t.Run(map[bool]string{true: "account unknown", false: "signed out"}[unknown], func(t *testing.T) {
-			a := newTestApp()
-			lib := a.library
-			lib.account = nil
-			lib.accountAsked = !unknown
-			tt := ui.NewTester(a.view, 1000, 700)
-			tt.Frame()
-			if !unknown {
-				if _, ok := tt.Find("Sign in to fake"); !ok {
-					t.Fatal("login entry is missing")
-				}
-			}
-			if _, ok := tt.Find("Settings"); !ok {
-				t.Fatal("separate Settings entry is missing")
-			}
-		})
-	}
-}
-
-// Clicking the sidebar Settings entry while signed out does not start
-// login or show the QR dialog.
-func TestSignedOutAccountRowSettingsDoesNotSignIn(t *testing.T) {
-	a := newTestApp()
-	lib := a.library
-	lib.account, lib.accountAsked = nil, true
-	fake(a).signIn = func() (*music.Account, error) { return nil, music.ErrUnsupported }
-	main := ui.NewTester(a.view, 1000, 700)
-	main.Frame()
-	if err := main.Click("Settings"); err != nil {
-		t.Fatal(err)
-	}
-	main.Frame()
-	if a.signIn.open {
-		t.Fatal("Settings click opened the sign-in dialog")
-	}
-}
-
-// The independent Settings button does not replace the sign-in action.
-func TestSignedOutAccountRowLoginEntryStillWorks(t *testing.T) {
-	a := newTestApp()
-	fake(a).signIn = func() (*music.Account, error) { return nil, music.ErrUnsupported }
-	lib := a.library
-	lib.account, lib.accountAsked = nil, true
-	main := ui.NewTester(a.view, 1000, 700)
-	main.Frame()
-	if _, ok := main.Find("Settings"); !ok {
-		t.Fatal("Settings entry disappeared before login")
-	}
-	if err := main.Click("Sign in to fake"); err != nil {
-		t.Fatal(err)
-	}
-	main.Frame()
-	if !a.signIn.open {
-		t.Fatal("login entry did not open the sign-in dialog")
-	}
-}
-
 // Clicking the account row drops its menu, which takes the focus so the
 // arrows walk its items, and Escape or a second click puts it away.
 func TestAccountMenu(t *testing.T) {
@@ -85,8 +24,8 @@ func TestAccountMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.accountOpen || !tt.HasText("Sign Out") {
-		t.Fatalf("menu not open: %v", a.accountOpen)
+	if !a.accountOpen.Peek() || !tt.HasText("Sign Out") {
+		t.Fatalf("menu not open: %v", a.accountOpen.Peek())
 	}
 	if !tt.Focused("Settings…") {
 		t.Fatal("the first item has no focus")
@@ -98,7 +37,7 @@ func TestAccountMenu(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("Escape left the menu open")
 	}
 
@@ -106,8 +45,96 @@ func TestAccountMenu(t *testing.T) {
 	tt.Frame()
 	tt.Click("小明")
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("a second click left the menu open")
+	}
+}
+
+// 启动时账号请求失败、歌单却能加载时，不能误报退出；两处重试入口都应重新查询并恢复账号。
+func TestAccountCheckRetry(t *testing.T) {
+	for _, button := range []string{"Retry", "Recheck account"} {
+		t.Run(button, func(t *testing.T) {
+			a := newTestApp()
+			ch := posts(a)
+			a.accountAsked = false
+			f := fake(a)
+			f.account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+			f.playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "saved", Name: "通勤"}}, nil }
+			tt := pluginsView(a, 760)
+			tt.Frame()
+			runPost(t, ch)
+			settled(tt)
+			if a.signedOut() || !a.accountUnknown() || a.signIn.open.Peek() || a.accountBusy {
+				t.Fatal("failed account lookup was treated as sign-out or retried during rendering")
+			}
+			a.loadMine(a.library)
+			until(t, ch, func() bool { return len(a.saved) == 1 })
+			settled(tt)
+			if a.signedOut() || a.health.failure.operation != "Account" {
+				t.Fatal("playlist success changed the unresolved account state")
+			}
+			if dir := os.Getenv("MM_FRAMES"); dir != "" && button == "Retry" {
+				saveFrame(t, dir, "account-retry.png", tt.Image())
+			}
+			f.account = func() (*music.Account, error) { return &music.Account{ID: "1", Name: "小明"}, nil }
+			if button == "Recheck account" {
+				a.open(route{page: pageHome})
+				settled(tt)
+			}
+			if err := tt.Click(button); err != nil {
+				t.Fatal(err)
+			}
+			until(t, ch, func() bool { return a.account != nil })
+			settled(tt)
+			if a.account.ID != "1" || a.accountUnknown() || !a.health.failure.at.IsZero() || !tt.HasText("小明") {
+				t.Fatal("retry did not restore the account and clear its failure")
+			}
+		})
+	}
+}
+
+// 暂时查不到账号要保留已知身份；插件明确返回空账号后才切换到未登录。
+func TestAccountCheckKeepsKnownListener(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	known := &music.Account{ID: "known"}
+	a.account = known
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	a.loadAccount(a.library)
+	runPost(t, ch)
+	if a.account != known || a.signedOut() || a.signIn.open.Peek() {
+		t.Fatal("lookup failure discarded the known account")
+	}
+	fake(a).account = func() (*music.Account, error) { return nil, nil }
+	a.loadAccount(a.library)
+	runPost(t, ch)
+	if !a.signedOut() || a.account != nil || !a.health.failure.at.IsZero() {
+		t.Fatal("confirmed sign-out was ignored")
+	}
+}
+
+// 插件可能把登录过期报为普通错误，手动登录仍应可用，并清除上次账号查询失败的提示。
+func TestAccountCheckManualSignIn(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.accountAsked = false
+	fake(a).account = func() (*music.Account, error) { return nil, os.ErrDeadlineExceeded }
+	fake(a).signIn = func() (*music.Account, error) { return &music.Account{ID: "new", Name: "小明"}, nil }
+	tt := pluginsView(a, 760)
+	tt.Frame()
+	runPost(t, ch)
+	settled(tt)
+	clickShortcut(t, tt, "Manage fake")
+	if err := tt.Click("Sign in manually"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click("Sign In"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.account != nil })
+	if a.account.ID != "new" || a.accountUnknown() || !a.health.failure.at.IsZero() {
+		t.Fatal("manual sign-in left a stale failure")
 	}
 }
 
@@ -135,8 +162,8 @@ func TestAccountMyPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if want := (route{page: pageBrowse, id: "user:1", src: "fake"}); a.route != want || a.accountOpen {
-		t.Fatalf("route %+v, menu open %v", a.route, a.accountOpen)
+	if want := (route{page: pageBrowse, id: "user:1", src: "fake"}); a.route != want || a.accountOpen.Peek() {
+		t.Fatalf("route %+v, menu open %v", a.route, a.accountOpen.Peek())
 	}
 	if got := wait(t, asked, "the page"); got != "user:1" {
 		t.Fatalf("asked for %q", got)

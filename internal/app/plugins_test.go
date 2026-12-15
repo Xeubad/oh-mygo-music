@@ -6,11 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"mygo-music/internal/music"
 	"mygo-music/internal/plugin"
 )
 
@@ -24,11 +25,16 @@ type communityAsk struct {
 // asked, which a test reads once the answer has been posted.
 func fakeCommunity(t *testing.T, answer func(query string, page int) (*plugin.CommunityPage, error)) *[]communityAsk {
 	t.Helper()
-	var asked []communityAsk
+	var (
+		mu    sync.Mutex
+		asked []communityAsk
+	)
 	was := fetchCommunity
 	t.Cleanup(func() { fetchCommunity = was })
 	fetchCommunity = func(query string, page int) (*plugin.CommunityPage, error) {
+		mu.Lock()
 		asked = append(asked, communityAsk{query, page})
+		mu.Unlock()
 		return answer(query, page)
 	}
 	return &asked
@@ -39,10 +45,10 @@ func listings(list ...plugin.Listing) func(string, int) (*plugin.CommunityPage, 
 	return func(string, int) (*plugin.CommunityPage, error) { return &plugin.CommunityPage{Listings: list}, nil }
 }
 
-// openCommunity clicks Plugins in the sidebar and then the Community tab.
+// 从音源管理的添加页进入社区。
 func openCommunity(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	for _, label := range []string{"Plugins", "Community"} {
+	for _, label := range []string{"Plugins", "Add Source", "Community"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -80,6 +86,7 @@ func TestCommunityInstallsAPlugin(t *testing.T) {
 	if len(*asked) != 0 {
 		t.Error("asked GitHub before the Community tab showed")
 	}
+	clickShortcut(t, tt, "Add Source")
 	if err := tt.Click("Community"); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +105,7 @@ func TestCommunityInstallsAPlugin(t *testing.T) {
 		t.Errorf("left the tab for %+v", a.route)
 	}
 	runPost(t, ch)
-	if !a.installer.open || a.installer.pending == nil || a.installer.pending.Manifest.ID != "radio" {
+	if !a.installer.open.Peek() || a.installer.pending == nil || a.installer.pending.Manifest.ID != "radio" {
 		t.Fatalf("asks about %v", a.installer.pending)
 	}
 	if len(a.allLibs) != libs {
@@ -155,8 +162,7 @@ func TestCommunityRetries(t *testing.T) {
 	settled(tt)
 }
 
-// Installing a plugin from the Community tab shows it on the Installed tab,
-// marked, until the listener leaves the tab.
+// 社区安装成功后进入音源列表并标记新插件，打开详情后清除标记。
 func TestInstallShowsThePlugin(t *testing.T) {
 	fakeCommunity(t, listings(plugin.Listing{Repo: "x/radio", Name: "radio"}))
 	src := t.TempDir()
@@ -185,28 +191,26 @@ func TestInstallShowsThePlugin(t *testing.T) {
 	if a.route != (route{page: pagePlugins, src: "fake"}) {
 		t.Errorf("shows %+v, not the Installed tab", a.route)
 	}
-	if _, ok := tt.Find("Enable Shown"); !ok {
+	if _, ok := tt.Find("Manage Shown"); !ok {
 		t.Errorf("the plugin isn't on the tab: %q", tt.Texts())
 	}
 
-	if err := tt.Click("Community"); err != nil {
-		t.Fatal(err)
+	clickShortcut(t, tt, "Manage Shown")
+	if a.route.id != "source:shown" {
+		t.Fatalf("新安装的插件未进入详情页: %+v", a.route)
 	}
-	tt.Frame()
 	if a.installer.marked != "" {
 		t.Error("still marked after leaving the tab")
 	}
 	settled(tt)
 }
 
-// A plugin installed below the fold scrolls into view, clear of the player bar.
-// Scrolled as little as showed it, it ended at the window's foot, under the bar.
+// 新装插件曾被底部播放栏挡住，安装后应清除筛选并滚到可见位置。
 func TestInstalledScrollsIntoView(t *testing.T) {
 	a := newTestApp()
 	for i := range 10 {
 		s := newFakeSource(fmt.Sprintf("p%d", i))
 		s.info.Name = fmt.Sprintf("P%d", i)
-		s.info.Settings = []music.Setting{{Key: "k", Label: "Key"}, {Key: "r", Label: "Region", Help: fmt.Sprintf("Help %d", i)}}
 		addFake(a, s)
 	}
 	a.enabledChanged()
@@ -215,16 +219,17 @@ func TestInstalledScrollsIntoView(t *testing.T) {
 	const h = 800
 	tt := ui.NewTester(a.view, 1200, h)
 	settled(tt)
+	a.pluginFilter = 2
 	a.showInstalled(last.id)
 	settled(tt)
-	head, ok1 := tt.Find("Enable " + last.name())
-	foot, ok2 := tt.Find("Help 9")
+	head, ok1 := tt.Find(last.name())
+	foot, ok2 := tt.Find("Manage " + last.name())
 	if !ok1 || !ok2 {
 		t.Fatalf("the card isn't there: %q", tt.Texts())
 	}
-	top := float32(topBarHeight)
+	top := float32(buttonsHeight + 10)
 	if head.Y < top || foot.Y+foot.H > h-playerBarHeight {
-		t.Errorf("the card runs from %v to %v, outside %v to %v", head.Y, foot.Y+foot.H, top, h-playerBarHeight)
+		t.Errorf("the row runs from %v to %v, outside %v to %v", head.Y, foot.Y+foot.H, top, h-playerBarHeight)
 	}
 }
 
@@ -258,9 +263,17 @@ func TestCommunityPages(t *testing.T) {
 // letter; emptied, the list is of all the plugins again. An answer to a search
 // that another took the place of is dropped, as it was asked for first.
 func TestCommunitySearch(t *testing.T) {
+	cleared := make(chan struct{}, 1)
+	releaseClear := make(chan struct{})
+	emptyCount := 0
 	asked := fakeCommunity(t, func(q string, _ int) (*plugin.CommunityPage, error) {
 		switch q {
 		case "":
+			emptyCount++
+			if emptyCount == 2 {
+				cleared <- struct{}{}
+				<-releaseClear
+			}
 			return &plugin.CommunityPage{Listings: []plugin.Listing{{Repo: "x/a", Name: "a"}, {Repo: "x/b", Name: "b"}}}, nil
 		case "radio":
 			return &plugin.CommunityPage{Listings: []plugin.Listing{{Repo: "x/radio", Name: "radio"}}}, nil
@@ -299,10 +312,12 @@ func TestCommunitySearch(t *testing.T) {
 	if err := tt.Click("Clear Search"); err != nil {
 		t.Fatal(err)
 	}
+	wait(t, cleared, "cleared search")
 	tt.Frame()
 	tt.Type("zzz")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
+	close(releaseClear)
 	runPost(t, ch)
 	runPost(t, ch)
 	settled(tt)
@@ -324,7 +339,7 @@ func TestCommunityFrame(t *testing.T) {
 		{Repo: "x/radio", Name: "radio", Owner: "x", Avatar: "cover:1", Description: "Thousands of internet radio stations.", Stars: 42},
 		{Repo: "y/podcasts", Name: "podcasts", Owner: "y", Avatar: "cover:2", Stars: 3},
 	}
-	for i, c := range [][2]ui.Color{{ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)}, {ui.RGB(30, 140, 100), ui.RGB(230, 200, 90)}, {ui.RGB(120, 60, 160), ui.RGB(240, 150, 80)}} {
+	for i, c := range [][2]style.Color{{style.RGB(40, 90, 170), style.RGB(220, 120, 160)}, {style.RGB(30, 140, 100), style.RGB(230, 200, 90)}, {style.RGB(120, 60, 160), style.RGB(240, 150, 80)}} {
 		a.art.art[sized(fmt.Sprintf("cover:%d", i), 108)] = &artwork{bmp: ui.NewBitmap(coverImage(c[0], c[1]))}
 	}
 	a.community.paged.loaded = true

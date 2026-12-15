@@ -30,7 +30,7 @@ func TestToneDrawerSavesVoice(t *testing.T) {
 		return nil
 	}
 	a.pl.Cue([]music.Track{song("2", "二")})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -67,7 +67,7 @@ func TestToneDrawerRemembersEachShow(t *testing.T) {
 		return nil
 	}
 	a.pl.Cue([]music.Track{{ID: "5-1", Name: "第一期", ShowID: "5", Duration: 600000}})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -98,7 +98,7 @@ func TestVoiceButtonShowsCurrentTone(t *testing.T) {
 		},
 	}}
 	a.pl.Cue([]music.Track{song("2", "二")})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()

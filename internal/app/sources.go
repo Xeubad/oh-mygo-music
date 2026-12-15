@@ -5,6 +5,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
@@ -37,7 +39,7 @@ var capabilities = []string{
 	"shows", "show", "subscribeShow",
 	"stations", "stationNext", "similar",
 	"comments", "likeComment", "postComment",
-	"lyrics", "stream", "aggregate",
+	"lyrics", "stream",
 }
 
 func probeCaps(src music.Source) map[string]bool {
@@ -54,14 +56,17 @@ func probeCaps(src music.Source) map[string]bool {
 // so an answer that comes after the listener switched to another source lands
 // where it belongs, and shows when they come back.
 type library struct {
+	localRecords, savedRecords recordView
+
 	id      string
 	src     music.Source
 	caps    map[string]bool // what it can do
 	started bool            // what it lists was asked for
 
-	account      *music.Account
-	accountBusy  bool // it's being asked who's signed in
-	accountAsked bool // it has said who's signed in, or failed to
+	account       *music.Account
+	accountBusy   bool // it's being asked who's signed in
+	accountAsked  bool // it has said who's signed in, or failed to
+	accountFailed bool // 查询出错时保留原账号，不能靠其他请求覆盖的诊断记录推断登录状态。
 	// needsSignIn and needsSetup say the source answered ErrSignIn or
 	// ErrSetup, and asked says the listener was already taken there once.
 	needsSignIn, needsSetup bool
@@ -69,6 +74,7 @@ type library struct {
 	// setupReason is what the source said it needs setting up for, if it did.
 	setupReason string
 	health      sourceHealth
+	cardRev     *ui.Signal[int] // 权限或能力展开状态只刷新当前插件卡片。
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
@@ -107,6 +113,13 @@ type library struct {
 	searched  route  // the search last shown, which the sidebar goes back to
 	pageEpoch uint64 // 页面请求独立换代；停用不能丢弃正在结算的收藏写入。
 
+	// 切换音源和历史返回时，侧栏位置、折叠状态及搜索内容跟各自的浏览页一起恢复。
+	navScroll                     *ui.ScrollState
+	mineCollapsed, savedCollapsed bool
+	query                         string
+	lastSearchAll                 bool
+	hot                           hotSearchState
+
 	subscribed     []music.Show
 	subscribedOnce bool // what the listener subscribes to was asked
 	subscribedBusy bool
@@ -122,7 +135,7 @@ type library struct {
 }
 
 func newLibrary(src music.Source) *library {
-	lib := &library{id: src.Info().ID, src: src, caps: probeCaps(src)}
+	lib := &library{id: src.Info().ID, src: src, caps: probeCaps(src), navScroll: ui.NewScrollState()}
 	lib.forget()
 	return lib
 }
@@ -153,6 +166,7 @@ func (l *library) forgetPages() {
 	l.browses = map[string]*browseData{}
 	l.homePagers = map[int]*pagerState{}
 	l.searches = map[route]*searchData{}
+	l.hot = hotSearchState{}
 	l.likedList, l.likedPaged, l.likedAt = nil, paged{}, time.Time{}
 	l.likedFresh = false
 	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
@@ -164,7 +178,9 @@ func (l *library) forgetPages() {
 func (l *library) can(what string) bool { return l != nil && l.caps[what] }
 
 // accountUnknown reports whether the source is yet to say who's signed in.
-func (l *library) accountUnknown() bool { return l.can("account") && !l.accountAsked }
+func (l *library) accountUnknown() bool {
+	return l.can("account") && !l.needsSignIn && (!l.accountAsked || l.accountFailed && l.account == nil)
+}
 
 // signedOut reports whether the source wants a listener and has none, which it
 // isn't known to until it said so.
@@ -209,6 +225,7 @@ func (a *app) trackLib(tr *music.Track) *library {
 func (a *app) boot() {
 	a.keepCheckingPlugins()
 	a.startLibrary(a.library)
+	a.loadListeningHistory()
 	// 上次开着「切歌时重排」就接着用；恢复的队列会在手动切歌时重排待播。
 	a.pl.SetReshuffleOnSwitch(a.settings.WallReshuffle)
 	a.restoreSession()
@@ -233,11 +250,14 @@ func (a *app) activate(lib *library) {
 	if lib == a.library {
 		return
 	}
+	// 磁盘只记当前音源的搜索范围，切回旧页时恢复它在本次会话里的选择。
+	a.lastSearchAll = a.settings.SearchAll
+	a.settings.SearchAll = lib.lastSearchAll
 	a.library = lib
 	a.settings.Source = lib.id
 	a.settings.save()
 	a.dismissSuggestions()
-	a.accountOpen = false
+	a.accountOpen.Set(false)
 	a.startLibrary(lib)
 }
 
@@ -249,16 +269,13 @@ func (a *app) switchSource(id string) {
 }
 
 // leaveSource makes the first source on the active one, as the one active was
-// turned off or removed. The pages that manage sources stay open; elsewhere,
-// the new source's Home shows.
+// turned off or removed: on the Plugins page, where that's done, the page stays,
+// now of that source; elsewhere, its Home shows.
 func (a *app) leaveSource() {
 	next := a.libs[0]
-	if a.nowPlaying || (a.route.page != pagePlugins && a.route.page != pageSettings) {
+	if a.route.page != pagePlugins || a.nowPlaying.Get() {
 		a.switchSource(next.id)
 		return
-	}
-	if a.route.page == pageSettings {
-		a.leaveSettings()
 	}
 	a.activate(next)
 	// Still the page it was, scrolled as it was.
@@ -298,7 +315,7 @@ func (a *app) problem(lib *library, err error, msg string, operations ...string)
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
 		if !lib.askedSetup {
 			lib.askedSetup = true
-			a.openPlugins()
+			a.openPluginDetails(lib)
 		}
 		if lib.setupReason != "" {
 			return lib.setupReason
@@ -321,7 +338,7 @@ func (a *app) actionFailed(lib *library, err error, msg string, operations ...st
 		a.promptSignIn(lib)
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
-		a.openPlugins()
+		a.openPluginDetails(lib)
 	default:
 		a.toast = msg
 	}

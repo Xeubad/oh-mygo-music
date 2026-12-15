@@ -28,7 +28,7 @@ func TestListeningExploreReflowAndContinuation(t *testing.T) {
 	settled(tt)
 	visible("场景 09", 1200, 800)
 	visible("薛之谦", 1200, 800)
-	tt.SetSize(1600, 1200)
+	tt.Resize(1600, 1200)
 	settled(tt)
 	upper := visible("胡彦斌", 1600, 1200)
 	lower := visible("梁博", 1600, 1200)
@@ -46,7 +46,7 @@ func TestListeningExploreReflowAndContinuation(t *testing.T) {
 		t.Fatal("翻页或缩放启动了播放")
 	}
 	// 切回小窗口，续批所在页必须落在新列边界，不能半张卡停在左侧。
-	tt.SetSize(1200, 800)
+	tt.Resize(1200, 800)
 	settled(tt)
 	visible("续批 01", 1200, 800)
 }

@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 )
 
 const (
-	douyinUploadURL = "https://creator.douyin.com/creator-micro/content/upload"
+	DouyinTitleLimit  = 30
+	douyinUploadURL   = "https://creator.douyin.com/creator-micro/content/upload"
+	douyinTitle       = `input[placeholder^="填写作品标题"]`
+	douyinDescription = `div.zone-container.editor-kit-container.editor`
 	// 发布成功后抖音停在这里，作品按最新发布排在最前。
 	DouyinManageURL = "https://creator.douyin.com/creator-micro/content/manage"
 )
@@ -26,82 +30,76 @@ type Post struct {
 	// Description 是作品描述；标签按抖音的写法接在后面成为 #话题。
 	Description string
 	// Tags 是预设里拆好的标签，投稿时写成 #标签 拼进描述。
-	Tags []string
+	Tags     []string
+	Progress Progress
+}
+
+// 抖音输入框按 JavaScript 的 string.length 截断，一个补充平面字符占两个 UTF-16 单元。
+func DouyinTitleLength(title string) int {
+	return len(utf16.Encode([]rune(title)))
 }
 
 // PublishDouyin 在给定窗口里把视频发到抖音：塞文件、进编辑页、填标题、点发布。
 // 窗口可以隐藏，全程不抢焦点；调用方负责在没登录时把窗口交给听众扫码。
 func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post) error {
-	w.Page().LoadURL(douyinUploadURL)
+	if DouyinTitleLength(post.Title) > DouyinTitleLimit {
+		return FormDouyinTitleLimit
+	}
+	if err := post.Progress.advance(ctx, Checking); err != nil {
+		return err
+	}
+	if err := w.Page().LoadURL(douyinUploadURL); err != nil {
+		return err
+	}
 	if err := waitDouyinUploadPage(ctx, w); err != nil {
 		return err
 	}
 
-	done := make(chan error, 1)
-	if err := w.SetFileInputFiles("input[type=file]", []string{video}, func(err error) { done <- err }); err != nil {
+	if err := post.Progress.advance(ctx, Transferring); err != nil {
 		return err
 	}
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("upload: handing the video to douyin: %w", err)
-		}
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := handoffFile(ctx, w, w.SetFileInputFiles, "input[type=file]", video); err != nil {
+		return fmt.Errorf("upload: handing the video to douyin: %w", err)
 	}
 
 	// 编辑页出现才算真的收下了文件；之后页面还会上传一阵。
-	if err := waitJS(ctx, w, `document.querySelector('input[placeholder^="填写作品标题"]') !== null`, 3*time.Minute); err != nil {
+	if err := waitJS(ctx, w, guardedPageJS(`!!field(`+jsString(douyinTitle)+`)`), 3*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin editor: %w", err)
 	}
-	// 上传完会弹「视频预览功能」气泡，不关掉会挡住后面的点击。
-	_, _ = w.Page().Eval(`(() => {
-		const tip = [...document.querySelectorAll('button')].find(b => (b.innerText || '').trim() === '我知道了');
-		if (tip) tip.click();
-		return true;
-	})()`)
+	if err := post.Progress.advance(ctx, Editing); err != nil {
+		return err
+	}
 
 	if post.Title != "" {
-		// React 的受控输入只认原生 setter 再派发 input，直接改 value 不会同步。
-		if _, err := w.Page().Eval(fmt.Sprintf(`(() => {
-			const el = document.querySelector('input[placeholder^="填写作品标题"]');
-			if (!el) return false;
-			const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-			setter.call(el, %q);
-			el.dispatchEvent(new Event('input', { bubbles: true }));
-			return true;
-		})()`, post.Title)); err != nil {
+		if err := fillPostField(ctx, w, douyinTitle, post.Title); err != nil {
 			return fmt.Errorf("upload: douyin title: %w", err)
 		}
 	}
-
 	if text := douyinDescriptionText(post); text != "" {
-		// 描述框是自绘富文本，认不出就记日志继续，不因此让整次投稿失败。
-		if err := setDouyinDescription(w, text); err != nil {
-			log.Printf("upload: douyin description: %v", err)
+		if err := fillPostField(ctx, w, douyinDescription, text); err != nil {
+			return fmt.Errorf("upload: douyin description: %w", err)
 		}
 	}
-
-	// 真实上传没完成时按钮是禁用的，等到能点再点。
-	if err := waitJS(ctx, w, `(() => {
-		const btn = [...document.querySelectorAll('button')].find(b => (b.innerText || '').trim() === '发布');
-		if (!btn || btn.disabled) return false;
-		btn.click();
-		return true;
-	})()`, 10*time.Minute); err != nil {
+	if err := post.Progress.advance(ctx, Waiting); err != nil {
+		return err
+	}
+	if err := waitJS(ctx, w, douyinButtonJS(post, false), 10*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin publish button: %w", err)
 	}
-	// 点发布后页面立刻跳到作品管理，视频还在后台传；窗口一关这次上传就作废，
-	// 所以要等进度走完、作品真的出现在列表里才算发布成功。
-	// 编辑页的描述会同步标题，只看标题会误判成成功；必须同时站在作品管理页上。
-	confirmed := `location.href.includes('/content/manage') && document.body.innerText.includes('发布成功')`
-	if post.Title != "" {
-		confirmed = fmt.Sprintf(`location.href.includes('/content/manage') && !document.body.innerText.includes('作品上传中') && document.body.innerText.includes(%q)`, post.Title)
-	}
-	if err := waitJS(ctx, w, confirmed, 15*time.Minute); err != nil {
-		return fmt.Errorf("upload: douyin did not confirm the publish: %w (%s)", err, douyinSnapshot(w))
-	}
-	return nil
+	// 预览提示在上传后才出现，只关闭这条提示，之后还要重新核对表单。
+	_, _ = w.Page().EvalContext(ctx, guardedPageJS(`(() => {
+		if (location.origin !== 'https://creator.douyin.com') return false;
+		const tips = [...document.querySelectorAll('button')].filter(b => visible(b) && b.innerText.trim() === '我知道了' &&
+			b.parentElement?.parentElement?.innerText.includes('视频预览功能'));
+		if (tips.length === 1) tips[0].click();
+		return true;
+	})()`))
+	since := time.Now()
+	return submitOnce(ctx, post.Progress, func() error {
+		return clickSubmit(ctx, w, douyinButtonJS(post, true))
+	}, func() error {
+		return waitPublished(ctx, w, DouyinManageURL, douyinRecordTitles(post), since, 15*time.Minute)
+	})
 }
 
 // douyinDescriptionText 把描述和标签拼成抖音的写法：描述在前，标签是 #话题。
@@ -109,7 +107,8 @@ func douyinDescriptionText(post Post) string {
 	text := strings.TrimSpace(post.Description)
 	for _, tag := range post.Tags {
 		tag = strings.TrimSpace(tag)
-		if tag == "" || strings.Contains(text, "#"+tag) {
+		// 已有 #音乐可视化 时仍要保留独立的 #音乐。
+		if tag == "" || slices.Contains(strings.Fields(text), "#"+tag) {
 			continue
 		}
 		text = strings.TrimSpace(text + " #" + tag)
@@ -117,101 +116,48 @@ func douyinDescriptionText(post Post) string {
 	return text
 }
 
-// setDouyinDescription 填作品描述。编辑器的初始文案是标题，先全选再输入替换。
-func setDouyinDescription(w *mygo.Window, text string) error {
-	v, err := w.Page().Eval(fmt.Sprintf(`(() => {
-		const el = document.querySelector('div.zone-container.editor-kit-container.editor') ||
-			[...document.querySelectorAll('div[contenteditable="true"]')].find(d => d.offsetHeight > 40);
-		if (!el) return false;
-		el.focus();
-		const sel = window.getSelection();
-		const range = document.createRange();
-		range.selectNodeContents(el);
-		sel.removeAllRanges();
-		sel.addRange(range);
-		if (!document.execCommand('insertText', false, %q)) {
-			el.textContent = %q;
-			el.dispatchEvent(new Event('input', { bubbles: true }));
-		}
+// 创作中心可能只显示标题，也可能把标题、简介和话题合为一行。只核对完整文案，避免前缀相同的作品串稿。
+func douyinRecordTitles(post Post) []string {
+	titles := []string{post.Title}
+	if text := douyinDescriptionText(post); post.Title != "" && text != "" {
+		titles = append(titles, strings.Join(strings.Fields(post.Title+" "+text), " "))
+	}
+	return titles
+}
+
+// 等待和点击时都检查标题及带话题的完整描述，避免重绘后提交默认值。
+func douyinButtonJS(post Post, click bool) string {
+	return guardedPageJS(fmt.Sprintf(`(() => {
+		if (location.origin !== 'https://creator.douyin.com') return false;
+		const shown = selector => [...document.querySelectorAll(selector)].filter(visible);
+		if (shown('[class*="progress-sub"]').some(el => el.innerText.includes('上传失败'))) return 'rejected';
+		// 「选择封面」在传输前就有。预览区拿到视频 ID 后才显示重新上传或更换视频。
+		if (shown('[class*="uploading-container"], [class^="encoding-"]').length) return false;
+		const actions = shown('[class*="preview-button"], [class*="source-change-text"]');
+		if (!actions.some(el => /^(重新上传|更换视频)$/.test(el.innerText.trim()))) return false;
+		const buttons = shown('button').filter(b => b.innerText.trim() === '发布');
+		if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
+		const title = field(%s), expected = %s;
+		if (!title || (expected && title.value !== expected)) return 'title';
+		const description = checkDescription(%s, %s);
+		if (description !== true) return description;
+		if (%t) buttons[0].click();
 		return true;
-	})()`, text, text))
-	if err != nil {
-		return err
-	}
-	if v != true {
-		return errors.New("the description box was not found")
-	}
-	return nil
+	})()`, jsString(douyinTitle), jsString(post.Title), jsString(douyinDescription), jsString(douyinDescriptionText(post)), click))
 }
 
-// douyinSnapshot 抓一小段页面状态，失败时放进错误里，免得只看到超时。
-func douyinSnapshot(w *mygo.Window) string {
-	v, err := w.Page().Eval(`JSON.stringify({href: location.href, body: (document.body.innerText || '').slice(0, 400)})`)
-	if err != nil {
-		return ""
-	}
-	s, _ := v.(string)
-	return s
-}
-
-// DouyinSignedIn 判断窗口是否还带着抖音登录态：加载上传页，看它停在登录卡片还是上传区。
+// DouyinSignedIn 和投稿共用登录判据，加载失败不能当作已退出登录。
 func DouyinSignedIn(ctx context.Context, w *mygo.Window) (bool, error) {
-	w.Page().LoadURL(douyinUploadURL)
-	deadline := time.Now().Add(time.Minute)
-	for {
-		v, err := w.Page().Eval(`document.querySelector('input[type=file]') !== null`)
-		if err == nil && v == true {
-			return true, nil
-		}
-		if v, err := w.Page().Eval(`document.querySelector('input[placeholder="请输入手机号"]') !== null`); err == nil && v == true {
-			return false, nil
-		}
-		if time.Now().After(deadline) {
-			return false, fmt.Errorf("upload: douyin page did not settle: %w", ctx.Err())
-		}
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
+	if err := w.Page().LoadURL(douyinUploadURL); err != nil {
+		return false, err
 	}
+	err := waitDouyinUploadPage(ctx, w)
+	if errors.Is(err, ErrSignInRequired) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
-// waitDouyinUploadPage 等上传页就绪；停在登录卡片上时返回 ErrSignInRequired。
 func waitDouyinUploadPage(ctx context.Context, w *mygo.Window) error {
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		if v, err := w.Page().Eval(`document.querySelector('input[type=file]') !== null`); err == nil && v == true {
-			return nil
-		}
-		if v, err := w.Page().Eval(`document.querySelector('input[placeholder="请输入手机号"]') !== null`); err == nil && v == true {
-			return ErrSignInRequired
-		}
-		if time.Now().After(deadline) {
-			return errors.New("upload: douyin upload page did not load")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-}
-
-// waitJS 反复求值一句页面脚本，直到它为真或超时。
-func waitJS(ctx context.Context, w *mygo.Window, expr string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for {
-		if v, err := w.Page().Eval(expr); err == nil && v == true {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("upload: condition did not hold within %s", timeout)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
+	return waitJS(ctx, w, guardedPageJS(`location.origin === 'https://creator.douyin.com' && !!document.querySelector('input[type=file]')`), 2*time.Minute)
 }

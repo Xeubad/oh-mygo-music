@@ -11,15 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
-	"mygo-music/internal/player"
 	"mygo-music/internal/plugin"
 )
 
 // 播放详情把插件、实际平台与音质分开说：本地文件能确认，平台和音质没有就明确标未确认。
 func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	tr := song("one", "A local song")
 	tr.Source = "fake"
@@ -29,7 +27,7 @@ func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.pl.SetStream(&music.Stream{URL: music.FileURL(path), Type: "mp3"})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 960, 700)
 	settled(tt)
 	if err := tt.Click("Playback details"); err != nil {
@@ -47,8 +45,7 @@ func TestPlaybackDetailsSeparateSourcePlatformAndQuality(t *testing.T) {
 func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	defer func() { a.pl.RemoveQueued(a.pl.QueueEntryID(0)) }()
 	requested := make(chan string, 4)
 	complete := make(chan struct{})
@@ -67,12 +64,13 @@ func TestPlaybackDetailsCopyAndRetry(t *testing.T) {
 	defer func() { copyText = old }()
 	track := song("retry", "Retry song")
 	track.Source = "fake"
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		if ui.Button(c.Key("test-song"), "Play test song").Clicked() {
+		ui.Button("Play test song").Key("test-song").OnClick(func() {
 			a.pl.PlayQueue([]music.Track{track}, 0)
-		}
-		a.playerBar(c.Key("bar"))
+		})
+		ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
 	}, 920, 360)
 	click := func(label string) {
 		t.Helper()
@@ -115,7 +113,7 @@ func TestDisabledSourceShowsCapabilitiesWithoutProbing(t *testing.T) {
 	src.caps = map[string]bool{"search": true, "account": true}
 	src.account = func() (*music.Account, error) { t.Error("opened a disabled source account"); return nil, nil }
 	lib := newLibrary(src)
-	tt := ui.NewTester(func(c *ui.Context) { a.pluginCard(c, lib, paletteFor(c.Theme())) }, 640, 520)
+	tt := ui.NewTester(func() { c := ui.Current(); a.pluginCard(lib, paletteFor(c.Theme())) }, 640, 520)
 	tt.Frame()
 	if err := tt.Click("Source capabilities"); err != nil {
 		t.Fatal(err)
@@ -134,7 +132,7 @@ func TestDisabledSourceShowsUnknownAccountState(t *testing.T) {
 	src := newFakeSource("Disabled example")
 	src.caps = map[string]bool{"account": true}
 	lib := newLibrary(src)
-	tt := ui.NewTester(func(c *ui.Context) { a.pluginCard(c, lib, paletteFor(c.Theme())) }, 640, 520)
+	tt := ui.NewTester(func() { c := ui.Current(); a.pluginCard(lib, paletteFor(c.Theme())) }, 640, 520)
 	tt.Frame()
 	if _, ok := tt.Find("Account status not checked"); !ok {
 		t.Fatal("disabled source did not show its unknown account state")
@@ -166,11 +164,12 @@ func TestSourceSettingsModePermissionsAndHealthSummary(t *testing.T) {
 	onLib := addFake(a, guardedOn)
 	onLib.needsSignIn = true
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.pluginCard(c.Key("remote"), remoteLib, a.pal)
-		a.pluginCard(c.Key("on"), onLib, a.pal)
-		a.pluginCard(c.Key("disabled"), disabledLib, a.pal)
+		a.pluginCard(remoteLib, a.pal)
+		a.pluginCard(onLib, a.pal)
+		a.pluginCard(disabledLib, a.pal)
 	}, 720, 960)
 	tt.Frame()
 
@@ -192,16 +191,21 @@ func TestSourceSettingsModePermissionsAndHealthSummary(t *testing.T) {
 	if err := tt.Click("Allow Programs"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return guardedOn.Granted() })
+	// 插件先改权限，再把结果发回界面。只等 Granted 会漏掉主线程回调。
+	runPost(t, ch)
 	tt.Frame()
-	if _, ok := tt.Find("Programs allowed"); !ok {
+	if _, ok := tt.Find("Programs allowed"); !ok || !guardedOn.Granted() {
 		t.Fatal("granting programs did not update status summary")
 	}
 	if err := tt.Click("Stop Allowing"); err != nil {
 		t.Fatal(err)
 	}
-	until(t, ch, func() bool { return !guardedOn.Granted() })
-	tt.Frame()
+	// 停用卡片也有「允许」按钮，等本卡片独有的「不再允许」消失，确保撤销回调已执行。
+	until(t, ch, func() bool {
+		tt.Frame()
+		_, canRevoke := tt.Find("Stop Allowing")
+		return !canRevoke && !guardedOn.Granted()
+	})
 	if _, ok := tt.Find("Program permission needed"); !ok {
 		t.Fatal("revoking programs did not restore permission-needed summary")
 	}
@@ -232,7 +236,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			wantCategory: "category=sign-in",
 			clickAction:  "Sign In",
 			checkAfter: func(t *testing.T, a *app, lib *library) {
-				if !a.signIn.open || a.signIn.lib != lib {
+				if !ensureSignal(&a.signIn.open).Peek() || a.signIn.lib != lib {
 					t.Fatalf("did not open sign-in dialog for %s", lib.id)
 				}
 			},
@@ -253,8 +257,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTestApp()
 			ch := posts(a)
-			a.pl = player.New(a.post)
-			a.pl.Source = a.sourceByID
+			usePostedPlayer(a)
 			a.pl.Failed = a.sourceFailed
 			t.Cleanup(func() {
 				a.pl.RemoveQueued(a.pl.QueueEntryID(0))
@@ -274,15 +277,17 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			first.Source, second.Source = "fake", "fake"
 			a.library.home = &music.Browse{Sections: []music.Section{{Title: "Browse", Tracks: []music.Track{second}}}}
 			tt := ui.NewTester(a.view, 1080, 760)
-			a.nowPlaying = true
+			a.nowPlaying.Set(true)
 			if tc.keepSingleItem {
 				a.pl.PlayQueue([]music.Track{first, second}, 0)
 			} else {
 				a.pl.PlayTrack([]music.Track{first, second}, 0)
 			}
+			// 先在查找音源期间挂载播放页，曾有失败回调抵达后界面仍停在加载中的问题。
+			settled(tt)
 			until(t, ch, func() bool { return a.pl.Err() != "" })
 			settled(tt)
-			if tc.name == "sign-in" && a.signIn.open {
+			if tc.name == "sign-in" && ensureSignal(&a.signIn.open).Peek() {
 				// 首次失败弹出的登录框关闭后，持久播放详情里仍可再次打开登录入口。
 				if err := tt.Click("Cancel"); err != nil {
 					t.Fatal(err)
@@ -293,7 +298,7 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			if _, ok := tt.Find(secret); ok {
 				t.Fatal("raw plugin error leaked into UI")
 			}
-			if _, ok := tt.Find(tc.wantTitle); !ok {
+			if _, ok := tt.Find(tc.wantTitle); !ok || tt.HasText(T("Finding source…")) {
 				t.Fatalf("missing failure summary %q in %q", tc.wantTitle, tt.Texts())
 			}
 			if tc.keepSingleItem && a.pl.Current().ID != "first" {
@@ -327,10 +332,15 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			// 切歌后旧错误与旧重试代次必须失效。
 			staleAttempt := a.pl.Feedback().Attempt
 			a.pl.Next()
-			tt.Frame()
+			// 一帧不能保证后台已请求下一首。等新错误返回，避免加载状态掩盖失效重试。
+			until(t, ch, func() bool { return a.pl.Err() != "" })
+			nextAttempt := a.pl.Feedback().Attempt
+			if nextAttempt == staleAttempt || a.pl.Current().ID != second.ID {
+				t.Fatal("next did not start a new attempt for the second song")
+			}
 			a.pl.RetryCurrent(staleAttempt)
-			if got := requests.Load(); got != 2 {
-				t.Fatalf("expected 2 requests (first + next), got %d after stale retry", got)
+			if got := requests.Load(); got != 2 || a.pl.Feedback().Attempt != nextAttempt {
+				t.Fatalf("stale retry changed the second attempt: %d requests, attempt %d, want 2 and %d", got, a.pl.Feedback().Attempt, nextAttempt)
 			}
 		})
 	}
@@ -339,13 +349,11 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 // 成功播放后播放页展示实际来源与可确认音质，音质未知时明确标为未知。
 func TestNowPlayingShowsActualSourceAndUnknownQuality(t *testing.T) {
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
 	a.settings.Quality = "lossless"
 	tr := song("one", "Track One")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 
 	var copied string
 	oldCopy := copyText
@@ -396,8 +404,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 		a := newTestApp()
 		addFake(a, newFakeSource("other"))
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrUnavailable
 		}
@@ -420,8 +427,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 	t.Run("sign-out", func(t *testing.T) {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		a.account = &music.Account{ID: "u1", Name: "Listener"}
 		a.accountAsked = true
 		fake(a).account = func() (*music.Account, error) { return nil, nil }
@@ -449,8 +455,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 	t.Run("remove-queue-item", func(t *testing.T) {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrUnavailable
 		}
@@ -475,8 +480,7 @@ func TestSourceInvalidationClearsPlaybackFeedbackAndActions(t *testing.T) {
 func TestPlaybackDetailsKeyboardNavigation(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	fake(a).stream = func(_, _ string) (*music.Stream, error) {
 		return nil, music.ErrUnavailable
 	}
@@ -485,15 +489,16 @@ func TestPlaybackDetailsKeyboardNavigation(t *testing.T) {
 	a.pl.PlayQueue([]music.Track{tr}, 0)
 	until(t, ch, func() bool { return a.pl.Err() != "" })
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playerBar(c.Key("bar"))
+		ui.DynamicOn(a.ps.rev.Get, func(int) { a.playerBar() })
 	}, 920, 360)
 	settled(tt)
 	opened := false
 	for range tt.AccessAll() {
 		tt.Key(0, ui.KeyTab)
-		if info, ok := tt.Access("Playback details"); ok && info.Focused {
+		if info, ok := tt.AccessNamed("Playback details"); ok && info.Focused {
 			tt.Key(0, ui.KeyEnter)
 			settled(tt)
 			opened = a.playbackDetailsOpen
@@ -539,12 +544,9 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 		guardedOff.perms.Network = []string{"cdn.example.com"}
 		offLib := newLibrary(guardedOff)
 
-		tt := ui.NewTester(func(c *ui.Context) {
-			a.pal = paletteFor(c.Theme())
-			a.pluginCard(c.Key("on"), onLib, a.pal)
-			a.pluginCard(c.Key("remote"), remoteLib, a.pal)
-			a.pluginCard(c.Key("off"), offLib, a.pal)
-		}, 760, 720)
+		// 复用主窗口的主题切换，避免仅控件跟随深色而卡片仍使用初始浅色。
+		a.allLibs = append(a.allLibs, offLib)
+		tt := pluginsView(a, 900)
 		tt.SetDark(dark)
 		settled(tt)
 		name := "p0-source-settings-light.png"
@@ -565,8 +567,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	} {
 		a := newTestApp()
 		ch := posts(a)
-		a.pl = player.New(a.post)
-		a.pl.Source = a.sourceByID
+		usePostedPlayer(a)
 		a.settings.Quality = "lossless"
 		fake(a).stream = func(_, _ string) (*music.Stream, error) {
 			return nil, music.ErrSignIn
@@ -575,7 +576,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 		tr.Source = "fake"
 		a.pl.PlayTrack([]music.Track{tr}, 0)
 		until(t, ch, func() bool { return a.pl.Err() != "" })
-		tt := ui.NewTester(a.view, tc.w, tc.h)
+		tt := ui.NewTester(a.view, float32(tc.w), float32(tc.h))
 		tt.SetDark(tc.dark)
 		settled(tt)
 		_ = tt.Click("Playback details")
@@ -585,13 +586,12 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 
 	// 3. 播放页实际来源与未知音质反馈
 	a := newTestApp()
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	tr := song("one", "Northern Lights", "The Polar Lights")
 	tr.Source = "fake"
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 960, 700)
 	tt.SetDark(true)
 	a.pl.SetStream(&music.Stream{URL: "https://127.0.0.1/audio", Type: "mp3", Platform: "wy", Quality: ""})
@@ -603,8 +603,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	// 4. 成功播放详情：本地文件、取流步骤与未标明的平台
 	a = newTestApp()
 	ch := posts(a)
-	a.pl = player.New(a.post)
-	a.pl.Source = a.sourceByID
+	usePostedPlayer(a)
 	a.settings.Quality = "lossless"
 	path, err := filepath.Abs("../player/testdata/seek.mp3")
 	if err != nil {
@@ -617,7 +616,7 @@ func TestSourceAndPlaybackFeedbackFrames(t *testing.T) {
 	traceTrack.Source = "fake"
 	a.pl.PlayTrack([]music.Track{traceTrack}, 0)
 	until(t, ch, func() bool { return a.pl.Stream() != nil && !a.pl.Loading() })
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt = ui.NewTester(a.view, 960, 700)
 	settled(tt)
 	_ = tt.Click("Playback details")

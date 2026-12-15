@@ -6,3 +6,19 @@ import _ "embed"
 //
 //go:embed icon.png
 var Icon []byte
+
+// Apple Music https://apps.apple.com/cn/app/id1108187390
+//
+//go:embed apple-music.png
+var AppleMusicIcon []byte
+
+// 番茄小说 https://apps.apple.com/cn/app/id1468454200
+//
+//go:embed fanqie-novel.png
+var FanqieNovelIcon []byte
+
+//go:embed SourceHanSerifCN-SemiBold.otf
+var TitleFont []byte
+
+//go:embed SourceHanSerif-LICENSE.txt
+var TitleFontLicense string

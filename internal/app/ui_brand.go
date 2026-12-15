@@ -1,10 +1,38 @@
 package app
 
 import (
+	"log"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/resources"
 )
+
+const productName = "Oh MyGo Music"
+
+// 只为大标题注册一次，系统不支持这个字体时仍能正常显示歌名。
+const titleFont = "Source Han Serif CN SemiBold"
+
+// 随播放器分发的图标只解码一次，侧栏和插件管理页共用。
+var sourceMarks = make(map[string]*ui.Bitmap)
+
+func init() {
+	if err := ui.RegisterFont(resources.TitleFont, titleFont); err != nil {
+		log.Printf("register title font: %v", err)
+	}
+	for id, data := range map[string][]byte{
+		"apple-music":  resources.AppleMusicIcon,
+		"fanqie-novel": resources.FanqieNovelIcon,
+	} {
+		mark, err := ui.DecodeBitmap(data)
+		if err != nil {
+			log.Printf("decode %s icon: %v", id, err)
+			continue
+		}
+		sourceMarks[id] = mark
+	}
+}
 
 var brandMark = func() *ui.Bitmap {
 	bitmap, err := ui.DecodeBitmap(resources.Icon)
@@ -14,10 +42,15 @@ var brandMark = func() *ui.Bitmap {
 	return bitmap
 }()
 
-func (a *app) sidebarBrand(c *ui.Context) {
-	ui.Row(c.Key("brand")).Height(40).Shrink(0).PaddingX(8).Gap(9).AlignItems(ui.Center).Margin(0, 0, 8, 0).Children(func() {
-		ui.Image(c, brandMark).Size(28, 28).Fit(ui.Contain).Radius(6).Shrink(0)
-		ui.Text(c, appName).FontSize(14).FontWeight(700).LetterSpacing(-0.25).TextColor(a.pal.text).
-			SingleLine().Shrink(1).MinWidth(0).Tooltip(appName)
+func (a *app) sidebarBrand() {
+	size := ui.Current().Size()
+	ui.Row().Key("brand").Style(s.Height(44), s.NoShrink(true), s.Padding(0, 6), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Image(brandMark).Style(s.Width(28), s.Height(28), s.Radius(6), s.NoShrink(true))
+		ui.Text(productName).Style(s.FontSize(func() float32 {
+			if a.inSettings() || navWidth(size.Get().Width) < 210 {
+				return 15
+			}
+			return 18
+		}), s.FontWeight(700), s.LetterSpacing(-0.4), s.TextColor(a.pal.text), s.SingleLine(true))
 	})
 }

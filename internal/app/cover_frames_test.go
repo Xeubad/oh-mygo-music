@@ -5,6 +5,7 @@ import (
 	"image/draw"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -23,7 +24,7 @@ func TestSaveCoverFrames(t *testing.T) {
 		tr := music.Track{ID: "1", Source: "fake", Name: "Northern Lights",
 			Artists: []music.Artist{{ID: "1", Name: "The Polar Lights"}},
 			Album:   music.Album{Name: "Aurora", ImageURL: "cover:0"}}
-		giveCover(a, "cover:0", coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+		giveCover(a, "cover:0", coverImage(s.RGB(40, 90, 170), s.RGB(220, 120, 160)))
 		a.pl.Cue([]music.Track{tr})
 		tt := ui.NewTester(a.view, 1180, 780)
 		tt.SetDark(dark)
@@ -38,15 +39,19 @@ func TestSaveCoverFrames(t *testing.T) {
 		if !ok {
 			t.Fatal("the bar has no cover")
 		}
-		tt.Move(info.X+24, info.Y+info.H/2)
+		tt.MoveTo(ui.Point{X: info.X + 24, Y: info.Y + info.H/2})
 		settled(tt)
 		bar := tt.Image()
 		saveFrame(t, dir, "save-cover-bar-"+suffix+".png", crop(t, bar, info.X-16, info.Y-20, 420, 110))
 
 		// Now Playing 的控制行，按钮夹在点赞和更多之间。
-		tt.Move(0, 0)
-		a.nowPlaying, a.npPane = true, paneQueue
+		tt.MoveTo(ui.Point{X: 0, Y: 0})
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneQueue)
 		settled(tt)
+		if err := tt.Click(T("More playback options")); err != nil {
+			t.Fatal(err)
+		}
 		np := tt.Image()
 		if r, ok := tt.Find(T("Save Cover")); ok {
 			saveFrame(t, dir, "save-cover-np-"+suffix+".png", crop(t, np, r.X-300, r.Y-40, 520, 100))

@@ -28,16 +28,3 @@ func TestUploadAccountCheckShowsState(t *testing.T) {
 		t.Fatal("检查后仍显示未检查")
 	}
 }
-
-// 关掉公开确认后要跨重启保留，否则每次导出都会被问一遍。
-func TestUploadAskPublicSwitchPersists(t *testing.T) {
-	a := newTestApp()
-	a.settingsPage = "upload"
-	tt := ui.NewTester(a.settingsView, 780, 1100)
-	settled(tt)
-	clickSettingRole(t, tt, ui.RoleSwitch, T("Ask Before Publishing Publicly"))
-	settled(tt)
-	if !a.settings.UploadSkipPublicConfirm {
-		t.Fatal("关掉公开确认没有写进设置")
-	}
-}

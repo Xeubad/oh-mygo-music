@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,27 +25,43 @@ import (
 var showDownloadedFile = mygo.Shell.ShowItemInFolder
 
 type downloadCenter struct {
-	pending []*downloadTask
-	active  *downloadTask
-	attempt *downloadAttempt
-	tasks   []*downloadTask
-	history bool
-	tab     int               // 下载详情页筛选分段（0=全部 1=进行中 2=已完成 3=失败）。
-	epochs  map[string]uint64 // 保存对话框跨越账号或启停变化后，旧结果不再有效。
+	pending      []*downloadTask
+	active       *downloadTask
+	attempt      *downloadAttempt
+	tasks        []*downloadTask
+	history      bool
+	grouping     bool // 批量修改结束后只写一次历史，避免每加一首都重写整份歌单。
+	groupBy      int
+	records      recordView
+	tab          int
+	filter       int
+	query        string
+	origin       int
+	expanded     map[string]bool
+	localFiles   map[string]music.Track
+	localLoading bool
+	localDirty   bool
+	archived     []*downloadTask
+	epochs       map[string]uint64 // 保存对话框跨越账号或启停变化后，旧结果不再有效。
 }
 
 type downloadTask struct {
-	card       *backgroundTask
-	track      music.Track
-	artists    string
-	quality    string
-	fileType   string
-	path       string
-	dir        string // 批量与弹窗目录下载在解析音频格式前只持有已校验的目标文件夹。
-	customName string // 手填名称遇到同格式目标会失败，其他同 stem 冲突可编号避让。
-	baseName   string // 自动命名在入队时固定，重启或更改设置均不影响重试。
-	accountID  string
-	tempPart   string
+	card          *backgroundTask
+	track         music.Track
+	artists       string
+	batchID       string
+	batchName     string
+	playlists     []offlineEntry
+	paused        bool
+	quality       string
+	actualQuality string
+	fileType      string
+	path          string
+	dir           string // 批量与弹窗目录下载在解析音频格式前只持有已校验的目标文件夹。
+	customName    string // 手填名称遇到同格式目标会失败，其他同 stem 冲突可编号避让。
+	baseName      string // 自动命名在入队时固定，重启或更改设置均不影响重试。
+	accountID     string
+	tempPart      string
 
 	lyricsNotSaved bool
 }
@@ -65,36 +82,60 @@ func (d *downloadTask) targetBaseName() string {
 var downloadHistoryPath = func() string { return userDataDir("downloads.json") }
 
 type downloadRecord struct {
-	TrackID    string              `json:"trackId"`
-	Source     string              `json:"source"`
-	Name       string              `json:"name"`
-	Artists    string              `json:"artists,omitempty"`
-	Album      string              `json:"album,omitempty"`
-	AlbumImage string              `json:"albumImage,omitempty"`
-	PlaybackID string              `json:"playbackId,omitempty"`
-	AccountID  string              `json:"accountId,omitempty"`
-	Quality    string              `json:"quality"`
-	FileType   string              `json:"fileType,omitempty"`
-	Path       string              `json:"path,omitempty"`
-	Dir        string              `json:"dir,omitempty"`
-	CustomName string              `json:"customName,omitempty"`
-	BaseName   string              `json:"baseName,omitempty"`
-	TempPart   string              `json:"tempPart,omitempty"`
-	State      backgroundTaskState `json:"state"`
+	BatchID       string              `json:"batchId,omitempty"`
+	BatchName     string              `json:"batchName,omitempty"`
+	Playlists     []offlineEntry      `json:"playlists,omitempty"`
+	Paused        bool                `json:"paused,omitempty"`
+	TrackID       string              `json:"trackId"`
+	Source        string              `json:"source"`
+	Name          string              `json:"name"`
+	Artists       string              `json:"artists,omitempty"`
+	Album         string              `json:"album,omitempty"`
+	AlbumImage    string              `json:"albumImage,omitempty"`
+	PlaybackID    string              `json:"playbackId,omitempty"`
+	AccountID     string              `json:"accountId,omitempty"`
+	Quality       string              `json:"quality"`
+	ActualQuality string              `json:"actualQuality,omitempty"`
+	Archived      bool                `json:"archived,omitempty"`
+	FileType      string              `json:"fileType,omitempty"`
+	Path          string              `json:"path,omitempty"`
+	Dir           string              `json:"dir,omitempty"`
+	CustomName    string              `json:"customName,omitempty"`
+	BaseName      string              `json:"baseName,omitempty"`
+	TempPart      string              `json:"tempPart,omitempty"`
+	State         backgroundTaskState `json:"state"`
 
 	LyricsNotSaved bool `json:"lyricsNotSaved,omitempty"`
 }
 
+// 离线清单保留下载时的顺序和分母，同一文件可同时属于多张清单。
+type offlineEntry struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Position int    `json:"position"`
+	Total    int    `json:"total"`
+}
+
 func (a *app) saveDownloads() {
-	if !a.downloads.history {
+	if !a.downloads.history || a.downloads.grouping {
 		return
 	}
-	records := make([]downloadRecord, 0, len(a.downloads.tasks))
-	for _, d := range a.downloads.tasks {
-		if d.card.removed {
+	tasks := slices.Concat(a.downloads.archived, a.downloads.tasks)
+	records := make([]downloadRecord, 0, len(tasks))
+	for _, d := range tasks {
+		if d.card.removed && d.card.state != backgroundTaskSucceeded {
 			continue
 		}
-		records = append(records, downloadRecord{TrackID: d.track.ID, Source: d.track.Source, Name: d.track.Name, Artists: d.artists, Album: d.track.Album.Name, AlbumImage: d.track.Album.ImageURL, PlaybackID: d.track.PlaybackID, AccountID: d.accountID, Quality: d.quality, FileType: d.fileType, Path: d.path, Dir: d.dir, CustomName: d.customName, BaseName: d.baseName, TempPart: d.tempPart, LyricsNotSaved: d.lyricsNotSaved, State: d.card.state})
+		records = append(records, downloadRecord{
+			Archived: d.card.removed, Paused: d.paused, State: d.card.state,
+			BatchID: d.batchID, BatchName: d.batchName, Playlists: d.playlists,
+			TrackID: d.track.ID, Source: d.track.Source, Name: d.track.Name, Artists: d.artists,
+			Album: d.track.Album.Name, AlbumImage: d.track.Album.ImageURL,
+			PlaybackID: d.track.PlaybackID, AccountID: d.accountID,
+			Quality: d.quality, ActualQuality: d.actualQuality, FileType: d.fileType,
+			Path: d.path, Dir: d.dir, CustomName: d.customName, BaseName: d.baseName,
+			TempPart: d.tempPart, LyricsNotSaved: d.lyricsNotSaved,
+		})
 	}
 	data, err := json.Marshal(records)
 	if err != nil {
@@ -134,19 +175,35 @@ func (a *app) restoreDownloads() {
 	if json.Unmarshal(data, &records) != nil {
 		return
 	}
-	for i := len(records) - 1; i >= 0; i-- {
+	for i := range records {
 		r := records[i]
 		if r.TrackID == "" || r.Source == "" || (r.Path == "" && r.Dir == "") {
 			continue
 		}
-		d := &downloadTask{track: music.Track{ID: r.TrackID, Source: r.Source, Name: r.Name, Album: music.Album{Name: r.Album, ImageURL: r.AlbumImage}, PlaybackID: r.PlaybackID}, artists: r.Artists, quality: r.Quality, fileType: r.FileType, path: r.Path, dir: r.Dir, customName: r.CustomName, baseName: r.BaseName, accountID: r.AccountID, lyricsNotSaved: r.LyricsNotSaved}
+		d := &downloadTask{
+			batchID: r.BatchID, batchName: r.BatchName, playlists: r.Playlists,
+			paused: r.Paused && r.State == backgroundTaskCanceled, accountID: r.AccountID,
+			track: music.Track{ID: r.TrackID, Source: r.Source, Name: r.Name,
+				Album: music.Album{Name: r.Album, ImageURL: r.AlbumImage}, PlaybackID: r.PlaybackID},
+			artists: r.Artists, quality: r.Quality, actualQuality: r.ActualQuality, fileType: r.FileType,
+			path: r.Path, dir: r.Dir, customName: r.CustomName, baseName: r.BaseName, lyricsNotSaved: r.LyricsNotSaved,
+		}
 		a.attachDownload(d)
 		d.card.state = r.State
 		switch r.State {
 		case backgroundTaskSucceeded:
 			d.card.status = downloadCompletedStatus(d.lyricsNotSaved)
+			if r.Archived {
+				d.card.removed = true
+				a.downloads.archived = append(a.downloads.archived, d)
+				a.downloads.tasks = a.downloads.tasks[:len(a.downloads.tasks)-1]
+				a.backgroundTasks = a.backgroundTasks[1:]
+			}
 		case backgroundTaskCanceled:
 			d.card.status = T("Canceled")
+			if d.paused {
+				d.card.status = T("Paused")
+			}
 		case backgroundTaskFailed:
 			d.card.status = T("Couldn't download this song")
 		default:
@@ -420,7 +477,7 @@ func (a *app) addDownload(track music.Track, lib *library, quality, fileType, pa
 	a.enqueueDownload(d)
 }
 
-func (a *app) addDirDownload(track music.Track, lib *library, quality, dir, naming, customName, accountID string) batchAddResult {
+func (a *app) addDirDownload(track music.Track, lib *library, quality, dir, naming, customName, accountID string, entry offlineEntry) batchAddResult {
 	if a.quitting || lib == nil || dir == "" {
 		return batchAddSkipped
 	}
@@ -429,7 +486,10 @@ func (a *app) addDirDownload(track music.Track, lib *library, quality, dir, nami
 	if customName != "" && a.downloadNameInUse(dir, customName) {
 		return batchAddDuplicate
 	}
-	d := &downloadTask{track: track, artists: artists, quality: quality, dir: dir, customName: customName, accountID: accountID}
+	d := &downloadTask{batchID: entry.ID, batchName: entry.Name, track: track, artists: artists, quality: quality, dir: dir, customName: customName, accountID: accountID}
+	if entry.ID != "" {
+		d.playlists = []offlineEntry{entry}
+	}
 	if customName == "" {
 		d.baseName = downloadBaseName(track.Name, artists, naming)
 	}
@@ -443,23 +503,20 @@ func (a *app) attachDownload(d *downloadTask) {
 	if d.artists != "" {
 		summary += " · " + d.artists
 	}
-	d.card = a.newBackgroundTask(d.track.Name, summary)
+	d.card = a.newQuietBackgroundTask(d.track.Name, summary)
 	d.card.kind = backgroundTaskDownload
 	d.card.retryLabel = Tf("Retry download: %s", d.track.Name)
-	d.card.open = func() { a.open(route{page: pageDownloads}) }
-	// 从后台任务层新建的下载若正在详情页展示，不展开右下角重复浮窗。
-	if a.route.page == pageDownloads && !a.nowPlaying {
-		a.backgroundTasksOpen = false
-	}
 	a.downloads.tasks = append(a.downloads.tasks, d)
 	d.card.retry = func() { a.enqueueDownload(d) }
 	d.card.actions = []backgroundTaskAction{{label: T("Show in Folder"), run: func() {
 		if d.path == "" {
 			d.card.status = T("Downloaded file is missing")
+			bump(a.tasksRev)
 			return
 		}
 		if _, err := os.Stat(d.path); err != nil {
 			d.card.status = T("Downloaded file is missing")
+			bump(a.tasksRev)
 			return
 		}
 		showDownloadedFile(d.path)
@@ -495,7 +552,7 @@ func (a *app) downloadStartFailed(lib *library, err error) {
 		a.promptSignIn(lib)
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
-		a.openPlugins()
+		a.openPluginDetails(lib)
 	case errors.Is(err, music.ErrUnavailable):
 		a.toast = T("Song unavailable from this source")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -538,7 +595,9 @@ func (a *app) enqueueDownload(d *downloadTask) {
 		return
 	}
 	if _, status, guide := a.downloadLibrary(d); status != "" {
+		d.paused = false
 		card.state, card.status, card.failureAction = backgroundTaskFailed, status, guide
+		bump(a.tasksRev)
 		a.saveDownloads()
 		return
 	}
@@ -546,6 +605,8 @@ func (a *app) enqueueDownload(d *downloadTask) {
 		a.toast = T("Another download is using this file")
 		return
 	}
+	d.paused = false
+	defer bump(a.tasksRev)
 	card.generation++
 	card.state, card.status, card.waiting, card.failureAction = backgroundTaskRunning, T("Queued"), true, nil
 	card.cancelLabel = Tf("Cancel download: %s", d.track.Name)
@@ -562,12 +623,22 @@ func (a *app) enqueueDownload(d *downloadTask) {
 		card.update(card.generation, backgroundTaskCanceled, T("Canceled"))
 		a.saveDownloads()
 	}
-	a.downloads.pending = append(a.downloads.pending, d)
+	// 单曲占下一个空位，多次点歌时保持先后顺序。
+	at := len(a.downloads.pending)
+	if d.batchID == "" {
+		for i, pending := range a.downloads.pending {
+			if pending.batchID != "" {
+				at = i
+				break
+			}
+		}
+	}
+	a.downloads.pending = slices.Insert(a.downloads.pending, at, d)
 	a.saveDownloads()
 	a.startNextDownload()
 }
 
-func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uint64, tempPart string, targetPath *string, expectedType string, numbered bool, song *player.Song, src music.Source, track music.Track, withLyrics bool) (bool, error) {
+func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uint64, tempPart string, targetPath *string, expectedType string, numbered bool, song *player.Song, src music.Source, track music.Track, withLyrics, withCover bool) (bool, error) {
 	ctx := at.ctx
 	defer song.Close()
 	if expectedType != "" && song.Type != expectedType {
@@ -592,19 +663,19 @@ func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uin
 			return
 		}
 		last = time.Now()
-		if total <= 0 {
-			a.post(func() {
-				if d.card.update(generation, backgroundTaskRunning, T("Downloading (size unknown)…")) {
-					d.card.progress = nil
-				}
-			})
-			return
-		}
-		progress := min(0.99, float64(written)/float64(total))
 		a.post(func() {
-			if d.card.update(generation, backgroundTaskRunning, T("Downloading…")+fmt.Sprintf(" %d%%", int(progress*100))) {
-				d.card.progress = &progress
+			if a.downloads.attempt != at {
+				return
 			}
+			// update 会立即通知侧栏和列表，先写入这一帧对应的进度。
+			d.card.progress = nil
+			status := T("Downloading (size unknown)…")
+			if total > 0 {
+				progress := min(0.99, float64(written)/float64(total))
+				d.card.progress = &progress
+				status = T("Downloading…") + fmt.Sprintf(" %d%%", int(progress*100))
+			}
+			d.card.update(generation, backgroundTaskRunning, status)
 		})
 	})
 	if closeErr := part.Close(); err == nil && closeErr != nil {
@@ -668,7 +739,7 @@ func (a *app) writeDownload(at *downloadAttempt, d *downloadTask, generation uin
 		return false, errors.Join(errDownloadLocation, err)
 	}
 	// 封面跟在音频之后写，失败不影响这次下载；旧封面由 writeCoverFile 保留。
-	if !a.settings.DownloadCoverOff {
+	if withCover {
 		_, fromLocal := src.(*local.Source)
 		saveDownloadCover(ctx, *targetPath, track.Album.ImageURL, fromLocal)
 	}
@@ -771,16 +842,6 @@ func (a *app) retryFailedDownloads() {
 	}
 }
 
-// clearFinishedDownloads 只删除非进行中任务的列表与历史记录，绝不删除磁盘音频文件。
-func (a *app) clearFinishedDownloads() {
-	snapshot := append([]*downloadTask(nil), a.downloads.tasks...)
-	for _, d := range snapshot {
-		if d.card.state != backgroundTaskRunning {
-			a.removeBackgroundTask(d.card)
-		}
-	}
-}
-
 // 来源身份或启用状态变化后，阻止旧尝试继续提交。
 func (a *app) invalidateDownloads(source string) {
 	if a.downloads.epochs == nil {
@@ -823,6 +884,7 @@ func (a *app) startNextDownload() {
 		}
 		src, track, quality := lib.src, d.track, d.quality
 		withLyrics := a.settings.DownloadLyrics && lib.can("lyrics")
+		withCover := !a.settings.DownloadCoverOff
 		ctx, cancel := context.WithCancel(context.Background())
 		attempt := &downloadAttempt{ctx: ctx, cancel: cancel}
 		card.retryLabel = Tf("Retry download: %s", d.track.Name)
@@ -836,12 +898,13 @@ func (a *app) startNextDownload() {
 		card.cancel = func() {
 			if attempt.stop() {
 				d.tempPart = ""
-				card.update(deleteGeneration, backgroundTaskCanceled, T("Canceled"))
 				a.downloads.active, a.downloads.attempt = nil, nil
+				card.update(deleteGeneration, backgroundTaskCanceled, T("Canceled"))
 				a.saveDownloads()
 				a.startNextDownload()
 			}
 		}
+		bump(a.tasksRev)
 		targetPath, expectedType, targetDir, baseName := d.path, d.fileType, d.dir, d.targetBaseName()
 		// 仅目录下载可避让；没有命名字段的旧记录仍保留原有固定路径语义。
 		numbered := targetPath == "" && targetDir != "" && (d.customName != "" || d.baseName != "")
@@ -849,9 +912,13 @@ func (a *app) startNextDownload() {
 			defer cancel()
 			song, err := a.pl.FindSongContext(ctx, src, track, quality)
 			lyricsNotSaved := false
-			var resolvedPath, resolvedType, resolvedPlaybackID string
+			var resolvedPath, resolvedType, resolvedPlaybackID, actualQuality string
 			if err == nil {
+				// 音质以音源实际返回为准，缺少标记时不能借用请求档位。
 				resolvedType = song.Type
+				if slices.Contains(music.Qualities, song.Quality) {
+					actualQuality = song.Quality
+				}
 				resolvedPlaybackID = song.PlaybackID
 				if targetPath != "" {
 					resolvedPath = targetPath
@@ -862,7 +929,7 @@ func (a *app) startNextDownload() {
 					song.Close()
 					err = errDownloadLocation
 				} else {
-					lyricsNotSaved, err = a.writeDownload(attempt, d, deleteGeneration, tempPart, &resolvedPath, expectedType, numbered, song, src, track, withLyrics)
+					lyricsNotSaved, err = a.writeDownload(attempt, d, deleteGeneration, tempPart, &resolvedPath, expectedType, numbered, song, src, track, withLyrics, withCover)
 				}
 			}
 			a.post(func() {
@@ -883,11 +950,14 @@ func (a *app) startNextDownload() {
 				}
 				switch {
 				case err == nil:
+					d.lyricsNotSaved = lyricsNotSaved
+					d.actualQuality = actualQuality
 					if card.update(deleteGeneration, backgroundTaskSucceeded, downloadCompletedStatus(lyricsNotSaved)) {
-						d.lyricsNotSaved = lyricsNotSaved
-						a.toast = Tf("Downloaded %s", d.track.Name)
-						if lyricsNotSaved {
-							a.toast = Tf("Downloaded %s, lyrics not saved", d.track.Name)
+						if d.batchID == "" {
+							a.toast = Tf("Downloaded %s", d.track.Name)
+							if lyricsNotSaved {
+								a.toast = Tf("Downloaded %s, lyrics not saved", d.track.Name)
+							}
 						}
 					}
 				case ctx.Err() != nil && errors.Is(err, context.Canceled):
@@ -899,6 +969,27 @@ func (a *app) startNextDownload() {
 				}
 				a.saveDownloads()
 				a.startNextDownload()
+				if err == nil && (d.batchID == "" || a.downloads.tab == 1) {
+					a.refreshDownloadedFiles()
+				}
+				if d.batchID != "" && !slices.ContainsFunc(a.downloads.pending, func(next *downloadTask) bool {
+					return next.batchID == d.batchID
+				}) && (a.downloads.active == nil || a.downloads.active.batchID != d.batchID) {
+					// 最后一首失败也要登记前面成功的歌。
+					saved, total := 0, 0
+					for _, other := range a.downloads.tasks {
+						if other.batchID == d.batchID {
+							total++
+							if other.card.state == backgroundTaskSucceeded {
+								saved++
+							}
+						}
+					}
+					a.toast = d.batchName + " · " + Tf("Saved %d / %d songs", saved, total)
+					if a.downloads.tab != 1 && saved > 0 {
+						a.refreshDownloadedFiles()
+					}
+				}
 			})
 		}()
 		return

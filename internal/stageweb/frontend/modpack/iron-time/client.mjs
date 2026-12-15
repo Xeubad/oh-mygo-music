@@ -685,6 +685,8 @@ function mountForge(folium, container, ctx) {
     applyLift();
 
     syncLateLine(pausedAt || performance.now());
+    // 重排会把复用的字全部隐藏，暂停时没有下一帧替它们恢复可见性。
+    if (!withEntry && !ctx.staticMode && ctx.isPaused?.()) paintLyric(lyricTime, performance.now(), 0.016);
     staticPainted = -999;
   }
 
@@ -2230,6 +2232,15 @@ function mountForge(folium, container, ctx) {
         shakeSpring.x = shakeSpring.y = shakeSpring.vx = shakeSpring.vy = 0;
         stage.style.transform = 'translate3d(0,0,0)';
         _lastShake = 'translate3d(0,0,0)';
+      }
+      // 暂停拖动进度时直接定位新行，不等播放中的退场动画。
+      if (lyricTime !== lastSeekProbe || finishing) {
+        pendingLineIndex = resolveLineIndex();
+        finishing = false;
+        if (pendingLineIndex < 0) currentBox.style.visibility = 'hidden';
+        buildCurrent(false);
+        syncLateLine(pausedAt);
+        paintLyric(lyricTime, pausedAt, dt);
       }
       return;
     }

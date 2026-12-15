@@ -66,6 +66,7 @@ func (a *app) loadMVLogin() {
 // useMVPluginLogin 是用户点「使用插件登录」后的动作；点击时重新读取，
 // 插件这期间退出登录就不会复用过期状态。选择本身会记住。
 func (a *app) useMVPluginLogin() {
+	defer bump(a.settingsRev)
 	cookie := mvPluginCookie()
 	if cookie == "" {
 		a.mvPluginAvailable = false

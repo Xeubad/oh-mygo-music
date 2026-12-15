@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -15,6 +16,9 @@ import (
 // playbackStatusText 只根据脱敏阶段和失败分类生成安全提示，绝不直接输出原始插件错误。
 func (a *app) playbackStatusText(fb player.PlaybackFeedback) (text string, isErr bool) {
 	if fb.Failure != "" {
+		if fb.PausedAfter > 0 {
+			return Tf("Paused after %d failed tracks", fb.PausedAfter), true
+		}
 		return a.playbackFailureTitle(fb.Failure), true
 	}
 	switch fb.Stage {
@@ -244,7 +248,7 @@ func (a *app) playbackDiagnostics(fb player.PlaybackFeedback, tr *music.Track) s
 		category = "none"
 	}
 	st := (*music.Stream)(nil)
-	if a.pl != nil {
+	if a.pl != nil && !fb.FailedAhead() {
 		st = a.pl.Stream()
 	}
 	actualQuality := "none"
@@ -347,32 +351,32 @@ func (a *app) syncPlaybackDetailsState(tr *music.Track, fb player.PlaybackFeedba
 	}
 }
 
-func (a *app) playbackDetailsTrigger(c *ui.Context, kind string, tr *music.Track, fb player.PlaybackFeedback, fg, bg ui.Color, label string, compact, dark, centerAnchor bool) {
+func (a *app) playbackDetailsTrigger(kind string, tr *music.Track, fb player.PlaybackFeedback, fg, bg s.Color, label string, compact, dark, centerAnchor bool) {
 	a.syncPlaybackDetailsState(tr, fb)
 	var btn ui.Element
 	if compact {
-		btn = ui.ButtonBase(c.Key("playback-details")).Height(24).PaddingX(8).Gap(5).Radius(999).
-			AlignItems(ui.Center).TextColor(fg).Background(bg).Label(T("Playback details")).Tooltip(T("Playback details"))
+		btn = ui.ButtonBase().Key("playback-details").Style(s.Height(24), s.Padding(0, 8, 0, 8), s.Gap(5), s.Radius(999), s.Align(s.Center), s.TextColor(fg), s.Background(bg)).Label(T("Playback details")).Tooltip(T("Playback details"))
 		btn.Children(func() {
 			if fb.Failure != "" {
-				ui.Icon(c, iconX).Size(12, 12)
+				ui.Icon(iconX).Style(s.Width(12), s.Height(12))
 			} else {
-				ui.Icon(c, iconQueue).Size(12, 12)
+				ui.Icon(iconQueue).Style(s.Width(12), s.Height(12))
 			}
 			if label != "" {
-				ui.Text(c, label).FontSize(11).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(label).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			}
 		})
 	} else {
-		btn = ui.ButtonBase(c.Key("playback-details")).Height(16).PaddingX(6).Gap(4).Radius(4).
-			AlignItems(ui.Center).TextColor(fg).Background(bg).Label(T("Playback details")).Tooltip(T("Playback details"))
+		btn = ui.ButtonBase().Key("playback-details").Style(s.Height(16), s.Padding(0, 6, 0, 6), s.Gap(4), s.Radius(4), s.Align(s.Center), s.TextColor(fg), s.Background(bg)).Label(T("Playback details")).Tooltip(T("Playback details"))
 		btn.Children(func() {
 			if label != "" {
-				ui.Text(c, label).FontSize(10).FontWeight(700).SingleLine()
+				ui.Text(label).Style(s.FontSize(10), s.FontWeight(700), s.SingleLine(true))
 			}
 		})
 	}
-	if btn.Clicked() {
+	open := ui.NewSignal(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
+	a.holdStageControls(open)
+	btn.OnClick(func() {
 		if a.playbackDetailsOpen && a.playbackDetailsAnchor == kind {
 			a.playbackDetailsOpen = false
 		} else if tr != nil {
@@ -382,49 +386,44 @@ func (a *app) playbackDetailsTrigger(c *ui.Context, kind string, tr *music.Track
 			a.playbackDetailsSource = tr.Source
 			a.playbackDetailsFailure = fb.Failure
 		}
-	}
-	open := a.playbackDetailsOpen && a.playbackDetailsAnchor == kind
-	wasOpen := open
-	ui.PopoverBase(c.Key("playback-details-popover"), btn, &open, func(panel ui.Element) {
-		a.playbackDetailsPopover(c, panel, btn, tr, fb, dark, centerAnchor)
+		open.Set(a.playbackDetailsOpen && a.playbackDetailsAnchor == kind)
 	})
-	if wasOpen && !open {
-		a.playbackDetailsOpen = false
-	}
+	ui.PopoverBase(btn, open, func(panel ui.Element) {
+		panel.Key("playback-details-popover")
+		a.playbackDetailsPopover(panel, tr, fb, dark, open)
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
+
+	ui.Watch(open.Get, func(shown, wasOpen bool) {
+		if wasOpen && !shown {
+			a.playbackDetailsOpen = false
+		}
+	})
 }
 
-func (a *app) playbackDetailsPopover(c *ui.Context, panel, anchor ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark, centerAnchor bool) {
+func (a *app) playbackDetailsPopover(panel ui.Element, tr *music.Track, fb player.PlaybackFeedback, dark bool, open *ui.Signal[bool]) {
+	c := ui.Current()
 	th := a.sleepTheme(dark)
 	pop, ink, muted, hover := th.pop, th.ink, th.muted, th.hover
-	if centerAnchor {
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom)
-	} else {
-		panel.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart)
-	}
-	w, _ := c.Size()
-	panelWidth := min(336, max(220, w-32))
-	panel.Margin(0, 0, 10, 0).Width(panelWidth).Padding(14).Gap(10).Radius(14).
-		Background(pop.fill).Border(0.5, pop.edge).
-		Shadow(0, 8, 28, -4, ui.RGBA(0, 0, 0, 0.24)).
-		TextColor(ink).Label(T("Playback details"))
+	panelWidth := func() float32 { return min(336, max(220, c.Size().Get().Width-32)) }
+	panel.Style(s.Margin(0, 0, 10, 0), s.Width(panelWidth), s.Padding(14), s.Gap(10), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(T("Playback details"))
 
 	title := T("Playback details")
 	if fb.Failure != "" {
-		title = a.playbackFailureTitle(fb.Failure)
+		title, _ = a.playbackStatusText(fb)
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(13.5).FontWeight(700).TextColor(ink).Grow(1).Shrink(1).MinWidth(0)
-		if tr != nil {
-			ui.Text(c, tr.Name).FontSize(11.5).TextColor(muted).SingleLine().Shrink(1).MinWidth(0)
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(700), s.TextColor(ink), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+		if tr != nil && !fb.FailedAhead() {
+			ui.Text(tr.Name).Style(s.FontSize(11.5), s.TextColor(muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 
 	if fb.Failure != "" {
-		ui.Text(c, a.playbackFailureDetail(fb)).FontSize(12).TextColor(muted).LineHeight(1.4)
+		ui.Text(a.playbackFailureDetail(fb)).Style(s.FontSize(12), s.TextColor(muted), s.LineHeight(1.4))
 	}
 
 	st := (*music.Stream)(nil)
-	if a.pl != nil {
+	if a.pl != nil && !fb.FailedAhead() {
 		st = a.pl.Stream()
 	}
 	// 外部播放器不交出音频流，音质与缓存都无法确认，不能替它猜。
@@ -434,40 +433,40 @@ func (a *app) playbackDetailsPopover(c *ui.Context, panel, anchor ui.Element, tr
 			remote = true
 		}
 	}
-	ui.Column(c).Padding(8, 10).Gap(4).Radius(8).Background(hover).Children(func() {
+	ui.Column().Style(s.Padding(8, 10), s.Gap(4), s.Radius(8), s.Background(hover)).Children(func() {
 		if name := a.playbackPluginName(tr, fb); name != "" {
-			ui.Text(c, Tf("Source: %s", name)).FontSize(11.5).TextColor(ink)
+			ui.Text(Tf("Source: %s", name)).Style(s.FontSize(11.5), s.TextColor(ink))
 		}
 		if kind := a.playbackSourceKind(st); kind != "" {
-			ui.Text(c, Tf("Source type: %s", kind)).FontSize(11.5).TextColor(muted)
+			ui.Text(Tf("Source type: %s", kind)).Style(s.FontSize(11.5), s.TextColor(muted))
 		} else if remote {
-			ui.Text(c, T("Played by the external player")).FontSize(11.5).TextColor(muted)
+			ui.Text(T("Played by the external player")).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
 		if st != nil {
 			if st.Platform != "" {
-				ui.Text(c, Tf("Platform: %s", st.Platform)).FontSize(11.5).TextColor(muted)
+				ui.Text(Tf("Platform: %s", st.Platform)).Style(s.FontSize(11.5), s.TextColor(muted))
 			} else {
-				ui.Text(c, T("Platform: not reported")).FontSize(11.5).TextColor(muted)
+				ui.Text(T("Platform: not reported")).Style(s.FontSize(11.5), s.TextColor(muted))
 			}
 		}
 		if stageText, _ := a.playbackStatusText(fb); stageText != "" {
-			ui.Text(c, Tf("Status: %s", stageText)).FontSize(11.5).TextColor(muted)
+			ui.Text(Tf("Status: %s", stageText)).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		ui.Text(c, Tf("Requested quality: %s", a.qualityDisplayName(a.settings.Quality))).FontSize(11.5).TextColor(muted)
+		ui.Text(Tf("Requested quality: %s", a.qualityDisplayName(a.settings.Quality))).Style(s.FontSize(11.5), s.TextColor(muted))
 		if st != nil {
-			ui.Text(c, Tf("Actual quality: %s", a.streamQualityText(st))).FontSize(11.5).TextColor(ink)
+			ui.Text(Tf("Actual quality: %s", a.streamQualityText(st))).Style(s.FontSize(11.5), s.TextColor(ink))
 		} else if remote {
-			ui.Text(c, Tf("Actual quality: %s", a.qualityDisplayName(""))).FontSize(11.5).TextColor(muted)
+			ui.Text(Tf("Actual quality: %s", a.qualityDisplayName(""))).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
 		if fb.Tried > 0 {
-			ui.Text(c, Tf("Source attempts: %d", fb.Tried)).FontSize(11.5).TextColor(muted)
+			ui.Text(Tf("Source attempts: %d", fb.Tried)).Style(s.FontSize(11.5), s.TextColor(muted))
 		}
-		if a.pl != nil {
+		if a.pl != nil && !fb.FailedAhead() {
 			if steps := a.pl.PlaybackTrace(); len(steps) > 0 {
-				ui.Text(c, T("This play")).FontSize(11).FontWeight(700).TextColor(muted).Margin(4, 0, 0, 0)
+				ui.Text(T("This play")).Style(s.FontSize(11), s.FontWeight(700), s.TextColor(muted), s.Margin(4, 0, 0, 0))
 				for i, step := range steps {
-					ui.Text(c, Tf("%d. %s · %s", i+1, traceStepName(step), traceResultText(step))).
-						FontSize(11).TextColor(muted).SingleLine()
+					ui.Text(Tf("%d. %s · %s", i+1, traceStepName(step), traceResultText(step))).
+						Style(s.FontSize(11), s.TextColor(muted), s.SingleLine(true))
 				}
 			}
 		}
@@ -476,45 +475,45 @@ func (a *app) playbackDetailsPopover(c *ui.Context, panel, anchor ui.Element, tr
 	loading := a.pl != nil && a.pl.Loading()
 	attempt := fb.Attempt
 	lib := a.libOf(fb.Source)
-	ui.Row(c).Wrap().Gap(6).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 		if fb.Failure != "" && !loading && attempt > 0 {
 			switch fb.Failure {
 			case "sign-in":
 				if lib != nil && lib.can("signIn") {
-					ui.PrimaryButton(c.Key("sign-in"), T("Sign In")).FontSize(12).Padding(6, 10).OnClick(func() {
-						a.playbackDetailsOpen = false
+					ui.PrimaryButton(T("Sign In")).Key("sign-in").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
+						open.Set(false)
 						a.promptSignIn(lib)
 					})
 				} else {
-					ui.PrimaryButton(c.Key("open-settings"), T("Open Plugins")).FontSize(12).Padding(6, 10).OnClick(func() {
-						a.playbackDetailsOpen = false
+					ui.PrimaryButton(T("Open Plugins")).Key("open-settings").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
+						open.Set(false)
 						a.openPlugins()
 					})
 				}
 			case "setup", "source-unavailable":
-				ui.PrimaryButton(c.Key("open-settings"), T("Open Plugins")).FontSize(12).Padding(6, 10).OnClick(func() {
-					a.playbackDetailsOpen = false
+				ui.PrimaryButton(T("Open Plugins")).Key("open-settings").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
+					open.Set(false)
 					a.openPlugins()
 				})
 			default:
 				if lib != nil {
-					ui.PrimaryButton(c.Key("retry"), T("Retry playback")).FontSize(12).Padding(6, 10).OnClick(func() {
-						a.playbackDetailsOpen = false
+					ui.PrimaryButton(T("Retry playback")).Key("retry").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
+						open.Set(false)
 						a.pl.RetryCurrent(attempt)
 					})
 				}
 			}
 			// 授权/登录后也允许直接原地重试，同时隔离过期尝试号。
 			if lib != nil && (fb.Failure == "sign-in" || fb.Failure == "setup") {
-				ui.Button(c.Key("retry-secondary"), T("Retry playback")).FontSize(12).Padding(6, 10).OnClick(func() {
-					a.playbackDetailsOpen = false
+				ui.Button(T("Retry playback")).Key("retry-secondary").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
+					open.Set(false)
 					a.pl.RetryCurrent(attempt)
 				})
 			}
 		}
-		ui.Button(c.Key("copy-diagnostics"), T("Copy playback diagnostics")).FontSize(12).Padding(6, 10).OnClick(func() {
+		ui.Button(T("Copy playback diagnostics")).Key("copy-diagnostics").Style(s.FontSize(12), s.Padding(6, 10)).OnClick(func() {
 			copyText(a.playbackDiagnostics(fb, tr))
-			a.playbackDetailsOpen = false
+			open.Set(false)
 			a.toast = T("Copied playback diagnostics")
 		})
 	})

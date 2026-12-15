@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -32,23 +33,23 @@ func openListenReportFixture(t *testing.T) *app {
 	a.library.id, a.route.src = f.info.ID, f.info.ID
 	a.library.account = &music.Account{ID: "1", Name: "夜航听众"}
 
-	track := func(id, name, artist, album string, ms int64, plays int, color ui.Color) music.Track {
+	track := func(id, name, artist, album string, ms int64, plays int, color s.Color) music.Track {
 		// 使用内存封面，渲染曲目行和播放栏都不请求网络。
 		url := "fixture:listen-" + id
-		giveCover(a, url, coverImage(color, ui.RGB(29, 35, 49)))
+		giveCover(a, url, coverImage(color, s.RGB(29, 35, 49)))
 		return music.Track{ID: id, Source: f.info.ID, Name: name, Artists: []music.Artist{{Name: artist}},
 			Album: music.Album{Name: album, ImageURL: url}, Duration: ms, PlayCount: plays}
 	}
 	today := []music.Track{
-		track("186016", "雨落在旧街", "林屿", "潮汐来信", 231000, 4, ui.RGB(51, 111, 133)),
-		track("186017", "去海边的末班车", "南舟", "沿岸夜行", 246000, 3, ui.RGB(176, 99, 72)),
-		track("186018", "空白站台", "雾岛乐队", "回南天", 193000, 2, ui.RGB(126, 107, 158)),
-		track("186019", "城市的绿灯", "白霁", "凌晨公路", 254000, 2, ui.RGB(72, 128, 112)),
+		track("186016", "雨落在旧街", "林屿", "潮汐来信", 231000, 4, s.RGB(51, 111, 133)),
+		track("186017", "去海边的末班车", "南舟", "沿岸夜行", 246000, 3, s.RGB(176, 99, 72)),
+		track("186018", "空白站台", "雾岛乐队", "回南天", 193000, 2, s.RGB(126, 107, 158)),
+		track("186019", "城市的绿灯", "白霁", "凌晨公路", 254000, 2, s.RGB(72, 128, 112)),
 	}
 	rank := []music.Track{
-		track("186021", "夜航船", "岑野", "漫长的蓝", 278000, 13, ui.RGB(57, 107, 172)),
-		track("186022", "山谷来信", "山与鹭", "写给风的信", 212000, 9, ui.RGB(75, 125, 101)),
-		track("186023", "远方有微光", "顾遥", "旧日星图", 264000, 5, ui.RGB(166, 117, 91)),
+		track("186021", "夜航船", "岑野", "漫长的蓝", 278000, 13, s.RGB(57, 107, 172)),
+		track("186022", "山谷来信", "山与鹭", "写给风的信", 212000, 9, s.RGB(75, 125, 101)),
+		track("186023", "远方有微光", "顾遥", "旧日星图", 264000, 5, s.RGB(166, 117, 91)),
 	}
 	// 插件输出的月分布也用星期标签；柱值为秒，显示的是已格式化时长。
 	days := func(first int, minutes ...int) []music.Bar {
@@ -111,18 +112,20 @@ func openListenReportFixture(t *testing.T) *app {
 
 func listenReportTester(a *app, width, height int) (*ui.Tester, ui.Rect) {
 	var viewport ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		viewport = listenViewport(a, c)
-		a.view(c)
-	}, width, height)
+	tt := ui.NewTester(func() {
+		viewport = listenViewport(a)
+		a.view()
+	}, float32(width), float32(height))
 	settled(tt)
 	return tt, viewport
 }
 
-func listenViewport(a *app, c *ui.Context) ui.Rect {
+func listenViewport(a *app) ui.Rect {
 	// 内容从悬浮顶栏和播放栏底下滚过；只在两者之间点击和找目标。
-	top, bottom := a.insets(c)
-	w, h := c.Size()
+	c := ui.Current()
+	top, bottom := a.insets()
+	sz := c.Size().Get()
+	w, h := sz.Width, sz.Height
 	return ui.Rect{X: sidebarWidth, Y: top, W: w - sidebarWidth, H: h - top - bottom}
 }
 
@@ -131,7 +134,7 @@ func listenVisible(viewport, r ui.Rect) bool {
 		r.X+r.W <= viewport.X+viewport.W && r.Y+r.H <= viewport.Y+viewport.H
 }
 
-func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.Role, label string) ui.AccessInfo {
+func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.AccessRole, label string) ui.AccessInfo {
 	t.Helper()
 	// 按半屏向下找，避免跳过短区块，也不依赖各章节的排版高度。
 	for range 16 {
@@ -139,7 +142,7 @@ func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.Role, l
 		if ok && !node.Offscreen && listenVisible(viewport, node.Bounds) {
 			return node
 		}
-		tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, viewport.H/2)
+		tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, viewport.H/2)
 		settled(tt)
 	}
 	t.Fatalf("沿报告向下滚动后，仍未看见 %q（角色 %v）", label, role)
@@ -147,7 +150,7 @@ func scrollListen(t *testing.T, tt *ui.Tester, viewport ui.Rect, role ui.Role, l
 }
 
 func clickListen(tt *ui.Tester, r ui.Rect) {
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	settled(tt)
 }
 
@@ -176,7 +179,7 @@ func TestListenReportPeriodAndBarDetail(t *testing.T) {
 		bar := scrollListen(t, tt, viewport, ui.RoleButton, item.label+"，"+item.text)
 		clickListen(tt, bar.Bounds)
 		// 移出图表，确认明细是点击后的选择，而不是指针停留的提示。
-		tt.Move(viewport.X/2, viewport.Y/2)
+		tt.MoveTo(ui.Point{X: viewport.X / 2, Y: viewport.Y / 2})
 		settled(tt)
 		if detail, ok := tt.AccessByRole(ui.RoleText, item.text); !ok || !listenVisible(viewport, detail.Bounds) {
 			t.Fatalf("点击 %s 后未显示对应时长 %s", item.label, item.text)
@@ -251,8 +254,8 @@ func TestListenReportFrames(t *testing.T) {
 				heading := scrollListen(t, tt, viewport, ui.RoleText, "最近一周报告")
 				saveFrame(t, dir, "listen-report-years.png", tt.Image())
 				// 把周报标题对齐到可读区域顶部，截图同时覆盖偏好卡和时段图。
-				tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, heading.Bounds.Y-viewport.Y-16)
-				tt.Move(viewport.X/2, viewport.Y/2)
+				tt.Scroll(ui.Point{X: viewport.X + viewport.W/2, Y: viewport.Y + viewport.H/2}, 0, heading.Bounds.Y-viewport.Y-16)
+				tt.MoveTo(ui.Point{X: viewport.X / 2, Y: viewport.Y / 2})
 				settled(tt)
 				saveFrame(t, dir, "listen-report-weekly.png", tt.Image())
 				scrollListen(t, tt, viewport, ui.RoleGroup, "山谷来信")

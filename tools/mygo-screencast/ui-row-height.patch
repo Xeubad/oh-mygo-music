@@ -1,0 +1,15 @@
+--- a/ui/virtual.go
++++ b/ui/virtual.go
+@@ -698,8 +698,10 @@
+ 	if v.fixed > 0 {
+ 		return v.fixed
+ 	}
+-	_, h := v.e.measure(r.node, v.rowWidth(), inf)
+-	return h
++	// A row spans the view: measure its height at the width it is laid out
++	// at, not at its own max-content width, or a row of columns whose
++	// content is narrow (a grid of Fr(1) columns) comes out too short.
++	return v.e.heightAt(r.node, v.rowWidth(), inf)
+ }
+ 
+ // put places row r at y in the view, h high.

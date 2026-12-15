@@ -26,6 +26,8 @@ import (
 	"github.com/dhowden/tag"
 	"github.com/egoist/mygo/audio/mp4"
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"mygo-music/internal/music"
 )
 
 const (
@@ -58,6 +60,9 @@ func (s *Source) loadIndex(folders []string) []entry {
 		return nil
 	}
 	return slices.DeleteFunc(index.Tracks, func(e entry) bool {
+		if s.lib.Downloads[e.Path] {
+			return false
+		}
 		return !slices.ContainsFunc(folders, func(f string) bool { return within(e.Path, f) })
 	})
 }
@@ -116,6 +121,31 @@ type found struct {
 
 func (s *Source) scan(ctx context.Context, gen int64, folders []string) {
 	files := walk(ctx, folders)
+	// 下载只登记单个文件，不能因此遍历系统下载目录。
+	s.mu.RLock()
+	downloads := maps.Clone(s.lib.Downloads)
+	s.mu.RUnlock()
+	if len(downloads) > 0 {
+		seen := make(map[string]int, len(files))
+		for i, f := range files {
+			seen[f.path] = i
+		}
+		for path := range downloads {
+			if ctx.Err() != nil {
+				return
+			}
+			if i, ok := seen[path]; ok {
+				// 曲库目录与下载目录重叠时，同名封面优先于整个文件夹共用的封面。
+				if cover := downloadedCover(path); cover != "" {
+					files[i].sidecar = cover
+				}
+			} else {
+				if f, ok := downloadedFile(path); ok {
+					files = append(files, f)
+				}
+			}
+		}
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -622,4 +652,108 @@ func fileType(f io.ReaderAt, path string) string {
 		return ext[1:]
 	}
 	return "mp3"
+}
+
+func downloadedFile(path string) (found, bool) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp3", ".flac", ".ogg", ".wav", ".m4a", ".aac":
+	default:
+		return found{}, false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return found{}, false
+	}
+	return found{path: path, size: info.Size(), mod: info.ModTime().UnixNano(), sidecar: downloadedCover(path)}, true
+}
+
+func downloadedCover(path string) string {
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".heic"} {
+		if info, err := os.Lstat(stem + ext); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return stem + ext
+		}
+	}
+	return ""
+}
+
+// RegisterDownloads 只接收下载成功的音频路径。读标签和写入本地曲库都在工作协程完成。
+func (s *Source) RegisterDownloads(paths []string) (map[string]music.Track, error) {
+	foundTracks := make(map[string]entry)
+	current := s.cat.Load()
+	s.mu.RLock()
+	known := maps.Clone(s.lib.Downloads)
+	s.mu.RUnlock()
+	var additions []string
+	for _, path := range paths {
+		if _, duplicate := foundTracks[path]; duplicate {
+			continue
+		}
+		f, ok := downloadedFile(path)
+		if !ok {
+			continue
+		}
+		if old := current.byPath[path]; old != nil && old.Mod == f.mod && old.Size == f.size {
+			e := old.entry
+			if f.sidecar != "" || strings.TrimSuffix(e.Sidecar, filepath.Ext(e.Sidecar)) == strings.TrimSuffix(path, filepath.Ext(path)) {
+				e.Sidecar = f.sidecar
+			}
+			foundTracks[path] = e
+		} else if e, ok := s.readFile(f); ok {
+			foundTracks[path] = e
+		} else {
+			continue
+		}
+		if !known[path] {
+			additions = append(additions, path)
+		}
+	}
+	var err error
+	if len(additions) > 0 {
+		err = s.change(func() error {
+			if s.lib.Downloads == nil {
+				s.lib.Downloads = make(map[string]bool)
+			}
+			for _, path := range additions {
+				s.lib.Downloads[path] = true
+			}
+			return nil
+		}, false)
+	}
+	// 等已经开始的扫描交付，防止旧目录快照覆盖刚登记的单曲。
+	for len(foundTracks) > 0 {
+		s.mu.RLock()
+		scanning, done := s.scanning, s.scanDone
+		current = s.cat.Load()
+		s.mu.RUnlock()
+		if scanning {
+			<-done
+			continue
+		}
+		var fresh []entry
+		for path, e := range foundTracks {
+			if it := current.byPath[path]; it == nil || it.Size != e.Size || it.Mod != e.Mod || it.Sidecar != e.Sidecar {
+				fresh = append(fresh, e)
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		for _, it := range current.items {
+			if e, ok := foundTracks[it.Path]; !ok || (it.Size == e.Size && it.Mod == e.Mod && it.Sidecar == e.Sidecar) {
+				fresh = append(fresh, it.entry)
+			}
+		}
+		next := buildCatalog(fresh)
+		if s.cat.CompareAndSwap(current, next) {
+			current = next
+			s.notify()
+			break
+		}
+	}
+	out := make(map[string]music.Track, len(foundTracks))
+	for path := range foundTracks {
+		out[path] = current.byPath[path].public()
+	}
+	return out, err
 }

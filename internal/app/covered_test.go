@@ -20,22 +20,21 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 	}
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: tracks}
 	// Home, which scrolls otherwise than a list does.
-	for i := range 40 {
-		a.mine = append(a.mine, music.Playlist{ID: fmt.Sprint(100 + i), Name: fmt.Sprintf("歌单%d", i+1), Mine: true})
-	}
-	a.mineCollapsed = true
+	longHome(a)
 	a.pl.Cue([]music.Track{{ID: "9999", Name: "一张相片"}})
 	tt := ui.NewTester(a.view, 1200, 800)
 
 	for _, r := range []route{{page: pagePlaylist, id: "42"}, {page: pageHome}} {
 		a.open(r)
 		tt.Frame()
-		tt.Wheel(700, 400, 0, 2400)
+		// 直接记住滚动前的画面，避免为比较位置复制含有锁的整个应用。
+		first := shown(tt)
+		tt.Wheel(ui.Point{X: 700, Y: 400}, 0, 2400, false, 0)
 		tt.Advance(time.Second)
 		tt.Frame()
 		before := shown(tt)
 
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -43,14 +42,14 @@ func TestCoveredPageKeepsItsPlace(t *testing.T) {
 			t.Errorf("%+v: the sidebar is built under Now Playing", r)
 		}
 
-		a.nowPlaying = false
+		a.nowPlaying.Set(false)
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
 		if after := shown(tt); after != before {
 			t.Errorf("%+v: shows\n%s\nafter Now Playing, was\n%s", r, after, before)
 		}
-		if before == firstShown(a) {
+		if before == first {
 			t.Errorf("%+v: the wheel did not scroll it", r)
 		}
 	}
@@ -65,13 +64,4 @@ func shown(tt *ui.Tester) string {
 		}
 	}
 	return s
-}
-
-// firstShown returns what a's page shows unscrolled.
-func firstShown(a *app) string {
-	b := *a
-	b.trackList, b.pageScroll = ui.ListState{}, ui.ScrollState{}
-	tt := ui.NewTester(b.view, 1200, 800)
-	tt.Frame()
-	return shown(tt)
 }

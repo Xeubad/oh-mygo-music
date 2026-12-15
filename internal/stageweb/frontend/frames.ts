@@ -41,7 +41,17 @@ export function wakeStage(playing: boolean, preparing = false) {
   sleeping = false;
   delete document.documentElement.dataset.held;
   schedule();
-  if (!playing && !preparing) settle = setTimeout(sleepStage, 450);
+  if (playing || preparing) return;
+  // 着色器和字体可能还在异步加载。让首帧画完再停，资源失败时也不能一直空转。
+  const deadline = performance.now() + 5000;
+  function settleAfterPaint() {
+    if (performance.now() < deadline && document.querySelector('[data-picture-arriving]')) {
+      settle = setTimeout(settleAfterPaint, 100);
+      return;
+    }
+    sleepStage();
+  }
+  settle = setTimeout(settleAfterPaint, 450);
 }
 export function sleepStage() {
   clearTimeout(settle);

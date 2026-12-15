@@ -3,15 +3,16 @@ package app
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/lyrics"
 )
 
 // 仅保留最近三句。显示副本在换歌、切语言或换歌词时换地址，尺寸变化也会重新量字。
 type stageLayoutKey struct {
-	line       *lyrics.Line
-	style      string
-	w, h, zoom float32
+	line                 *lyrics.Line
+	style                string
+	w, h, zoom, fontSize float32
 }
 
 type stageLineLayout struct {
@@ -27,8 +28,9 @@ type stageLayoutCache struct {
 	next  int
 }
 
-func (a *app) lineLayout(c *ui.Context, l *lyrics.Line, f, w, h float32) *stageLineLayout {
-	key := stageLayoutKey{l, a.stageStyleFor(a.pl.Current()), w, h, c.Zoom()}
+func (a *app) lineLayout(l *lyrics.Line, f, w, h float32) *stageLineLayout {
+	c := ui.Current()
+	key := stageLayoutKey{l, a.stageStyleFor(a.pl.Current()), w, h, c.Zoom(), f}
 	cache := &a.stageLayouts
 	for i := range cache.lines {
 		if cache.lines[i].key == key {
@@ -45,9 +47,9 @@ func (a *app) lineLayout(c *ui.Context, l *lyrics.Line, f, w, h float32) *stageL
 		if wordsLength(l.Words) > 40 {
 			layout.size *= 0.8
 		}
-		layout.prepareSteps(c, l, w, h)
+		layout.prepareSteps(l, w, h)
 	} else {
-		layout.shapes = stageShapes(c, l, f)
+		layout.shapes = stageShapes(l, f)
 		// 换行后的放大词盒也需要垂直空间；连续长词先按可见区域缩放。
 		avail := max(1, w*0.8)
 		total, widest := float32(0), float32(1)
@@ -59,13 +61,14 @@ func (a *app) lineLayout(c *ui.Context, l *lyrics.Line, f, w, h float32) *stageL
 		fit := min(1, avail/widest, float32(math.Sqrt(float64(avail*max(1, h*0.66)/max(1, total*f*1.7)))))
 		if fit < 1 {
 			layout.size *= fit
-			layout.shapes = stageShapes(c, l, layout.size)
+			layout.shapes = stageShapes(l, layout.size)
 		}
 	}
 	return layout
 }
 
-func (layout *stageLineLayout) prepareSteps(c *ui.Context, l *lyrics.Line, w, h float32) {
+func (layout *stageLineLayout) prepareSteps(l *lyrics.Line, w, h float32) {
+	c := ui.Current()
 	original := partitaRows(l, h)
 	for attempt := 0; attempt < 4; attempt++ {
 		size := layout.size
@@ -82,7 +85,7 @@ func (layout *stageLineLayout) prepareSteps(c *ui.Context, l *lyrics.Line, w, h 
 			ws := shapes[row.from:row.to]
 			widths := make([]float32, len(ws))
 			for i := range ws {
-				widths[i], _ = c.MeasureText(0, ui.Span{Text: l.Words[row.from+i].Text, Size: size, Weight: 800})
+				widths[i] = c.ShapeText(l.Words[row.from+i].Text, style.Of(style.FontSize(size), style.FontWeight(800)), 0).Width
 				s := seed + float64(i)*7.13
 				ws[i] = wordShape{width: widths[i], x: (lineRandom(s, 1) - 0.5) * 12, y: (lineRandom(s, 2) - 0.5) * 12,
 					rotate: (lineRandom(s, 3) - 0.5) * 6, scale: row.scale, drift: (lineRandom(s, 8) - 0.5) * 20}

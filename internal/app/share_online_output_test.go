@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
@@ -228,11 +229,12 @@ func TestOnlineCardRunsInBackgroundUntilExplicitCopy(t *testing.T) {
 	copyImage = func([]byte) error { copied <- struct{}{}; return nil }
 	defer func() { copyImage = previous }()
 	underlyingActions := 0
-	tester := ui.NewTester(func(context *ui.Context) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
 		a.pal = paletteFor(context.Theme())
-		ui.Button(context, "Underlying action").OnClick(func() { underlyingActions++ })
-		a.shareDialog(context)
-		a.backgroundTasksLayer(context)
+		ui.Button("Underlying action").OnClick(func() { underlyingActions++ })
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 850)
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
@@ -281,14 +283,15 @@ func TestOnlineCardLookupLeavesUnderlyingActionsAvailable(t *testing.T) {
 		return true
 	})
 	underlyingActions := 0
-	tester := ui.NewTester(func(context *ui.Context) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
 		a.pal = paletteFor(context.Theme())
-		context.OnShortcut(0, ui.KeySpace, func() { underlyingActions++ })
-		if ui.Button(context, "Underlying action").Clicked() {
+		ui.Shortcut(0, ui.KeySpace, func() { underlyingActions++ })
+		ui.Button("Underlying action").OnClick(func() {
 			underlyingActions++
-		}
-		a.shareDialog(context)
-		a.backgroundTasksLayer(context)
+		})
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 850)
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Listen Link"); err != nil {
@@ -298,9 +301,9 @@ func TestOnlineCardLookupLeavesUnderlyingActionsAvailable(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeySpace)
 	tester.Key(0, ui.KeyEscape)
-	tester.ClickAt(10, 10)
+	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
-	if underlyingActions != 2 || a.sharing.open || !a.sharing.onlinePublishing {
+	if underlyingActions != 2 || ensureSignal(&a.sharing.open).Peek() || !a.sharing.onlinePublishing {
 		t.Fatalf("background lookup blocked input: underlyingActions=%d", underlyingActions)
 	}
 	unblock()
@@ -357,17 +360,28 @@ func TestCopyListenLinkAndSaveCardReusePublishedShare(t *testing.T) {
 	}
 }
 
-// 已配置分享服务时不能绕回原曲；新快照必须更新二维码。
-func TestCardLinkAndChangedSnapshotKeepCorrectQRCode(t *testing.T) {
+// 原曲目标不触发上传，选句变化后的在线导出必须重新发布当前快照。
+func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	a, tester, posted, uploads := onlineCardOutputApp(t)
 	copied := make(chan []byte, 3)
 	previous := copyImage
 	copyImage = func(data []byte) error { copied <- data; return nil }
 	defer func() { copyImage = previous }()
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
-	if !a.sharing.cardOnline || a.shareCardURL(a.sharing) != "" {
-		t.Fatal("invalid unpublished card route")
+	// 配好分享服务后卡片固定走在线听歌链接，不能再切回来源页面。
+	if err := tester.Click("Card Link"); err != nil {
+		t.Fatal(err)
 	}
+	tester.Frame()
+	_ = tester.Click("Original Song Page")
+	tester.Frame()
+	if !a.sharing.cardOnline {
+		t.Fatal("a configured share service switched the card to the original song page")
+	}
+	tester.CloseMenu()
+	tester.Frame()
+	chooseShareMenuItem(t, tester, "Card Link", "Online Listening Link")
+	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
 	}
@@ -378,12 +392,7 @@ func TestCardLinkAndChangedSnapshotKeepCorrectQRCode(t *testing.T) {
 	if err := tester.Click("Open task: Online card"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Audio Quality"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Lossless"); err != nil {
-		t.Fatal(err)
-	}
+	chooseShareMenuItem(t, tester, "Audio Quality", "Lossless")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 && !a.sharing.rendering })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
@@ -411,7 +420,7 @@ func TestCopyImageWithReadyOnlineLinkCopiesWithoutNewTask(t *testing.T) {
 	awaitShareSucceeded(t, a, tester, posted)
 	tasks := len(a.backgroundTasks)
 	a.openShare(a.sharing.track)
-	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	until(t, posted, func() bool { tester.Frame(); return ensureSignal(&a.sharing.open).Peek() && len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
 	}
@@ -477,11 +486,11 @@ func TestRevokedTaskCopyFailsThenEditorRepublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitShareFailed(t, a, tester, posted)
-	if copied != "" || a.sharing.open {
+	if copied != "" || ensureSignal(&a.sharing.open).Peek() {
 		t.Fatal("revoked task copied a link or left its editor open")
 	}
 	a.openShare(a.sharing.track)
-	until(t, posted, func() bool { tester.Frame(); return a.sharing.open && len(a.sharing.png) > 0 })
+	until(t, posted, func() bool { tester.Frame(); return ensureSignal(&a.sharing.open).Peek() && len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Listen Link"); err != nil {
 		t.Fatal(err)
 	}
@@ -578,10 +587,11 @@ func onlineCardOutputApp(t *testing.T, intercept ...func(http.ResponseWriter, *h
 	}
 	posted := posts(a)
 	a.openShare(music.Track{ID: "card-song", Source: "fake", Name: "Online card", Duration: 12000, URL: "https://catalog.example/song/old"})
-	tester := ui.NewTester(func(context *ui.Context) {
+	tester := ui.NewTester(func() {
+		context := ui.Current()
 		a.pal = paletteFor(context.Theme())
-		a.shareDialog(context)
-		a.backgroundTasksLayer(context)
+		a.shareDialog()
+		a.backgroundTasksLayer()
 	}, 1200, 850)
 	tester.Frame()
 	return a, tester, posted, &uploads
@@ -616,10 +626,10 @@ func TestShareOnlineCardLinkFrame(t *testing.T) {
 	posted := posts(a)
 	a.settings.ShareServerURL = "https://music.zxbdwy.online"
 	a.sharing = &shareDraft{
-		open: true, onlineMode: "full", onlineQuality: "high", cardOnline: true,
+		open: ui.NewSignal(true), onlineMode: "full", onlineQuality: "high", cardOnline: true,
 		track:    music.Track{ID: "card-preview", Source: "fake", Name: "把这一刻，唱给你听", Artists: []music.Artist{{Name: "Oh MyGo Music"}}, Duration: 12000},
 		selected: map[int]bool{0: true, 2: true},
-		cover:    coverImage(ui.RGB(39, 75, 95), ui.RGB(160, 103, 121)),
+		cover:    coverImage(s.RGB(39, 75, 95), s.RGB(160, 103, 121)),
 		lines: []lyrics.Line{
 			{Text: "让风慢慢经过", Translation: "Let the evening wind pass softly.", At: time.Second, End: 3 * time.Second},
 			{Text: "你会听见远方", At: 4 * time.Second, End: 7 * time.Second},
@@ -635,7 +645,7 @@ func TestShareOnlineCardLinkFrame(t *testing.T) {
 		{1200, 850, "online-card-link-light.png", false},
 		{760, 640, "online-card-link-compact.png", true},
 	} {
-		tester := ui.NewTester(func(context *ui.Context) { a.pal = paletteFor(context.Theme()); a.shareDialog(context) }, size.width, size.height)
+		tester := ui.NewTester(func() { context := ui.Current(); a.pal = paletteFor(context.Theme()); a.shareDialog() }, float32(size.width), float32(size.height))
 		tester.SetDark(size.dark)
 		tester.Frame()
 		a.requestShareRender()
@@ -681,9 +691,9 @@ func TestShareClipTimelineRealFrame(t *testing.T) {
 		Artists: []music.Artist{{Name: "林间电台"}}, Duration: 5000,
 	}
 	draft := &shareDraft{
-		open: true, track: track, onlineMode: "clip", onlineQuality: "high", cardOnline: true,
+		open: ui.NewSignal(true), track: track, onlineMode: "clip", onlineQuality: "high", cardOnline: true,
 		selected: map[int]bool{0: true, 2: true},
-		cover:    coverImage(ui.RGB(30, 52, 96), ui.RGB(206, 74, 106)),
+		cover:    coverImage(s.RGB(30, 52, 96), s.RGB(206, 74, 106)),
 		lines: []lyrics.Line{
 			{Text: "让这一刻，唱给你听", Translation: "This moment is a song for you", At: 1200 * time.Millisecond, End: 1800 * time.Millisecond, AtSource: true, EndSource: true},
 			{Text: "风越过海面，留下一片星光", Translation: "Across the sea, the wind leaves starlight", At: 2200 * time.Millisecond, End: 2800 * time.Millisecond, AtSource: true, EndSource: true},
@@ -693,9 +703,10 @@ func TestShareClipTimelineRealFrame(t *testing.T) {
 	}
 	a.sharing = draft
 	posted := posts(a)
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
+		a.shareDialog()
 	}, 880, 580)
 	tester.SetDark(true)
 	a.requestShareRender()
@@ -731,4 +742,20 @@ func TestShareClipTimelineRealFrame(t *testing.T) {
 	draft.status = T("Online link ready")
 	tester.Frame()
 	saveFrame(t, directory, "share-clip-real-published.png", tester.Image())
+}
+
+// chooseShareMenuItem picks an item of a share dialog menu, which opens in the
+// window rather than as the system's menu.
+func chooseShareMenuItem(t *testing.T, tester *ui.Tester, field string, path ...string) {
+	t.Helper()
+	if err := tester.Click(field); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	for _, label := range path {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+	}
 }

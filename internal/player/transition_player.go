@@ -110,16 +110,6 @@ func (p *Player) prepareTransition() {
 	if index < 0 {
 		return
 	}
-	// 候选截止包含等待交接的时间，不能在一首长歌刚开始时耗尽下一首的全部预算。
-	target := p.queue[p.order[index]]
-	source := p.sourceOf(&target)
-	if _, ok := source.(music.CooperativeSource); ok && source.Can("playbackPlan") && source.Can("resolveCandidate") {
-		remaining := p.Duration() - p.Position()
-		window := max(settings.CrossfadeDuration, 2*time.Second)
-		if p.Duration() <= 0 || remaining > window {
-			return
-		}
-	}
 	p.prepareTransitionAt(index, make(map[int]bool))
 }
 
@@ -134,7 +124,6 @@ func (p *Player) prepareTransitionAt(index int, failed map[int]bool) {
 	}
 	p.transitionSequence++
 	ctx, cancel := context.WithCancel(context.Background())
-	ctx = context.WithValue(ctx, scheduledCandidateKey{}, true)
 	preparation := &transitionPreparation{id: p.transitionSequence, index: p.order[index], track: track, playback: &playbackAttempt{dir: forward}, cancel: cancel, failed: failed, context: ctx}
 	p.transitionNext, p.transitionCancel = preparation, cancel
 	quality := music.Qualities[len(music.Qualities)/2]
@@ -151,11 +140,8 @@ func (p *Player) prepareTransitionAt(index int, failed map[int]bool) {
 				return failure
 			}
 		}
-		prepared, failure := prepareCooperativeStream(attempt, decoded, 0)
+		prepared, failure := prepareStream(attempt, decoded, 0)
 		if failure != nil {
-			return failure
-		}
-		if failure = pausePreparedCandidate(attempt); failure != nil {
 			return failure
 		}
 		installed := make(chan error, 1)
@@ -224,37 +210,26 @@ func (p *Player) prepareTransitionAt(index int, failed map[int]bool) {
 	}
 	go func() {
 		var failure error
-		if cooperative, ok := source.(music.CooperativeSource); ok && source.Can("playbackPlan") && source.Can("resolveCandidate") {
-			if pre != nil {
-				pre.close()
+		var info *music.Stream
+		var decoded stream
+		if pre != nil {
+			select {
+			case <-pre.done:
+				failure = pre.err
+			case <-ctx.Done():
+				failure = ctx.Err()
 			}
-			requested := track
-			if track.PlaybackID != "" {
-				requested.ID = track.PlaybackID
-			}
-			_, _, failure = p.openCooperative(ctx, cooperative, requested, quality, nil, install)
-		} else {
-			var info *music.Stream
-			var decoded stream
-			if pre != nil {
-				select {
-				case <-pre.done:
-					failure = pre.err
-				case <-ctx.Done():
-					failure = ctx.Err()
-				}
-			}
-			if failure == nil {
-				info, decoded, failure = p.open(source, track, quality, pre)
-			}
-			if failure == nil {
-				download, _ := decoded.source()
-				stop := context.AfterFunc(ctx, func() { download.Close() })
-				failure = install(ctx, info, decoded, playbackPolicy{}, nil)
-				stop()
-				if failure != nil {
-					decoded.Close()
-				}
+		}
+		if failure == nil {
+			info, decoded, failure = p.open(source, track, quality, pre)
+		}
+		if failure == nil {
+			download, _ := decoded.source()
+			stop := context.AfterFunc(ctx, func() { download.Close() })
+			failure = install(ctx, info, decoded, playbackPolicy{}, nil)
+			stop()
+			if failure != nil {
+				decoded.Close()
 			}
 		}
 		if failure != nil {
@@ -279,17 +254,13 @@ func (p *Player) transitionPreparationFailed(preparation *transitionPreparation,
 	}
 	preparation.cancel()
 	// 准备失败不修改 A 的 current、音量或播放历史；不可跳过错误留到真实曲尾再处理。
-	if errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup) || errors.Is(failure, music.ErrPlaybackBlocked) || errors.Is(failure, music.ErrRecordingSelectionRequired) || errors.Is(failure, errCandidateInvalidated) {
+	if errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup) {
 		preparation.blocked = failure
 		preparation.ready = false
 		return
 	}
 	preparation.failed[preparation.index] = true
-	limit := len(p.order)
-	var cooperative *cooperativeFailure
-	if errors.As(failure, &cooperative) {
-		limit = min(limit, cooperative.limit)
-	}
+	limit := min(len(p.order), maxConsecutiveFailures)
 	if len(preparation.failed) >= limit || p.repeat == RepeatOne {
 		preparation.blocked = failure
 		preparation.ready = false
@@ -364,6 +335,7 @@ func (p *Player) commitTransitions() {
 				}
 				source := p.track.Source
 				p.stop()
+				p.feedback.Stage = "buffering"
 				p.loadFailed(source, event.failed, 0, forward)
 			} else {
 				p.ended()
@@ -411,8 +383,9 @@ func (p *Player) commitTransitions() {
 		p.pending = 0
 		p.recorded = ""
 		p.err = ""
+		p.feedback = PlaybackFeedback{}
 		p.loading = false
-		p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+		p.clearLyrics()
 		if p.info != nil && p.info.PlaybackID != "" {
 			p.track.PlaybackID = p.info.PlaybackID
 			p.queue[preparation.index].PlaybackID = p.info.PlaybackID

@@ -18,7 +18,9 @@ func localApp(t *testing.T) *app {
 	a := newTestApp()
 	a.local = local.New(t.TempDir())
 	a.libs = nil
+	a.allLibs = nil
 	a.library = addFake(a, a.local)
+	bump(a.pageRev)
 	a.route = route{page: pageHome, src: local.ID}
 	return a
 }
@@ -178,6 +180,7 @@ func TestNavItemOpensBrowsePage(t *testing.T) {
 		t.Fatalf("asked for %q", page)
 	}
 	without(a, "browse")
+	bump(a.pageRev)
 	tt.Frame()
 	if _, ok := tt.Find("Top Songs"); ok {
 		t.Error("the entry stayed without browsing")
@@ -254,10 +257,60 @@ func TestHomeFallsBackToRecentAndPlaylists(t *testing.T) {
 	}
 }
 
-// A source's own Home, slower than its playlists, has them show nowhere on it
-// meanwhile: they showed as the fallback Home, which its sections then took the
-// place of, moving everything at each launch.
-func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
+// 最近播放和全部歌单跟随整页音源切换；同号歌曲、同号歌单不能串台，切换本身不打断播放。
+func TestRecentPlaybackUsesOriginalSource(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	first := a.library
+	_, other := addOther(a)
+	first.mine = []music.Playlist{{ID: "p", Name: "First list"}}
+	other.saved = []music.Playlist{{ID: "p", Name: "Second list"}}
+	other.playlists["p"] = &other.saved[0]
+	first.mineCollapsed, other.savedCollapsed = true, true
+	a.recentTracks = []music.Track{
+		{ID: "1", Source: "gone", Name: "Removed"},
+		{ID: "1", Source: first.id, Name: "Original"},
+		{ID: "1", Source: other.id, Name: "Other recording"},
+	}
+	first.recent = a.recentTracks[1:2]
+	other.recent = []music.Track{{ID: "2", Name: "Another song"}}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickShortcut(t, tt, "Original")
+	if q := a.pl.Queue(); len(q) != 1 || q[0].Source != first.id {
+		t.Fatalf("home mixed recent tracks: %+v", q)
+	}
+	chooseSource(t, tt, other.name())
+	settled(tt)
+	if a.pl.Current().Source != first.id || len(a.pl.Queue()) != 1 || a.library != other {
+		t.Fatal("switching libraries replaced playback")
+	}
+	if _, ok := tt.Find("First list"); ok {
+		t.Fatal("the first source's playlist stayed on Home")
+	}
+	clickShortcut(t, tt, T("Your Playlists")+" · "+T("See All"))
+	settled(tt)
+	if a.route.page != pagePlaylists || a.route.src != other.id {
+		t.Fatalf("opened a different shelf: %+v", a.route)
+	}
+	if _, ok := tt.Find("First list"); ok {
+		t.Fatal("See All brought back the first source's playlist")
+	}
+	clickShortcut(t, tt, "Second list")
+	if a.route != (route{page: pagePlaylist, src: other.id, id: "p"}) {
+		t.Fatalf("opened the wrong playlist: %+v", a.route)
+	}
+	clickShortcut(t, tt, T("Recently Played"))
+	clickShortcut(t, tt, "Other recording")
+	q := a.pl.Queue()
+	if len(q) != 2 || q[0].Source != other.id || q[1].Source != other.id || q[1].ID != "2" || a.pl.Current().Source != other.id {
+		t.Fatalf("wrong recording or mixed sources: %+v", q)
+	}
+}
+
+// 推荐到达前后都保留首页个人歌单，避免首屏闪动并取代可操作的缓存。
+func TestHomeKeepsPlaylistsWhileRecommendationsLoad(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	without(a, "isLiked")
@@ -273,14 +326,15 @@ func TestHomeWaitsForTheSourcesOwn(t *testing.T) {
 	until(t, ch, func() bool { return len(a.mine) > 0 })
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if tt.HasText("通勤") {
-		t.Error("the playlists show while Home loads")
+	before, ok := tt.Find("通勤")
+	if !ok {
+		t.Error("missing library while recommendations load")
 	}
 	close(answer)
 	until(t, ch, func() bool { return a.home != nil })
 	tt.Frame()
-	if !tt.HasText("夜跑") || tt.HasText("通勤") {
-		t.Error("Home isn't the source's own")
+	if after, ok := tt.Find("通勤"); !ok || after.Y != before.Y || !tt.HasText("夜跑") {
+		t.Error("loading recommendations displaced the personal shelf")
 	}
 }
 
@@ -340,7 +394,7 @@ func TestHomeEmptyState(t *testing.T) {
 	if err := tt.Click("Sign In"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.signIn.open || a.signIn.lib != a.library {
+	if !a.signIn.open.Peek() || a.signIn.lib != a.library {
 		t.Errorf("the dialog is %+v", a.signIn)
 	}
 }
@@ -400,4 +454,95 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 		t.Fatalf("asked for %q", page)
 	}
 	until(t, ch, func() bool { return a.browses["top"].page.Title == "Page top" })
+}
+
+// 首页预告只打开待播，不跳歌；换歌后预告和返回来源也要跟着更新。
+func TestHomeQueuePreviewAndSource(t *testing.T) {
+	a, pl := sourceApp(t)
+	without(a, "isLiked")
+	a.playSource = &playSource{r: a.route, title: pl.Name}
+	a.pl.Cue(pl.Tracks)
+	a.route = route{page: pageHome, src: a.id}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickShortcut(t, tt, T("Next")+"  乙")
+	if !a.queueOpen.Peek() || a.nowPlaying.Peek() || a.pl.Current().ID != "1" {
+		t.Fatal("opening the queue changed playback or left Home")
+	}
+	clickShortcut(t, tt, T("Close Queue"))
+	a.pl.Next()
+	settled(tt)
+	clickShortcut(t, tt, T("Next")+"  丙")
+	clickShortcut(t, tt, T("Close Queue"))
+	clickShortcut(t, tt, Tf("Playing from %s", pl.Name))
+	if a.route.page != pagePlaylist || a.route.id != pl.ID || a.pl.Current().ID != "2" {
+		t.Fatalf("returned to %+v with track %+v", a.route, a.pl.Current())
+	}
+}
+
+// 两列首页保留第六首后的队列，打开歌词和律动不改变正在听的录音。
+func TestHomeRecentKeepsTailAndOpensPlayer(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	a.mine = []music.Playlist{{ID: "1", Name: "List"}}
+	for _, name := range []string{"A", "B", "C", "D", "E", "F", "G"} {
+		tr := song(name, name)
+		tr.Source = a.id
+		a.recentTracks = append(a.recentTracks, tr)
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settled(tt)
+	clickShortcut(t, tt, "F")
+	if next, ok := a.pl.UpNext(); !ok || next.ID != "G" || a.playSource.r.page != pageRecent {
+		t.Fatalf("lost the end of recent history: %+v", a.pl.Queue())
+	}
+	for _, tab := range []npTab{{paneLyrics, T("Lyrics")}, {paneStage, T("Stage")}} {
+		settled(tt)
+		clickShortcut(t, tt, tab.label)
+		if !a.nowPlaying.Peek() || a.npPane.Peek() != tab.pane || a.pl.Current().ID != "F" {
+			t.Fatalf("didn't open %s on F", tab.label)
+		}
+		a.nowPlaying.Set(false)
+	}
+}
+
+// 缩放带推荐流的首页时，底栏曾挡住最后一首最近播放和第二排末尾的歌单。
+func TestHomeOverviewResizeKeepsLastActions(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	a.mineCollapsed, a.savedCollapsed = true, true
+	a.mine = []music.Playlist{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙"}, {ID: "c", Name: "丙"}}
+	a.saved = []music.Playlist{{ID: "x", Name: "丁"}, {ID: "y", Name: "戊"}, {ID: "z", Name: "末尾歌单"}}
+	a.playlists["z"] = &a.saved[2]
+	for _, id := range []string{"A", "B", "C", "D", "E", "F"} {
+		tr := song(id, id)
+		tr.Source = a.id
+		a.recentTracks = append(a.recentTracks, tr)
+	}
+	a.home = &music.Browse{Sections: []music.Section{{Title: "推荐", Playlists: a.mine}}}
+	a.pl.Cue(a.recentTracks)
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	tt.Resize(1040, 690)
+	settled(tt)
+	if r, ok := tt.Find("F"); !ok || r.Y+r.H > 690-playerBarHeight {
+		t.Fatalf("last recent track behind player bar: %+v", r)
+	}
+	clickShortcut(t, tt, "F")
+	if tr := a.pl.Current(); tr == nil || tr.ID != "F" {
+		t.Fatal("player bar intercepted last recent track")
+	}
+	tt.Resize(880, 580)
+	settled(tt)
+	card, ok := tt.Find("末尾歌单")
+	if !ok || card.Y+card.H > 580-playerBarHeight {
+		t.Fatalf("last playlist behind player bar: %+v", card)
+	}
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H - 10})
+	settled(tt)
+	if a.route != (route{page: pagePlaylist, src: "fake", id: "z"}) {
+		t.Fatalf("wrong playlist or source: %+v, %q", a.route, a.id)
+	}
 }

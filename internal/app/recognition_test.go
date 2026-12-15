@@ -180,7 +180,7 @@ func TestRecognitionCandidateSearches(t *testing.T) {
 	}
 	// 候选结果只在面板里显示；用户按下它才发起搜索。
 	a.recognition = recognitionState{
-		open:  true,
+		open:  ui.NewSignal(true),
 		phase: recDone,
 		candidates: []recognition.Candidate{
 			{Service: recognition.Service, ID: "123", Name: "Song Name", Artists: []string{"Artist A", "Artist B"}},
@@ -205,7 +205,7 @@ func TestRecognitionCandidateSearches(t *testing.T) {
 	if likes.Load() != 0 {
 		t.Fatalf("a candidate liked %d songs", likes.Load())
 	}
-	if a.recognition.open || a.recognition.phase != recIdle {
+	if ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recIdle {
 		t.Fatalf("the panel outlived the search: %+v", a.recognition)
 	}
 	// 搜索历史按现有搜索规则记录，但识曲面板本身不写别的状态。
@@ -222,10 +222,10 @@ func TestRecognitionCandidateSearches(t *testing.T) {
 // over the round, which was told to pause.
 func TestRecognitionPlaybackCancelsListening(t *testing.T) {
 	a := newTestApp()
-	a.recognition = recognitionState{open: true, phase: recListening, gen: 1}
+	a.recognition = recognitionState{open: ui.NewSignal(true), phase: recListening, gen: 1}
 	a.pl.Hold(0)
 	a.recognitionPlaybackChanged()
-	if a.recognition.open || a.recognition.phase != recIdle {
+	if ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recIdle {
 		t.Fatalf("the round kept listening: %+v", a.recognition)
 	}
 }

@@ -1,12 +1,51 @@
 package app
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
 )
+
+// 从主区打开靠后的歌单时，小窗也应露出选中行，手动滚动后刷新不能把它拉回来。
+func TestSidebarPlaylistRevealAndScroll(t *testing.T) {
+	a := editTestApp()
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprint(100 + i)
+		a.mine = append(a.mine, music.Playlist{ID: id, Name: id, Mine: true})
+	}
+	a.playlists["20"] = &a.saved[0]
+	a.playlists["11"] = &a.mine[1]
+	a.mine[1].ImageURL = "cover:11"
+	giveCover(a, "cover:11", coverImage(lightPalette.text, lightPalette.bg))
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	a.open(route{page: pagePlaylist, id: "20"})
+	settled(tt)
+	selected, ok := tt.Find("飙升榜")
+	tools, _ := tt.Find("Downloads")
+	source, _ := tt.Find("Switch Music Source")
+	if !ok || selected.X >= navWidth(880) || selected.Y < source.Y+source.H || selected.Y+selected.H > tools.Y {
+		t.Fatalf("selected playlist out of reach: %+v above %+v", selected, tools)
+	}
+
+	tt.Resize(1200, 800)
+	tt.Scroll(ui.Point{X: 80, Y: 300}, 0, -2000)
+	settled(tt)
+	bump(a.pageRev)
+	settled(tt)
+	row, ok := tt.Find("睡前")
+	if !ok || a.navScroll.Y() != 0 {
+		t.Fatal("refresh moved the sidebar away from the first playlists")
+	}
+	tt.ClickAt(ui.Point{X: row.X + 18, Y: row.Y + row.H/2})
+	settled(tt)
+	if a.route.page != pagePlaylist || a.route.id != "11" {
+		t.Fatalf("clicking the cover opened %+v", a.route)
+	}
+}
 
 // Each playlist header hides only its own rows without changing the page
 // or queue, and Enter restores their navigation.
@@ -71,7 +110,7 @@ func TestNewPlaylistInCollapsedSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.naming.open {
+	if !a.naming.open.Get() {
 		t.Error("the plus did not open the naming dialog")
 	}
 	if !a.mineCollapsed || !a.savedCollapsed {

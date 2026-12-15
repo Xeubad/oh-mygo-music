@@ -46,7 +46,7 @@ func (a *app) roamFetchAll(libs []*library) <-chan roamFetch {
 func (a *app) startRoam() {
 	libs := a.roamSelected()
 	if len(libs) == 0 {
-		a.roam.config = true
+		ensureSignal(&a.roam.config).Set(true)
 		return
 	}
 	if a.roam.starting {

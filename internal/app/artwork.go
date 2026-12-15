@@ -20,6 +20,7 @@ import (
 	"weak"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -33,7 +34,7 @@ type artwork struct {
 	bmp       *ui.Bitmap
 	stageJPEG []byte
 	backdrop  *ui.Bitmap
-	tint      ui.Color // the cover's most vivid color
+	tint      style.Color // the cover's most vivid color
 	failed    bool
 	used      time.Time // when it was last asked for
 	size      int       // the bytes it keeps: its data, and the backdrop's pixels
@@ -50,6 +51,8 @@ type artCache struct {
 	// was rather than loading again.
 	gone map[string]weak.Pointer[artwork]
 	busy map[string]bool
+	// 只保留加载中的通知，完成后由订阅方持有信号，缓存可正常淘汰封面。
+	waiting map[string]*ui.Signal[*artwork]
 	// loads are the covers loading, by their key of sized, and sources the
 	// data they are of, by url: the sizes of a cover asked for at once
 	// fetch it once between them, and a backdrop decodes with the cover
@@ -85,6 +88,10 @@ func newArtCache(post func(func())) *artCache {
 func (c *artCache) add(key string, a *artwork) {
 	c.art[key] = a
 	c.size += a.size
+	if ready := c.waiting[key]; ready != nil {
+		delete(c.waiting, key)
+		ready.Set(a)
+	}
 	if c.size <= c.limit {
 		return
 	}
@@ -107,6 +114,26 @@ func (c *artCache) add(key string, a *artwork) {
 		c.size -= a.size
 		c.gone[key] = weak.Make(a)
 	}
+}
+
+// watch 订阅同一封面的加载结果，成功和失败都由主线程通知。
+func (c *artCache) watch(url string, backdrop bool) *artwork {
+	if art := c.get(url, backdrop); art != nil || url == "" {
+		return art
+	}
+	key := url
+	if backdrop {
+		key += "#backdrop"
+	}
+	if c.waiting == nil {
+		c.waiting = make(map[string]*ui.Signal[*artwork])
+	}
+	ready := c.waiting[key]
+	if ready == nil {
+		ready = ui.NewSignal[*artwork](nil)
+		c.waiting[key] = ready
+	}
+	return ready.Get()
 }
 
 // get returns the cover at url, or nil while it loads.
@@ -178,7 +205,7 @@ type artLoad struct {
 	src  *artSource
 	bmp  *ui.Bitmap
 	img  image.Image
-	tint ui.Color
+	tint style.Color
 	size int
 	err  error
 	n    int // those waiting for it, counted on the main thread
@@ -628,7 +655,7 @@ func shrink(img image.Image, n int) *image.RGBA {
 
 // dominantColor returns the most vivid color that covers much of img: the
 // hue that its saturated pixels share most, at their mean.
-func dominantColor(img image.Image) ui.Color {
+func dominantColor(img image.Image) style.Color {
 	small := shrink(img, 24)
 	const buckets = 18
 	var weight [buckets]float64
@@ -654,10 +681,10 @@ func dominantColor(img image.Image) ui.Color {
 	}
 	if weight[best] < 2 {
 		n := float64(len(small.Pix) / 4)
-		return ui.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
+		return style.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
 	}
 	w := weight[best]
-	return ui.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
+	return style.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
 }
 
 func hsv(r, g, b float64) (h, s, v float64) {

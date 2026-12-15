@@ -6,15 +6,17 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) onlineShareSettings(c *ui.Context, p palette, row settingsRow, block settingsBlock) {
+func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBlock) {
 	row(T("Share Service Address"), T("Your self-hosted HTTPS address. Local HTTP is allowed for localhost."), func() {
-		ui.Column(c).Width(320).MaxWidthPercent(100).Gap(6).Children(func() {
-			ui.TextInput(c.Key("share-server-url"), &a.settings.ShareServerURL).
-				Label(T("Share Service Address")).Placeholder("https://share.example.com").FontSize(13)
-			if ui.Button(c.Key("save-share-server"), T("Save Address")).Clicked() {
+		ui.Column().Style(s.Width(320), s.MaxWidth(s.Percent(100)), s.Gap(6)).Children(func() {
+			draftInput(&a.settings.ShareServerURL).
+				Placeholder("https://share.example.com").Key("share-server-url").
+				Label(T("Share Service Address")).Style(s.FontSize(13))
+			ui.Button(T("Save Address")).Key("save-share-server").OnClick(func() {
 				normalized, err := normalizeShareServerURL(a.settings.ShareServerURL)
 				if err != nil {
 					a.shareSettingsStatus = T("Enter a valid HTTPS share address")
@@ -23,70 +25,75 @@ func (a *app) onlineShareSettings(c *ui.Context, p palette, row settingsRow, blo
 				a.settings.ShareServerURL = normalized
 				a.changed()
 				a.shareSettingsStatus = T("Share address saved")
-			}
+			})
 		})
 	})
 	row(T("Share Service Token"), T("Stored in the operating system credential store, not settings.json."), func() {
-		ui.Column(c).Width(320).MaxWidthPercent(100).Gap(6).Children(func() {
-			ui.TextInput(c.Key("share-service-token"), &a.shareTokenDraft).
-				Label(T("Share Service Token")).Password().FontSize(13).Disabled(a.shareTokenSaving)
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c.Key("save-share-token"), T("Save Token Securely")).
+		ui.Column().Style(s.Width(320), s.MaxWidth(s.Percent(100)), s.Gap(6)).Children(func() {
+			draftInput(&a.shareTokenDraft).
+				Password(true).Key("share-service-token").
+				Label(T("Share Service Token")).Style(s.FontSize(13)).Disabled(a.shareTokenSaving)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button(T("Save Token Securely")).Key("save-share-token").
 					Disabled(a.shareTokenSaving || strings.TrimSpace(a.shareTokenDraft) == "" ||
 						strings.TrimSpace(a.settings.ShareServerURL) == "").
-					Clicked() {
-					a.saveShareServiceToken()
-				}
-				if ui.Button(c.Key("remove-share-token"), T("Remove Saved Token")).
+					OnClick(func() {
+						a.saveShareServiceToken()
+					})
+				ui.Button(T("Remove Saved Token")).Key("remove-share-token").
 					Disabled(a.shareTokenSaving || strings.TrimSpace(a.settings.ShareServerURL) == "").
-					Clicked() {
-					a.removeShareServiceToken()
-				}
+					OnClick(func() {
+						a.removeShareServiceToken()
+					})
 			})
 			if a.shareSettingsStatus != "" {
-				ui.Text(c, a.shareSettingsStatus).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
+				ui.Text(a.shareSettingsStatus).Style(s.FontSize(11.5), s.TextColor(p.muted), s.LineHeight(1.4))
 			}
 		})
 	})
 	block(T("My Shares"), func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Row(c).MinHeight(36).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, T("Shares on the configured service")).FontSize(12.5).TextColor(p.muted)
-				ui.Spacer(c)
-				if ui.Button(c.Key("refresh-shares"), T("Refresh")).Disabled(a.shareListLoading).Clicked() {
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Row().Style(s.MinHeight(36), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(T("Shares on the configured service")).Style(s.FontSize(12.5), s.TextColor(p.muted))
+				ui.Spacer()
+				ui.Button(T("Refresh")).Key("refresh-shares").Disabled(a.shareListLoading).OnClick(func() {
 					a.loadShareList()
-				}
+				})
 			})
 			if a.shareListLoading {
-				ui.Text(c, T("Loading shares…")).FontSize(12).TextColor(p.muted)
+				ui.Text(T("Loading shares…")).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
 			if a.shareListError != "" {
-				ui.Text(c, a.shareListError).FontSize(12).TextColor(p.muted)
+				ui.Text(a.shareListError).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
 			if !a.shareListLoading && a.shareListError == "" && len(a.shareList) == 0 {
-				ui.Text(c, T("No online shares yet")).FontSize(12).TextColor(p.muted)
+				ui.Text(T("No online shares yet")).Style(s.FontSize(12), s.TextColor(p.muted))
 			}
 			for _, share := range a.shareList {
 				item := share
-				ui.Row(c.Key(item.ID)).MinHeight(42).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, item.Title).FontSize(13).FontWeight(500).SingleLine()
+				ui.Row().Key(item.ID).Style(s.MinHeight(42), s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(item.Title).Style(s.FontSize(13), s.FontWeight(500), s.SingleLine(true))
 						detail := item.Artists
 						if detail != "" {
 							detail += " · "
 						}
 						detail += shareStatusLabel(item.Status)
-						ui.Text(c, detail).FontSize(11.5).TextColor(p.muted).SingleLine()
+						ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
 					})
-					if item.URL != "" && ui.Button(c.Key("copy"), T("Copy Link")).Clicked() {
-						if err := copyText(item.URL); err != nil {
-							a.toast = T("Could not copy link")
-						} else {
-							a.toast = T("Link copied")
-						}
+					if item.URL != "" {
+						ui.Button(T("Copy Link")).Key("copy").OnClick(func() {
+							if err := copyText(item.URL); err != nil {
+								a.toast = T("Could not copy link")
+							} else {
+								a.toast = T("Link copied")
+							}
+						})
 					}
-					if item.Status != "revoked" && item.Status != "expired" && ui.Button(c.Key("revoke"), T("Revoke")).Clicked() {
-						a.revokeShare(item.ID)
+					if item.Status != "revoked" && item.Status != "expired" {
+						ui.Button(T("Revoke")).Key("revoke").OnClick(func() {
+							a.revokeShare(item.ID)
+						})
 					}
 				})
 			}
@@ -106,6 +113,7 @@ func (a *app) saveShareServiceToken() {
 	go func() {
 		err := saveShareServiceToken(serverURL, token)
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if err == nil {
 				a.shareTokenTemp, a.shareTokenTempKey = "", ""
@@ -134,6 +142,7 @@ func (a *app) removeShareServiceToken() {
 	go func() {
 		err := deleteShareServiceSecret(key)
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if err != nil {
 				a.shareSettingsStatus = Tf("Could not remove token: %s", err)
@@ -152,6 +161,7 @@ func (a *app) loadShareList() {
 		return
 	}
 	a.shareListLoading, a.shareListError = true, ""
+	bump(a.settingsRev)
 	serverURL := a.settings.ShareServerURL
 	client, clientErr := a.shareClientForSettings()
 	go func() {
@@ -163,6 +173,7 @@ func (a *app) loadShareList() {
 			shares, err = client.list(ctx)
 		}
 		a.post(func() {
+			defer bump(a.settingsRev)
 			a.shareListLoading = false
 			if a.settings.ShareServerURL != serverURL {
 				return
@@ -193,6 +204,7 @@ func (a *app) revokeShare(id string) {
 			err = client.revoke(ctx, id)
 		}
 		a.post(func() {
+			defer bump(a.settingsRev)
 			if a.settings.ShareServerURL != serverURL {
 				return
 			}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -92,73 +93,59 @@ func (a *app) changeTone(setting music.Setting, key, value string) {
 }
 
 // voiceButton 是播放页的音色抽屉；只在音源声明了音色选项时出现。
-func (a *app) voiceButton(c *ui.Context, kind string, color ui.Color, dark, centerAnchor bool) {
+func (a *app) voiceButton(kind string, color s.Color, dark, centerAnchor bool) {
 	setting, current, key, ok := a.voiceSetting()
 	if !ok {
 		return
 	}
 	// 按钮直接写当前音色，选完立刻能看见换了什么。
 	currentLabel := voiceButtonLabel(setting, current)
-	button := ui.ButtonBase(c.Key("voice")).Height(28).PaddingX(8).Radius(999).
-		Label(currentLabel).Tooltip(setting.Label).TextColor(color)
+	button := ui.ButtonBase().Key("voice").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(999), s.TextColor(color)).Label(currentLabel).Tooltip(setting.Label)
 	button.Children(func() {
-		ui.Text(c, currentLabel).FontSize(11.5).FontWeight(650).SingleLine()
+		ui.Text(currentLabel).Style(s.FontSize(11.5), s.FontWeight(650), s.SingleLine(true))
 	})
-	if button.Clicked() {
-		if a.voiceOpen && a.voiceAnchor == kind {
-			a.voiceOpen = false
+	button.OnClick(func() {
+		if a.voiceOpen.Peek() && a.voiceAnchor == kind {
+			a.voiceOpen.Set(false)
 		} else {
-			a.voiceOpen, a.voiceAnchor = true, kind
+			a.voiceOpen.Set(true)
+			a.voiceAnchor = kind
 		}
-	}
-	open := a.voiceOpen && a.voiceAnchor == kind
-	wasOpen := open
-	ui.PopoverBase(c.Key("voice-popover"), button, &open, func(panel ui.Element) {
-		a.voicePopover(c, panel, button, setting, current, key, dark, centerAnchor)
 	})
-	if wasOpen && !open {
-		a.voiceOpen = false
-	}
+	ui.PopoverBase(button, a.voiceOpen, func(panel ui.Element) {
+		a.voicePopover(panel, setting, current, key, dark)
+		panel.Key("voice-popover")
+	}, popoverPlace(ui.SideTop, popoverAlign(centerAnchor)))
+
 }
 
-func (a *app) voicePopover(c *ui.Context, panel, anchor ui.Element, setting music.Setting, current, key string, dark, centerAnchor bool) {
+func (a *app) voicePopover(panel ui.Element, setting music.Setting, current, key string, dark bool) {
 	pop := popoverColors(dark)
 	ink, muted, hover := a.pal.text, a.pal.muted, a.pal.hover
 	if dark && !a.pal.dark {
-		ink = ui.Hex("#f5f5f7")
-		muted = ui.RGBA(235, 235, 245, 0.56)
-		hover = ui.RGBA(255, 255, 255, 0.08)
+		ink = s.Hex("#f5f5f7")
+		muted = s.RGBA(235, 235, 245, 0.56)
+		hover = s.RGBA(255, 255, 255, 0.08)
 	}
-	if centerAnchor {
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom)
-	} else {
-		panel.AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd)
-	}
-	panel.Margin(0, 0, 10, 0).Width(240).Padding(12).Gap(8).Radius(14).
-		Background(pop.fill).Border(0.5, pop.edge).
-		Shadow(0, 8, 28, -4, ui.RGBA(0, 0, 0, 0.24)).
-		TextColor(ink).Label(setting.Label)
-	ui.Text(c, setting.Label).FontSize(13).FontWeight(650)
+	panel.Style(s.Margin(0, 0, 10, 0), s.Width(240), s.Padding(12), s.Gap(8), s.Radius(14), s.Background(pop.fill), s.BorderWidth(0.5), s.BorderColor(pop.edge), s.Shadow(s.BoxShadow{Y: 8, Blur: 28, Spread: -4, Color: s.RGBA(0, 0, 0, 0.24)}), s.TextColor(ink)).Label(setting.Label)
+	ui.Text(setting.Label).Style(s.FontSize(13), s.FontWeight(650))
 	for _, option := range setting.Options {
 		selected := option.Value == current
-		row := ui.ButtonBase(c.Key(option.Value)).Height(32).PaddingX(10).Radius(8).Label(option.Label)
-		bg, fg := ui.Transparent, muted
-		switch {
-		case selected:
-			bg, fg = a.pal.accent.Alpha(0.16), ink
-		case row.Hovered():
-			bg, fg = hover, ink
+		row := ui.ButtonBase().Key(option.Value).Style(s.Height(32), s.Padding(0, 10, 0, 10), s.Radius(8)).Label(option.Label)
+		if selected {
+			row.Style(s.Background(a.pal.accent.Alpha(0.16)), s.TextColor(ink))
+		} else {
+			row.Style(s.TextColor(muted), s.Hover(s.Background(hover), s.TextColor(ink)))
 		}
-		row.Background(bg).TextColor(fg)
 		row.Children(func() {
-			ui.Text(c, option.Label).FontSize(12.5).FontWeight(600).Grow(1).SingleLine()
+			ui.Text(option.Label).Style(s.FontSize(12.5), s.FontWeight(600), s.Grow(1), s.SingleLine(true))
 			if selected {
-				ui.Icon(c, iconCheck).Size(14, 14).TextColor(a.pal.accent)
+				ui.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(a.pal.accent))
 			}
 		})
-		if row.Clicked() {
-			a.voiceOpen = false
+		row.OnClick(func() {
+			a.voiceOpen.Set(false)
 			a.changeTone(setting, key, option.Value)
-		}
+		})
 	}
 }

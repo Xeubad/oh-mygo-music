@@ -8,7 +8,6 @@
 // pausing freezes the rings, seeking back clears the record, and the export
 // window, which steps the clock itself, renders the same picture.
 
-import * as PIXI from './vendor/pixi.min.mjs';
 import { layoutLine, buildLineField } from './lineLayout.mjs';
 import { buildPithField } from './pithShape.mjs';
 import { createLyricText } from './lyricText.mjs';
@@ -24,9 +23,6 @@ import {
   createRippleFilter,
 } from './rippleFilter.mjs';
 
-// Same reasoning as the host's loadPixi: mediump is real fp16 on some drivers,
-// and song-time math in the shader needs fp32.
-PIXI.GlProgram.defaultOptions.preferredFragmentPrecision = 'highp';
 
 const TARGET_GRID = 480;          // field cells across the longer side
 const OPEN_WINDOW_END = 1e9;
@@ -82,12 +78,17 @@ const createEnergyFollower = () => {
 export const mount52Hz = (folium, container, ctx) => {
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;inset:0;overflow:hidden;';
+  host.dataset.pictureArriving = '';
   container.appendChild(host);
 
   let disposed = false;
   let cleanup = () => {};
 
   const start = async () => {
+    // 舞台的 Pixi 已适配禁用动态求值的网页，单独运行模组时仍可用随附版本。
+    const PIXI = await (folium.loadPixi ? folium.loadPixi() : import('./vendor/pixi.min.mjs'));
+    if (disposed) return;
+    PIXI.GlProgram.defaultOptions.preferredFragmentPrecision = 'highp';
     const app = new PIXI.Application();
     await app.init({
       width: Math.max(1, host.clientWidth),
@@ -275,12 +276,13 @@ export const mount52Hz = (folium, container, ctx) => {
       gridWidth = Math.ceil(width / cell);
       gridHeight = Math.ceil(height / cell);
 
-      const previousFilter = ring?.filter;
+      // 先解除着色器的纹理绑定，再释放上一帧的距离场。
+      ringSprite.filters = null;
+      ring?.filter.destroy();
       fieldSources.forEach((source) => source.destroy());
       fieldSources = Array.from({ length: SLOT_COUNT }, () => createFieldSource(PIXI, gridWidth, gridHeight));
       ring = createRippleFilter(PIXI, { fieldSources, historySource, beatSource });
       ringSprite.filters = [ring.filter];
-      previousFilter?.destroy();
       ringSprite.width = width;
       ringSprite.height = height;
       ring.uniforms.uScreen[0] = width;
@@ -369,6 +371,7 @@ export const mount52Hz = (folium, container, ctx) => {
       ring.uniforms.uTime = time;
       ring.uniforms.uHistoryStart = historyStart;
       app.render();
+      if (renderedTime === null) delete host.dataset.pictureArriving;
       renderedTime = time;
       dirty = fading;
     };
@@ -407,6 +410,8 @@ export const mount52Hz = (folium, container, ctx) => {
       resizeObserver.disconnect();
       offChanges();
       text.destroy();
+      ringSprite.filters = null;
+      ring.filter.destroy();
       fieldSources.forEach((source) => source.destroy());
       historySource.destroy();
       beatSource.destroy();
@@ -415,6 +420,7 @@ export const mount52Hz = (folium, container, ctx) => {
   };
 
   start().catch((error) => {
+    delete host.dataset.pictureArriving;
     console.error('[52Hz] failed to start', error);
   });
 

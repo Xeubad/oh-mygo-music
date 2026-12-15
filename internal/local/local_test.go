@@ -115,6 +115,31 @@ func write(t *testing.T, path string, data []byte) string {
 	return path
 }
 
+// 下载单曲不会收录同一目录里的其他音频，重新打开后仍然可以播放和搜索。
+func TestRegisterDownloadsOnlyImportsSelectedFiles(t *testing.T) {
+	dir, data := t.TempDir(), t.TempDir()
+	picked := write(t, filepath.Join(dir, "Selected.wav"), wavWith())
+	cover := write(t, filepath.Join(dir, "Selected.jpg"), jpegData)
+	write(t, filepath.Join(dir, "Private.wav"), wavWith())
+	s := New(data)
+	tracks, err := s.RegisterDownloads([]string{picked, picked, filepath.Join(dir, "missing.wav")})
+	if err != nil || len(tracks) != 1 || s.TrackCount() != 1 || len(s.Folders()) != 0 {
+		t.Fatalf("unexpected import: %v, %v", tracks, err)
+	}
+	reopened := New(data)
+	rescan(t, reopened)
+	got := songs(t, reopened)
+	if len(got) == 1 && got[0].Album.ImageURL != music.FileURL(cover) {
+		t.Fatal("downloaded recording lost its cover")
+	}
+	if len(got) != 1 || got[0].ID != tracks[picked].ID || reopened.TrackPath(got[0].ID) != picked {
+		t.Fatalf("unexpected songs after rescan: %+v", got)
+	}
+	if _, err := reopened.Stream(got[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // wait returns once the source's scans are over.
 func wait(t *testing.T, s *Source) {
 	t.Helper()

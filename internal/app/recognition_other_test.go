@@ -23,7 +23,7 @@ func TestRecognitionEntryHiddenOffWindows(t *testing.T) {
 		t.Fatal("the recognition entry showed off Windows")
 	}
 	a.startRecognition()
-	if a.recognition.open || a.recognition.phase != recIdle || made != 0 {
+	if ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recIdle || made != 0 {
 		t.Fatalf("a round started off Windows: %+v", a.recognition)
 	}
 }

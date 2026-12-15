@@ -152,6 +152,33 @@ func TestCrossSearchLoadsMoreInOneGroup(t *testing.T) {
 	}
 }
 
+// 窄窗把专辑移到歌手旁，点场次仍应打开该音源的专辑，不能触发行播放。
+func TestCrossSearchCompactAlbumLink(t *testing.T) {
+	a := newTestApp()
+	a.settings.SearchAll = true
+	alpha := newFakeSource("Alpha")
+	alpha.search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{{
+			ID: "1", Name: "晴天 (Live)", Artists: []music.Artist{{Name: "乐手"}},
+			Album: music.Album{ID: "8", Name: "2004 演唱会"},
+		}}}, nil
+	}
+	addFake(a, alpha)
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 880, 580)
+	a.search("晴天")
+	tt.Frame()
+	until(t, ch, func() bool { return a.cross != nil && a.cross.settled() })
+	tt.Frame()
+	if err := tt.Click("2004 演唱会"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.route != (route{page: pageAlbum, src: "Alpha", id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	}
+}
+
 // 点某组的歌，队列保留它的来源，取流走原音源，当前来源不变。
 func TestCrossSearchPlaysFromItsOwnSource(t *testing.T) {
 	a := newTestApp()
@@ -219,7 +246,7 @@ func TestCrossSearchFiltersBySourceChip(t *testing.T) {
 		seen[got.source]++
 	}
 
-	if err := tt.Click("Alpha"); err != nil {
+	if err := tt.Click(Tf("Filter by source: %s", "Alpha")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -305,5 +332,48 @@ func TestCrossSearchGroupsBySource(t *testing.T) {
 		if !tt.HasText(text) {
 			t.Errorf("the page does not show %q", text)
 		}
+	}
+}
+
+// 联搜里的登录和配置错误不能打断浏览，同名同号歌曲按音源保留并可独立点播。
+func TestCrossSearchKeepsNamesAndIsolatesAccountErrors(t *testing.T) {
+	a := newTestApp()
+	a.settings.SearchAll = true
+	answer := func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{song("same", "Blue", "Band")}}, nil
+	}
+	fake(a).search = answer
+	other := newFakeSource("Other")
+	other.search = answer
+	addFake(a, other)
+	for name, failure := range map[string]error{"SignIn": music.ErrSignIn, "Setup": music.ErrSetup} {
+		src := newFakeSource(name)
+		src.search = func(string, music.SearchKind, int) (*music.SearchResult, error) { return nil, failure }
+		addFake(a, src)
+	}
+	ch := posts(a)
+	tt := ui.NewTester(a.view, 880, 580)
+	a.search("Blue")
+	tt.Frame()
+	until(t, ch, func() bool { return a.cross != nil && a.cross.settled() })
+	settled(tt)
+	if a.route.page != pageSearch || ensureSignal(&a.signIn.open).Peek() {
+		t.Fatal("单个来源的错误打断了联搜")
+	}
+	clickDownloadUI(t, tt, T("Select"))
+	clickDownloadUI(t, tt, T("Select All"))
+	if len(a.trackSelect.selected) != 2 {
+		t.Fatalf("同名歌曲被合并：%v", a.trackSelect.selected)
+	}
+	clickDownloadUI(t, tt, T("Done"))
+	if err := tt.Click("Other"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if err := tt.Click("Blue"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.pl.Current(); got == nil || got.Source != "Other" || len(a.pl.Queue()) != 1 {
+		t.Fatalf("按音源筛选后插播了错误版本：%+v", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -45,7 +46,7 @@ func TestCoverExt(t *testing.T) {
 // The cover is written beside the audio under the audio's own name, and an
 // older cover of the same song stays as it is.
 func TestSaveDownloadCoverKeepsOldPicture(t *testing.T) {
-	first := pngBytes(t, coverImage(ui.RGB(20, 40, 60), ui.RGB(200, 210, 220)))
+	first := pngBytes(t, coverImage(s.RGB(20, 40, 60), s.RGB(200, 210, 220)))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(first)
@@ -64,7 +65,7 @@ func TestSaveDownloadCoverKeepsOldPicture(t *testing.T) {
 	}
 
 	// 同名封面已经在了，再下一次保留旧图。
-	second := pngBytes(t, coverImage(ui.RGB(200, 30, 30), ui.RGB(30, 30, 200)))
+	second := pngBytes(t, coverImage(s.RGB(200, 30, 30), s.RGB(30, 30, 200)))
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(second) })
 	if saveDownloadCover(t.Context(), audio, server.URL, false) {
 		t.Error("a second save should leave the old cover alone")
@@ -76,7 +77,7 @@ func TestSaveDownloadCoverKeepsOldPicture(t *testing.T) {
 
 // 点播放条封面上的存封面徽标只保存封面，不会顺带打开播放页。
 func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
-	picture := pngBytes(t, coverImage(ui.RGB(20, 40, 60), ui.RGB(200, 210, 220)))
+	picture := pngBytes(t, coverImage(s.RGB(20, 40, 60), s.RGB(200, 210, 220)))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(picture)
@@ -105,7 +106,7 @@ func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
 		t.Fatal("the bar has no cover to hover")
 	}
 	// 封面在播放条左侧 48px，徽标只在悬停时出现。
-	tt.Move(info.X+24, info.Y+info.H/2)
+	tt.MoveTo(ui.Point{X: info.X + 24, Y: info.Y + info.H/2})
 	settled(tt)
 	if _, ok := tt.Find(T("Save Cover")); !ok {
 		t.Fatal("hovering the cover shows no badge")
@@ -113,7 +114,7 @@ func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
 	if err := tt.Click(T("Save Cover")); err != nil {
 		t.Fatalf("the cover badge is not clickable: %v", err)
 	}
-	if a.nowPlaying {
+	if a.nowPlaying.Get() {
 		t.Error("saving the cover opened Now Playing too")
 	}
 	until(t, posts, func() bool { return saved != "" })
@@ -135,11 +136,16 @@ func pngBytes(t *testing.T, img image.Image) []byte {
 func TestSongMenuOffersSavingTheCover(t *testing.T) {
 	a := newTestApp()
 	tr := song("1", "First", "Artist")
-	tr.Album.ImageURL = "https://example.com/cover.jpg"
+	tr.Album.ImageURL = "test-cover"
+	giveCover(a, tr.Album.ImageURL, coverImage(s.RGB(20, 40, 60), s.RGB(200, 210, 220)))
 	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
+	if err := tt.Click(T("More playback options")); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click(T("More")); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +161,7 @@ func TestSettingsDownloadCoverToggle(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	tt := ui.NewTester(a.settingsView, 780, 720)
 	tt.Frame()
-	if err := tt.Click("Playback"); err != nil {
+	if err := tt.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)

@@ -7,6 +7,7 @@ package app
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,52 +18,54 @@ type forcedGlass struct {
 	dark bool
 }
 
-// forcedGlassKey 区分按压与悬停动画的键，避免与 MyGo 内部动画串扰。
-type forcedGlassKey struct{ role string }
-
-var (
-	forcedPressKey = forcedGlassKey{"press"}
-	forcedHoverKey = forcedGlassKey{"hover"}
-)
-
-// forcedGlassState 携带按压生长量与悬停亮度，按帧重绘。
+// 材质按按钮保留进度，直接读绘制状态，避免覆盖按钮给文字变色绑定的 OnHover。
 type forcedGlassState struct {
 	forcedGlass
-	grow, hover float32
+	grow, hover glassTween
 }
 
-// BuildMaterial 让交互胶囊按下时轻微生长、悬停时亮边，与系统玻璃控件一致。
-func (g forcedGlass) BuildMaterial(e ui.Element) ui.Material {
+func (g forcedGlass) AttachMaterial(ui.Element) ui.Material {
 	if !g.interactive {
 		return g
 	}
-	press, hover := float32(0), float32(0)
-	if e.Pressed() {
-		press = 1
+	return &forcedGlassState{forcedGlass: g}
+}
+
+type glassTween struct {
+	from, value, target float32
+	start               time.Time
+}
+
+func (v *glassTween) step(p *ui.Painter, active bool, duration time.Duration) float32 {
+	now := p.Now()
+	if target := b2f(active); target != v.target {
+		v.from, v.target, v.start = v.value, target, now
 	}
-	if e.Hovered() {
-		hover = 1
+	elapsed := now.Sub(v.start)
+	if p.Preferences().ReduceMotion || elapsed >= duration {
+		v.value = v.target
+	} else if v.value != v.target {
+		v.value = lerp(v.from, v.target, ui.EaseOut(float32(elapsed)/float32(duration)))
+		p.RepaintNext()
 	}
-	return forcedGlassState{
-		forcedGlass: g,
-		grow:        e.Animate(forcedPressKey, press, 150*time.Millisecond),
-		hover:       e.Animate(forcedHoverKey, hover, 120*time.Millisecond),
-	}
+	return v.value
 }
 
 func (g forcedGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 	g.paint(p, box, radii, 0)
 }
 
-func (g forcedGlassState) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
-	dx, dy := 1.1*g.grow, 0.45*g.grow
+func (g *forcedGlassState) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
+	grow := g.grow.step(p, p.Pressed(), 150*time.Millisecond)
+	hover := g.hover.step(p, p.Hovered(), 120*time.Millisecond)
+	dx, dy := 1.1*grow, 0.45*grow
 	box = ui.Rect{X: box.X - dx, Y: box.Y - dy, W: box.W + 2*dx, H: box.H + 2*dy}
 	for i := range radii {
 		if radii[i] > 0 {
 			radii[i] += dy
 		}
 	}
-	g.forcedGlass.paint(p, box, radii, g.hover)
+	g.forcedGlass.paint(p, box, radii, hover)
 }
 
 // paint 画半透明填充与高光边，透出背后的封面；hover 越高，底和边越亮。
@@ -70,12 +73,12 @@ func (g forcedGlass) paint(p *ui.Painter, box ui.Rect, radii [4]float32, hover f
 	if box.W <= 0 || box.H <= 0 {
 		return
 	}
-	bg, edge := ui.Hex("#ffffff").Alpha(0.42), ui.Hex("#ffffff").Alpha(0.32)
+	bg, edge := s.Hex("#ffffff").Alpha(0.42), s.Hex("#ffffff").Alpha(0.32)
 	if p.Theme().Dark {
-		bg, edge = ui.Hex("#ffffff").Alpha(0.16), ui.Hex("#ffffff").Alpha(0.22)
+		bg, edge = s.Hex("#ffffff").Alpha(0.16), s.Hex("#ffffff").Alpha(0.22)
 	}
 	if g.dark {
-		bg, edge = ui.Hex("#0b0b0d").Alpha(0.42), ui.Hex("#ffffff").Alpha(0.16)
+		bg, edge = s.Hex("#0b0b0d").Alpha(0.42), s.Hex("#ffffff").Alpha(0.16)
 	}
 	if hover > 0 {
 		bg = bg.Mix(white, 0.22*hover)
@@ -85,5 +88,5 @@ func (g forcedGlass) paint(p *ui.Painter, box ui.Rect, radii [4]float32, hover f
 		bg = p.Theme().Surface
 	}
 	p.FillRadii(box, radii, bg)
-	p.Stroke(box, edge, max(radii[0], radii[1], radii[2], radii[3]), 1)
+	p.Border(box, edge, 1, max(radii[0], radii[1], radii[2], radii[3]))
 }

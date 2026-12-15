@@ -19,7 +19,7 @@ func TestCommandPalettePinyin(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	st := &a.commandPalette
-	if !st.open {
+	if !ensureSignal(&st.open).Peek() {
 		t.Fatal("Cmd+K did not open the palette")
 	}
 	if len(st.matches) == 0 {
@@ -36,7 +36,7 @@ func TestCommandPalettePinyin(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if st.open {
+	if ensureSignal(&st.open).Peek() {
 		t.Fatal("Escape left the palette open")
 	}
 }
@@ -64,7 +64,7 @@ func TestCommandPaletteFindsQueueSong(t *testing.T) {
 	st.at = at
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if st.open {
+	if ensureSignal(&st.open).Peek() {
 		t.Fatal("Enter left the palette open")
 	}
 	if cur := a.pl.Current(); cur == nil || cur.ID != "2" {

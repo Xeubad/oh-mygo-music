@@ -1,6 +1,9 @@
 package app
 
 import (
+	"errors"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -42,6 +45,13 @@ func (a *app) crossSearchFor(r route) *crossSearch {
 		return nil
 	}
 	if cs := a.cross; cs != nil && cs.query == r.query && cs.kind == r.kind {
+		// 账号变化只使对应的来源失效，隔离之前请求的迟到响应。
+		for i, g := range cs.groups {
+			if g.epoch != g.lib.pageEpoch {
+				cs.groups[i] = &crossGroup{lib: g.lib, epoch: g.lib.pageEpoch, page: paged{loading: true}}
+				go a.askCrossGroup(cs, cs.groups[i], 0)
+			}
+		}
 		return cs
 	}
 	return a.startCrossSearch(r)
@@ -54,7 +64,7 @@ func (a *app) startCrossSearch(r route) *crossSearch {
 	cs := &crossSearch{query: r.query, kind: r.kind, epoch: a.crossEpoch}
 	for _, lib := range a.libs {
 		if lib.can("search") {
-			cs.groups = append(cs.groups, &crossGroup{lib: lib, page: paged{loading: true}})
+			cs.groups = append(cs.groups, &crossGroup{lib: lib, epoch: lib.pageEpoch, page: paged{loading: true}})
 		}
 	}
 	a.cross = cs
@@ -66,8 +76,17 @@ func (a *app) startCrossSearch(r route) *crossSearch {
 
 func (a *app) askCrossGroup(cs *crossSearch, g *crossGroup, offset int) {
 	a.loadCrossGroup(cs, g, offset, func() bool {
-		return a.cross == cs && cs.epoch == a.crossEpoch
+		return a.cross == cs && cs.epoch == a.crossEpoch && a.libraryCurrent(g.lib, g.epoch)
 	}, func(err error) string {
+		// 联搜中的单个来源不能弹出登录框或带走整个搜索页。
+		switch {
+		case errors.Is(err, music.ErrSignIn):
+			a.sourceResult(g.lib, "Search", err)
+			return T("Sign in required")
+		case errors.Is(err, music.ErrSetup):
+			a.sourceResult(g.lib, "Search", err)
+			return T("Setup required")
+		}
 		return a.problem(g.lib, err, T("The search failed"), "Search")
 	})
 }
@@ -79,6 +98,11 @@ func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current
 	a.post(func() {
 		if !current() {
 			return
+		}
+		if a.playbackSwitch != nil && cs == &a.playbackSwitch.search {
+			defer bump(a.candidatesRev)
+		} else {
+			defer bump(a.pageRev)
 		}
 		g.page.loading = false
 		if err != nil {
@@ -103,163 +127,142 @@ func (a *app) loadCrossGroup(cs *crossSearch, g *crossGroup, offset int, current
 	})
 }
 
-// retryCrossGroup 只重发失败的这个来源，其它组不跟着重来。
-func (a *app) retryCrossGroup(g *crossGroup) {
+// 重试和续页都只问当前来源，从它已返回的歌曲数继续。
+func (a *app) moreCrossGroup(g *crossGroup) {
 	cs := a.cross
-	if cs == nil || g.page.loading {
+	if cs == nil || g.page.loading || (!g.page.more && g.page.err == "") || !a.libraryCurrent(g.lib, g.epoch) {
 		return
 	}
 	g.page.loading, g.page.err = true, ""
+	bump(a.pageRev)
 	go a.askCrossGroup(cs, g, len(g.res.Tracks))
 }
 
-// moreCrossGroup 只让这个来源从自己已加载的数量续页，别的组不受影响。
-func (a *app) moreCrossGroup(g *crossGroup) {
-	cs := a.cross
-	if cs == nil || g.page.loading || !g.page.more {
-		return
-	}
-	g.page.loading = true
-	go a.askCrossGroup(cs, g, len(g.res.Tracks))
-}
-
-func (a *app) crossSearchPage(c *ui.Context) {
+func (a *app) crossSearchPage() {
 	cs := a.crossSearchFor(a.route)
 	if cs == nil {
-		a.scrollPage(c, func() { a.heading(c, T("Search"), T("Search · all sources")) })
+		a.scrollPage(func() { a.heading(T("Search"), T("Search · all sources")) })
 		return
 	}
-	a.scrollPage(c, func() {
-		a.crossHeader(c, cs)
-		var tracks []music.Track
-		for _, g := range cs.groups {
-			if cs.filter == "" || g.lib.id == cs.filter {
-				tracks = append(tracks, g.res.Tracks...)
+	// 只拼接当前可见来源，保留同名歌曲和各自的音源、版本与队列位置。
+	var tracks []music.Track
+	var groups []*crossGroup
+	for _, g := range cs.groups {
+		if cs.filter == "" || g.lib.id == cs.filter {
+			groups = append(groups, g)
+			tracks = append(tracks, g.res.Tracks...)
+		}
+	}
+	a.trackRows(tracks, true, func() {
+		a.searchHeading(i18n.Songs(len(tracks)), len(tracks) > 0)
+		a.searchTools(tracks, func() { a.crossSourceChips(cs) })
+		// 失败入口放在结果之前，避免被其它来源的长列表挤到屏幕外。
+		pending := false
+		for _, g := range groups {
+			if g.page.err != "" || g.page.loading {
+				pending = true
+				a.crossGroupStatus(g)
 			}
 		}
-		a.trackListSelection(c, tracks)
-		for _, g := range cs.groups {
-			if cs.filter != "" && g.lib.id != cs.filter {
-				continue
+		if len(groups) == 0 {
+			a.empty(T("No source can search for songs. Add or enable one first."))
+		} else if len(tracks) == 0 && !pending {
+			a.empty(T("Nothing found"))
+		}
+	}, func() {
+		for _, g := range groups {
+			if g.page.more && g.page.err == "" && !g.page.loading {
+				a.crossGroupStatus(g)
 			}
-			a.crossGroupSection(c, g)
 		}
 	})
-}
-
-// crossHeader is what was searched for across sources, and the switch back.
-func (a *app) crossHeader(c *ui.Context, cs *crossSearch) {
-	sub := T("Search · all sources")
-	if cs.settled() {
-		n := 0
-		for _, g := range cs.groups {
-			n += len(g.res.Tracks)
-		}
-		sub = Tf("%s · all sources", i18n.Songs(n))
-	}
-	a.heading(c, "“"+cs.query+"”", sub)
-	a.searchScopeControl(c)
-	a.crossSourceChips(c, cs)
 }
 
 // crossSourceChips 在“全部来源”的结果里按来源筛选；切换只影响显示，
 // 已经拿到的结果和分页状态都保留，不会重新请求。
-func (a *app) crossSourceChips(c *ui.Context, cs *crossSearch) {
-	ui.Row(c).Wrap().Gap(8).Margin(0, 0, 16, 0).Children(func() {
-		a.crossChip(c, cs, "", T("All"))
-		for _, g := range cs.groups {
-			a.crossChip(c, cs, g.lib.id, g.lib.name())
-		}
-	})
+func (a *app) crossSourceChips(cs *crossSearch) {
+	a.crossChip(cs, "", T("All"))
+	for _, g := range cs.groups {
+		a.crossChip(cs, g.lib.id, g.lib.name())
+	}
 }
 
-func (a *app) crossChip(c *ui.Context, cs *crossSearch, id, label string) {
-	if a.sourceChip(c, "cross-filter:"+id, label, cs.filter == id) {
-		cs.filter = id
+func (a *app) crossChip(cs *crossSearch, id, label string) {
+	ink, bg := a.pal.muted, s.Transparent
+	if cs.filter == id {
+		ink, bg = a.pal.accent, a.pal.hover
 	}
+	chip := ui.ButtonBase().Key("cross-filter:" + id).Label(label).Style(s.Height(30), s.Padding(0, 7), s.Radius(5),
+		s.Align(s.Center), s.Background(bg), s.Hover(s.Background(a.pal.hover)))
+	chip.Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(150)).Tooltip(label)
+	})
+	if id != "" {
+		// 同一平台在侧栏是切换音源，在结果里只筛选本次搜索。
+		chip.Label(Tf("Filter by source: %s", label))
+	}
+	chip.OnClick(func() {
+		cs.filter = id
+		bump(a.pageRev)
+	})
 }
 
 // sourceChip is the pill that filters results by source; it says whether it
 // was clicked this frame.
-func (a *app) sourceChip(c *ui.Context, key, label string, on bool) bool {
+func (a *app) sourceChip(key, label string, on bool) ui.Element {
 	p := a.pal
-	chip := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(11).Radius(999).
-		Center().FocusRing(false).Label(label)
+	chip := ui.ButtonBase().Key(key).Style(s.Height(26), s.Padding(0, 11, 0, 11), s.Radius(999), s.Align(s.Center), s.Justify(s.Center)).FocusRing(false).Label(label)
 	if on {
-		chip.Background(p.accent.Alpha(0.14)).Border(1, p.accent.Alpha(0.5))
+		chip.Style(s.Background(p.accent.Alpha(0.14))).Style(s.BorderWidth(1), s.BorderColor(p.accent.Alpha(0.5)))
 	} else {
-		chip.Background(p.hover).Border(1, p.hairline)
+		chip.Style(s.Background(p.hover)).Style(s.BorderWidth(1), s.BorderColor(p.hairline))
 	}
 	chip.Children(func() {
 		text := p.muted
 		if on {
 			text = p.accent
 		}
-		ui.Text(c, label).FontSize(12).TextColor(text).SingleLine()
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(text), s.SingleLine(true))
 	})
-	return chip.Clicked()
+	return chip
 }
 
 // searchScopeControl switches between the active source and every source.
 // 跨源首版只搜歌曲，切过去时从别的分类回到歌曲。
-func (a *app) searchScopeControl(c *ui.Context) {
+func (a *app) searchScopeControl() {
 	at := 0
 	if a.settings.SearchAll {
 		at = 1
 	}
-	ui.Row(c).Margin(0, 0, 14, 0).Children(func() {
-		if !segmented(c.Key("search-scope"), &at, T("This Source"), T("All Sources")) {
-			return
-		}
+	segmented(&at, func(i int) {
+		at = i
 		a.settings.SearchAll = at == 1
-		a.settings.save()
 		r := a.route
 		if a.settings.SearchAll && r.kind != music.SearchTracks {
 			r.kind = music.SearchTracks
 			a.resetPagePosition(r)
 			a.show(r)
+		} else {
+			bump(a.pageRev)
 		}
 		a.changed()
-	})
+	}, T("This Source"), T("All Sources")).Key("search-scope")
 }
 
-// crossGroupSection is one source's heading and songs; its own loading and
-// error stay here, away from the other sources' groups.
-func (a *app) crossGroupSection(c *ui.Context, g *crossGroup) {
+func (a *app) crossGroupStatus(g *crossGroup) {
 	p := a.pal
-	ui.Column(c).Margin(0, 0, 20, 0).Children(func() {
-		ui.Row(c).Height(30).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, g.lib.name()).FontSize(13).FontWeight(700)
-			switch {
-			case g.page.loading:
-				ui.Text(c, T("Loading…")).FontSize(12).TextColor(p.muted)
-			case g.page.err != "":
-				ui.Text(c, g.page.err).FontSize(12).TextColor(p.muted)
-				ui.Box(c).Width(4)
-				if ui.Button(c.Key("cross-retry:"+g.lib.id), T("Retry")).Height(24).PaddingX(10).Clicked() {
-					a.retryCrossGroup(g)
-				}
-			case g.page.loaded:
-				ui.Text(c, i18n.Songs(len(g.res.Tracks))).FontSize(12).TextColor(p.muted)
-				if g.page.more {
-					ui.Box(c).Width(4)
-					if ui.Button(c.Key("cross-more:"+g.lib.id), T("Load More")).Height(24).PaddingX(10).Clicked() {
-						a.moreCrossGroup(g)
-					}
-				}
-			}
-		})
-		switch {
-		case g.page.loading && !g.page.loaded:
+	line := ui.Row().Key("search-status:"+g.lib.id).Style(s.Align(s.Center), s.Gap(10), s.Margin(0, 12, 8, 12), s.Padding(6, 10), s.Radius(8), s.Background(p.hover))
+	line.Children(func() {
+		ui.Text(g.lib.name()).Style(s.FontSize(12.5), s.FontWeight(650), s.SingleLine(true), s.MaxWidth(160))
+		if g.page.loading {
+			ui.Text(T("Searching…")).Style(s.FontSize(12), s.TextColor(p.muted))
 			return
-		case g.page.err != "" && len(g.res.Tracks) == 0:
-			return
-		case len(g.res.Tracks) == 0:
-			ui.Text(c, T("Nothing found")).FontSize(12.5).TextColor(p.muted).Padding(2, 12, 10, 12)
-		default:
-			for i := range g.res.Tracks {
-				a.trackRow(c, g.res.Tracks, i, true, "")
-			}
 		}
+		label, detail := T("Load More"), i18n.Songs(len(g.res.Tracks))
+		if g.page.err != "" {
+			label, detail = T("Retry"), g.page.err
+		}
+		ui.Text(detail).Style(s.FontSize(12.5), s.TextColor(p.muted), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(detail)
+		ui.Button(label).Style(s.Height(26), s.Padding(0, 10), s.NoShrink(true)).OnClick(func() { a.moreCrossGroup(g) })
 	})
 }

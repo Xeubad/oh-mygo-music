@@ -21,6 +21,7 @@ func TestPlaybackSwitchReportsRemotePauseFailure(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	remote := remoteSwitchFailure{&remoteSleepSource{fakeSource: newFakeSource("remote"), pauseErr: music.ErrUnavailable}}
 	remote.info.Playback = music.PlaybackRemote
@@ -42,9 +43,10 @@ func TestPlaybackSwitchReportsRemotePauseFailure(t *testing.T) {
 		lib: a.library, epoch: a.library.pageEpoch, res: music.SearchResult{Tracks: []music.Track{candidate}},
 	}}}}
 	shownToast := ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playbackSwitchView(c)
+		a.playbackSwitchView()
 		if a.toast != "" && a.toast != shownToast {
 			c.Toast(a.toast)
 			shownToast = a.toast
@@ -72,6 +74,7 @@ func TestPlaybackSwitchDiscardsSearchAfterJump(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	first, next := song("a", "Track A"), song("b", "Track B")
 	first.Source, next.Source = "fake", "fake"
@@ -86,10 +89,11 @@ func TestPlaybackSwitchDiscardsSearchAfterJump(t *testing.T) {
 		_, lyricsLoaded := a.pl.Lyrics()
 		return lyricsLoaded && a.pl.Err() != ""
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playerBar(c.Key("bar"))
-		a.playbackSwitchView(c)
+		a.playerBar()
+		a.playbackSwitchView()
 	}, 920, 480)
 	tt.Frame()
 	if err := tt.Click(T("Switch source")); err != nil {
@@ -117,6 +121,7 @@ func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.Changed = a.syncPlayer
 	a.pl.Source = a.sourceByID
 	original := song("original", "Northern Lights", "Polar Lights")
 	original.Source = "fake"
@@ -138,13 +143,20 @@ func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 		requested <- id
 		return nil, music.ErrUnavailable
 	}
+	// 两个平台的第一条候选连歌曲编号都相同，点击仍须落在所选平台。
+	other := newFakeSource("Another source")
+	other.search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{candidate}}, nil
+	}
+	addFake(a, other)
 	addFake(a, alternate)
 	a.pl.Restore(player.Session{Queue: []music.Track{original}, Order: []int{0}, Position: 42000})
 	until(t, ch, func() bool { return a.pl.Err() != "" })
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.playerBar(c.Key("bar"))
-		a.playbackSwitchView(c)
+		a.playerBar()
+		a.playbackSwitchView()
 	}, 920, 480)
 	click := func(label string) {
 		t.Helper()
@@ -160,8 +172,9 @@ func TestPlaybackSwitchSelectsCandidate(t *testing.T) {
 	const option = "Northern Lights (Live) · Other source · Polar Lights · Live in Oslo · 3:35"
 	until(t, ch, func() bool {
 		tt.Frame()
-		_, ok := tt.Find(option)
-		return ok
+		_, ready := tt.Find(option)
+		_, otherReady := tt.Find("Northern Lights (Live) · Another source · Polar Lights · Live in Oslo · 3:35")
+		return ready && otherReady
 	})
 	if _, ok := tt.Find(T("The selected version will play from the beginning.")); !ok {
 		t.Fatal("selection did not disclose that playback restarts")

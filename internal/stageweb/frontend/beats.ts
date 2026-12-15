@@ -10,7 +10,7 @@ import { loadStoredDrumHits, loadTrackDrumHits } from '../src/services/analysis/
 import { loadTrackVocalEnvelope, releaseTrackVocals } from '../src/services/analysis/vocalStemRun';
 import type { VisualizerMode, VisualizerBackgroundMode } from '../src/types';
 
-type Input = { epoch:number; analysisKey?:string; beatMode?:string; modelsReady?:boolean; audio?:string;
+type Input = { epoch:number; exporting?:boolean; analysisKey?:string; beatMode?:string; modelsReady?:boolean; audio?:string;
   mode:VisualizerMode; bg:VisualizerBackgroundMode; reduced:boolean; duration:number };
 type Tell = (action:string,value?:unknown)=>Promise<unknown>;
 let previous = '', key = '', task: AbortController | undefined;
@@ -51,7 +51,11 @@ export async function updateBeatStage(s:Input,tell:Tell) {
   previous=signature;
   if (!s.analysisKey || !s.beatMode || s.reduced) return;
   const effects=[...(getVisualizerRegistryEntry(s.mode).beatEffects||[]),...(getVisualizerBackgroundRegistryEntry(s.bg).beatEffects||[])].filter(e=>!e.retired);
-  if (!effects.length) return;
+  if (!effects.length) {
+    // 无节拍特效的样式不会产生分析事件，导出页可以直接录制。
+    if (s.exporting) await tell('analysis-ready');
+    return;
+  }
   const strength:Record<string,number>={};
   for (const e of effects) {
     strength[e.id]=1;
@@ -65,7 +69,11 @@ export async function updateBeatStage(s:Input,tell:Tell) {
   const cached=await fetch(path+'events?key='+encodeURIComponent(id),{signal}).then(r=>r.ok?r.json():null);
   if (signal.aborted) return;
   const apply=(grid:any)=>setBeatFxEvents(id,mergeBeatFxEvents(grid.beats,grid.downbeats,grid.accents),'beat_this',undefined,grid.accents?.trackScale||1);
-  if (cached) apply(cached);
+  if (cached) {
+    apply(cached);
+    // 以舞台实际应用缓存为准，避免宿主看到缓存文件就提前录制。
+    if (s.exporting) await tell('analysis-ready');
+  }
   const drums=effects.some(e=>e.source==='drums'||e.source==='vocals');
   if (s.beatMode!=='on' || !s.modelsReady || !s.audio || !navigator.gpu) {
     if (drums) await loadStoredDrumHits(id);

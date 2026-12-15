@@ -40,6 +40,7 @@ func (a *app) measureCache() {
 		n := cache.Size()
 		a.post(func() {
 			a.cacheUsed = n
+			bump(a.settingsRev)
 		})
 	}()
 }
@@ -47,6 +48,7 @@ func (a *app) measureCache() {
 func (a *app) clearCache() {
 	if cache := a.pl.Cache; cache != nil {
 		a.cacheUsed = 0
+		bump(a.settingsRev)
 		go func() {
 			cache.Clear()
 			a.measureCache()

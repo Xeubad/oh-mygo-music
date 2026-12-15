@@ -21,11 +21,11 @@ import (
 func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷\n[00:09]把远方轻轻唤醒", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	settled(tester)
 	for _, label := range []string{"Stage Style", "Stage Language"} {
-		hoverChangesGlass(t, tester, label)
-		pressThenSettle(t, a, tester, label)
+		checkGlassPill(t, a, tester, label, true)
 	}
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("idle stage glass controls requested %d frames per second after hover/press", count)
@@ -36,83 +36,83 @@ func TestStageGlassPillsShowHoverAndPressFeedbackThenSettle(t *testing.T) {
 func TestStageGlassPillFeedbackUnderReduceMotion(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tester)
-	hoverChangesGlass(t, tester, "Stage Style")
-	pressThenSettle(t, a, tester, "Stage Style")
+	checkGlassPill(t, a, tester, "Stage Style", true)
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("reduced-motion stage glass requested %d frames per second at rest", count)
 	}
 }
 
-// 减少透明度下玻璃走不透明绘制：悬停不再有亮边，但按压仍靠外扩可见。
+// 减少透明度时不依赖悬停亮边，按压仍应有可见反馈，松开后能正常收起。
 func TestStageGlassPillPressUnderReduceTransparency(t *testing.T) {
 	a, tester, _ := playingApp()
 	a.pl.SetLyrics(lyrics.Build("[00:01]风经过山谷", ""))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.SetPreferences(ui.Preferences{ReduceTransparency: true})
-	tester.Move(4, 4)
-	settled(tester)
-	pressThenSettle(t, a, tester, "Stage Style")
+	checkGlassPill(t, a, tester, "Stage Style", false)
 	if count := framesAt(a, tester, 0); count > 1 {
 		t.Fatalf("opaque stage glass requested %d frames per second at rest", count)
 	}
 }
 
-// hoverChangesGlass moves the pointer onto a glass control from rest and checks
-// the material itself responds: efab7b1 replaced the hover colour with a
-// Background that Material paints over, so the glass stopped responding and only
-// the label's own colour changed. The strip compared holds no text, so a pass
-// cannot come from the label turning white.
-func hoverChangesGlass(t *testing.T, tester *ui.Tester, label string) {
+// 曾经只有文字变色，材质没有反馈。只比较没有文字的边缘，按下后还要能打开对应面板。
+func checkGlassPill(t *testing.T, a *app, tester *ui.Tester, label string, checkHover bool) {
 	t.Helper()
-	tester.Move(4, 4)
+	tester.MoveTo(ui.Point{X: 4, Y: 4})
 	settled(tester)
 	rest := cloneRGBA(tester.Image())
 	box, ok := tester.Find(T(label))
 	if !ok {
 		t.Fatalf("%s glass control was not rendered", label)
 	}
-	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	// 悬停后提示和按钮同名，沿用提示出现前的按钮位置按下和松手。
+	center := box.Center()
+	tester.MoveTo(center)
 	settled(tester)
-	// A hover highlight changes much of the strip; a tooltip or a caret moves a
-	// few pixels, so a bare "something changed" would pass without the glass.
-	if changed := changedPixels(rest, tester.Image(), glassOnly(box)); changed < 40 {
-		t.Fatalf("hovering %s changed only %d pixels of glass, so the material did not respond", label, changed)
+	edge := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
+	if changed := changedPixels(rest, tester.Image(), edge); checkHover && changed < 40 {
+		t.Fatalf("hovering %s changed only %d pixels of glass", label, changed)
 	}
-}
-
-// glassOnly is a vertical strip inside a pill's left padding: glass, no glyphs.
-func glassOnly(box ui.Rect) ui.Rect {
-	return ui.Rect{X: box.X + 2, Y: box.Y + 2, W: 6, H: box.H - 4}
-}
-
-// 两个胶囊都能打开各自的界面，退出后材质不再连续请求帧。
-func pressThenSettle(t *testing.T, a *app, tester *ui.Tester, label string) {
-	t.Helper()
-	box, ok := tester.Find(T(label))
-	if !ok {
-		t.Fatalf("%s glass control was not rendered", label)
+	hover := cloneRGBA(tester.Image())
+	tester.Press(center, 0)
+	tester.Advance(200 * time.Millisecond)
+	if !imagesDifferWithin(hover, tester.Image(), edge) {
+		t.Fatalf("pressing %s did not change its glass edge", label)
 	}
-	tester.Move(box.X+box.W/2, box.Y+box.H/2)
-	settled(tester)
-	tester.Press(box.X+box.W/2, box.Y+box.H/2)
-	tester.Release(box.X+box.W/2, box.Y+box.H/2)
-	if label == "Stage Style" {
-		if !a.stagePanelOpen {
+	tester.Release(center)
+	switch label {
+	case "Stage Style":
+		if !a.stagePanelOpen.Get() {
 			t.Fatal("style pill did not open the panel")
 		}
 		tester.Key(0, ui.KeyEscape)
-	} else {
+	case "Stage Language":
+		// 律动语言用窗口内菜单，普通歌词显示仍使用系统菜单。
+		if _, ok := tester.Find(T("Original Lyrics")); !ok {
+			t.Fatal("language pill did not open the lyrics menu")
+		}
+		tester.Key(0, ui.KeyEscape)
+	default:
 		if len(tester.Menu()) == 0 {
 			t.Fatalf("pressing %s opened no menu", label)
 		}
 		tester.CloseMenu()
 	}
 	settled(tester)
-	if tester.FramePending() {
+	if tester.FrameRequested() {
 		t.Fatalf("%s kept asking for frames after the press ended", label)
+	}
+	if a.npPane.Peek() == paneStage {
+		// 先检查菜单关闭后的反馈，再等播控自动淡出，空闲预算不应计入退场动画。
+		tester.MoveTo(ui.Point{X: 500, Y: 300})
+		tester.Advance(stageControlsDelay + 250*time.Millisecond)
+		if _, ok := tester.Find(T("Progress")); ok {
+			t.Fatal("stage controls stayed open after the pointer left")
+		}
 	}
 }
 
@@ -150,10 +150,11 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 		a.pl.Cue([]music.Track{{ID: "stage-language", Source: "fake", Name: "Language choices"}})
 		a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]讓風慢慢經過\n[00:09]我們一起出發"))
 		a.pl.Hold(2 * time.Second)
-		a.nowPlaying, a.npPane = true, paneStage
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneStage)
 		tester := ui.NewTester(a.view, 1200, 800)
 		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tester.Move(600, 400)
+		tester.MoveTo(ui.Point{X: 600, Y: 400})
 		settled(tester)
 		return tester
 	}
@@ -167,7 +168,7 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 	if err := tester.Click("Stage Language"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Translated Lyrics"); err != nil {
+	if err := tester.Click("Translated Lyrics"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
@@ -201,7 +202,7 @@ func TestStageLanguageUsesTranslationAndSurvivesRestart(t *testing.T) {
 		if err := shown.Click("Stage Language"); err != nil {
 			t.Fatal(err)
 		}
-		if err := shown.ChooseMenuItem(choice); err != nil {
+		if err := shown.Click(choice); err != nil {
 			t.Fatal(err)
 		}
 		shown.Frame()
@@ -279,10 +280,11 @@ func TestStageLanguageFrames(t *testing.T) {
 	a.pl.Current().Name = "春の風 · Spring Breeze"
 	a.pl.SetLyrics(lyrics.Build("[00:01]風が通り過ぎる\n[00:09]次の景色", "[00:01]让风慢慢经过\n[00:09]我们一起出发"))
 	a.pl.Hold(4 * time.Second)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tester.SetDark(true)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tester.Move(600, 400)
+	tester.MoveTo(ui.Point{X: 600, Y: 400})
 	settled(tester)
 	for _, language := range []string{"original", "translation", ""} {
 		a.settings.StageLanguage = language
@@ -303,7 +305,7 @@ func TestStageLanguageFrames(t *testing.T) {
 	compact := ui.NewTester(a.view, 900, 640)
 	compact.SetDark(true)
 	compact.SetPreferences(ui.Preferences{ReduceMotion: true})
-	compact.Move(450, 320)
+	compact.MoveTo(ui.Point{X: 450, Y: 320})
 	settled(compact)
 	saveFrame(t, directory, "stage-language-compact.png", compact.Image())
 }

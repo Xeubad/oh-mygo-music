@@ -117,20 +117,19 @@ type Player struct {
 	liveStage          string
 	liveTried          int
 	// trace 记录当前播放代的取流步骤，供详情按顺序展示；由 liveMu 保护。
-	trace      []TraceStep
-	traceGen   int
-	gen        int // counts loads, to drop the results of stale ones
-	loadCancel context.CancelFunc
-	// 暂停预加载尚未开播，首次播放必须重新检查撤销和原始版本资格。
-	cooperativePrepared bool
-	coverCancel         context.CancelFunc
-	sourceSwitch        *sourceSwitch
-	playback            *playbackAttempt
-	monitorCancel       context.CancelFunc
+	trace         []TraceStep
+	traceGen      int
+	gen           int // counts loads, to drop the results of stale ones
+	loadCancel    context.CancelFunc
+	coverCancel   context.CancelFunc
+	sourceSwitch  *sourceSwitch
+	playback      *playbackAttempt
+	monitorCancel context.CancelFunc
 
 	lyrics           []lyrics.Line
 	lyricsSource     *music.Lyrics
 	lyricsLoaded     bool
+	lyricsErr        error
 	lyricsGeneration uint64
 
 	// pending holds a seek asked for while the track loads.
@@ -224,8 +223,14 @@ func (p *Player) ended() {
 		p.feedback = PlaybackFeedback{Stage: "resolving"}
 		// 失败的是尚未交接的下一首，提示不能作为当前曲的换源依据。
 		p.setFailure(source, failure, failureTarget{entry: p.QueueEntryID(preparation.index)})
+		if len(preparation.failed) >= maxConsecutiveFailures {
+			p.feedback.PausedAfter = len(preparation.failed)
+		}
 		p.playing = false
-		if p.Failed != nil && (errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup) || errors.Is(failure, music.ErrPlaybackBlocked)) {
+		if p.playback != nil {
+			p.playback.completed = true
+		}
+		if p.Failed != nil && (errors.Is(failure, music.ErrSignIn) || errors.Is(failure, music.ErrSetup)) {
 			p.Failed(source, failure)
 		}
 		p.sync()
@@ -344,7 +349,7 @@ func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 		p.radioIDs[id] = true
 	}
 	p.refill()
-	p.syncSystemMedia()
+	p.sync()
 }
 
 // EndRadio stops the radio playing: the song playing plays on, but the
@@ -357,12 +362,11 @@ func (p *Player) EndRadio() {
 	p.endRadio()
 	if p.at >= 0 && p.at+1 < len(p.order) {
 		kept := make([]music.Track, p.at+1)
-		p.ensureQueueIDs()
 		keptIDs := make([]uint64, p.at+1)
 		var failed map[int]bool
 		for i, k := range p.order[:p.at+1] {
 			kept[i] = p.queue[k]
-			keptIDs[i] = p.queueIDs[k]
+			keptIDs[i] = p.QueueEntryID(k)
 			if p.playback != nil && p.playback.failed[k] {
 				if failed == nil {
 					failed = make(map[int]bool)
@@ -383,10 +387,8 @@ func (p *Player) EndRadio() {
 	if awaiting {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
-		p.sync()
-	} else {
-		p.syncSystemMedia()
 	}
+	p.sync()
 }
 
 func (p *Player) endRadio() {
@@ -429,7 +431,8 @@ func (p *Player) fetchFeed() {
 		p.appendTracks(more)
 		switch {
 		case !p.awaiting:
-			p.syncSystemMedia()
+			// 续取不切歌，也要让队列和封面墙看到新条目。
+			p.sync()
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
@@ -490,6 +493,7 @@ func (p *Player) ToggleShuffle() {
 	p.commitTransitions()
 	p.cancelTransitionPreparation()
 	p.shuffle = !p.shuffle
+	defer p.sync()
 	if len(p.order) == 0 {
 		return
 	}
@@ -574,6 +578,7 @@ func (p *Player) CycleRepeat() {
 	p.cancelTransitionPreparation()
 	p.repeat = (p.repeat + 1) % 3
 	p.prepareTransition()
+	p.sync()
 }
 
 // Current returns the track playing or loading, or nil.
@@ -663,7 +668,16 @@ func (p *Player) Repeat() RepeatMode { return p.repeat }
 // Lyrics returns the current track's lyrics, and whether they have loaded.
 func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lyrics, p.lyricsLoaded }
 
-// LyricsSource returns a copy of the source's original lyrics and whether they have loaded.
+// LyricsFailed 区分请求失败与已加载但没有歌词的曲目。
+func (p *Player) LyricsFailed() bool { return p.lyricsErr != nil && !p.LyricsUnsupported() }
+
+func (p *Player) LyricsUnsupported() bool { return errors.Is(p.lyricsErr, music.ErrUnsupported) }
+
+func (p *Player) clearLyrics() {
+	p.lyrics, p.lyricsSource, p.lyricsLoaded, p.lyricsErr = nil, nil, false, nil
+}
+
+// LyricsSource 返回当前有效歌词，不暴露解析器内部的可变切片。
 func (p *Player) LyricsSource() (*music.Lyrics, bool) {
 	if p.lyricsSource == nil {
 		return nil, p.lyricsLoaded
@@ -676,12 +690,14 @@ func (p *Player) LyricsSource() (*music.Lyrics, bool) {
 	return &source, p.lyricsLoaded
 }
 
+// 只重载歌词，不重启音频或改变播放位置。
 func (p *Player) ReloadLyrics() {
 	if p.track == nil {
 		return
 	}
-	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+	p.clearLyrics()
 	p.loadLyrics(p.gen, p.sourceOf(p.track), *p.track)
+	p.sync()
 }
 
 // Downloaded returns the share of the current track downloaded so far, or
@@ -720,6 +736,13 @@ func (p *Player) next() {
 		return
 	}
 	at := p.at + 1
+	// 预加载失败时当前曲还是刚播完的歌。手动下一首接在失败段之后，插队则以新顺序为准。
+	if n := p.feedback.PausedAfter; n > 0 && p.feedback.FailedAhead() && len(p.order) > n && !p.reshufflesOnNext() {
+		last := (p.at + n) % len(p.order)
+		if p.QueueEntryID(p.order[last]) == p.feedback.target.entry {
+			at = last + 1
+		}
+	}
 	if at >= len(p.order) {
 		if p.feed != nil {
 			p.stopForFeed()
@@ -794,6 +817,10 @@ func (p *Player) Reload() {
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
 	p.commitTransitions()
+	if !p.playing && p.feedback.FailedAhead() {
+		p.RetryCurrent(p.gen)
+		return
+	}
 	if p.remote != nil && p.remote.started {
 		p.remoteToggle()
 		return
@@ -807,6 +834,7 @@ func (p *Player) TogglePlay() {
 				p.loadCancel = nil
 				p.gen++
 				p.loading, p.playing = false, false
+				p.feedback = PlaybackFeedback{}
 				p.sync()
 				return
 			}
@@ -873,10 +901,6 @@ func (p *Player) TogglePlay() {
 			p.playback.recovery = nil
 		}
 	}
-	if p.cooperativePrepared {
-		p.loadPlayback(p.at, 0, stay, true, p.Position(), p.playback)
-		return
-	}
 	p.playing = true
 	if p.transition != nil {
 		p.transition.setAllowed(true)
@@ -913,6 +937,9 @@ const seekGap = 30 * time.Millisecond
 // Seek moves to t. Playing, it pauses and plays again around the jump,
 // which the audio player fades over a few milliseconds, rather than
 // cutting from one sound to the other with a click.
+// SeekRev 在播放位置被显式改变（Seek/Hold）时递增，视图据此知道要重画。
+func (p *Player) SeekRev() int { return p.seekGen }
+
 func (p *Player) Seek(t time.Duration) {
 	p.commitTransitions()
 	// 听众自己选了位置，报告不再拿起播点兜底。
@@ -933,6 +960,10 @@ func (p *Player) Seek(t time.Duration) {
 	}
 	if p.out == nil {
 		p.pending = t
+		// 等待解码时也要通知视图，暂停中的歌词没有播放时钟驱动。
+		if p.Changed != nil {
+			p.Changed()
+		}
 		return
 	}
 	out := p.out
@@ -1134,7 +1165,6 @@ func (p *Player) stop() {
 		time.AfterFunc(100*time.Millisecond, out.Close)
 	}
 	p.out, p.stream, p.watch, p.info, p.remote = nil, nil, nil, nil, nil
-	p.cooperativePrepared = false
 	p.seeking = false
 	p.fade.attach(nil, 1)
 }
@@ -1233,7 +1263,7 @@ func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *
 	}
 	p.setLiveFeedback(gen, p.feedback.Stage, 0)
 	p.awaiting = false
-	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+	p.clearLyrics()
 	p.pending = from
 	// 起播瞬间输出还没定位，结算要用请求的位置兜底，别把续播点写成 0。
 	p.playFrom = from
@@ -1262,6 +1292,10 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 	gen := p.beginPlayback(at, play, from, playback, t, src)
 	p.syncSystemMedia()
 	p.publishTrack(gen, src, p.track)
+	// 队列和当前曲目已切换，封面墙等视图无需等到音频解析完成。
+	if p.Changed != nil {
+		p.Changed()
+	}
 
 	if src != nil && src.Info().Playback == music.PlaybackRemote {
 		p.feedback.Stage = "remote"
@@ -1273,107 +1307,27 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 		quality = p.Quality()
 	}
 	pre := p.takeAhead(t, quality)
-	var ctx context.Context
-	cooperative, usesCooperation := src.(music.CooperativeSource)
-	usesCooperation = usesCooperation && src.Can("playbackPlan") && src.Can("resolveCandidate")
-	if usesCooperation {
-		ctx, p.loadCancel = context.WithCancel(context.Background())
-	}
 	go func() {
 		var info *music.Stream
 		var s stream
 		var err error
-		if usesCooperation {
-			if pre != nil {
-				pre.close()
-			}
-			// 重播沿用该位置成功开播的版本；展示、分享及未播位置仍保留原始入队身份。
-			requested := t
-			if t.PlaybackID != "" {
-				requested.ID = t.PlaybackID
-			}
-			_, _, err = p.openCooperative(ctx, cooperative, requested, quality, playback.recovery, func(attempt context.Context, info *music.Stream, s stream, policy playbackPolicy, handoff func(func() error) error) error {
-				type preparationResult struct {
-					position time.Duration
-					retry    bool
-					err      error
-				}
-				for {
-					if p.transitionSettings().Crossfade {
-						var err error
-						s, err = trimSilenceStream(s)
-						if err != nil {
-							return err
-						}
-					}
-					trimmedFrom := max(from-silenceTrimOffset(s), 0)
-					// 元数据不等于开播；定位改变时仍用同一流和候选截止重新准备，不能领取新预算。
-					prepared, err := prepareCooperativeStream(attempt, s, trimmedFrom)
-					if err != nil {
-						return err
-					}
-					committed := make(chan preparationResult, 1)
-					p.post(func() {
-						if attempt.Err() != nil || gen != p.gen {
-							committed <- preparationResult{err: context.Canceled}
-							return
-						}
-						// pending 只在主线程读取；准备期间的最新定位不能被旧首帧覆盖。
-						if p.pending != from {
-							committed <- preparationResult{position: p.pending, retry: true}
-							return
-						}
-						playback.policy = policy
-						err := p.startLoaded(attempt, gen, prepared, info, quality, handoff)
-						if err == nil {
-							p.loading = false
-						}
-						committed <- preparationResult{err: err}
-					})
-					select {
-					case result := <-committed:
-						if !result.retry {
-							return result.err
-						}
-						from = result.position
-						// 首帧准备已消费样本；回到零也必须真正复位，不能接着读旧位置。
-						if err := s.SetPosition(0); err != nil {
-							return err
-						}
-					case <-attempt.Done():
-						return attempt.Err()
-					}
-				}
-			})
-			p.post(func() {
-				if gen != p.gen {
-					return
-				}
-				if err != nil {
-					p.loading = false
-					p.loadFailed(t.Source, err, skipped, dir)
-				}
-			})
-			return
-		} else {
-			info, s, err = p.openWithFeedback(context.Background(), src, t, quality, pre, func() {
-				p.setLiveStage(gen, "buffering")
-			}, func(step TraceStep) {
-				p.noteTrace(gen, step)
-			})
-			settings := p.transitionSettings()
-			if err == nil && p.Transitions != nil && settings.Crossfade {
-				s, err = trimSilenceStream(s)
-			}
-			if err == nil && p.Transitions != nil {
-				trimmedFrom := max(from-silenceTrimOffset(s), 0)
-				var prepared stream
-				prepared, err = prepareCooperativeStream(context.Background(), s, trimmedFrom)
-				if err == nil {
-					s = prepared
-				} else {
-					s.Close()
-				}
+		info, s, err = p.openWithFeedback(context.Background(), src, t, quality, pre, func() {
+			p.setLiveStage(gen, "buffering")
+		}, func(step TraceStep) {
+			p.noteTrace(gen, step)
+		})
+		settings := p.transitionSettings()
+		if err == nil && p.Transitions != nil && settings.Crossfade {
+			s, err = trimSilenceStream(s)
+		}
+		if err == nil && p.Transitions != nil {
+			trimmedFrom := max(from-silenceTrimOffset(s), 0)
+			var prepared stream
+			prepared, err = prepareStream(context.Background(), s, trimmedFrom)
+			if err == nil {
+				s = prepared
+			} else {
+				s.Close()
 			}
 		}
 		p.post(func() {
@@ -1388,8 +1342,11 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 				p.loadFailed(t.Source, err, skipped, dir)
 				return
 			}
-			p.startLoaded(context.Background(), gen, s, info, quality, nil)
-
+			if err := p.startLoaded(context.Background(), gen, s, info, quality, nil); err != nil {
+				s.Close()
+				p.stop()
+				p.loadFailed(t.Source, err, skipped, dir)
+			}
 		})
 	}()
 }
@@ -1511,27 +1468,22 @@ func (p *Player) startLoaded(ctx context.Context, gen int, s stream, info *music
 	if err != nil {
 		return err
 	}
-	p.cooperativePrepared = handoff != nil && !p.playing
-	if handoff != nil && p.playing {
-		p.monitorDownload(gen, out, s)
-	}
 	if p.playing {
 		if p.playback != nil {
 			// 成功开播截断连续失败链，但同一次播放的恢复机会不能因此返还。
 			p.playback.skipped = 0
 			p.playback.failed = nil
 		}
-		// 只记录已成功开播的位置，重复入队的同 ID 曲目不能继承这个版本；
-		// 暂停预加载尚未真正开播，首次播放时才固定录音身份。
-		if info != nil && info.PlaybackID != "" && p.track != nil && p.at >= 0 && p.at < len(p.order) {
-			if queued := p.order[p.at]; queued >= 0 && queued < len(p.queue) {
-				p.track.PlaybackID = info.PlaybackID
-				p.queue[queued].PlaybackID = info.PlaybackID
-			}
-		}
 		p.fade.fade(1, p.playFadeDuration(), nil)
 		if p.transition == nil {
 			p.record()
+		}
+	}
+	// 正常加载与交叉淡化交接一致，记住核验后的录音身份，供单曲设置和会话恢复使用。
+	if info != nil && info.PlaybackID != "" && p.track != nil && p.at >= 0 && p.at < len(p.order) {
+		if queued := p.order[p.at]; queued >= 0 && queued < len(p.queue) {
+			p.track.PlaybackID = info.PlaybackID
+			p.queue[queued].PlaybackID = info.PlaybackID
 		}
 	}
 	p.pending = 0
@@ -1554,22 +1506,23 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 		override = p.LyricsOverride(t)
 	}
 	go func() {
-		var lines []lyrics.Line
-		var source *music.Lyrics
-		if override != nil {
-			source = override
-			lines = lyrics.FromSource(source)
-		}
-		if source == nil && src != nil && src.Can("lyrics") {
-			if l, err := src.Lyrics(t.ID); err == nil && l != nil {
-				source = l
-				lines = lyrics.FromSource(l)
+		source := override
+		var err error
+		if source == nil {
+			if src == nil || !src.Can("lyrics") {
+				err = music.ErrUnsupported
+			} else if source, err = src.Lyrics(t.ID); err != nil {
+				source = nil
 			}
+		}
+		var lines []lyrics.Line
+		if source != nil {
+			lines = lyrics.FromSource(source)
 		}
 		p.post(func() {
 			if gen == p.gen && p.playback == expected && revision == p.lyricsGeneration {
 				p.lyrics, p.lyricsSource = lines, source
-				p.lyricsLoaded = true
+				p.lyricsLoaded, p.lyricsErr = true, err
 				if p.Changed != nil {
 					p.Changed()
 				}
@@ -1578,24 +1531,15 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 	}()
 }
 
+// 普通连播和交叉淡化共用上限，避免音源异常时把整张歌单逐个试完。
+const maxConsecutiveFailures = 3
+
 // loadFailed says why the current track can't play, and skips it the way
 // dir goes, unless it stays, nothing in the queue can play, or the listener has
 // to do something first, which would stop the next track too.
 func (p *Player) loadFailed(source string, err error, skipped, dir int) {
-	if errors.Is(err, errCandidateInvalidated) {
-		// 撤销关联或退出属于用户改变来源资格，停留当前项等待新的播放意图。
-		p.err, p.playing = "", false
-		p.sync()
-		return
-	}
 	p.setFailure(source, err, p.currentFailureTarget())
-	if errors.Is(err, music.ErrRecordingSelectionRequired) {
-		// 保留旧队列和当前项供用户重新选择，不能计失败后自动扫描其他版本。
-		p.playing = false
-		p.sync()
-		return
-	}
-	if errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) || errors.Is(err, music.ErrPlaybackBlocked) {
+	if errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) {
 		p.playing = false
 		if p.Failed != nil {
 			p.Failed(source, err)
@@ -1603,15 +1547,10 @@ func (p *Player) loadFailed(source string, err error, skipped, dir int) {
 		p.sync()
 		return
 	}
-	limit := len(p.order)
-	var cooperative *cooperativeFailure
-	if errors.As(err, &cooperative) {
-		limit = min(limit, cooperative.limit)
-		// 失败不能冒充正常播完；单曲循环须停留当前项等待用户处理。
-		if p.repeat == RepeatOne {
-			dir = stay
-		}
+	if dir != stay && skipped+1 >= maxConsecutiveFailures {
+		p.feedback.PausedAfter = skipped + 1
 	}
+	limit := min(len(p.order), maxConsecutiveFailures)
 	if dir != stay && skipped+1 < limit {
 		failed := p.playback.failed
 		if failed == nil {
@@ -1637,11 +1576,6 @@ func (p *Player) loadFailed(source string, err error, skipped, dir int) {
 // the source's error is one the app knows.
 func errorText(err error) string {
 	switch {
-	case errors.Is(err, music.ErrRecordingSelectionRequired):
-		if reason := music.Reason(err); reason != "" {
-			return reason
-		}
-		return err.Error()
 	case errors.Is(err, errNoSource):
 		return i18n.T("The plugin of this song is gone")
 	case errors.Is(err, music.ErrUnavailable):
@@ -1680,12 +1614,6 @@ func (p *Player) openWithFeedback(ctx context.Context, src music.Source, t music
 			pre.close()
 		}
 		return nil, nil, errNoSource
-	}
-	if cooperative, ok := src.(music.CooperativeSource); ok && src.Can("playbackPlan") && src.Can("resolveCandidate") {
-		if pre != nil {
-			pre.close()
-		}
-		return p.openCooperative(context.Background(), cooperative, t, quality, nil, nil)
 	}
 	var dl *download
 	var info *music.Stream

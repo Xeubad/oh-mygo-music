@@ -167,6 +167,48 @@ func TestMirrorBodySwitchesWhenStalled(t *testing.T) {
 	}
 }
 
+// 回归：所有候选都在中途断掉时，只剩原始 http2/断线错误直接抛给用户
+// （报错是 "installing the update: downloading: http2: response body closed"）。
+// 候选用完后要重探一轮，能续上就继续下。
+func TestMirrorBodyRefreshesWhenCandidatesRunOut(t *testing.T) {
+	// 第一轮：连接给 10 个字节就断。
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "AAAAAAAAAA")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer first.Close()
+	// 重探拿到的线路：从 Range 位置续上余下部分。
+	rest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=10-" {
+			w.WriteHeader(http.StatusPartialContent)
+			io.WriteString(w, "BBBBBBBBBB")
+			return
+		}
+		io.WriteString(w, "AAAAAAAAAABBBBBBBBBB")
+	}))
+	defer rest.Close()
+
+	ctx := context.Background()
+	body, err := openBody(ctx, first.URL+"/https://127.0.0.1:1/file", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb := &mirrorBody{
+		ctx: ctx, body: body,
+		refresh: func() []string { return []string{rest.URL + "/https://127.0.0.1:1/file"} },
+	}
+	mb.armGate()
+	defer mb.Close()
+	data, err := io.ReadAll(mb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "AAAAAAAAAABBBBBBBBBB" {
+		t.Fatalf("got %q, want the refreshed mirror to continue from the byte it stopped at", data)
+	}
+}
+
 // 清单直接取 latest 资产的本平台文件名。
 func TestMirrorSourceManifestUsesPlatformAsset(t *testing.T) {
 	wantPath := "/o/n/releases/latest/download/update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"

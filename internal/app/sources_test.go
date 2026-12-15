@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"image"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -91,64 +92,146 @@ func addOther(a *app) (*fakeSource, *library) {
 // chooseSource chooses a source with the sidebar's switcher.
 func chooseSource(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click("Plugin"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-}
-
-// The sidebar's switcher only shows once there's another source to choose.
-func TestSwitcherNeedsAnotherSource(t *testing.T) {
-	a := newTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
-	if _, ok := tt.Find("Plugin"); ok {
-		t.Error("a switcher with nothing to switch to")
-	}
-	addOther(a)
-	tt.Frame()
-	if _, ok := tt.Find("Plugin"); !ok {
-		t.Error("no switcher with two sources")
+	for _, label := range []string{T("Switch Music Source"), name} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
 }
 
-// The switcher's dropdown is driven by keys too: Escape closes it on the
-// source it was on, and Down then Enter switches to the next one.
+// 展开选择器后，方向键只移动焦点，取消不换源，回车切换并记住目标音源。
 func TestSwitchSourceWithKeys(t *testing.T) {
 	a := newTestApp()
 	_, lib := addOther(a)
-	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Frame()
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
+		clickShortcut(t, tt, T("Switch Music Source"))
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		if _, ok := tt.Find(lib.name()); !ok || a.library == lib {
+			t.Fatalf("moving focus switched the source or dismissed the picker: %q", a.id)
+		}
+		tt.Key(0, key)
+		settled(tt)
+		if key == ui.KeyEscape {
+			if _, ok := tt.Find(lib.name()); ok || a.library == lib || len(a.history) != 0 {
+				t.Fatal("Escape didn't close the picker without changing the page")
+			}
+		}
+	}
+	if a.library != lib || a.settings.Source != lib.id || a.route != (route{page: pageHome, src: lib.id}) {
+		t.Fatalf("active %q on %+v, remembered %q", a.id, a.route, a.settings.Source)
+	}
+}
 
-	if err := tt.Click("Plugin"); err != nil {
-		t.Fatal(err)
+// 小窗里音源超过可见行数时，滚到底仍能选中最后一个音源。
+func TestSwitchSourceScroll(t *testing.T) {
+	a := newTestApp()
+	var last *library
+	for i := range 20 {
+		last = addFake(a, newFakeSource(fmt.Sprintf("library-%d", i)))
 	}
-	tt.Frame()
-	if _, ok := tt.Find("Other"); !ok {
-		t.Fatal("the dropdown didn't open")
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickShortcut(t, tt, T("Switch Music Source"))
+	settled(tt)
+	first, ok := tt.Find(a.name())
+	if !ok {
+		t.Fatal("source picker didn't open")
 	}
-	tt.Key(0, ui.KeyDown)
+	tt.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2}, 0, 1000)
+	settled(tt)
+	clickShortcut(t, tt, last.name())
+	if a.library != last {
+		t.Fatalf("wrong source after scrolling: %q", a.id)
+	}
+}
+
+// 从联搜页面切换音源，新平台先只查自己的歌，历史返回仍能看到原来的跨源结果。
+func TestSwitchSourceSearchScope(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	post := posts(a)
+	asked := make(chan crossSource, 8)
+	crossSearchOf(t, a, "Other", "Other Song", asked)
+	fake(a).search = func(string, music.SearchKind, int) (*music.SearchResult, error) {
+		return &music.SearchResult{Tracks: []music.Track{{ID: "1", Name: "First Song"}}}, nil
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	a.search("one")
+	runPost(t, post)
+	settled(tt)
+	clickShortcut(t, tt, T("All Sources"))
+	until(t, post, func() bool { return a.cross != nil && a.cross.settled() })
+	settled(tt)
+	chooseSource(t, tt, "Other")
+	a.search("two")
+	settled(tt)
+	if a.searches[a.route] == nil {
+		t.Fatal("new source inherited the previous source's cross-search")
+	}
+	runPost(t, post)
+	settled(tt)
+	if _, ok := tt.Find("First Song"); ok {
+		t.Fatal("new source showed another platform's result")
+	}
+	for range 2 {
+		clickShortcut(t, tt, T("Back"))
+		settled(tt)
+	}
+	clickShortcut(t, tt, "Other Song")
+	if tr := a.pl.Current(); a.id != "fake" || a.route.query != "one" || tr == nil || tr.Source != "Other" {
+		t.Fatalf("wrong source or search after Back: %q, %+v, %+v", a.id, a.route, tr)
+	}
+}
+
+// 原平台的热搜晚到不能顶掉新平台的热搜，未提交的输入也只在切回原平台后恢复。
+func TestSwitchSourceSearchContext(t *testing.T) {
+	a := newTestApp()
+	without(a, "suggest", "isLiked")
+	post := posts(a)
+	first := a.library
+	src := fake(a)
+	src.hotSearches = func() ([]string, error) { return []string{"旧热搜"}, nil }
+	first.src = &hotSearchSource{src}
+	other, lib := addOther(a)
+	other.hotSearches = func() ([]string, error) { return []string{"新热搜"}, nil }
+	lib.src = &hotSearchSource{other}
+
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	clickShortcut(t, tt, T("Search"))
+	late := wait(t, post, "first source's hot searches")
+	tt.Type("没打完")
 	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if _, ok := tt.Find("Other"); ok || a.library == lib {
-		t.Fatalf("Escape: open %v, active %q", ok, a.library.id)
+	settled(tt)
+	chooseSource(t, tt, lib.name())
+	if a.query != "" {
+		t.Fatalf("new source inherited %q", a.query)
 	}
-
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if a.library != lib || a.settings.Source != "other" {
-		t.Fatalf("active %q, remembered %q", a.library.id, a.settings.Source)
+	clickShortcut(t, tt, T("Search"))
+	runPost(t, post)
+	late()
+	settled(tt)
+	if _, ok := tt.Find("旧热搜"); ok {
+		t.Fatal("late hot searches replaced the active source's choices")
 	}
-	if _, ok := tt.Find("fake"); ok {
-		t.Error("the dropdown stayed open")
+	clickShortcut(t, tt, "新热搜")
+	if a.route.page != pageSearch || a.route.src != lib.id || a.route.query != "新热搜" {
+		t.Fatalf("searched the wrong source: %+v", a.route)
+	}
+	chooseSource(t, tt, first.name())
+	if a.query != "没打完" || a.searched.query != "" {
+		t.Fatalf("lost the first source's draft: %q, %+v", a.query, a.searched)
+	}
+	clickShortcut(t, tt, T("Clear Search"))
+	clickShortcut(t, tt, T("Search"))
+	clickShortcut(t, tt, "旧热搜")
+	if a.route.src != first.id || a.route.query != "旧热搜" {
+		t.Fatalf("didn't restore the original hot searches: %+v", a.route)
 	}
 }
 
@@ -184,7 +267,7 @@ func TestSwitchSource(t *testing.T) {
 		t.Errorf("no playlist of its in the sidebar: %q", tt.Texts())
 	}
 	if _, ok := tt.Find("My list"); ok {
-		t.Error("the other source's playlist stayed in the sidebar")
+		t.Error("the previous source's playlist stayed on the new source's page")
 	}
 	if _, ok := tt.Find("Other's album"); !ok {
 		t.Errorf("no Home of its: %q", tt.Texts())
@@ -340,14 +423,15 @@ func TestCommentsGoWithoutCapability(t *testing.T) {
 	without(a, "comments")
 	a.pl.Cue([]music.Track{song("7", "宝船")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneComments
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneComments)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
 	if _, ok := tt.Find("Comments"); ok {
 		t.Error("a Comments tab without comments")
 	}
-	if a.npPane != paneQueue {
-		t.Errorf("on pane %d", a.npPane)
+	if a.npPane.Peek() != paneLyrics || a.npDrawer.Peek() != paneQueue {
+		t.Errorf("pane=%d drawer=%d", a.npPane.Peek(), a.npDrawer.Peek())
 	}
 	if len(asked) > 0 {
 		t.Error("asked a source without comments for them")
@@ -368,12 +452,14 @@ func TestPlaylistMenuGoesWithoutCapability(t *testing.T) {
 		return items
 	}
 	a := editTestApp()
-	a.route, a.homeLoading = route{page: pageHome, src: "fake"}, true
+	a.route = route{page: pageHome, src: "fake"}
+	a.homeLoading = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	if items := menu(t, a, tt); len(items) < 2 {
 		t.Fatalf("the menu is %q", items)
 	}
 	without(a, "renamePlaylist")
+	tt.Frame()
 	if err := tt.RightClick("睡前"); err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +469,7 @@ func TestPlaylistMenuGoesWithoutCapability(t *testing.T) {
 	if err := tt.ChooseMenuItem("Delete Playlist…"); err != nil {
 		t.Errorf("no deleting without renaming: %v", err)
 	}
-	a.deleting.open = false
+	a.deleting.open.Set(false)
 	without(a, "deletePlaylist")
 	if items := menu(t, a, tt); items != nil {
 		t.Errorf("a menu of %q with nothing to do", items)
@@ -582,7 +668,7 @@ func TestErrSignInAsksOnce(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	runPost(t, ch)
-	if !a.signIn.open || a.signIn.lib != a.library || !a.needsSignIn {
+	if !a.signIn.open.Get() || a.signIn.lib != a.library || !a.needsSignIn {
 		t.Fatalf("dialog %+v, needs signing in %v", a.signIn, a.needsSignIn)
 	}
 	settled(tt)
@@ -590,7 +676,7 @@ func TestErrSignInAsksOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.signIn.open {
+	if a.signIn.open.Get() {
 		t.Fatal("Cancel left the dialog open")
 	}
 
@@ -599,14 +685,14 @@ func TestErrSignInAsksOnce(t *testing.T) {
 	}
 	runPost(t, ch)
 	settled(tt)
-	if a.signIn.open || tries.Load() != 2 {
-		t.Fatalf("asked again: dialog open %v, tried %d times", a.signIn.open, tries.Load())
+	if a.signIn.open.Get() || tries.Load() != 2 {
+		t.Fatalf("asked again: dialog open %v, tried %d times", a.signIn.open.Get(), tries.Load())
 	}
 
 	if err := tt.Click("Sign In"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if !a.signIn.open {
+	if !a.signIn.open.Get() {
 		t.Error("the page's Sign In opened no dialog")
 	}
 }
@@ -642,7 +728,7 @@ func TestErrSetupOffersPlugins(t *testing.T) {
 	if !ok {
 		t.Fatal("no field")
 	}
-	settings.ClickAt(r.X+20, r.Y+r.H+18)
+	settings.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H + 18})
 	settings.Type("secret")
 	settings.Key(0, ui.KeyEnter)
 	if got := wait(t, kept, "the setting"); got != "key=secret" {
@@ -686,6 +772,8 @@ func TestErrSetupSaysWhy(t *testing.T) {
 	// Saying nothing, it names the fields still empty, not those filled in.
 	a.library.setupReason = ""
 	fake(a).info.Settings = append(fake(a).info.Settings, music.Setting{Key: "region", Label: "Region"})
+	bump(a.settingsRev)
+	bump(a.pageRev)
 	settings.Frame()
 	if _, ok := settings.Find("Fill in Region for it to work"); !ok {
 		t.Errorf("the settings don't name the empty field: %q", settings.Texts())
@@ -712,7 +800,7 @@ func TestSignInAndOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if !a.signIn.open {
+	if !a.signIn.open.Get() {
 		t.Fatal("no dialog")
 	}
 	if err := tt.Click("Sign In"); err != nil {
@@ -720,7 +808,7 @@ func TestSignInAndOut(t *testing.T) {
 	}
 	wait(t, asked, "signing in")
 	until(t, ch, func() bool { return a.account != nil })
-	if a.signIn.open || a.signIn.waiting {
+	if a.signIn.open.Get() || a.signIn.waiting {
 		t.Errorf("the dialog stayed: %+v", a.signIn)
 	}
 	settled(tt)
@@ -761,6 +849,7 @@ func TestPluginsAskAnUnusedSourceItsAccount(t *testing.T) {
 	settings.Frame()
 	until(t, ch, func() bool { return lib.account != nil })
 	settled(settings)
+	clickShortcut(t, settings, "Manage other")
 	if _, ok := settings.Find("Sign Out"); !ok {
 		t.Errorf("doesn't offer to sign out: %q", settings.Texts())
 	}
@@ -777,7 +866,7 @@ func TestSignInFails(t *testing.T) {
 		t.Fatal("not waiting")
 	}
 	runPost(t, ch)
-	if !a.signIn.open || a.signIn.waiting || a.signIn.err != "the code expired" || a.account != nil {
+	if !a.signIn.open.Get() || a.signIn.waiting || a.signIn.err != "the code expired" || a.account != nil {
 		t.Errorf("the dialog is %+v, account %+v", a.signIn, a.account)
 	}
 }
@@ -798,7 +887,7 @@ func TestSignInFailingAtOnceStaysPut(t *testing.T) {
 		}
 		return nil, errors.New(msg)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.signInDialog(c, a.pal) }, 800, 600)
+	tt := ui.NewTester(func() { a.signInDialog(a.pal) }, 800, 600)
 	a.promptSignIn(a.library)
 	settled(tt)
 	if err := tt.Click(T("Sign In")); err != nil {
@@ -848,9 +937,9 @@ func TestSignInEndsAfterDialog(t *testing.T) {
 	f.playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}, nil }
 	a.promptSignIn(a.library)
 	a.startSignIn()
-	a.signIn.open = false
+	a.signIn.open.Set(false)
 	until(t, ch, func() bool { return a.account != nil && len(a.mine) > 0 })
-	if a.signIn.open {
+	if a.signIn.open.Get() {
 		t.Error("the dialog came back")
 	}
 }
@@ -864,7 +953,7 @@ func TestAccountAskedOnStart(t *testing.T) {
 	a.library.started = false
 	a.startLibrary(a.library)
 	until(t, ch, func() bool { return a.account != nil })
-	if a.signIn.open {
+	if a.signIn.open.Get() {
 		t.Error("asked the listener to sign in")
 	}
 }
@@ -885,6 +974,8 @@ func TestSourceShowsAsItselfAtOnce(t *testing.T) {
 	}
 	lib := newLibrary(f)
 	a.libs, a.allLibs, a.library = []*library{lib}, []*library{lib}, lib
+	bump(a.pageRev)
+	bump(a.pageRev)
 	a.route = route{page: pageHome, src: lib.id}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -893,11 +984,8 @@ func TestSourceShowsAsItselfAtOnce(t *testing.T) {
 		if _, ok := tt.Find("Daily"); !ok {
 			t.Error("its own page isn't in the sidebar")
 		}
-		if tt.HasText("Sign in to plugin") {
-			t.Error("the account's row offers sign-in before the account state is known")
-		}
-		if !tt.HasText("Settings") {
-			t.Error("the account's row hides Settings while the account state is unknown")
+		if tt.HasText("Sign in to plugin") || tt.HasText("Recheck account") {
+			t.Error("the account's row says what isn't known yet")
 		}
 	}
 	check()
@@ -1004,8 +1092,21 @@ func TestSetLanguage(t *testing.T) {
 	if _, ok := tt.Find(T("Liked Songs")); !ok {
 		t.Errorf("no %q in %q", T("Liked Songs"), tt.Texts())
 	}
+	// 进入设置后继续使用刚切换的语言，搜索过程中不会失去焦点。
+	a.openSettings()
+	settled(tt)
+	if err := tt.Click(T("Search Settings")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("m")
+	tt.Type("v")
+	if a.settingsQuery != "mv" || !tt.Focused(T("Search Settings")) {
+		t.Fatal("editing settings interrupted after switching languages")
+	}
 
 	onMainThread(func() { a.setLanguage(i18n.English) })
+	settled(tt)
+	clickShortcut(t, tt, "Back")
 	tt.Frame()
 	if _, ok := tt.Find("Liked Songs"); !ok {
 		t.Errorf("English didn't come back: %q", tt.Texts())
@@ -1024,6 +1125,7 @@ func TestAllowPrograms(t *testing.T) {
 
 	settings := pluginsView(a, 1400)
 	settings.Frame()
+	clickShortcut(t, settings, "Manage guarded")
 	if err := settings.Click("Allow Programs"); err != nil {
 		t.Fatal(err)
 	}
@@ -1092,7 +1194,7 @@ func TestSignInShowsPrompt(t *testing.T) {
 	}
 	close(release)
 	until(t, ch, func() bool { return lib.account != nil })
-	if a.signIn.open {
+	if a.signIn.open.Get() {
 		t.Error("the dialog stayed")
 	}
 }
@@ -1155,6 +1257,7 @@ func TestFollowSystemLanguage(t *testing.T) {
 // The settings' sidebar opens its pages, one at a time.
 func TestSettingsSidebarOpensPages(t *testing.T) {
 	a := newTestApp()
+	a.settingsPage = "general"
 	tt := ui.NewTester(a.settingsView, 780, 800)
 	tt.Frame()
 	if _, ok := tt.Find("Language"); !ok {
@@ -1193,24 +1296,26 @@ func TestSettingsSearch(t *testing.T) {
 		t.Error("shows a row of the same page it didn't look for")
 	}
 
-	a.settingsQuery = "zzzz"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("zzzz")
 	settled(tt)
 	if _, ok := tt.Find("No settings found"); !ok {
 		t.Errorf("says nothing of finding nothing: %q", tt.Texts())
 	}
 
 	// By a page's name, all of it.
-	a.settingsQuery = "playback"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("playback")
 	settled(tt)
 	if _, ok := tt.Find("Even Out Loudness"); !ok {
 		t.Errorf("the page's rows aren't there: %q", tt.Texts())
 	}
 
-	if err := tt.Click("Cache"); err != nil {
+	if err := tt.Click("Downloads and Storage"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.settingsQuery != "" || a.settingsPage != "cache" {
+	if a.settingsQuery != "" || a.settingsPage != "downloads" {
 		t.Errorf("query %q on page %q", a.settingsQuery, a.settingsPage)
 	}
 }
@@ -1228,7 +1333,7 @@ func TestSettingsFoundControlWorks(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("not found: %q", tt.Texts())
 	}
-	tt.ClickAt(780-28-16-12, (top.Y+bottom.Y+bottom.H)/2)
+	tt.ClickAt(ui.Point{X: 780 - 28 - 16 - 12, Y: (top.Y + bottom.Y + bottom.H) / 2})
 	tt.Frame()
 	if a.settings.Normalize == was {
 		t.Error("the switch did nothing")
@@ -1249,13 +1354,14 @@ func TestTurnPluginOff(t *testing.T) {
 		return tt
 	}
 	tt := settings()
+	clickShortcut(t, tt, "Manage "+other.name())
 	if err := tt.Click("Enable " + other.name()); err != nil {
 		t.Fatal(err)
 	}
 	if a.library != first {
 		t.Fatalf("still on %s", a.library.id)
 	}
-	if a.route != (route{page: pagePlugins, src: first.id}) {
+	if a.route != (route{page: pagePlugins, src: first.id, id: "source:" + other.id}) {
 		t.Errorf("went to %+v", a.route)
 	}
 	if a.sourceByID(other.id) != nil {
@@ -1299,7 +1405,7 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 	}
 	tt.Frame()
 
-	a.installer.repo = "not a repo"
+	tt.Type("not a repo")
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1308,7 +1414,8 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 		t.Fatalf("asked %d, says %q", len(asked), a.installer.err)
 	}
 
-	a.installer.repo = "https://github.com/owner/repo"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("https://github.com/owner/repo")
 	tt.Frame()
 	if err := tt.Click("Install"); err != nil {
 		t.Fatal(err)
@@ -1352,7 +1459,7 @@ func TestInstallPluginFromLink(t *testing.T) {
 		t.Errorf("shows %+v", a.route)
 	}
 	runPost(t, ch)
-	if !a.installer.open || a.installer.pending == nil || a.installer.pending.Manifest.ID != "linked" {
+	if !a.installer.open.Get() || a.installer.pending == nil || a.installer.pending.Manifest.ID != "linked" {
 		t.Fatalf("asks about %v", a.installer.pending)
 	}
 	if len(a.allLibs) != libs {
@@ -1442,6 +1549,7 @@ func TestRemovePlugin(t *testing.T) {
 	a.plugins = append(a.plugins, p)
 	tt := pluginsView(a, 1400)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage Disk")
 
 	remove := func() {
 		t.Helper()
@@ -1459,6 +1567,9 @@ func TestRemovePlugin(t *testing.T) {
 	}
 	answer = true
 	remove()
+	if a.route.page != pagePlugins || a.route.id != "" {
+		t.Fatalf("removed source left its management page open: %+v", a.route)
+	}
 	if slices.Contains(a.allLibs, lib) || slices.Contains(a.libs, lib) || slices.Contains(a.plugins, p) {
 		t.Error("still a source")
 	}
@@ -1509,10 +1620,12 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 	}
 	a := newTestApp()
 	ch := posts(a)
+	fake(a).info.Settings = []music.Setting{{Key: "region", Label: "Region"}}
 	addFake(a, githubPlugin(t))
 	a.settings.PluginsChecked = time.Now()
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 
 	check := func() {
 		t.Helper()
@@ -1522,8 +1635,19 @@ func TestCheckPluginUpdateNow(t *testing.T) {
 		if err := tt.ChooseMenuItem("Check for Updates"); err != nil {
 			t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 		}
+		// 更新结果可能在填写另一个插件的设置时返回，不应重建输入框。
+		a.openPluginDetails(a.library)
+		settled(tt)
+		if err := tt.Click("Region"); err != nil {
+			t.Fatal(err)
+		}
 		runPost(t, ch)
 		tt.Frame()
+		if !tt.Focused("Region") {
+			t.Fatal("checking for updates interrupted editing another plugin")
+		}
+		a.back()
+		settled(tt)
 	}
 	check()
 	if a.installer.checked["gh"] != upToDate || len(a.settings.PluginUpdates) != 0 {
@@ -1562,6 +1686,7 @@ func TestUpdatePluginReusesCheck(t *testing.T) {
 	addFake(a, githubPlugin(t))
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 	if err := tt.Click("More for GH"); err != nil {
 		t.Fatal(err)
 	}
@@ -1594,9 +1719,14 @@ func TestUpdatePluginReusesCheck(t *testing.T) {
 // githubPlugin is a plugin installed from o/gh at v0.1.0.
 func githubPlugin(t *testing.T) *plugin.Plugin {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "gh")
+	return githubPluginWithID(t, "gh")
+}
+
+func githubPluginWithID(t *testing.T, id string) *plugin.Plugin {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), id)
 	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"gh","name":"GH"}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(fmt.Sprintf(`{"id":%q,"name":"GH"}`, id)), 0o644)
 	os.WriteFile(filepath.Join(dir, "index.js"), []byte(""), 0o644)
 	os.WriteFile(filepath.Join(dir, ".origin.json"), []byte(`{"repo":"o/gh","version":"v0.1.0"}`), 0o644)
 	p, err := plugin.Load(dir, t.TempDir())
@@ -1606,6 +1736,67 @@ func githubPlugin(t *testing.T) *plugin.Plugin {
 	return p
 }
 
+// 插件没有声明图标时，管理页按音源 ID 使用内置图标，不请求仓库作者头像。
+func TestPluginIconBeforeAvatar(t *testing.T) {
+	old := ownerAvatar
+	defer func() { ownerAvatar = old }()
+	ownerAvatar = func(owner string) string { return "avatar:" + owner }
+	for id, want := range map[string]string{"apple-music": "", "fanqie-novel": "", "gh": "avatar:o"} {
+		p := githubPluginWithID(t, id)
+		t.Cleanup(p.Close)
+		if got := pluginIcon(newLibrary(p)); got != want {
+			t.Errorf("%s icon URL = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// 侧栏优先用插件自带图标，不联网查头像，点击图标也能切换音源。
+func TestSidebarPluginIcons(t *testing.T) {
+	old := ownerAvatar
+	defer func() { ownerAvatar = old }()
+	ownerAvatar = func(string) string {
+		t.Error("sidebar requested a GitHub avatar")
+		return ""
+	}
+	a := localApp(t)
+	ch := posts(a)
+	a.art = newArtCache(a.post)
+	addFake(a, githubPlugin(t))
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"id":"apple-music","name":"Apple Music","icon":"icon.png"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveFrame(t, dir, "icon.png", image.NewGray(image.Rect(0, 0, 120, 120)))
+	p, err := plugin.Load(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	lib := addFake(a, p)
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	// 音源选择器打开后才加载其他插件的图标。
+	clickShortcut(t, tt, T("Switch Music Source"))
+	settled(tt)
+	until(t, ch, func() bool { return len(a.art.busy) == 0 })
+	settled(tt)
+	if bitmap(a.art.art[sized(p.Icon(), pluginTileSize*3)]) == nil {
+		t.Fatal("the bundled icon did not load")
+	}
+	r, ok := tt.Find(lib.name())
+	if !ok {
+		t.Fatal("plugin missing from sidebar")
+	}
+	tt.ClickAt(ui.Point{X: r.X + 18, Y: r.Y + r.H/2})
+	tt.Frame()
+	if a.library != lib {
+		t.Error("clicking the icon did not select its source")
+	}
+}
+
 // Clicking where a plugin came from on the Plugins page opens its repository on
 // GitHub.
 func TestPluginRepoOpensGitHub(t *testing.T) {
@@ -1613,6 +1804,7 @@ func TestPluginRepoOpensGitHub(t *testing.T) {
 	addFake(a, githubPlugin(t))
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	clickShortcut(t, tt, "Manage GH")
 	if err := tt.Click("o/gh"); err != nil {
 		t.Fatal(err)
 	}

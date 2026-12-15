@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -41,20 +42,20 @@ func (a *app) copyTrackList(tracks []music.Track) {
 		lines = append(lines, line)
 	}
 	if err := copyText(strings.Join(lines, "\n")); err != nil {
-		a.toast = T("Could not copy track list")
+		ui.Current().Toast(T("Could not copy track list"))
 		return
 	}
-	a.toast = Tf("Copied %d tracks", len(lines))
+	ui.Current().Toast(Tf("Copied %d tracks", len(lines)))
 }
 
-func (a *app) songMenu(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
-	return a.songMoreButton(c, tr, "", size, color, T("More"))
+func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element {
+	return a.songMoreButton(tr, "", size, color, T("More"))
 }
 
 // songMoreButton 的三点入口和曲目的右键一致，弹原生菜单，不打开侧栏。
-func (a *app) songMoreButton(c *ui.Context, tr *music.Track, pid string, size float32, color ui.Color, label string) ui.Element {
-	button := iconButton(c, iconMore, size, color, label)
-	if a.nowPlaying && a.npPane == paneStage {
+func (a *app) songMoreButton(tr *music.Track, pid string, size float32, color s.Color, label string) ui.Element {
+	button := iconButton(iconMore, size, color, label)
+	if a.nowPlaying.Peek() && a.npPane.Peek() == paneStage {
 		return a.stageControlMenu(button, a.songItems(tr, pid))
 	}
 	return button.Menu(a.songItems(tr, pid))
@@ -67,62 +68,65 @@ func (a *app) songMoreButton(c *ui.Context, tr *music.Track, pid string, size fl
 func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		lib := a.trackLib(tr)
-		if m.Item(T("Play Next")).Icon(menuIcon(iconNext)).Disabled(tr.Unavailable || lib == nil).Chosen() {
+		m.Item(T("Play Next")).Icon(menuIcon(iconNext)).Disabled(tr.Unavailable || lib == nil).OnClick(func() {
 			next := *tr
 			if next.Source == "" {
 				next.Source = lib.id
 			}
-			if view := a.aggregateViews[lib]; view != nil {
-				queued, err := aggregateQueueTracks([]music.Track{next}, view.sourceChoices)
-				if err != nil {
-					a.toast = err.Error()
-					return
-				}
-				next = queued[0]
-			}
 			a.pl.PlayNext(next)
-			return
-		}
+		})
 		// 灰显曲目不能直接点播，仍可从菜单选择来源提供的其他版本。
 		if tr.Unavailable {
-			if _, finder := a.alternativeSource(tr); finder != nil && m.Item(T("Other versions")).Chosen() {
-				a.openAlternatives(tr)
-				return
+			if _, finder := a.alternativeSource(tr); finder != nil {
+				m.Item(T("Other versions")).OnClick(func() {
+					a.openAlternatives(tr)
+				})
 			}
 		}
 		// 相似歌曲属于歌曲自己，不属于播客单集；来源没有这个能力时不显示入口。
-		if lib.can("similar") && tr.ShowID == "" && m.Item(T("Similar Songs")).Icon(menuIcon(iconRadio)).Chosen() {
-			a.openSimilar(lib, *tr)
-			return
+		if lib.can("similar") && tr.ShowID == "" {
+			m.Item(T("Similar Songs")).Icon(menuIcon(iconRadio)).OnClick(func() {
+				a.openSimilar(lib, *tr)
+			})
 		}
-		if tr.ShowID == "" && m.Item(T("Share Card…")).Icon(menuIcon(iconCopyImage)).Chosen() {
-			a.openShare(*tr)
+		if tr.ShowID == "" {
+			m.Item(T("Share Card…")).Icon(menuIcon(iconCopyImage)).OnClick(func() {
+				a.openShare(*tr)
+			})
 		}
-		if tr.ShowID == "" && m.Item(T("Export Stage Video…")).Icon(menuIcon(iconDownload)).Chosen() {
-			a.openStageVideoExport(*tr)
+		if tr.ShowID == "" {
+			m.Item(T("Export Stage Video…")).Icon(menuIcon(iconDownload)).OnClick(func() {
+				a.openStageVideoExport(*tr)
+			})
 		}
 		// 直接导出只对正在播放的歌出现：它导出的是当前舞台的画面。
-		if tr.ShowID == "" && sameTrack(a.pl.Current(), tr) && m.Item(T("Export Stage Video Now")).Icon(menuIcon(iconDownload)).Chosen() {
-			a.exportStageVideoNow()
+		if tr.ShowID == "" && sameTrack(a.pl.Current(), tr) {
+			m.Item(T("Export Stage Video Now")).Icon(menuIcon(iconDownload)).OnClick(func() {
+				a.exportStageVideoNow()
+			})
 		}
-		if m.Item(T("Copy Title")).Icon(menuIcon(iconCopy)).Chosen() {
+		m.Item(T("Copy Title")).Icon(menuIcon(iconCopy)).OnClick(func() {
 			copyText(tr.Name)
-		}
-		if names := tr.ArtistNames(); names != "" && m.Item(T("Copy Title and Artists")).Icon(menuIcon(iconCopy)).Chosen() {
-			copyText(tr.Name + " - " + names)
+		})
+		if names := tr.ArtistNames(); names != "" {
+			m.Item(T("Copy Title and Artists")).Icon(menuIcon(iconCopy)).OnClick(func() {
+				copyText(tr.Name + " - " + names)
+			})
 		}
 		// 配好分享服务后，歌曲只经分享卡片发布听歌链接，菜单不再直接复制
 		// 原曲页面；播客不生成分享卡片，保留自己的链接。
 		if tr.URL != "" && (tr.ShowID != "" || !a.shareServerConfigured()) {
 			m.Separator()
-			if m.Item(T("Copy Link")).Icon(menuIcon(iconLink)).Chosen() {
+			m.Item(T("Copy Link")).Icon(menuIcon(iconLink)).OnClick(func() {
 				copyText(tr.URL)
-			}
+			})
 		}
 		// 下载与保存封面都是存到本机，排在一起；封面不依赖能不能取流。
 		m.Separator()
-		if a.canDownload(tr) && m.Item(T("Download…")).Icon(menuIcon(iconDownload)).Chosen() {
-			a.download(*tr)
+		if a.canDownload(tr) {
+			m.Item(T("Download…")).Icon(menuIcon(iconDownload)).OnClick(func() {
+				a.download(*tr)
+			})
 		}
 		a.saveCoverItem(m, tr)
 		// Its artists', album's and show's pages, those the source has.
@@ -133,22 +137,28 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 		if linked {
 			m.Separator()
 		}
-		if tr.ShowID != "" && lib.can("show") && m.Item(T("Go to Podcast")).Icon(menuIcon(iconPodcast)).Chosen() {
-			a.openPage(route{page: pageShow, src: lib.id, id: tr.ShowID})
+		if tr.ShowID != "" && lib.can("show") {
+			m.Item(T("Go to Podcast")).Icon(menuIcon(iconPodcast)).OnClick(func() {
+				a.openPage(route{page: pageShow, src: lib.id, id: tr.ShowID})
+			})
 		}
 		for _, ar := range tr.Artists {
-			if ar.ID != "" && lib.can("artist") && m.Item(Tf("Go to Artist: %s", ar.Name)).Icon(menuIcon(iconUser)).Chosen() {
-				a.openArtist(lib.id, ar.ID)
+			if ar.ID != "" && lib.can("artist") {
+				m.Item(Tf("Go to Artist: %s", ar.Name)).Icon(menuIcon(iconUser)).OnClick(func() {
+					a.openArtist(lib.id, ar.ID)
+				})
 			}
 		}
-		if tr.Album.ID != "" && lib.can("album") && m.Item(Tf("Go to Album: %s", tr.Album.Name)).Icon(menuIcon(iconAlbum)).Chosen() {
-			a.openPage(route{page: pageAlbum, src: lib.id, id: tr.Album.ID})
+		if tr.Album.ID != "" && lib.can("album") {
+			m.Item(Tf("Go to Album: %s", tr.Album.Name)).Icon(menuIcon(iconAlbum)).OnClick(func() {
+				a.openPage(route{page: pageAlbum, src: lib.id, id: tr.Album.ID})
+			})
 		}
 		if a.settings.AIEnabled && a.settings.AIBaseURL != "" && a.settings.AIModel != "" && lib.can("addToPlaylist") {
 			m.Separator()
-			if m.Item(T("AI Add to Playlist…")).Icon(menuIcon(iconSparkles)).Chosen() {
+			m.Item(T("AI Add to Playlist…")).Icon(menuIcon(iconSparkles)).OnClick(func() {
 				a.openAISuggestion(tr)
-			}
+			})
 		}
 		a.playlistItems(m, tr, pid)
 	}

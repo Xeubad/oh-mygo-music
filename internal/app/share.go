@@ -17,10 +17,7 @@ import (
 )
 
 type shareDraft struct {
-	aggregateView           *aggregateView
-	recordingSource         *music.AggregateSource
-	pendingAggregateTrackID string
-	open                    bool
+	open                    *ui.Signal[bool]
 	track                   music.Track
 	position                time.Duration
 	current                 bool
@@ -123,7 +120,7 @@ func (a *app) openShare(track music.Track) {
 	// 不必重新点「生成收听链接」，任务列表也不会堆出重复条目。
 	if old := a.sharing; old != nil && old.track.ID == track.ID && old.track.Source == track.Source {
 		a.stopSharePreview(old)
-		old.open = true
+		ensureSignal(&old.open).Set(true)
 		if task := old.backgroundTask; task != nil && !task.removed {
 			task.open = func() { a.openBackgroundShare(old) }
 		} else {
@@ -136,15 +133,12 @@ func (a *app) openShare(track music.Track) {
 	}
 	if a.sharing != nil {
 		a.stopSharePreview(a.sharing)
-		a.sharing.open = false
+		ensureSignal(&a.sharing.open).Set(false)
 	}
 	draft := &shareDraft{
-		open: true, track: track, selected: make(map[int]bool),
+		open: ui.NewSignal(true), track: track, selected: make(map[int]bool),
 		onlineMode: "full", onlineQuality: a.settings.Quality,
 		cardOnline: a.shareServerConfigured(),
-	}
-	if len(uniqueAggregateSources(track.AggregateSources)) > 1 {
-		draft.aggregateView = &aggregateView{}
 	}
 	if current := a.pl.Current(); current != nil && a.lyricKey(current) == a.lyricKey(&track) {
 		// 只用校准位置预选正在显示的句子；导出、在线快照和裁剪仍用来源时间戳。
@@ -185,7 +179,7 @@ func (a *app) loadShareLyrics(draft *shareDraft) {
 		lines := lyrics.FromSource(answer)
 		a.post(func() {
 			// 同一来源同 ID 的重试也必须匹配代次，关闭的草稿不接收旧结果。
-			if a.sharing != draft || !draft.open || draft.loadSerial != serial {
+			if a.sharing != draft || !ensureSignal(&draft.open).Get() || draft.loadSerial != serial {
 				return
 			}
 			if fromSource && a.libOf(lib.id) == lib {
@@ -270,7 +264,7 @@ func (a *app) loadShareCover(draft *shareDraft) {
 		a.art.load(key, load)
 		a.post(func() {
 			a.art.letGo(key, load)
-			if a.sharing != draft || !draft.open {
+			if a.sharing != draft || !ensureSignal(&draft.open).Get() {
 				return
 			}
 			draft.coverLoading, draft.coverError, draft.cover = false, load.err, load.img
@@ -284,10 +278,21 @@ func (a *app) requestShareRender() {
 	a.requestShareRenderFor(draft)
 }
 
+// 迟到的导出结果只刷新自己的任务，不能覆盖后来打开的分享草稿。
+func (a *app) shareChanged(draft *shareDraft) {
+	if a.sharing == draft {
+		bump(a.shareRev)
+	}
+	if draft.backgroundTask != nil {
+		bump(a.tasksRev)
+	}
+}
+
 func (a *app) requestShareRenderFor(draft *shareDraft) {
-	if draft == nil || (!draft.open && draft.backgroundTask == nil) {
+	if draft == nil || (!ensureSignal(&draft.open).Get() && draft.backgroundTask == nil) {
 		return
 	}
+	defer a.shareChanged(draft)
 	draft.renderSerial++
 	draft.png, draft.preview, draft.renderError, draft.pngURL = nil, nil, nil, ""
 	draft.qrRect, draft.qrRectOK = image.Rectangle{}, false
@@ -314,6 +319,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 			if a.sharing != draft && draft.backgroundTask == nil {
 				return
 			}
+			defer a.shareChanged(draft)
 			draft.rendering = false
 			// 连续操作最多保留一个渲染任务，过期结果只触发最新快照，不回写旧图片。
 			if serial != draft.renderSerial || revision != draft.onlineRevision {
@@ -339,7 +345,7 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 func (a *app) openBackgroundShare(draft *shareDraft) {
 	if a.sharing != nil && a.sharing != draft {
 		a.stopSharePreview(a.sharing)
-		a.sharing.open = false
+		ensureSignal(&a.sharing.open).Set(false)
 	}
 	// 已提交任务保留独立快照，重新编辑不能反过来改变它的结果或重试参数。
 	if !draft.onlinePublishing {
@@ -359,7 +365,7 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 		editor.rendering, editor.exporting = false, false
 		draft = &editor
 	}
-	draft.open = true
+	ensureSignal(&draft.open).Set(true)
 	a.sharing = draft
 	a.requestShareRenderFor(draft)
 }

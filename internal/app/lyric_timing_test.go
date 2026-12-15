@@ -166,6 +166,22 @@ func TestLyricTimingPendingRecordingBecomesSpecific(t *testing.T) {
 	}
 }
 
+func openLyricTiming(t *testing.T, tester *ui.Tester, pane int) {
+	t.Helper()
+	if pane == paneStage {
+		if err := tester.Click(T("Lyric Timing")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := tester.Click(T("Lyrics Display")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.ChooseMenuItem(T("Lyric Timing")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // 暂停时调整偏移立即预览，点击歌词时才反向换算定位。
 func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
@@ -175,16 +191,15 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			a.pl.Cue([]music.Track{track})
 			a.pl.SetLyrics(lyrics.Build("[00:01]first line\n[00:02]second line", "[00:01]第一句\n[00:02]第二句"))
 			a.pl.Seek(1950 * time.Millisecond)
-			a.nowPlaying, a.npPane = true, pane
+			a.nowPlaying.Set(true)
+			a.npPane.Set(pane)
 			a.settings.StageStyle = "classic"
 			tester := ui.NewTester(a.view, 1200, 800)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
-			tester.Move(600, 400) // 律动的校准入口随播控在鼠标移动后出现。
+			tester.MoveTo(ui.Point{X: 600, Y: 400}) // 律动的校准入口随播控在鼠标移动后出现。
 			tester.Advance(250 * time.Millisecond)
-			if err := tester.Click("Lyric Timing"); err != nil {
-				t.Fatal(err)
-			}
+			openLyricTiming(t, tester, pane)
 			tester.Frame()
 			if err := tester.Click("Earlier 100 ms"); err != nil {
 				t.Fatal(err)
@@ -220,9 +235,7 @@ func TestLyricTimingPausedControlsAndSeek(t *testing.T) {
 			// 旧版舞台的歌词不接点击跳转，只有歌词页验证点句定位。
 			if pane == paneLyrics {
 				a.setLyricOffset(a.pl.Current(), 500, false, false)
-				if err := tester.Click("Lyric Timing"); err != nil {
-					t.Fatal(err)
-				}
+				tester.Key(0, ui.KeyEscape)
 				settled(tester)
 				if err := tester.Click("second line"); err != nil {
 					t.Fatal(err)
@@ -248,7 +261,7 @@ func TestLyricTimingWordAndTranslationPreview(t *testing.T) {
 		}},
 	}})
 	a.pl.SetLyrics(lines)
-	tester := ui.NewTester(func(c *ui.Context) { a.lyricsPane(c, a.pl.Current(), 480) }, 640, 480)
+	tester := ui.NewTester(func() { a.lyricsPane(a.pl.Current(), 480) }, 640, 480)
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	measure := func(pos time.Duration, offset int) {
 		t.Helper()
@@ -283,7 +296,7 @@ func TestLyricTimingWordAndTranslationPreview(t *testing.T) {
 func TestLyricTimingDefaultControls(t *testing.T) {
 	a := newTestApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
-	tester := ui.NewTester(func(c *ui.Context) { a.lyricTimingControls(c, nil, true) }, 600, 100)
+	tester := ui.NewTester(func() { a.lyricTimingControls(nil, true) }, 600, 100)
 	if err := tester.Click("Later 100 ms"); err != nil {
 		t.Fatal(err)
 	}
@@ -445,16 +458,20 @@ func TestLyricTimingFrames(t *testing.T) {
 			a.pl.Cue([]music.Track{{ID: "timing-frame", Source: "fake", Name: "春日影", Duration: 180000}})
 			a.pl.SetLyrics(stagePreviewLyricsZH)
 			a.pl.Seek(4200 * time.Millisecond)
-			a.nowPlaying, a.npPane = true, pane
+			a.nowPlaying.Set(true)
+			a.npPane.Set(pane)
 			a.settings.StageStyle = "classic"
-			tester := ui.NewTester(a.view, size.w, size.h)
+			tester := ui.NewTester(a.view, float32(size.w), float32(size.h))
 			tester.SetLocale("zh-CN")
 			tester.SetDark(true)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)
-			if err := tester.Click(T("Lyric Timing")); err != nil {
-				t.Fatal(err)
+			if pane == paneStage {
+				// 律动页初始隐藏播控，先移动指针唤出校准入口。
+				tester.MoveTo(ui.Point{X: float32(size.w) / 2, Y: float32(size.h) / 2})
+				tester.Advance(250 * time.Millisecond)
 			}
+			openLyricTiming(t, tester, pane)
 			settled(tester)
 			saveFrame(t, dir, fmt.Sprintf("lyric-timing-%s-%d.png", size.name, pane), tester.Image())
 		}

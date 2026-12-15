@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -26,15 +27,14 @@ func mygoOpenFolders(a *app) ([]string, error) {
 // signInDialog is signing in to a source. The source does it its own way, in
 // the listener's browser or wherever, which can take minutes.
 type signInDialog struct {
-	open         bool
-	lib          *library
-	fromSettings bool   // dismissed when leaving the Settings page
-	platform     string // 聚合设置明确点选的平台，不临时改写全局账号选择。
-	waiting      bool
-	gen          int // counts the ones started, to tell the last
-	err          string
-	prompt       music.SignInPrompt // what the source wants shown
-	qr           *qr.Code           // prompt's QR, encoded
+	open    *ui.Signal[bool]
+	rev     *ui.Signal[int]
+	lib     *library
+	waiting bool
+	gen     int // counts the ones started, to tell the last
+	err     string
+	prompt  music.SignInPrompt // what the source wants shown
+	qr      *qr.Code           // prompt's QR, encoded
 
 	// asked is when the dialog first showed this sign-in on its way, by the
 	// view's clock, and last is the error of the one before. Until it has
@@ -53,25 +53,34 @@ func (a *app) loadAccount(lib *library) {
 		return
 	}
 	lib.accountBusy = true
-	epoch := lib.likeEpoch
+	if lib.accountFailed {
+		bump(a.pageRev)
+	}
+	epoch := lib.pageEpoch
 	go func() {
 		acc, err := lib.src.Account()
 		a.post(func() {
 			lib.accountBusy = false
 			// 设置变更会换代个人缓存；旧查询只结束等待，再为当前平台重新确认身份。
-			if epoch != lib.likeEpoch {
+			if epoch != lib.pageEpoch {
 				a.loadAccount(lib)
 				return
 			}
 			first := !lib.accountAsked
-			lib.accountAsked = true
+			lib.accountAsked, lib.accountFailed = true, err != nil
+			// 身份没确认时，后续手动重试不能代为执行之前的收藏按键。
+			if pending := a.shortcutLikePending; pending != nil && pending.lib == lib && (err != nil || acc == nil) {
+				a.shortcutLikePending = nil
+			}
 			if err != nil {
 				a.problem(lib, err, T("Couldn't reach this plugin"), "Account")
+				bump(a.pageRev)
 				return
 			}
 			a.sourceResult(lib, "Account", err)
 			was := lib.account
 			lib.account = acc
+			bump(a.pageRev)
 			switch {
 			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
 				// What it listed as it started was already this listener's, and
@@ -92,12 +101,16 @@ func (a *app) loadAccount(lib *library) {
 
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount(lib *library) {
+	defer bump(a.pageRev)
+	if a.library == lib && a.accountOpen != nil {
+		a.accountOpen.Set(false)
+	}
 	if a.pl != nil {
 		a.pl.InvalidateSource(lib.id)
 	}
 	a.invalidateDownloads(lib.id)
 	a.discardPagePositions(lib)
-	lib.accountAsked = true
+	lib.accountAsked, lib.accountFailed = true, false
 	lib.forget()
 	lib.mine, lib.saved, lib.home, lib.recent = nil, nil, nil, nil
 	lib.needsSignIn, lib.askedSignIn = false, false
@@ -116,16 +129,14 @@ func (a *app) promptSignIn(lib *library) {
 		return
 	}
 	a.showMain()
-	a.signIn = signInDialog{open: true, lib: lib, gen: a.signIn.gen + 1}
+	open := ensureSignal(&a.signIn.open)
+	a.signIn = signInDialog{open: open, rev: ui.NewSignal(0), lib: lib, gen: a.signIn.gen + 1}
+	open.Set(true)
 }
 
 // startSignIn signs in to the source asked about, off the main thread: it
 // waits for the listener at the source. A sign-in that ends after they closed
 // the dialog still counts.
-func (a *app) promptSignInInSettings(lib *library) {
-	a.signIn = signInDialog{open: true, lib: lib, fromSettings: true, gen: a.signIn.gen + 1}
-}
-
 func (a *app) startSignIn() {
 	d := &a.signIn
 	lib := d.lib
@@ -135,7 +146,11 @@ func (a *app) startSignIn() {
 	d.waiting, d.err, d.last = true, "", d.err
 	d.prompt, d.qr = music.SignInPrompt{}, nil
 	d.asked = time.Time{}
-	gen, platform := d.gen, d.platform
+	bump(d.rev)
+	gen := d.gen
+	if a.signInOver != nil {
+		a.signInOver.Store(a.win)
+	}
 	if p, ok := lib.src.(music.Prompter); ok {
 		p.OnSignInPrompt(func(prompt music.SignInPrompt) {
 			a.post(func() {
@@ -148,21 +163,13 @@ func (a *app) startSignIn() {
 	go func() {
 		var acc *music.Account
 		var err error
-		if platform != "" {
-			if src, ok := lib.src.(aggregatePlatformSource); ok {
-				acc, err = src.SignInPlatform(platform)
-			} else {
-				err = fmt.Errorf("platform sign-in unavailable")
-			}
-		} else {
-			acc, err = lib.src.SignIn()
-		}
+		acc, err = lib.src.SignIn()
 		a.post(func() {
 			a.sourceResult(lib, "Sign In", err)
 			current := a.signIn.gen == gen
-			visible := current && a.signIn.open
 			if current {
 				a.signIn.waiting = false
+				defer bump(a.signIn.rev)
 			}
 			if err != nil {
 				log := err.Error()
@@ -172,22 +179,13 @@ func (a *app) startSignIn() {
 				return
 			}
 			if current {
-				a.signIn.open = false
-			}
-			if platform != "" {
-				// 仅刷新点选行；通用账号按原读取入口重取，避免其他平台的迟到回执串号。
-				if e := a.aggregateEdits[lib]; e != nil {
-					a.loadAggregateAccount(lib, e, platform)
-				}
-				a.afterAccount(lib)
-				a.loadAccount(lib)
-				return
+				ensureSignal(&a.signIn.open).Set(false)
 			}
 			lib.account = acc
 			a.afterAccount(lib)
 			// Signed in to another source from the settings: that's the one they're
 			// after. One finishing after they closed the dialog doesn't move them.
-			if visible && a.library != lib {
+			if current && a.library != lib {
 				a.switchSource(lib.id)
 			}
 		})
@@ -199,6 +197,7 @@ func (a *app) startSignIn() {
 func (a *app) signInPrompted(prompt music.SignInPrompt) {
 	d := &a.signIn
 	d.prompt, d.qr = prompt, nil
+	defer bump(d.rev)
 	if prompt.QR != "" {
 		code, err := qr.Encode(prompt.QR, qr.M)
 		if err != nil {
@@ -227,67 +226,76 @@ func (a *app) signOut(lib *library) {
 
 // signInDialog says which source the listener signs in to, while it waits for
 // them there.
-func (a *app) signInDialog(c *ui.Context, p palette) {
+func (a *app) signInDialog(p palette) {
+	c := ui.Current()
 	d := &a.signIn
-	ui.DialogBase(c.Key("sign-in"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
+	ui.DialogBase(ensureSignal(&d.open), func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
 		// What it holds changes its height, and it follows at once: a spring
 		// moved it, and its text with it, by fractions of a pixel for as long
 		// as half a second after a sign-in failed.
-		panel.Width(360).Padding(24).Radius(18).Gap(10).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Colors: true, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+		panel.Style(style.Width(360), style.Padding(24), style.Radius(18), style.Gap(10),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline), style.Shadow(style.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)})).Style(style.Enter(style.Scale(0.94)), style.Exit(style.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}))
 		name := ""
 		if d.lib != nil {
 			name = d.lib.name()
-			if d.platform != "" {
-				name = aggregatePlatformName(d.platform)
-			}
 		}
-		ui.Text(c, Tf("Sign in to %s", name)).FontSize(17).FontWeight(700)
-		waiting := d.waiting
-		if waiting && d.prompt.Text == "" && d.qr == nil {
-			if d.asked.IsZero() {
+		ui.Text(Tf("Sign in to %s", name)).Style(style.FontSize(17), style.FontWeight(700))
+		rev := ensureSignal(&d.rev)
+		// 短时间内连续失败时保留原文字节点，避免提示重新布局时跳动。
+		ui.Watch(rev.Get, func(_, _ int) {
+			if d.waiting && d.prompt.Text == "" && d.qr == nil && d.asked.IsZero() {
 				d.asked = c.Now()
 			}
-			if left := signInSettle - c.Now().Sub(d.asked); left > 0 {
-				waiting = false
-				c.After(left)
+			if d.waiting && !d.asked.IsZero() {
+				scheduleIn(rev, signInSettle-c.Now().Sub(d.asked))
 			}
+		})
+		showWait := func() bool {
+			rev.Get()
+			return d.waiting && (d.prompt.Text != "" || d.qr != nil || !d.asked.IsZero() && c.Now().Sub(d.asked) >= signInSettle)
 		}
-		text := T("You'll finish signing in with the plugin, on a page it opens.")
-		switch {
-		case d.err != "":
-			text = d.err
-		case waiting && d.prompt.Text != "":
-			text = d.prompt.Text
-		case waiting && d.lib != nil && a.signInPages[d.lib.id] != nil:
-			text = T("Continue in the window that opened.")
-		case waiting:
-			text = T("Waiting for you to finish signing in…")
-		case d.last != "":
-			text = d.last
-		}
-		ui.Text(c, text).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-		if code := d.qr; code != nil && waiting && d.err == "" {
-			// On white whatever the appearance, for cameras to read it.
-			ui.Row(c).Justify(ui.Center).Margin(6, 0, 2, 0).Children(func() {
-				ui.Box(c).Size(208, 208).Radius(12).Background(ui.Hex("#ffffff")).
-					Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-			})
-		}
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-				// Its page goes too. Put away otherwise, the dialog leaves it to
-				// finish signing in on.
-				if d.lib != nil {
-					a.closeSignInPage(d.lib.id)
+		ui.Text(func() string {
+			waiting := showWait()
+			text := T("You'll finish signing in with the plugin, on a page it opens.")
+			switch {
+			case d.err != "":
+				text = d.err
+			case waiting && d.prompt.Text != "":
+				text = d.prompt.Text
+			case waiting && d.lib != nil && a.signInPages[d.lib.id] != nil:
+				text = T("Continue in the window that opened.")
+			case waiting:
+				text = T("Waiting for you to finish signing in…")
+			case d.last != "":
+				text = d.last
+			}
+			return text
+		}).Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45))
+		ui.DynamicOn(rev.Get, func(int) {
+			waiting := showWait()
+			if code := d.qr; code != nil && waiting && d.err == "" {
+				// On white whatever the appearance, for cameras to read it.
+				ui.Row().Style(style.Justify(style.Center), style.Margin(6, 0, 2, 0)).Children(func() {
+					ui.Box().Style(style.Width(208), style.Height(208), style.Radius(12), style.Background(style.Hex("#ffffff"))).
+						Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+				})
+			}
+			ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
+				pillButton(nil, T("Cancel"), p.hover.Over(p.bg), p.text).Key("cancel").OnClick(func() {
+					ensureSignal(&d.open).Set(false)
+					// Its page goes too. Put away otherwise, the dialog leaves it to
+					// finish signing in on.
+					if d.lib != nil {
+						a.closeSignInPage(d.lib.id)
+					}
+				})
+				if !waiting {
+					pillButton(nil, T("Sign In"), p.accent, p.onAccent).Key("ok").OnClick(func() {
+						a.startSignIn()
+					})
 				}
-			}
-			if !waiting && pillButton(c.Key("ok"), nil, T("Sign In"), p.accent, p.onAccent).Clicked() {
-				a.startSignIn()
-			}
+			})
 		})
 	})
 }
@@ -298,7 +306,7 @@ func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	cell := (min(r.W, r.H) - 2*pad) / float32(n)
 	x0 := r.X + (r.W-cell*float32(n))/2
 	y0 := r.Y + (r.H-cell*float32(n))/2
-	ink := ui.Hex("#141416")
+	ink := style.Hex("#141416")
 	for y := range n {
 		for x := range n {
 			if code.Black(x, y) {
@@ -309,65 +317,41 @@ func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	}
 }
 
-// accountRow shows the listener's account, a sign-in action, or its loading state.
-func (a *app) accountRow(c *ui.Context) {
-	p := a.pal
-	lib := a.library
-	if lib.account == nil && lib.accountUnknown() {
-		s := a.pageShimmer(c)
-		ui.Row(c.Key("account-unknown")).Height(40).PaddingX(8).Gap(10).AlignItems(ui.Center).Children(func() {
-			s.bone(c, 13).Size(26, 26)
-			s.text(c, 13, 1.3).Width(96)
-		})
-		return
-	}
+// 顶栏只显示当前音源的账号操作，设置入口固定在侧栏底部。
+func (a *app) accountRow() {
+	lib, p := a.library, a.pal
 	if lib.account == nil {
-		a.accountOpen = false
-		if lib.can("signIn") {
+		switch {
+		case lib.accountUnknown() && (!lib.accountFailed || lib.accountBusy):
+			a.pageShimmer().bone(14).Style(style.Width(28), style.Height(28))
+		case lib.accountUnknown():
+			label := T("Recheck account")
+			iconButton(iconRefresh, 16, p.accent, label).Tooltip(label).OnClick(func() { a.loadAccount(lib) })
+		case lib.can("signIn"):
 			label := Tf("Sign in to %s", lib.name())
-			b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
-			if b.Hovered() {
-				b.Background(p.hover)
-			}
-			b.Children(func() {
-				ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
-					ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
-				})
-				ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
-			})
-			if b.Clicked() {
-				a.promptSignIn(lib)
-			}
+			iconButton(iconUser, 16, p.muted, label).Tooltip(label).OnClick(func() { a.promptSignIn(lib) })
 		}
 		return
 	}
-	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if b.Hovered() || a.accountOpen && lib.account != nil {
-		b.Background(p.hover)
-	}
 	acc := lib.account
-	b.Label(acc.Name).Expanded(a.accountOpen).Children(func() {
-		a.avatar(c, acc.ImageURL, 26, p.press)
-		ui.Text(c, acc.Name).FontSize(13).FontWeight(600).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		ui.Icon(c, iconUpDown).Size(13, 13).TextColor(p.faint)
-	})
-	if b.Clicked() {
-		a.accountOpen = !a.accountOpen
-	}
-	a.accountMenu(c, b)
+	b := ui.ButtonBase().Key("account").Label(acc.Name).Tooltip(acc.Name).Expanded(a.accountOpen.Peek()).
+		Style(style.Width(32), style.Height(32), style.Radius(16), style.Align(style.Center), style.Justify(style.Center), style.Hover(style.Background(p.hover)))
+	b.Children(func() { a.avatar(acc.ImageURL, 28, p.press) })
+	b.OnClick(func() { a.accountOpen.Set(!a.accountOpen.Peek()) })
+	a.accountMenu(b)
 }
 
-// accountMenu drops up from the account row, as wide as it, in the colors
-// of the volume popover: the listener's own page, if the source has one, and
-// the settings, then signing out.
-func (a *app) accountMenu(c *ui.Context, row ui.Element) {
+// 菜单从头像下方展开，固定宽度以容纳账号名和快捷键。
+func (a *app) accountMenu(row ui.Element) {
 	pop := popoverColors(a.pal.dark)
-	ui.PopoverBase(c.Key("account-menu"), row, &a.accountOpen, func(panel ui.Element) {
-		panel.AttachTo(row, ui.AnchorTopStart, ui.AnchorBottomStart).Margin(0, 0, 6, 0).Padding(5).Gap(1).
-			Radius(12).Background(pop.fill).Border(0.5, pop.edge).Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.2)).
-			Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
-		if w := row.Bounds().W; w > 0 {
-			panel.Width(w)
+	ui.PopoverBase(row, a.accountOpen, func(panel ui.Element) {
+		panel.Style(style.Margin(0, 0, 6, 0), style.Padding(5), style.Gap(1),
+			style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
+		).Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
+		panel.Style(style.Width(192))
+		if acc := a.library.account; acc != nil {
+			ui.Text(acc.Name).Style(style.Margin(5, 9), style.TextColor(a.pal.muted), style.FontSize(13), style.SingleLine(true))
 		}
 		shortcut := "Ctrl+,"
 		if runtime.GOOS == "darwin" {
@@ -376,25 +360,27 @@ func (a *app) accountMenu(c *ui.Context, row ui.Element) {
 		first := true
 		if acc := a.library.account; acc != nil && acc.Page != "" {
 			first = false
-			if a.menuItem(c, iconUser, T("My Page"), "").AutoFocus().Clicked() {
-				a.accountOpen = false
+			a.menuItem(iconUser, T("My Page"), "").AutoFocus().OnClick(func() {
+				a.accountOpen.Set(false)
 				a.openMyPage(a.library)
-			}
+			})
 		}
-		settings := a.menuItem(c, iconSettings, T("Settings…"), shortcut)
+		settings := a.menuItem(iconSettings, T("Settings…"), shortcut)
 		if first {
 			settings.AutoFocus()
 		}
-		if settings.Clicked() {
-			a.accountOpen = false
+		settings.OnClick(func() {
+			a.accountOpen.Set(false)
 			a.openSettings()
-		}
-		ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-		if a.menuItem(c, iconSignOut, T("Sign Out"), "").Clicked() {
-			a.accountOpen = false
+		})
+		ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+		a.menuItem(iconSignOut, T("Sign Out"), "").OnClick(func() {
+			a.accountOpen.Set(false)
 			a.signOut(a.library)
-		}
-	})
+		})
+		panel.Key("account-menu")
+	}, popoverPlace(ui.SideBottom, style.End))
+
 }
 
 // openMyPage opens the listener's own page at lib, loaded anew each time: they
@@ -407,111 +393,124 @@ func (a *app) openMyPage(lib *library) {
 
 // menuItem is an item of a dropdown: an icon, its label, and the shortcut
 // that does the same, if any.
-func (a *app) menuItem(c *ui.Context, icon *ui.SVG, label, shortcut string) ui.Element {
+func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 	p := a.pal
-	b := ui.ButtonBase(c.Key(label)).Role(ui.RoleMenuItem).Label(label).Height(30).PaddingX(8).Gap(9).Radius(7).
-		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if b.Hovered() || b.FocusVisible() {
-		b.Background(p.press)
-	}
+	b := ui.ButtonBase().Key(label).Role(ui.RoleMenuItem).Label(label).Style(style.Height(30), style.Padding(0, 8, 0, 8), style.Gap(9), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false)
+	b.Style(style.Hover(style.Background(p.press)), style.FocusVisible(style.Background(p.press)))
 	b.Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(p.muted)
-		ui.Text(c, label).FontSize(13).Grow(1)
+		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted))
+		ui.Text(label).Style(style.FontSize(13), style.Grow(1))
 		if shortcut != "" {
-			ui.Text(c, shortcut).FontSize(12).TextColor(p.faint)
+			ui.Text(shortcut).Style(style.FontSize(12), style.TextColor(p.faint))
 		}
 	})
 	return b
 }
 
 // avatar shows a listener's picture, round, over empty while it loads.
-func (a *app) avatar(c *ui.Context, url string, size float32, empty ui.Color) {
-	bmp := bitmap(a.art.get(sized(url, int(size*3)), false))
-	box := ui.Box(c).Size(size, size).Radius(size / 2).Shrink(0)
-	in := artIn(box, bmp)
-	if in < 1 {
-		box.Background(empty)
-	}
-	box.Children(func() { artImage(c, bmp, size/2, in) })
+func (a *app) avatar(url string, size float32, empty style.Color) {
+	bmp := ui.NewMemo(func() *ui.Bitmap { return bitmap(a.art.watch(sized(url, int(size*3)), false)) })
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.Radius(size/2), style.NoShrink(true))
+	in := artIn(bmp.Get)
+	box.Style(style.Background(func() style.Color {
+		if in.Get() < 1 {
+			return empty
+		}
+		return style.Transparent
+	}))
+	box.Children(func() { artImage(bmp.Get, size/2, in) })
 }
 
 // myPlaylists lists the listener's playlists under a header that opens
 // and closes them: those they made, if mine, with a button to make one
 // and a menu to rename them, or else with a menu to unsave them.
-func (a *app) myPlaylists(c *ui.Context, title string, lists []music.Playlist, mine bool, collapsed *bool) {
+
+func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, collapsed *bool) {
 	canCreate := mine && a.can("createPlaylist")
 	if len(lists) == 0 && !canCreate {
 		return
 	}
 	p := a.pal
-	ui.Row(c.Key(fmt.Sprint("lists-", mine))).AlignItems(ui.Center).Margin(18, 4, 6, 6).Children(func() {
-		b := ui.ButtonBase(c.Key("toggle")).Grow(1).Height(26).PaddingX(4).Gap(6).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleDisclosure).Label(title)
-		if b.Clicked() {
+	// 折叠只更换下方的列表，标题保留焦点，回车可以再次展开。
+	expanded := ui.NewSignal(!*collapsed)
+	ui.Row().Key(fmt.Sprint("lists-", mine)).Style(style.Align(style.Center), style.Margin(10, 2, 4, 6)).Children(func() {
+		b := ui.ButtonBase().Key("toggle").Style(style.Grow(1), style.Height(26), style.Padding(0, 4, 0, 4), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Justify(style.Start)).Role(ui.RoleDisclosure).Label(title)
+		b.OnClick(func() {
 			*collapsed = !*collapsed
-		}
-		b.Expanded(!*collapsed)
-		if b.Hovered() {
-			b.Background(p.hover)
-		}
-		b.Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.faint).Grow(1)
-			arrow := iconDown
-			if *collapsed {
-				arrow = iconForward
-			}
-			ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
+			expanded.Set(!*collapsed)
 		})
-		if canCreate && iconButton(c.Key("new"), iconPlus, 13, p.faint, T("New Playlist")).Size(26, 26).Radius(6).Clicked() {
-			a.newPlaylist(nil)
-		}
-	})
-	if *collapsed {
-		return
-	}
-	for i := range lists {
-		pl := &lists[i]
-		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
-		b := ui.ButtonBase(c.Key(pl.ID)).Height(34).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
-		switch {
-		case selected:
-			b.Background(p.press)
-		case b.Hovered():
-			b.Background(p.hover)
-		}
+		b.Expanded(expanded)
+		b.Style(style.Hover(style.Background(p.hover)))
 		b.Children(func() {
-			a.cover(c, pl.ImageURL, 80, 22, 5)
-			ui.Text(c, pl.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
-		})
-		switch {
-		case mine && pl.Fixed:
-		case mine && (a.can("renamePlaylist") || a.can("deletePlaylist")):
-			b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
-		case !mine && a.can("savePlaylist"):
-			b.ContextMenu(func(m *ui.Menu) {
-				if m.Item(T("Remove from Saved")).Chosen() {
-					a.toggleSaved(*pl)
+			ui.Text(title).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.faint), style.Grow(1))
+			ui.Icon(func() *ui.SVG {
+				if expanded.Get() {
+					return iconDown
 				}
+				return iconForward
+			}).Style(style.Width(12), style.Height(12), style.TextColor(p.faint))
+		})
+		if canCreate {
+			iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("new").Style(style.Width(26), style.Height(26), style.Radius(6)).OnClick(func() {
+				a.newPlaylist(nil)
 			})
 		}
-		if b.Clicked() {
-			a.open(route{page: pagePlaylist, id: pl.ID})
+	})
+	ui.Show(expanded, func() {
+		for i := range lists {
+			pl := &lists[i]
+			selected := a.route.page == pagePlaylist && a.route.id == pl.ID
+			b := ui.ButtonBase().Key(pl.ID).Style(style.Height(34), style.Padding(0, 8), style.Gap(10), style.Radius(7), style.Align(style.Center), style.Justify(style.Start)).FocusRing(false).Label(pl.Name).TooltipTruncated()
+			if selected {
+				b.Style(style.Background(p.hover), style.TextColor(p.accent), style.FontWeight(600))
+				if a.revealPlaylist {
+					a.revealPlaylist = false
+					b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
+			} else {
+				b.Style(style.TextColor(p.text), style.Hover(style.Background(p.hover)))
+			}
+			b.Children(func() {
+				// 只预取视口附近的封面，避免切换音源就请求整份收藏。
+				slot := ui.Box().Style(style.Width(22), style.Height(22), style.NoShrink(true))
+				near := slot.InView(ui.InViewOptions{Margin: style.Pad(200, 0, 200, 0)})
+				slot.Children(func() {
+					ui.Show(near.Get, func() { a.cover(pl.ImageURL, 80, 22, 5) })
+				})
+				ui.Text(pl.Name).Style(style.FontSize(13), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			})
+			switch {
+			case mine && pl.Fixed:
+			case mine && (a.can("renamePlaylist") || a.can("deletePlaylist")):
+				b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
+			case !mine && a.can("savePlaylist"):
+				b.ContextMenu(func(m *ui.Menu) {
+					m.Item(T("Remove from Saved")).OnClick(func() {
+						a.toggleSaved(*pl)
+					})
+				})
+			}
+			b.OnClick(func() {
+				a.open(route{page: pagePlaylist, id: pl.ID})
+			})
 		}
-	}
+	})
 }
 
 // playlistMenu has what can be done with a playlist of the listener's, as far
 // as the source can.
 func (a *app) playlistMenu(m *ui.Menu, pl *music.Playlist) {
-	if a.can("renamePlaylist") && m.Item(T("Rename…")).Chosen() {
-		a.startRename(pl)
+	if a.can("renamePlaylist") {
+		m.Item(T("Rename…")).OnClick(func() {
+			a.startRename(pl)
+		})
 	}
 	if a.can("deletePlaylist") {
 		if a.can("renamePlaylist") {
 			m.Separator()
 		}
-		if m.Item(T("Delete Playlist…")).Chosen() {
+		m.Item(T("Delete Playlist…")).OnClick(func() {
 			a.confirmDelete(pl)
-		}
+		})
 	}
 }

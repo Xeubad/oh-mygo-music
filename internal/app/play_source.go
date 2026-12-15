@@ -1,6 +1,10 @@
 package app
 
 import (
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -20,27 +24,87 @@ type locateRequest struct {
 	row int
 }
 
-// playQueueFrom 播放一份列表，并把它所在的页记为来源。
+func (r route) orderedCollection() bool {
+	return r.page == pagePlaylist || r.page == pageAlbum || r.page == pageLiked
+}
+
+// 搜索结果和局部筛选中的单曲只插播，原队列的来源仍然可回访。
+func (a *app) insertOnPick() bool {
+	if a.route.page == pageSearch {
+		return true
+	}
+	s := &a.localSearch
+	return s.key != "" && s.key == a.localSearchKey() && strings.TrimSpace(s.query) != ""
+}
+
 func (a *app) playQueueFrom(title string, tracks []music.Track, start int) {
+	// 从搜索结果的封面墙点歌，与直接点结果行一致。
+	if a.route.page == pageSearch {
+		a.playTrackFrom(title, tracks, start)
+		return
+	}
 	a.playQueueFromRoute(a.route, title, tracks, start)
 }
 
-// playQueueFromRoute 同上，来源页由调用方指定（例如从菜单播放一个还没打开的页）。
+// 从歌单卡片直接播放时，来源是卡片对应的歌单，不是当前页面。
 func (a *app) playQueueFromRoute(r route, title string, tracks []music.Track, start int) {
+	if len(tracks) == 0 {
+		return
+	}
+	previous := a.playSource
 	a.playSource = &playSource{title: title, r: r, row: max(0, start)}
-	a.pl.PlayQueue(tracks, start)
+	if r.orderedCollection() {
+		a.queueUndo(previous, a.pl.PlayQueueInOrder(tracks, start))
+	} else {
+		a.pl.PlayQueue(tracks, start)
+	}
 }
 
-// playTrackFrom 播列表里的第 i 首，并把当前页记为来源。
 func (a *app) playTrackFrom(title string, tracks []music.Track, i int) {
-	a.playSource = &playSource{title: title, r: a.route, row: max(0, i)}
-	a.pl.PlayTrack(tracks, i)
+	if i < 0 || i >= len(tracks) || tracks[i].Unavailable {
+		return
+	}
+	if a.insertOnPick() {
+		tr := tracks[i]
+		if tr.Source == "" {
+			tr.Source = a.route.src
+		}
+		if a.pl.Current() == nil {
+			a.playSource = &playSource{title: title, r: a.route, row: i}
+		}
+		a.pl.PlayInserted(tr)
+		ui.Current().AddToast(ui.Toast{ID: "queue-change", Title: Tf("Playing %s now", tr.Name)})
+		return
+	}
+	previous := a.playSource
+	a.playSource = &playSource{title: title, r: a.route, row: i}
+	if a.route.orderedCollection() {
+		a.queueUndo(previous, a.pl.PlayTrackInOrder(tracks, i))
+	} else {
+		a.pl.PlayTrack(tracks, i)
+	}
+}
+
+func (a *app) queueUndo(previous *playSource, undo func() bool) {
+	ui.Current().AddToast(ui.Toast{
+		ID: "queue-change", Title: Tf("Playing %s in order", a.playSource.title),
+		Action: T("Undo"), Timeout: 5200 * time.Millisecond,
+		OnAction: func() {
+			if undo() {
+				a.playSource = previous
+			} else {
+				ui.Current().Toast(T("The queue has changed"))
+			}
+		},
+	})
 }
 
 // playSourceName 是当前页面的名字，用作「播放自」；认不出的页返回空，不显示来源。
 func (a *app) playSourceName() string {
 	r := a.route
 	switch r.page {
+	case pageRecent:
+		return T("Recently Played")
 	case pageSearch:
 		if r.query != "" {
 			return "“" + r.query + "”"
@@ -68,21 +132,38 @@ func (a *app) playSourceName() string {
 	return ""
 }
 
-// playSourceBar 是队列页顶部的「播放自」：点一下回到来源页并定位。
-func (a *app) playSourceBar(c *ui.Context) {
+func (a *app) queueSourceLink(ink s.Color) {
+	ui.DynamicOn(func() *playSource { a.ps.queueRev.Get(); return a.playSource }, func(*playSource) {
+		a.sourceLink(ink, false, false)
+	})
+}
+
+// 首页和播放页共用来源入口，保留队列开始时的音源和定位信息。
+func (a *app) sourceLink(ink s.Color, playingPage, iconOnly bool) {
 	src := a.playSource
 	if src == nil || src.title == "" {
 		return
 	}
 	label := Tf("Playing from %s", src.title)
-	b := ui.ButtonBase(c.Key("play-source")).Row().Gap(8).Height(32).Padding(0, 16).
-		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
+	b := ui.ButtonBase().Key("play-source").Style(s.Gap(5), s.Height(24), s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Justify(s.Start), s.TextColor(ink), s.Hover(s.Background(a.pal.hover)), s.Radius(4)).Label(label).Tooltip(label)
+	if playingPage {
+		b.Style(s.Padding(0, 8), s.Height(32))
+	}
 	b.Children(func() {
-		ui.Icon(c, iconQueue).Size(14, 14).TextColor(white.Alpha(0.55))
-		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(white.Alpha(0.7)).SingleLine()
+		title := src.title
+		if playingPage {
+			if iconOnly {
+				ui.Icon(iconQueue).Style(s.Width(16), s.Height(16))
+				return
+			}
+			title = label
+			ui.Icon(iconQueue).Style(s.Width(14), s.Height(14))
+		}
+		ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(550), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		ui.Icon(iconForward).Style(s.Width(12), s.Height(12))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.open(src.r)
 		a.locate = &locateRequest{r: src.r, row: src.row}
-	}
+	})
 }

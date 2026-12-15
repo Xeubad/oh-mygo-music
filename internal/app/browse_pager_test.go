@@ -34,6 +34,35 @@ func TestPagerRendersInNarrowFirstFrame(t *testing.T) {
 	}
 }
 
+// 缩窄首页时，第二页曾沿用宽窗的位移，导致该页最左侧的歌单消失。
+func TestPagerResizeKeepsFirstCardClickable(t *testing.T) {
+	a := newTestApp()
+	without(a, "isLiked")
+	var lists []music.Playlist
+	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H"} {
+		lists = append(lists, music.Playlist{ID: id, Name: "List " + id})
+	}
+	a.playlists["D"] = &lists[3]
+	a.home = &music.Browse{Sections: []music.Section{{Title: "Explore", Pager: true, Playlists: lists}}}
+	tt := ui.NewTester(a.view, 1180, 780)
+	settled(tt)
+	clickShortcut(t, tt, "Next page")
+	settled(tt)
+	tt.Resize(880, 780)
+	settled(tt)
+	// 每页从五张变为三张，原页首 F 应与 D、E 在同一页。
+	for _, name := range []string{"List D", "List F"} {
+		card, ok := tt.Find(name)
+		if !ok || card.X < navWidth(880) || card.X+card.W > 880 {
+			t.Fatalf("%s clipped after resize: %+v", name, card)
+		}
+	}
+	clickShortcut(t, tt, "List D")
+	if a.route.page != pagePlaylist || a.route.id != "D" {
+		t.Fatalf("wrong playlist after resize: %+v", a.route)
+	}
+}
+
 // A pager shows a page of its cards at a time: the arrows and Left and Right
 // turn them, and its last page asks for the batch after it, which the pages go
 // on with.
@@ -110,7 +139,7 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	x, y := card.X+card.W/2, card.Y+card.H/2
 	for range 6 {
-		tt.Scroll(x, y, 60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, 60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("2 / 2"); !ok {
@@ -121,7 +150,7 @@ func TestPagerTurnsBySwiping(t *testing.T) {
 	}
 	// The one before it comes back the same way, the other way.
 	for range 6 {
-		tt.Scroll(x, y, -60, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, -60, 0)
 	}
 	settled(tt)
 	if _, ok := tt.Find("1 / 2"); !ok {

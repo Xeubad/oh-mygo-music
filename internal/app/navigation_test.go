@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -36,7 +37,7 @@ func scrollNavigation(t *testing.T, tester *ui.Tester, tracks []music.Track) ui.
 	if !ok {
 		t.Fatal("first track is not available")
 	}
-	tester.Scroll(bounds.X+bounds.W/2, bounds.Y+20, 0, 1100)
+	tester.Scroll(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + 20}, 0, bounds.Y+20*trackRowHeight-210)
 	settled(tester)
 	bounds, ok = tester.Find(tracks[20].Name)
 	if !ok || bounds.Y < 60 || bounds.Y+bounds.H > 700 {
@@ -55,7 +56,7 @@ func TestNavigationRestoresPlaylist(t *testing.T) {
 	if !ok {
 		t.Fatal("album link is not available")
 	}
-	tester.ClickAt(album.X+4, album.Y+album.H/2)
+	tester.ClickAt(ui.Point{X: album.X + 4, Y: album.Y + album.H/2})
 	settled(tester)
 	if a.route.page != pageAlbum {
 		t.Fatal("album link did not open the album")
@@ -98,7 +99,7 @@ func TestNavigationFollowsRefreshedTrack(t *testing.T) {
 	if !ok || after.Y < before.Y-2 || after.Y > before.Y+2 {
 		t.Fatalf("refresh moved the browsed track: before=%+v after=%+v found=%t", before, after, ok)
 	}
-	tester.ClickAt(before.X+140, before.Y+before.H/2)
+	tester.ClickAt(ui.Point{X: before.X + 140, Y: before.Y + before.H/2})
 	tester.Frame()
 	if current := a.pl.Current(); current == nil || current.ID != tracks[20].ID {
 		t.Fatalf("refresh made the original position play %+v", current)
@@ -225,7 +226,7 @@ func TestNavigationRestoresTrackFocus(t *testing.T) {
 	if !ok {
 		t.Fatal("album link is not available")
 	}
-	tester.ClickAt(album.X+4, album.Y+album.H/2)
+	tester.ClickAt(ui.Point{X: album.X + 4, Y: album.Y + album.H/2})
 	settled(tester)
 	tester.Key(0, ui.KeyBack)
 	settled(tester)
@@ -309,7 +310,7 @@ func TestNavigationIgnoresStalePageErrors(t *testing.T) {
 			old <- answer{err: music.ErrSignIn}
 			runPost(t, post)
 			settled(tester)
-			if a.signIn.open {
+			if ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("stale page opened a sign-in dialog")
 			}
 			if err := tester.Click("当前账号可播放的歌"); err != nil {
@@ -597,7 +598,7 @@ func TestNavigationIgnoresStaleCatalogErrors(t *testing.T) {
 			runPost(t, post)
 			tester := ui.NewTester(a.view, 1200, 800)
 			settled(tester)
-			if a.signIn.open {
+			if ensureSignal(&a.signIn.open).Peek() {
 				t.Fatal("old catalog interrupted the current account with sign-in")
 			}
 		})
@@ -613,7 +614,7 @@ func TestNavigationFollowsBrowseRefresh(t *testing.T) {
 	a.open(route{page: pageBrowse, id: "catalog"})
 	tester := ui.NewTester(a.view, 1200, 800)
 	settled(tester)
-	tester.Scroll(650, 420, 0, 550)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, 550)
 	settled(tester)
 	before, ok := tester.Find(tracks[15].Name)
 	if !ok || before.H == 0 {
@@ -627,7 +628,7 @@ func TestNavigationFollowsBrowseRefresh(t *testing.T) {
 	if !ok || after.Y != before.Y {
 		t.Fatalf("browse refresh moved the stable song: %+v -> %+v", before, after)
 	}
-	tester.ClickAt(before.X+140, before.Y+before.H/2)
+	tester.ClickAt(ui.Point{X: before.X + 140, Y: before.Y + before.H/2})
 	if current := a.pl.Current(); current == nil || current.ID != "15" {
 		t.Fatalf("browse refresh changed the row action: %+v", current)
 	}
@@ -649,7 +650,7 @@ func TestNavigationRestoresArtistTabAfterReload(t *testing.T) {
 	a.open(route{page: pageArtist, id: "performer"})
 	tester := ui.NewTester(a.view, 1200, 800)
 	settled(tester)
-	tester.Scroll(650, 420, 0, 1100)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, 1100)
 	settled(tester)
 	before, ok := tester.Find(albums[25].Name)
 	if !ok || before.H == 0 {
@@ -757,7 +758,7 @@ func TestNavigationDoesNotDeferOffscreenTrackFocus(t *testing.T) {
 	if err := tester.Click(tracks[20].Name); err != nil {
 		t.Fatal(err)
 	}
-	tester.Scroll(650, 420, 0, 2600)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, 2600)
 	settled(tester)
 	a.open(route{page: pageAlbum, id: "detail"})
 	settled(tester)
@@ -767,7 +768,7 @@ func TestNavigationDoesNotDeferOffscreenTrackFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	tester.Type("新的搜索")
-	tester.Scroll(650, 420, 0, -2600)
+	tester.Scroll(ui.Point{X: 650, Y: 420}, 0, -2600)
 	settled(tester)
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -803,9 +804,9 @@ func TestNavigationFrames(t *testing.T) {
 					tracks[index].Album.ImageURL = "nav-cover"
 				}
 			}
-			giveCover(a, "nav-cover", coverImage(ui.RGB(38, 104, 134), ui.RGB(176, 167, 101)))
+			giveCover(a, "nav-cover", coverImage(s.RGB(38, 104, 134), s.RGB(176, 167, 101)))
 			a.pl.Cue(tracks[20:23])
-			tester := ui.NewTester(a.view, size.width, size.height)
+			tester := ui.NewTester(a.view, float32(size.width), float32(size.height))
 			tester.SetDark(dark)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			settled(tester)

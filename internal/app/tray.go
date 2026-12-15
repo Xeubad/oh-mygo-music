@@ -13,8 +13,9 @@ import (
 // While it shows, closing the window leaves the music playing there, until
 // the listener quits; the icon opens the window again.
 
-// trayTemplate is the XEU logo, black on transparent for macOS to tint.
-// icon/tray renders it at 2×.
+// trayTemplate is the record and tonearm of the app's icon, black on
+// transparent for macOS to tint: 15.6 points tall in the menu bar's 18, at
+// 2×, as icon/tray draws it.
 //
 //go:embed tray/tray-template.png
 var trayTemplate []byte
@@ -48,7 +49,7 @@ func activationPolicy(s settings, windowOpen bool) mygo.ActivationPolicy {
 	return mygo.ActivationPolicyRegular
 }
 
-// windowOpen reports whether the main window is shown or minimized.
+// 主窗口最小化时也算打开，刘海播放器不计入。
 func (a *app) windowOpen() bool {
 	return a.win != nil && (a.win.IsVisible() || a.win.IsMinimized())
 }
@@ -133,7 +134,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		{Label: T("Previous"), Click: run(func() { a.pl.Prev() })},
 		{Label: T("Like/Unlike"), Click: run(a.likeCurrent)},
 		mygo.Separator(),
-		{Label: T("Settings…"), Click: run(a.openSettings)},
+		{Label: T("Settings…"), Click: run(front(a.openSettings))},
 		{Label: T("Check for Updates…"), Click: run(front(checkForUpdates))},
 		mygo.Separator(),
 		{Label: Tf("Quit %s", name), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},

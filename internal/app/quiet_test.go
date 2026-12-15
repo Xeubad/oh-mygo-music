@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -25,7 +26,7 @@ func quietApp(pos time.Duration) (*app, music.Track, []lyrics.Line) {
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(pos)
-	a.comments = commentState{track: "\x009", lib: a.library, id: "9", loaded: true, list: []music.Comment{
+	a.comments = commentState{track: "\x009", lib: a.library, id: "9", loaded: true, rev: a.comments.rev, draft: a.comments.draft, scroll: a.comments.scroll, list: []music.Comment{
 		{ID: "1", Author: "听众甲", Text: "刮风这天，我试过握着你手", Likes: 52000},
 		{ID: "2", Author: "听众乙", Text: "从前从前，有个人爱你很久", Likes: 31000},
 	}}
@@ -91,7 +92,8 @@ func TestQuietChangesWithReplacedLyrics(t *testing.T) {
 func TestQuietCard(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
 		a, _, _ := quietApp(5 * time.Second)
-		a.nowPlaying, a.npPane = true, pane
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane)
 		tt := ui.NewTester(a.view, 1000, 640)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
@@ -103,7 +105,7 @@ func TestQuietCard(t *testing.T) {
 		if err := tt.Click("View Comments"); err != nil {
 			t.Fatal(err)
 		}
-		if a.npPane != paneComments {
+		if a.npDrawer.Peek() != paneComments || a.npPane.Peek() != pane {
 			t.Errorf("pane %d: the comment did not open the comments", pane)
 		}
 	}
@@ -120,13 +122,14 @@ func TestStageQuietFrames(t *testing.T) {
 		light bool
 	}{{"light", true}, {"dark", false}} {
 		a, _, _ := quietApp(5 * time.Second)
-		a.nowPlaying, a.npPane = true, paneStage
-		a.webStageTheme(stageWebKey{light: sample.light, art: &artwork{tint: ui.Hex("#c7773c")}}, songStagePalette{})
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneStage)
+		a.webStageTheme(stageWebKey{light: sample.light, art: &artwork{tint: style.Hex("#c7773c")}}, songStagePalette{})
 		// Tester 用真实网页舞台传给宿主的色板绘制原生层。
 		a.stageWeb.open, a.stageWeb.ready, a.stageWeb.presented, a.stageWeb.ink = true, true, true, a.stagePalette.ink
 		tt := ui.NewTesterWith(a.view, 1166, 756, ui.TesterOptions{Dark: !sample.light})
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Move(580, 200)
+		tt.MoveTo(ui.Point{X: 580, Y: 200})
 		settled(tt)
 		saveFrame(t, dir, "stage-quiet-"+sample.name+".png", tt.Image())
 	}

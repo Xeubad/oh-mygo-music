@@ -15,7 +15,7 @@ type preparedStream struct {
 	active bool
 }
 
-func prepareCooperativeStream(ctx context.Context, s stream, from time.Duration) (stream, error) {
+func prepareStream(ctx context.Context, s stream, from time.Duration) (stream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

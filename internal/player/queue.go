@@ -31,6 +31,9 @@ func (p *Player) QueueEntryID(index int) uint64 {
 	return p.queueIDs[index]
 }
 
+// Inserted reports whether this entry came from a manual insertion.
+func (p *Player) Inserted(id uint64) bool { return p.pinnedIDs[id] }
+
 func (p *Player) queuedIndex(id uint64) int {
 	p.ensureQueueIDs()
 	if id == 0 {
@@ -61,6 +64,9 @@ func (p *Player) RemoveQueued(id uint64) {
 	current := position == p.at
 	p.cancelTransitionPreparation()
 	removed := p.QueueEntryID(index)
+	if p.feedback.FailedAhead() && p.feedback.target.entry == removed {
+		p.err, p.feedback = "", PlaybackFeedback{}
+	}
 	p.queue = slices.Delete(slices.Clone(p.queue), index, index+1)
 	p.queueIDs = slices.Delete(p.queueIDs, index, index+1)
 	delete(p.radioIDs, removed)
@@ -93,16 +99,7 @@ func (p *Player) RemoveQueued(id uint64) {
 	p.dropAhead()
 	if current {
 		if len(p.order) == 0 {
-			p.stopForFeed()
-			// 停止会取消加载，但旧来源的不可取消结果仍须由代次门禁拒绝。
-			p.gen++
-			p.endRadio()
-			p.track, p.playback = nil, nil
-			p.at, p.pending = -1, 0
-			p.loading, p.playing, p.err = false, false, ""
-			p.feedback = PlaybackFeedback{}
-			p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
-			p.sync()
+			p.clearQueue()
 			return
 		}
 		next := position
@@ -116,9 +113,75 @@ func (p *Player) RemoveQueued(id uint64) {
 	p.prepareTransition()
 }
 
+func (p *Player) clearQueue() {
+	p.dropAhead()
+	p.queue, p.order, p.queueIDs, p.pinnedIDs = nil, nil, nil, nil
+	p.stopForFeed()
+	// 停止会取消加载，但旧来源的不可取消结果仍须由代次门禁拒绝。
+	p.gen++
+	p.endRadio()
+	p.track, p.playback = nil, nil
+	p.at, p.pending = -1, 0
+	p.loading, p.playing, p.err = false, false, ""
+	p.feedback = PlaybackFeedback{}
+	p.clearLyrics()
+	p.sync()
+}
+
 // PlayNext inserts a new queue entry immediately after the current track.
 // Without a current track it starts playback instead.
 func (p *Player) PlayNext(track music.Track) {
+	p.insertTrack(track, false)
+}
+
+// PlayInserted 立即播一首，保留原来的待播顺序和重复位置。
+func (p *Player) PlayInserted(track music.Track) {
+	p.insertTrack(track, true)
+}
+
+// PlayTrackInOrder 从点中的歌顺播，点播失败时留在原处提示。
+func (p *Player) PlayTrackInOrder(tracks []music.Track, i int) func() bool {
+	return p.playInOrder(tracks, i, stay)
+}
+
+// PlayQueueInOrder 从列表开始顺播，跳过无法播放的歌。
+func (p *Player) PlayQueueInOrder(tracks []music.Track, start int) func() bool {
+	return p.playInOrder(tracks, start, forward)
+}
+
+func (p *Player) playInOrder(tracks []music.Track, start, dir int) func() bool {
+	if len(tracks) == 0 {
+		return func() bool { return false }
+	}
+	p.commitTransitions()
+	p.ensureQueueIDs()
+	// playQueue 会分配全新的切片，旧队列和位置身份可以直接留给撤销。
+	queue, order, ids := p.queue, p.order, p.queueIDs
+	at, from, playing, shuffle := p.at, p.Position(), p.playing, p.shuffle
+	radio, feed, radioIDs, pinned := p.radio, p.feed, p.radioIDs, p.pinnedIDs
+	p.shuffle = false
+	p.playQueue(tracks, start, dir)
+	replacement := slices.Clone(p.queueIDs)
+	return func() bool {
+		p.commitTransitions()
+		// 插队、删除、切换列表后，过期的撤销不能覆盖用户的新操作。
+		if !slices.Equal(p.queueIDs, replacement) || p.shuffle || p.feed != nil {
+			return false
+		}
+		p.shuffle = shuffle
+		if at < 0 || at >= len(order) {
+			p.clearQueue()
+			return true
+		}
+		p.endRadio()
+		p.queue, p.order, p.queueIDs = queue, order, ids
+		p.radio, p.feed, p.radioIDs, p.pinnedIDs = radio, feed, radioIDs, pinned
+		p.loadSkipping(at, 0, stay, playing, from)
+		return true
+	}
+}
+
+func (p *Player) insertTrack(track music.Track, playNow bool) {
 	p.commitTransitions()
 	if track.Unavailable {
 		return
@@ -161,6 +224,10 @@ func (p *Player) PlayNext(track music.Track) {
 		p.remote.queueChanged = true
 	}
 	p.dropAhead()
+	if playNow {
+		p.loadSkipping(p.at+1, 0, stay, true, 0)
+		return
+	}
 	if p.awaiting {
 		p.load(p.at + 1)
 		return

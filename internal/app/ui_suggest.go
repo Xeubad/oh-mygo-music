@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -39,11 +40,12 @@ func (a *app) suggest(q string) {
 		items, err := lib.src.Suggest(q)
 		a.post(func() {
 			// Typed on, or searched since.
-			if q != s.query {
+			if lib != a.library || q != s.query {
 				return
 			}
 			s.timer, s.loading, s.failed = nil, false, err != nil
 			s.items = items[:min(len(items), 10)]
+			bump(a.suggestRev)
 		})
 	})
 }
@@ -59,7 +61,6 @@ func (a *app) dismissSuggestions() {
 // hotSearchState is what a source says people search for now, asked once the
 // search field opens empty.
 type hotSearchState struct {
-	src     string   // which source the words came from
 	items   []string // what people are searching for
 	loading bool
 	done    bool // asked, whether or not it answered
@@ -68,17 +69,16 @@ type hotSearchState struct {
 // loadHotSearches asks the source what people search for now, once per source,
 // so opening the field again doesn't ask again.
 func (a *app) loadHotSearches() {
-	h := &a.hot
 	lib := a.library
-	if lib == nil || !lib.can("hotSearches") || h.loading || (h.done && h.src == lib.id) {
+	if !lib.can("hotSearches") || lib.hot.loading || lib.hot.done {
 		return
 	}
 	searcher, ok := lib.src.(music.HotSearcher)
 	if !ok {
 		return
 	}
-	// Switching sources clears the last source's words before asking.
-	h.src, h.items, h.loading = lib.id, nil, true
+	h := &lib.hot
+	h.loading = true
 	epoch := lib.pageEpoch
 	go func() {
 		items, err := searcher.HotSearches()
@@ -89,141 +89,115 @@ func (a *app) loadHotSearches() {
 			h.loading, h.done = false, true
 			if err == nil {
 				h.items = items
+				bump(a.suggestRev)
 			}
 		})
 	}()
 }
 
-// searchField is the search field atop the sidebar, which suggests what
-// its query may be after as it is typed, and, empty, lists the searches
-// before.
-func (a *app) searchField(c *ui.Context) {
+// searchField 在顶栏显示搜索建议和最近的搜索记录。
+func (a *app) searchField() {
 	p := a.pal
-	// The input fills the field, under its icon, so a click anywhere on the
-	// field focuses it.
-	field := ui.Row(c).Height(32).Radius(9).AlignItems(ui.Stretch).Margin(0, 0, 14, 0)
-	if c.Focused(a.searchBox) {
-		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent.Alpha(0.6))
-	} else {
-		field.Background(p.hover).Border(1, p.hairline)
-	}
+	rev := ensureSignal(&a.suggestRev)
+	query := ui.NewSignal(a.query)
+	focus := ui.NewSignal(false)
+	field := ui.Row().Style(style.Height(34), style.Width(366), style.MinWidth(135), style.Shrink(1), style.Radius(7), style.Align(style.Stretch), style.Margin(0, 6, 0, 12),
+		style.Background(p.subtle), style.BorderWidth(1), style.BorderColor(p.hairline),
+		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.15)})))
 	field.Children(func() {
-		// With something to clear, it ends in a button that clears it, as
-		// NSSearchField's does: the query, and the results the sidebar
-		// goes back to.
-		clearable := a.query != "" || a.searched.query != "" && a.searched.src == a.id
-		// 清除按钮压在输入框右侧；输入框要让出这段宽度，长关键词才不会盖住它。
-		// 用外边距而不是内边距：文字只在自己的框内裁切，内边距挡不住。
-		var margin float32
-		if clearable {
-			margin = 28
-		}
-		cb := ui.ComboboxBase(c.Key("search"), &a.query)
-		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).PaddingStart(31).PaddingEnd(10).MarginEnd(margin).
-			Placeholder(T("Search")).FontSize(13).Label(T("Search"))
-		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted).Absolute().Left(10).Top(8).IgnoreInput(true)
-		if clearable {
-			x := ui.ButtonBase(c.Key("clear-search")).Size(22, 22).Center().Absolute().Right(4).Top(4).
-				KeepFocus().FocusRing(false).Label(T("Clear Search"))
-			fill := p.faint
-			if x.Hovered() {
-				fill = p.muted
+		cb := ui.ComboboxBase(query)
+		cb.Input.Placeholder(T("Songs, artists, albums")).OnChange(func() { a.query = query.Peek() }).OnSubmit(func() {
+			if q := strings.TrimSpace(query.Peek()); q != "" {
+				cb.Close()
+				a.search(q)
 			}
+		}).Key("search").Ref(&a.searchBox).Label(T("Search")).OnFocus(func(on bool) {
+			focus.Set(on)
+			// 侧栏和快捷键只转移焦点，组合框本身只在点击输入框时展开。
+			if on && query.Peek() == "" {
+				cb.SetOpen(true)
+			}
+		}).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(31), style.FontSize(13))
+		ui.Icon(iconSearch).Style(style.Width(14), style.Height(14), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(10), style.Top(9)).IgnoreInput(true)
+		ui.Show(func() bool { return !focus.Get() && query.Get() == "" && a.searched.query == "" }, func() {
+			ui.Text(paletteShortcut("F")).Style(style.FontSize(11), style.TextColor(p.faint), style.Padding(1, 4), style.Margin(6, 8, 6, 0), style.BorderColor(p.hairline), style.BorderWidth(1), style.Radius(4)).IgnoreInput(true)
+		})
+		ui.Show(func() bool { return query.Get() != "" || a.searched.query != "" && a.searched.src == a.id }, func() {
+			x := ui.ButtonBase().Key("clear-search").Style(style.Width(28), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).KeepFocus().FocusRing(false).Label(T("Clear Search"))
 			x.Children(func() {
-				ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
-					ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
+				ui.Box().Style(style.Width(14), style.Height(14), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(p.faint), style.Hover(style.Background(p.muted))).Children(func() {
+					ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
 				})
 			})
-			if x.Clicked() {
-				cb.SetOpen(false)
-				a.clearSearch()
+			x.OnClick(func() { cb.Close(); query.Set(""); a.clearSearch() })
+		})
+		type searchState struct {
+			query         string
+			focused, open bool
+		}
+		ui.Watch(func() searchState { return searchState{strings.TrimSpace(query.Get()), focus.Get(), cb.Open()} }, func(state, _ searchState) {
+			if state.focused && state.open && state.query != "" {
+				a.suggest(state.query)
+			} else if a.suggestions.query != "" {
+				a.dismissSuggestions()
 			}
-		}
-		q := strings.TrimSpace(a.query)
-		s := &a.suggestions
-		switch {
-		case in.Focused() && cb.Open() && q != "":
-			a.suggest(q)
-		case s.query != "":
-			a.dismissSuggestions()
-		}
-		// Empty, it lists what people search for now, and the searches before.
-		if q == "" {
-			if in.Focused() {
+			if state.focused && state.query == "" {
 				a.loadHotSearches()
 			}
-			// 没有历史也没有热搜时不开空面板；加载中先保持打开等结果。
-			if len(a.settings.SearchHistory) == 0 && !a.hot.loading && len(a.hot.items) == 0 {
-				cb.SetOpen(false)
-			}
-		}
-		// It drops down as NSSearchField's menu does, in the colors of the
-		// sidebar's other dropdowns: a header, the options, and clearing
-		// the searches before last.
+		})
 		pop := popoverColors(p.dark)
 		cb.Popup(func(panel ui.Element) {
-			panel.AttachTo(field, ui.AnchorBottomStart, ui.AnchorTopStart).
-				Margin(6, 0, 0, 0).Padding(5).Gap(1).MaxWidth(sidebarWidth+60).
-				Radius(12).Background(pop.fill).Border(0.5, pop.edge).
-				Shadow(0, 8, 24, -4, ui.RGBA(0, 0, 0, 0.2))
-			if w := field.Bounds().W; w > 0 {
-				panel.MinWidth(w)
-			}
+			panel.Style(style.Margin(6, 0, 0, 0), style.Padding(5), style.Gap(1), style.MinWidth(field.Bounds().W), style.MaxWidth(420),
+				style.Radius(12), style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
+				style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}))
 			header := func(label string) {
-				ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(p.faint).SingleLine().Padding(4, 8, 2, 8)
+				ui.Text(label).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.faint), style.SingleLine(true), style.Padding(4, 8, 2, 8))
 			}
-			option := func(key, label string, weight int) {
-				row := cb.Item(key).Height(26).PaddingX(8).Radius(6).AlignItems(ui.Center).Label(label)
-				if row.Highlighted() {
-					row.Background(p.press)
+			ui.Dynamic(func() {
+				rev.Get()
+				q, s := strings.TrimSpace(query.Get()), &a.suggestions
+				option := func(key, label string, weight int) {
+					row := cb.Item(label).Style(style.Height(26), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Checked(style.Background(p.press))).Label(label)
+					row.Children(func() {
+						ui.Text(label).Style(style.FontSize(13), style.FontWeight(style.Weight(weight)), style.TextColor(p.text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+					})
+					row.OnClick(func() { cb.Close(); a.choose(key, q); query.Set(a.query) })
 				}
-				row.Children(func() {
-					ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
-				})
-			}
-			if q == "" {
-				panel.Label(T("Search"))
-				if len(a.hot.items) > 0 {
-					header(T("Hot Searches"))
-					for _, item := range a.hot.items {
-						option("hot:"+item, item, 400)
-					}
-				}
-				if len(a.settings.SearchHistory) > 0 {
+				if q == "" {
+					panel.Label(T("Search"))
 					if len(a.hot.items) > 0 {
-						ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
+						header(T("Hot Searches"))
+						for _, item := range a.hot.items {
+							option("hot:"+item, item, 400)
+						}
 					}
-					header(T("Recent Searches"))
-					for _, h := range a.settings.SearchHistory {
-						option("history:"+h, h, 400)
+					if len(a.settings.SearchHistory) > 0 {
+						if len(a.hot.items) > 0 {
+							ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+						}
+						header(T("Recent Searches"))
+						for _, h := range a.settings.SearchHistory {
+							option("history:"+h, h, 400)
+						}
+						ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+						option("clear", T("Clear Recent Searches"), 400)
 					}
-					ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-					option("clear", T("Clear Recent Searches"), 400)
+					return
 				}
-				return
-			}
-			panel.Label(T("Suggestions"))
-			// The query first, which Enter searches as typed.
-			first := Tf("Search for “%s”", q)
-			option("query", first, 500)
-			if s.query == q && len(s.items) > 0 {
-				ui.Box(c).Height(0.5).Margin(4, 8).Background(pop.edge)
-				for _, item := range s.items {
-					option("suggest:"+item, item, 400)
+				panel.Label(T("Suggestions"))
+				// The query first, which Enter searches as typed.
+				first := Tf("Search for “%s”", q)
+				option("query", first, 500)
+				if s.query == q && len(s.items) > 0 {
+					ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+					for _, item := range s.items {
+						option("suggest:"+item, item, 400)
+					}
 				}
-			}
+			})
 		})
-		if key, ok := cb.Chosen(); ok {
-			cb.SetOpen(false)
-			a.choose(key, q)
-		} else if in.Submitted() && q != "" {
-			cb.SetOpen(false)
-			a.search(q)
-		}
 	})
 }
-
-// choose goes where the option chosen in the search field's popup goes.
 func (a *app) choose(key, q string) {
 	if key == "clear" {
 		a.clearSearchHistory()

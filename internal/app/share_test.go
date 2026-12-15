@@ -45,16 +45,17 @@ func TestInitialShareLineFollowsPlaybackPosition(t *testing.T) {
 func TestShareClipTimelineDrag(t *testing.T) {
 	a := newTestApp()
 	draft := &shareDraft{
-		open: true, track: song("shared", "Shared"), onlineMode: "clip", timingReliable: true,
+		open: ui.NewSignal(true), track: song("shared", "Shared"), onlineMode: "clip", timingReliable: true,
 		selected: map[int]bool{0: true},
 		lines:    []lyrics.Line{{Text: "First", At: 40 * time.Second, End: 80 * time.Second, AtSource: true, EndSource: true}},
 	}
 	draft.onlineURL = "https://example.com/s/old"
 	draft.onlinePublishedRevision = draft.onlineRevision
 	a.sharing = draft
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
+		a.shareDialog()
 	}, 880, 580)
 	tester.Frame()
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
@@ -65,15 +66,15 @@ func TestShareClipTimelineDrag(t *testing.T) {
 		t.Fatal("missing clip timeline")
 	}
 	top := bounds.Y + bounds.H/2
-	tester.Press(bounds.X+bounds.W*.20, top)
-	tester.Move(bounds.X+bounds.W*.10, top)
-	tester.Release(bounds.X+bounds.W*.10, top)
+	tester.Press(ui.Point{X: bounds.X + bounds.W*.20, Y: top}, 0)
+	tester.MoveTo(ui.Point{X: bounds.X + bounds.W*.10, Y: top})
+	tester.Release(ui.Point{X: bounds.X + bounds.W*.10, Y: top})
 	if draft.clipStart < 15*time.Second || draft.clipStart > 25*time.Second || draft.clipEnd != 81*time.Second {
 		t.Fatalf("dragged start = %v, end = %v", draft.clipStart, draft.clipEnd)
 	}
-	tester.Press(bounds.X+bounds.W*.40, top)
-	tester.Move(bounds.X+bounds.W*.65, top)
-	tester.Release(bounds.X+bounds.W*.65, top)
+	tester.Press(ui.Point{X: bounds.X + bounds.W*.40, Y: top}, 0)
+	tester.MoveTo(ui.Point{X: bounds.X + bounds.W*.65, Y: top})
+	tester.Release(ui.Point{X: bounds.X + bounds.W*.65, Y: top})
 	if draft.clipEnd < 125*time.Second || draft.clipEnd > 135*time.Second {
 		t.Fatalf("dragged end = %v", draft.clipEnd)
 	}
@@ -96,66 +97,6 @@ func TestShareClipTimelineDrag(t *testing.T) {
 	}
 }
 
-// 配好分享服务后，带来源页面的歌曲仍走在线链接；未配置时才链接回来源页面。
-func TestShareLinkTargetFollowsShareServer(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		server string
-		online bool
-	}{
-		{"configured", "https://share.example.com", true},
-		{"not configured", "", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			a := newTestApp()
-			a.settings.ShareServerURL = test.server
-			track := song("shared", "Shared")
-			track.URL = "https://music.example.com/song/1"
-			a.openShare(track)
-			draft := a.sharing
-			if draft.cardOnline != test.online {
-				t.Fatalf("card online = %v, want %v", draft.cardOnline, test.online)
-			}
-			// 在线链接发布前不能拿来源页面顶上，预览和导出必须保持同一含义。
-			want := ""
-			if !test.online {
-				want = track.URL
-			}
-			if got := a.shareCardURL(draft); got != want {
-				t.Fatalf("card URL %q, want %q", got, want)
-			}
-		})
-	}
-}
-
-// 配好分享服务后，卡片链接不能再切回歌曲的来源页面。
-func TestShareConfiguredServerCannotLinkToSourcePage(t *testing.T) {
-	a := newTestApp()
-	a.settings.ShareServerURL = "https://share.example.com"
-	posted := posts(a)
-	fake(a).lyrics = func(string) (*music.Lyrics, error) {
-		return &music.Lyrics{LRC: "[00:01]First"}, nil
-	}
-	track := song("shared", "Shared")
-	track.URL = "https://music.example.com/song/1"
-	a.openShare(track)
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
-	}, 1200, 800)
-	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Link"); return ok })
-	if err := tester.Click("Card Link"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tester.ChooseMenuItem("Original Song Page"); err == nil {
-		t.Fatal("a configured share service must keep the card on its online link")
-	}
-	tester.Frame()
-	if !a.sharing.cardOnline {
-		t.Fatal("the card switched away from the share service")
-	}
-}
-
 // 拖动预览里的二维码会改写卡片位置，复位后成品回到模板默认角落。
 func TestShareQRCodeDragAndReset(t *testing.T) {
 	a := newTestApp()
@@ -166,9 +107,10 @@ func TestShareQRCodeDragAndReset(t *testing.T) {
 	track := song("shared", "Shared")
 	track.URL = "https://example.com/song/shared"
 	a.openShare(track)
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
+		a.shareDialog()
 	}, 1200, 800)
 	// 定位框用上一帧的图片布局换算，预览出现后再多画一帧才可拖动。
 	until(t, posted, func() bool {
@@ -181,9 +123,9 @@ func TestShareQRCodeDragAndReset(t *testing.T) {
 	before := draft.qrRect
 	box, _ := tester.Find("Move QR Code")
 	x, y := box.X+box.W/2, box.Y+box.H/2
-	tester.Press(x, y)
-	tester.Move(x-40, y-40)
-	tester.Release(x-40, y-40)
+	tester.Press(ui.Point{X: x, Y: y}, 0)
+	tester.MoveTo(ui.Point{X: x - 40, Y: y - 40})
+	tester.Release(ui.Point{X: x - 40, Y: y - 40})
 	tester.Frame()
 	if draft.qr == nil || !draft.qr.Set {
 		t.Fatalf("dragging did not record a QR position: %+v", draft.qr)
@@ -276,9 +218,10 @@ func TestShareTranslationTogglesWithoutSelectingTranslatedLyrics(t *testing.T) {
 		return &music.Lyrics{LRC: "[00:01]First\n[00:05]Second", Translation: "[00:05]Translated second"}, nil
 	}
 	a.openShare(song("shared", "Shared"))
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.shareDialog(c)
+		a.shareDialog()
 	}, 1200, 800)
 	until(t, posted, func() bool { tester.Frame(); return tester.HasText("Translated second") })
 	if !a.sharing.selected[0] || a.sharing.selected[1] {
@@ -294,9 +237,7 @@ func TestShareTranslationTogglesWithoutSelectingTranslatedLyrics(t *testing.T) {
 	if err := tester.Click("Lyrics Display"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Show Translation"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemCheckBox, "Show Translation")
 	tester.Frame()
 	if a.settings.HideCardTranslation || !tester.HasText("Translated second") {
 		t.Fatal("the display menu did not turn card translation back on")
@@ -326,10 +267,11 @@ func TestShareSaveRemembersOnlySuccessfulDirectory(t *testing.T) {
 	previous := saveCardAs
 	saveCardAs = func(*app, string, string) (string, error) { return destination, nil }
 	defer func() { saveCardAs = previous }()
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(c, &track, 22, a.pal.text)
-		a.shareDialog(c)
+		a.songMenu(&track, 22, a.pal.text)
+		a.shareDialog()
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("More"); err != nil {
@@ -387,10 +329,11 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 		return &music.Lyrics{LRC: "[00:01]First", Translation: "[00:01]One"}, nil
 	}
 	track := music.Track{ID: "shared", Source: "fake", Name: "Shared", URL: "https://example.com/song/1"}
-	tester := ui.NewTester(func(c *ui.Context) {
+	tester := ui.NewTester(func() {
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(c, &track, 22, a.pal.text)
-		a.shareDialog(c)
+		a.songMenu(&track, 22, a.pal.text)
+		a.shareDialog()
 	}, 1200, 800)
 	tester.Frame()
 	if err := tester.Click("More"); err != nil {
@@ -403,16 +346,12 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 	if err := tester.Click("Card Size"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Square (1:1)"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemRadio, "Square (1:1)")
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
 	if err := tester.Click("Card Template"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem("Vinyl"); err != nil {
-		t.Fatal(err)
-	}
+	clickSettingRole(t, tester, ui.RoleMenuItemRadio, "Vinyl")
 	until(t, posted, func() bool { tester.Frame(); _, ok := tester.Find("Card Preview"); return ok })
 	if err := tester.Click("Show Translation"); err != nil {
 		t.Fatal(err)
@@ -469,7 +408,7 @@ func TestReopenShareKeepsListenLink(t *testing.T) {
 	draft.backgroundTask = a.newBackgroundTask("Again", T("Online Sharing"))
 
 	a.openShare(track)
-	if a.sharing != draft || a.sharing.onlineURL != "https://share.example/s/again" || !a.sharing.open {
+	if a.sharing != draft || a.sharing.onlineURL != "https://share.example/s/again" || !ensureSignal(&a.sharing.open).Peek() {
 		t.Fatalf("reopening lost the draft or its link: %+v", a.sharing)
 	}
 	if task := a.sharing.backgroundTask; task == nil || task.removed {

@@ -108,8 +108,9 @@ func (a *app) mvQualityOptions() mv.QualityOptions {
 }
 
 // mvShown 只在独立 MV 页启用视频，关闭播放页或减少动效时立刻停止加载。
-func (a *app) mvShown(c *ui.Context) bool {
-	return a.nowPlaying && a.npPane == paneMV && a.settings.MVBackground &&
+func (a *app) mvShown() bool {
+	c := ui.Current()
+	return a.nowPlaying.Get() && a.npPane.Get() == paneMV && a.settings.MVBackground &&
 		a.pl.Current() != nil && a.pl.Current().ShowID == "" && !c.Preferences().ReduceMotion
 }
 
@@ -121,18 +122,13 @@ func (a *app) mvFailureLabel(tr *music.Track) string {
 	return T("MV couldn't load · Choose another")
 }
 
-// hasPicture 在首帧到达前保留封面和歌词。
-func (st *mvState) hasPicture(tr *music.Track) bool {
-	return tr != nil && st.key == bindingKeyOf(tr) && (st.frame != nil || st.player != nil && st.player.Ready())
-}
-
 // mvSync 让画面跟上音频。
 //
 // 声音永远来自音频引擎，视频静音，只负责跟时间轴：小漂移微调播放速率，
 // 大漂移直接跳，和 ECHO 的三档方案一致；首版固定「平衡」档。
-func (a *app) mvSync(c *ui.Context, tr *music.Track) {
+func (a *app) mvSync(tr *music.Track) {
 	st := &a.mv
-	if st.player == nil || !a.mvShown(c) {
+	if st.player == nil || !a.mvShown() {
 		return
 	}
 	p := st.player
@@ -141,7 +137,7 @@ func (a *app) mvSync(c *ui.Context, tr *music.Track) {
 		return
 	}
 	if !p.Ready() {
-		c.After(120 * time.Millisecond)
+		// 首帧未到时由 watchMV 以更短的间隔重试，这里不再自己排帧。
 		return
 	}
 	// MV 只跟随音频与自己的音画偏移，歌词校准不能移动视频时间轴。
@@ -166,7 +162,7 @@ func (a *app) mvSync(c *ui.Context, tr *music.Track) {
 	if st.forceSync {
 		p.Seek(target)
 		p.SetRate(1)
-		st.syncAt = c.Now()
+		st.syncAt = a.currentTime()
 		st.forceSync = false
 	} else {
 		drift := target - p.Position()
@@ -180,15 +176,35 @@ func (a *app) mvSync(c *ui.Context, tr *music.Track) {
 			p.SetRate(min(max(rate, 1-mvMaxRate), 1+mvMaxRate))
 		case drift >= mvHardSeek || drift <= -mvHardSeek:
 			// 超过硬阈值才跳，1 秒冷却防抖。
-			if c.Now().Sub(st.syncAt) > time.Second {
+			if a.currentTime().Sub(st.syncAt) > time.Second {
 				p.Seek(target)
-				st.syncAt = c.Now()
+				st.syncAt = a.currentTime()
 			}
 		default:
 			p.SetRate(1)
 		}
 	}
-	c.After(400 * time.Millisecond)
+	// 下一次同步由 watchMV 的定时信号驱动。
+}
+
+// watchMV 按固定节奏把画面时间轴跟到音频上：首帧未到时更快重试，
+// 离开 MV 或播放器释放后自动停止。
+func (a *app) watchMV(tr *music.Track) {
+	watchTimer(func() string {
+		if !a.mvShown() || a.mv.player == nil {
+			return ""
+		}
+		return a.mv.key
+	}, func(key string) time.Duration {
+		if key == "" {
+			return 0
+		}
+		a.mvSync(tr)
+		if p := a.mv.player; p != nil && !p.Ready() {
+			return 120 * time.Millisecond
+		}
+		return 400 * time.Millisecond
+	})
 }
 
 func (a *app) mvOffset(tr *music.Track) int {
@@ -246,7 +262,7 @@ func (a *app) openMV() {
 		a.post(func() {
 			// 只比较歌曲键会让同一首歌的旧画质结果覆盖新结果。
 			current := a.pl.Current()
-			if a.quitting || a.mv.epoch != epoch || !a.nowPlaying || a.npPane != paneMV ||
+			if a.quitting || a.mv.epoch != epoch || !a.nowPlaying.Get() || a.npPane.Get() != paneMV ||
 				current == nil || bindingKeyOf(current) != key {
 				return
 			}
@@ -339,12 +355,15 @@ func (a *app) mvReady(resolved *mv.Resolved, resolve func(context.Context) (*mv.
 	}
 	player.SetMuted(true).SetLoop(true)
 	a.mv.player, a.mv.loading = player, false
+	// 解码器就绪后播放页才能订阅首帧，解析完成时先通知一次。
+	bump(a.mvRev)
 }
 
 func (a *app) mvFailed(stage, kind string) {
 	a.mv.info = a.mv.streamInfo()
 	a.releaseMV()
 	a.mv.loading, a.mv.failureStage, a.mv.err = false, stage, kind
+	bump(a.mvRev)
 }
 
 func (st *mvState) streamInfo() mv.StreamInfo {
@@ -423,6 +442,7 @@ func (a *app) closeMV() {
 	}
 	a.releaseMV()
 	a.mv = mvState{epoch: a.mv.epoch + 1}
+	bump(a.mvRev)
 }
 
 // autoMatchMV 在没有绑定时，后台为这首歌找一条 MV 并绑上。
@@ -517,6 +537,7 @@ func (a *app) autoMatchDone(epoch uint64, key string, tr music.Track, pick mv.Ca
 			a.mvAutoNone = map[string]bool{}
 		}
 		a.mvAutoNone[key] = true
+		bump(a.mvRev)
 		return
 	}
 	a.autoMatched(epoch, tr, pick)
@@ -552,6 +573,7 @@ func (a *app) autoMatched(epoch uint64, tr music.Track, pick mv.Candidate) {
 		Uploader:    pick.Uploader,
 		Auto:        true,
 	})
+	bump(a.mvRev)
 }
 
 // ensureMVStore 第一次需要时读取绑定与缓存；失败不阻塞播放。

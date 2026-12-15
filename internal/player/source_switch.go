@@ -51,7 +51,7 @@ func (p *Player) SwitchSource(fb PlaybackFeedback, track music.Track, failed fun
 		if err == nil {
 			dl, _ := s.source()
 			stop := context.AfterFunc(ctx, dl.Close)
-			prepared, failure := prepareCooperativeStream(ctx, s, 0)
+			prepared, failure := prepareStream(ctx, s, 0)
 			stop()
 			if failure != nil {
 				s.Close()

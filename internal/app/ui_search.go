@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -58,12 +59,16 @@ func (a *app) searchFor(r route) {
 
 // loadSearch loads the first page of a search, unless it has, or again.
 func (a *app) loadSearch(r route, again bool) {
-	// 全部来源的歌曲搜索由页面并发发起，这里不再单独问当前来源。
-	if a.settings.SearchAll && r.kind == music.SearchTracks {
-		return
-	}
 	lib := a.libOf(r.src)
 	if lib == nil || lib.searches[r] != nil && !again {
+		return
+	}
+	// 识曲可能先向另一个平台发起搜索，再切过去。联搜页会自行取数，不能重复请求。
+	all := a.settings.SearchAll
+	if lib != a.library {
+		all = lib.lastSearchAll
+	}
+	if all && r.kind == music.SearchTracks {
 		return
 	}
 	d := &searchData{}
@@ -86,13 +91,19 @@ func (a *app) moreResults(lib *library, r route, d *searchData) {
 			if !a.libraryCurrent(lib, epoch) || lib.searches[r] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.page.loading = false
 			if err != nil {
 				d.page.err = a.problem(lib, err, T("The search failed"), "Search")
 				return
 			}
 			a.sourceResult(lib, "Search", nil)
-			d.res.Tracks = append(d.res.Tracks, res.Tracks...)
+			for _, tr := range res.Tracks {
+				if tr.Source == "" {
+					tr.Source = lib.id
+				}
+				d.res.Tracks = append(d.res.Tracks, tr)
+			}
 			d.res.Albums = append(d.res.Albums, res.Albums...)
 			d.res.Artists = append(d.res.Artists, res.Artists...)
 			d.res.Playlists = append(d.res.Playlists, res.Playlists...)
@@ -123,11 +134,11 @@ func (a *app) clearSearchHistory() {
 	a.settings.save()
 }
 
-func (a *app) searchPage(c *ui.Context) {
+func (a *app) searchPage() {
 	r := a.route
 	// 跨源首版只做歌曲；其它分类仍按当前来源搜索。
 	if a.settings.SearchAll && r.kind == music.SearchTracks {
-		a.crossSearchPage(c)
+		a.crossSearchPage()
 		return
 	}
 	lib := a.library
@@ -136,73 +147,126 @@ func (a *app) searchPage(c *ui.Context) {
 		a.loadSearch(r, false)
 		d = lib.searches[r]
 	}
-	header := func(c *ui.Context) { a.searchHeader(c, d) }
+	header := func() { a.searchHeader(d) }
 	more := func() { a.moreResults(lib, r, d) }
 	if r.kind == music.SearchTracks {
 		if !d.page.loaded && d.page.loading {
-			a.trackSkeleton(c, a.pageShimmer(c), true, header)
+			a.trackSkeleton(a.pageShimmer(), true, header)
 			return
 		}
-		a.trackRows(c, d.res.Tracks, true, header, func(c *ui.Context) {
-			a.pageFoot(c, &d.page, more)
-			a.searchEmpty(c, d)
+		a.trackRows(d.res.Tracks, true, header, func() {
+			a.pageFoot(func() paged { return d.page }, more)
+			a.searchEmpty(d)
 		})
 		return
 	}
-	a.scrollPage(c, func() {
-		header(c)
+	a.scrollPage(func() {
+		header()
 		res := &d.res
 		switch r.kind {
 		case music.SearchArtists:
-			ui.Grid(c).Columns(a.columns(c, artistCardMinWidth)).GapX(20).GapY(28).Children(func() {
+			ui.Box().Style(a.cardGrid(len(res.Artists), artistCardMinWidth), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Artists {
-					a.artistCard(c.Key(res.Artists[i].ID), &res.Artists[i])
+					a.artistCard(&res.Artists[i])
 				}
 			})
 		case music.SearchAlbums:
-			a.albumGrid(c, res.Albums)
+			a.albumGrid(res.Albums)
 		case music.SearchPlaylists:
-			ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+			ui.Box().Style(a.cardGrid(len(res.Playlists), 156), style.GapX(20), style.GapY(28)).Children(func() {
 				for i := range res.Playlists {
-					a.playlistCard(c.Key(res.Playlists[i].ID), &res.Playlists[i])
+					a.playlistCard(&res.Playlists[i])
 				}
 			})
 		case music.SearchShows:
 			for i := range res.Shows {
-				a.showRow(c.Key(res.Shows[i].ID), &res.Shows[i])
+				a.showRow(&res.Shows[i])
 			}
 		}
 		if !d.page.loaded && d.page.loading {
-			a.playlistCardsSkeleton(c, a.pageShimmer(c), a.columns(c, 156), 156, false)
+			a.playlistCardsSkeleton(a.pageShimmer(), a.columns(156), 156, false)
 			return
 		}
-		a.pageFoot(c, &d.page, more)
-		a.searchEmpty(c, d)
+		a.pageFoot(func() paged { return d.page }, more)
+		a.searchEmpty(d)
 	})
 }
 
-func (a *app) searchEmpty(c *ui.Context, d *searchData) {
+func (a *app) searchEmpty(d *searchData) {
 	if d.page.loaded && d.res.Len() == 0 {
-		a.empty(c, T("Nothing found"))
+		a.empty(T("Nothing found"))
 	}
 }
 
-// searchHeader is what was searched for, and the tabs of what it may look for
-// instead, as far as the source has their pages.
-func (a *app) searchHeader(c *ui.Context, d *searchData) {
-	r := a.route
-	sub := T("Search")
-	if d.page.loaded && r.kind == music.SearchTracks {
-		sub = Tf("Search · %s", i18n.Songs(len(d.res.Tracks)))
-	}
-	a.heading(c, "“"+r.query+"”", sub)
-	if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
-		ui.Row(c).Margin(0, 0, 18, 0).Children(func() {
-			if b := a.wallBrowseButton(c, T("Search Results"), d.res.Tracks); b.Clicked() {
-				a.browseWall(T("Search Results"), d.res.Tracks)
+func (a *app) searchHeading(sub string, hasSongs bool) {
+	ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Margin(0, 12, 12, 12)).Children(func() {
+		ui.Text(a.route.query).Style(style.Font(titleFont), style.FontSize(func() float32 {
+			if wideTrackLayout() {
+				return 38
 			}
-		})
+			return 30
+		}), style.FontWeight(600), style.MaxWidth(300), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(a.route.query)
+		ui.Text(sub).Style(style.FontSize(12.5), style.TextColor(a.pal.muted), style.SingleLine(true), style.MaxWidth(148), style.NoShrink(true)).Tooltip(sub)
+		if hasSongs && !a.trackSelectActive() {
+			ui.DynamicOn(a.searchPlayHint, func(hint string) {
+				ui.Text(hint).Style(style.FontSize(12), style.TextColor(a.pal.muted), style.SingleLine(true), style.Grow(1), style.Basis(0), style.MinWidth(122)).Tooltip(hint)
+			})
+		} else {
+			ui.Spacer()
+		}
+		ui.Row().Style(style.NoShrink(true)).Children(a.searchScopeControl)
+	})
+}
+
+// 首页和搜索都按实际播放顺序预告，单曲循环或播完停止时不猜下一首。
+func (a *app) nextTrackName() string {
+	a.ps.queueRev.Get()
+	a.ps.repeat.Get()
+	ensureSignal(&a.sleep.rev).Get()
+	if a.ps.track.Get() != nil && !a.pl.StopAfterTrack() {
+		if next, ok := a.pl.UpNext(); ok && !next.Unavailable && next.Name != "" {
+			return next.Name
+		}
 	}
+	return ""
+}
+
+func (a *app) searchPlayHint() string {
+	if name := a.nextTrackName(); name != "" {
+		return Tf("Insert a song, then play “%s”", name)
+	}
+	return T("Play one song")
+}
+
+func (a *app) searchTools(tracks []music.Track, filters func()) {
+	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(8), style.Margin(0, 12, 8, 12)).Children(func() {
+		filters()
+		if len(tracks) == 0 {
+			return
+		}
+		ui.Spacer()
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			a.trackSelectButton()
+			iconButton(iconMore, 17, a.pal.muted, T("More search actions")).Key("more-search").Menu(func(m *ui.Menu) {
+				m.Item(T("Browse as Wall")).OnClick(func() {
+					a.browseWall(T("Search Results"), tracks)
+				})
+			})
+		})
+	})
+}
+
+func (a *app) searchHeader(d *searchData) {
+	r := a.route
+	sub := a.library.name()
+	var tracks []music.Track
+	if r.kind == music.SearchTracks {
+		tracks = d.res.Tracks
+		if d.page.loaded {
+			sub += " · " + i18n.Songs(len(tracks))
+		}
+	}
+	a.searchHeading(sub, len(tracks) > 0)
 	var kinds []music.SearchKind
 	var labels []string
 	at := 0
@@ -215,39 +279,40 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 			labels = append(labels, T(k.label))
 		}
 	}
-	if len(kinds) >= 2 {
-		ui.Row(c).Margin(0, 0, 18, 0).Children(func() {
-			if segmented(c.Key("kind"), &at, labels...) {
-				r.kind = kinds[at]
-				a.resetPagePosition(r)
-				a.show(r)
+	if len(kinds) >= 2 || len(tracks) != 0 {
+		a.searchTools(tracks, func() {
+			if len(kinds) >= 2 {
+				segmented(&at, func(i int) {
+					at = i
+					r.kind = kinds[at]
+					a.resetPagePosition(r)
+					a.show(r)
+				}, labels...).Key("kind")
 			}
-		})
-	}
-	a.searchScopeControl(c)
-	if r.kind == music.SearchTracks && a.countDownloadable(d.res.Tracks) > 0 {
-		ui.Row(c).Wrap().Gap(10).Margin(0, 0, 14, 0).Children(func() {
-			a.batchDownloadButtons(c, d.res.Tracks)
 		})
 	}
 }
 
 // artistCard is an artist's round photo over their name, opening their page.
-func (a *app) artistCard(c *ui.Context, ar *music.Artist) {
+func (a *app) artistCard(ar *music.Artist) {
 	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(ar.Name)
-	hovered := card.Hovered()
+	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(ar.Name)
+	hovered := ui.NewSignal(false)
+	card.OnHover(hovered.Set)
 	card.Children(func() {
-		art := ui.Box(c).AspectRatio(1).Radius(999)
-		if hovered {
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.Children(func() { a.coverFill(c, ar.ImageURL, 400, 999) })
-		ui.Text(c, ar.Name).FontSize(13).FontWeight(500).SingleLine().AlignSelf(ui.Center)
+		art := ui.Box().Style(style.AspectRatio(1), style.Radius(999))
+		art.Style(style.Y(func() float32 { return -3 * b2f(hovered.Get()) }), style.Shadow(func() style.BoxShadow {
+			if hovered.Get() {
+				return style.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+			}
+			return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+		}), ui.Animate(&ui.Transition{Pose: true, Shadow: true, Animation: ui.Snappy}))
+		art.Children(func() { a.coverFill(ar.ImageURL, 400, 999) })
+		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
-	if card.Clicked() && a.can("artist") {
-		a.open(route{page: pageArtist, id: ar.ID})
-	}
+	card.OnClick(func() {
+		if a.can("artist") {
+			a.open(route{page: pageArtist, id: ar.ID})
+		}
+	})
 }

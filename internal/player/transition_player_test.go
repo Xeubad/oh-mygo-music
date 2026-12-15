@@ -1,7 +1,6 @@
 package player
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -94,128 +93,6 @@ type transitionSource struct {
 	requests map[string]int
 }
 
-type transitionCooperativeSource struct {
-	transitionSource
-	denied   bool
-	commits  int
-	fallback bool
-}
-
-func (source *transitionCooperativeSource) Can(capability string) bool {
-	return capability == "playbackPlan" || capability == "resolveCandidate"
-}
-func (source *transitionCooperativeSource) PlaybackPlan(context.Context, string, string, string) (*music.PlaybackPlan, error) {
-	plan := &music.PlaybackPlan{MinimumQuality: "128k", CandidateTimeoutMs: 100, RoundTimeoutMs: 200, StallTimeoutMs: 1000, RecoveryTimeoutMs: 2000, ConsecutiveFailureLimit: 3, Candidates: []music.PlaybackCandidate{{ID: "one", Platform: "test", TrackID: "b", Quality: "flac", PlaybackID: "verified-b"}}}
-	if source.fallback {
-		plan.Candidates = append(plan.Candidates, music.PlaybackCandidate{ID: "two", Platform: "test", TrackID: "b-fallback", Quality: "flac", PlaybackID: "fallback-b"})
-	}
-	return plan, nil
-}
-func (source *transitionCooperativeSource) ResolveCandidate(context.Context, string, string, music.PlaybackCandidate) (*music.CandidateStream, error) {
-	return &music.CandidateStream{Stream: music.Stream{URL: music.FileURL(source.file)}}, nil
-}
-func (source *transitionCooperativeSource) CommitCandidate(_ context.Context, _ string, _ string, _ music.PlaybackCandidate, start func() error) (bool, error) {
-	source.mu.Lock()
-	source.commits++
-	denied := source.denied
-	fallback := source.fallback && source.commits == 1
-	source.mu.Unlock()
-	if denied {
-		return false, music.ErrPlaybackBlocked
-	}
-	if fallback {
-		return false, music.ErrUnavailable
-	}
-	return true, start()
-}
-
-// B 的首个候选准入失败仍应在本轮改试后备，不能并发把整首 B 当失败跳过。
-func TestTransitionPlayerCandidateFallbackDoesNotSkipSong(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		current, posted, ordinary := transitionPlayerFixture(t)
-		path, err := filepath.Abs("testdata/seek.flac")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cooperative := &transitionCooperativeSource{transitionSource: transitionSource{file: path}, fallback: true}
-		current.Source = func(id string) music.Source {
-			if id == "cooperative" {
-				return cooperative
-			}
-			return ordinary
-		}
-		current.PlayQueue([]music.Track{{ID: "a", Source: "test"}, {ID: "b", Source: "cooperative"}, {ID: "c", Source: "test"}}, 0)
-		for step := 0; step < 350; step++ {
-			synctest.Wait()
-			pumpTransitionPosts(posted)
-			advanceTransitionPlayer(current, posted, 480)
-		}
-		if current.Current().ID != "b" || current.Current().PlaybackID != "fallback-b" {
-			t.Fatalf("候选失败误跳歌曲: current=%+v error=%s", current.Current(), current.Err())
-		}
-		synctest.Wait()
-		if records := cooperative.records(); len(records) != 1 || records[0] != "b" {
-			t.Fatalf("后备开播记录异常: %v", records)
-		}
-		current.stop()
-		time.Sleep(200 * time.Millisecond)
-		pumpTransitionPosts(posted)
-	})
-}
-
-// 已核验的候选等曲尾期间不耗解析预算，最终交接仍必须经过来源准入。
-func TestTransitionPlayerPreparedCandidateKeepsAdmissionAndBudget(t *testing.T) {
-	for _, denied := range []bool{false, true} {
-		t.Run(map[bool]string{false: "accepted", true: "denied"}[denied], func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				current, posted, ordinary := transitionPlayerFixture(t)
-				path, err := filepath.Abs("testdata/seek.flac")
-				if err != nil {
-					t.Fatal(err)
-				}
-				cooperative := &transitionCooperativeSource{transitionSource: transitionSource{file: path}, denied: denied}
-				current.Source = func(id string) music.Source {
-					if id == "cooperative" {
-						return cooperative
-					}
-					return ordinary
-				}
-				current.PlayQueue([]music.Track{{ID: "a", Source: "test"}, {ID: "b", Source: "cooperative"}}, 0)
-				for step := 0; step < 350; step++ {
-					synctest.Wait()
-					pumpTransitionPosts(posted)
-					advanceTransitionPlayer(current, posted, 480)
-				}
-				cooperative.mu.Lock()
-				commits := cooperative.commits
-				cooperative.mu.Unlock()
-				if commits != 1 {
-					t.Fatalf("最终准入执行 %d 次", commits)
-				}
-				if denied {
-					if current.Current().ID != "a" {
-						t.Fatalf("拒绝的新曲成为当前曲: %+v", current.Current())
-					}
-					if records := cooperative.records(); len(records) != 0 {
-						t.Fatalf("拒绝仍写历史: %v", records)
-					}
-				} else {
-					if current.Current().ID != "b" || current.Current().PlaybackID != "verified-b" {
-						t.Fatalf("就绪等待消耗了预算或丢版本: %+v err=%s", current.Current(), current.Err())
-					}
-					synctest.Wait()
-					if records := cooperative.records(); len(records) != 1 {
-						t.Fatalf("已交接记录: %v", records)
-					}
-				}
-				current.stop()
-				time.Sleep(200 * time.Millisecond)
-				pumpTransitionPosts(posted)
-			})
-		})
-	}
-}
-
 type transitionTestOutput struct {
 	decoder  audio.Decoder
 	frame    atomic.Int64
@@ -225,72 +102,6 @@ type transitionTestOutput struct {
 	closed   bool
 	volume   atomic.Uint64
 	onEnd    func()
-}
-
-type transitionRecoveringSource struct {
-	transitionCooperativeSource
-	damaged  string
-	resolves int
-}
-
-func (source *transitionRecoveringSource) PlaybackPlan(ctx context.Context, id, quality, round string) (*music.PlaybackPlan, error) {
-	plan, err := source.transitionCooperativeSource.PlaybackPlan(ctx, id, quality, round)
-	plan.StallTimeoutMs, plan.RecoveryTimeoutMs = 20, 80
-	return plan, err
-}
-
-func (source *transitionRecoveringSource) ResolveCandidate(context.Context, string, string, music.PlaybackCandidate) (*music.CandidateStream, error) {
-	source.mu.Lock()
-	source.resolves++
-	path := source.file
-	if source.resolves == 1 {
-		path = source.damaged
-	}
-	source.mu.Unlock()
-	return &music.CandidateStream{Stream: music.Stream{URL: music.FileURL(path)}}, nil
-}
-
-// 解码提前发现错误但缓冲仍在正常播放时，不得先耗尽恢复时限；真正到错误点仍可恢复。
-func TestTransitionPlayerBufferedErrorStartsRecoveryAtAudibleBoundary(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		current, posted, _ := transitionPlayerFixture(t)
-		path, err := filepath.Abs("testdata/seek.flac")
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		clear(data[16913:16923])
-		damaged := filepath.Join(t.TempDir(), "damaged.flac")
-		if err = os.WriteFile(damaged, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		source := &transitionRecoveringSource{transitionCooperativeSource: transitionCooperativeSource{transitionSource: transitionSource{file: path}}, damaged: damaged}
-		current.Source = func(string) music.Source { return source }
-		current.PlayQueue([]music.Track{{ID: "b", Source: "cooperative"}}, 0)
-		for step := 0; step < 350; step++ {
-			synctest.Wait()
-			pumpTransitionPosts(posted)
-			advanceTransitionPlayer(current, posted, 480)
-			if current.playback != nil && current.playback.recoveryUsed && !current.Loading() {
-				break
-			}
-		}
-		if current.playback == nil || !current.playback.recoveryUsed || !current.Playing() || current.Err() != "" {
-			t.Fatalf("缓冲播放提前耗尽恢复: current=%+v playing=%v loading=%v error=%s", current.Current(), current.Playing(), current.Loading(), current.Err())
-		}
-		source.mu.Lock()
-		resolves := source.resolves
-		source.mu.Unlock()
-		if resolves != 2 {
-			t.Fatalf("恢复没有实际尝试: %d", resolves)
-		}
-		current.stop()
-		time.Sleep(200 * time.Millisecond)
-		pumpTransitionPosts(posted)
-	})
 }
 
 // 交叉淡化只裁掉完整歌曲首尾静音，并保留歌曲中间停顿。
@@ -985,6 +796,34 @@ func TestTransitionPlayerPauseFreezesBothSongs(t *testing.T) {
 		synctest.Wait()
 		if records := source.records(); len(records) != 2 {
 			t.Fatalf("恢复重复记账: %v", records)
+		}
+		current.stop()
+		time.Sleep(200 * time.Millisecond)
+		pumpTransitionPosts(posted)
+	})
+}
+
+// 交叉淡化准备连续三项失败后，当前歌曲仍播到曲尾，第四项等用户决定。
+func TestTransitionPlayerStopsAfterConsecutiveFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		current, posted, source := transitionPlayerFixture(t)
+		source.fail = "b"
+		b := music.Track{ID: "b", Source: "test"}
+		current.PlayQueue([]music.Track{{ID: "a", Source: "test"}, b, b, b, {ID: "c", Source: "test"}}, 0)
+		for step := 0; step < 440; step++ {
+			synctest.Wait()
+			pumpTransitionPosts(posted)
+			advanceTransitionPlayer(current, posted, 480)
+			if step == 100 && (!current.Playing() || current.Current().ID != "a") {
+				t.Fatal("failed preparation interrupted the playing track")
+			}
+		}
+		if current.Playing() || current.Current().ID != "a" || current.Err() == "" || current.Feedback().PausedAfter != 3 {
+			t.Fatalf("played past three failures: current=%+v err=%q", current.Current(), current.Err())
+		}
+		current.Next()
+		if current.Current().ID != "c" {
+			t.Fatal("next restarted the same failed entries")
 		}
 		current.stop()
 		time.Sleep(200 * time.Millisecond)

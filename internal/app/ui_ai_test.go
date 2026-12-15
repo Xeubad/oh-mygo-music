@@ -129,7 +129,7 @@ func TestLikingSuggestsPlaylistAfterSourceConfirms(t *testing.T) {
 	}
 	ch := posts(a)
 	a.likeCurrent()
-	until(t, ch, func() bool { return a.aiBar.open })
+	until(t, ch, func() bool { return ensureSignal(&a.aiBar.open).Peek() })
 	if !liked {
 		t.Fatal("the source was not asked to like the song")
 	}
@@ -158,20 +158,32 @@ func TestLikingSuggestsPlaylistAfterSourceConfirms(t *testing.T) {
 	}
 }
 
-// Settings has an AI page for the listener to point the app at a service.
+// 从设置侧栏进入 AI 页后，按辅助名称操作开关应更新对应的推荐选项。
 func TestAISettingsPageExists(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.settingsView, 780, 900)
 	tt.Frame()
-	if err := tt.Click(T("AI")); err != nil {
+	if err := tt.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
 	if a.settingsPage != "ai" {
 		t.Fatalf("settings page = %q, want ai; texts = %q", a.settingsPage, tt.Texts())
 	}
-	if !tt.HasText(T("AI Playlist Suggestions")) {
-		t.Fatalf("texts = %q", tt.Texts())
+	for _, option := range []struct {
+		label string
+		value *bool
+	}{
+		{"Enable AI Suggestions", &a.settings.AIEnabled},
+		{"Suggest After Like", &a.settings.AIAutoSuggestDisabled},
+		{"Add When Confident", &a.settings.AIAutoAdd},
+	} {
+		before := *option.value
+		clickSettingRole(t, tt, ui.RoleSwitch, T(option.label))
+		tt.Frame()
+		if *option.value == before {
+			t.Fatalf("%s did not change", option.label)
+		}
 	}
 }
 
@@ -188,7 +200,7 @@ func TestAISettingsSavesKeyOutsideSettings(t *testing.T) {
 
 	tt := ui.NewTester(a.settingsView, 780, 1000)
 	tt.Frame()
-	if err := tt.Click(T("AI")); err != nil {
+	if err := tt.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
@@ -198,7 +210,7 @@ func TestAISettingsSavesKeyOutsideSettings(t *testing.T) {
 		t.Fatalf("no key field; texts = %q", tt.Texts())
 	}
 	r := n.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Type("sk-secret")
 	if err := tt.Click(T("Save Key")); err != nil {
 		t.Fatal(err)
@@ -395,11 +407,15 @@ func TestAIFrames(t *testing.T) {
 	a.settings.AIModel = "example-model"
 	prefs := ui.NewTester(a.settingsView, 780, 900)
 	prefs.Frame()
-	if err := prefs.Click(T("AI")); err != nil {
+	if err := prefs.Click(T("AI and Online Sharing")); err != nil {
 		t.Fatal(err)
 	}
 	settled(prefs)
 	saveFrame(t, dir, "ai-settings.png", prefs.Image())
+	prefs.Resize(640, 900)
+	prefs.SetDark(true)
+	settled(prefs)
+	saveFrame(t, dir, "ai-settings-compact-dark.png", prefs.Image())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
@@ -431,7 +447,7 @@ func TestAIFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return !b.aiSuggestion.busy })
-	view.Frame()
+	settled(view)
 	saveFrame(t, dir, "ai-suggestion.png", view.Image())
 	if err := view.Click("Adjust"); err != nil {
 		t.Fatal(err)
@@ -442,7 +458,7 @@ func TestAIFrames(t *testing.T) {
 	// 手动入口搜索中：弹窗直接显示阶段和实际搜索词，不用等结果。
 	busy := newTestApp()
 	busy.aiSuggestion = aiSuggestionState{
-		open: true, busy: true, stage: aiBarSearching, query: "夜曲 周杰伦",
+		open: ui.NewSignal(true), busy: true, stage: aiBarSearching, query: "夜曲 周杰伦",
 		track: song("1", "夜曲", "周杰伦"), lib: busy.library,
 	}
 	busyView := ui.NewTester(busy.view, 1200, 800)
@@ -452,7 +468,7 @@ func TestAIFrames(t *testing.T) {
 	// 手动入口出结果并展开依据：搜索词和来源都能在弹窗里核对。
 	manual := newTestApp()
 	manual.aiSuggestion = aiSuggestionState{
-		open: true, stage: aiBarDone, evidenceOpen: true,
+		open: ui.NewSignal(true), stage: aiBarDone, evidenceOpen: true,
 		track: song("1", "夜曲", "周杰伦"), lib: manual.library,
 		query: "夜曲 周杰伦",
 		pick:  ai.Suggestion{PlaylistID: "10", Confidence: 0.9, Reason: "适合通勤"},
@@ -505,7 +521,7 @@ func TestAIFrames(t *testing.T) {
 	saveFrame(t, dir, "ai-suggestion-retrying.png", failedView.Image())
 
 	bar := newTestApp()
-	bar.aiBar = aiBarState{open: true, stage: aiBarDone, lib: bar.library,
+	bar.aiBar = aiBarState{open: ui.NewSignal(true), stage: aiBarDone, lib: bar.library,
 		track: song("1", "夜曲", "周杰伦"), pick: ai.Suggestion{
 			PlaylistID: "10", Confidence: 0.9, Reason: "适合通勤",
 		}, name: "通勤", query: "夜曲 周杰伦"}
@@ -521,7 +537,7 @@ func TestAIFrames(t *testing.T) {
 
 	// 依据面板：联网搜到的网页压在最前台，能逐个点开核对。
 	ev := newTestApp()
-	ev.aiBar = aiBarState{open: true, stage: aiBarDone, evidenceOpen: true, lib: ev.library,
+	ev.aiBar = aiBarState{open: ui.NewSignal(true), stage: aiBarDone, evidenceOpen: true, lib: ev.library,
 		track: song("1", "夜曲", "周杰伦"), pick: ai.Suggestion{
 			PlaylistID: "10", Confidence: 0.9, Reason: "Eve 的日语流行，慢速抒情",
 		}, name: "流行 日语歌",
@@ -536,8 +552,8 @@ func TestAIFrames(t *testing.T) {
 	// 封面页打开时推荐条仍要可见：浏览页此时整个不绘制。
 	np := newTestApp()
 	np.pl.Cue([]music.Track{song("1", "夜曲", "周杰伦")})
-	np.nowPlaying = true
-	np.aiBar = aiBarState{open: true, stage: aiBarDone, lib: np.library,
+	ensureSignal(&np.nowPlaying).Set(true)
+	np.aiBar = aiBarState{open: ui.NewSignal(true), stage: aiBarDone, lib: np.library,
 		track: song("1", "夜曲", "周杰伦"), pick: ai.Suggestion{
 			PlaylistID: "10", Confidence: 0.9, Reason: "适合通勤",
 		}, name: "通勤"}
@@ -677,7 +693,7 @@ func TestFoldingManualSuggestionRunsInTaskCenter(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.aiSuggestion.open {
+	if ensureSignal(&a.aiSuggestion.open).Peek() {
 		t.Fatal("the dialog stayed open after folding")
 	}
 	if len(a.backgroundTasks) != 1 || a.backgroundTasks[0].kind != backgroundTaskAI {
@@ -771,7 +787,7 @@ func TestLikeSuggestionFailureShowsToastAndRetries(t *testing.T) {
 	if a.aiToast.Title != T("Couldn't suggest a playlist") || a.aiToast.Action != T("Retry") {
 		t.Fatalf("toast = %+v", a.aiToast)
 	}
-	if a.aiBar.open || len(a.backgroundTasks) != 0 {
+	if ensureSignal(&a.aiBar.open).Peek() || len(a.backgroundTasks) != 0 {
 		t.Fatalf("a failed suggestion left UI behind: bar=%v tasks=%d", a.aiBar.open, len(a.backgroundTasks))
 	}
 	if a.aiAsked[tr.ID] {
@@ -841,7 +857,7 @@ func TestLikingShowsSearchThenEvidence(t *testing.T) {
 
 	// 搜索阶段只进任务队列，不弹推荐条挡路。
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
-	if a.aiBar.open {
+	if ensureSignal(&a.aiBar.open).Peek() {
 		t.Fatal("the bar opened before the model answered")
 	}
 	if a.backgroundTasks[0].kind != backgroundTaskAI ||
@@ -911,7 +927,7 @@ func TestLowConfidenceHidesBarWithEvidence(t *testing.T) {
 	// 低置信度：搜索与判断都留在任务队列里，结束后整条安静收走。
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 1 })
 	until(t, ch, func() bool { return len(a.backgroundTasks) == 0 })
-	if a.aiBar.open {
+	if ensureSignal(&a.aiBar.open).Peek() {
 		t.Fatal("low-confidence bar stayed open")
 	}
 }
@@ -995,7 +1011,7 @@ func TestAISampleCountsReachTheModel(t *testing.T) {
 	a.account = &music.Account{ID: "1"}
 	f.like = func(id string, on bool) error { return nil }
 	a.likeCurrent()
-	until(t, ch, func() bool { return a.aiBar.open })
+	until(t, ch, func() bool { return ensureSignal(&a.aiBar.open).Peek() })
 	auto := <-bodies
 	if !strings.Contains(auto, "第一首") || strings.Contains(auto, "第二首") {
 		t.Fatalf("auto samples = %q", auto)

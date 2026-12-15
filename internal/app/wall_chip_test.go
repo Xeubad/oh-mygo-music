@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // 当前歌被拖出视口后，顶部胶囊变成「正在播放：歌名」，点一下回到它。
@@ -12,7 +14,7 @@ func TestWallNowPlayingChip(t *testing.T) {
 	if tt.HasText(label) {
 		t.Fatal("the way back showed while the playing card was in view")
 	}
-	a.wallState.cam.snapTo(wallPoint{X: 1e6, Y: 1e6})
+	tt.Scroll(ui.Point{X: 600, Y: 400}, -4000, 0)
 	tt.Frame()
 	if !tt.HasText(label) {
 		t.Fatalf("no way back after the playing card left the view: %q", tt.Texts())

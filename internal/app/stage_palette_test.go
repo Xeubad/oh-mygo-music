@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/ai"
 	"mygo-music/internal/lyrics"
@@ -32,9 +33,12 @@ func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
-	tt.Move(600, 200)
+	tt.MoveTo(ui.Point{X: 600, Y: 200})
 	settled(tt)
 	if err := tt.Click("Stage Style"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Adjust"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Song Colors"); err != nil {
@@ -43,7 +47,7 @@ func TestStagePaletteSampleUsesCurrentLyrics(t *testing.T) {
 	if !tt.HasText("潮声") {
 		t.Fatal("saved colors did not show the highlighted lyric")
 	}
-	if err := tt.ChooseMenuItem("Use Cover Colors"); err != nil {
+	if err := tt.Click("Use Cover Colors"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Song Colors"); err != nil {
@@ -65,8 +69,8 @@ func TestStagePaletteContrastAndWriteFailure(t *testing.T) {
 	}
 	for _, s := range []string{"#ffffff", "#000000", "#808080", "#05cc8d"} {
 		ink := readableStageInk(ai.StagePalette{Background: s, Primary: s, Secondary: s, Accent: s})
-		for _, bg := range []ui.Color{ink.bg, ink.bg.Alpha(.90).Over(white), ink.bg.Alpha(.90).Over(ui.RGB(0, 0, 0))} {
-			for _, fg := range []ui.Color{ink.primary, ink.secondary, ink.accent} {
+		for _, bg := range []mygostyle.Color{ink.bg, ink.bg.Alpha(.90).Over(white), ink.bg.Alpha(.90).Over(mygostyle.RGB(0, 0, 0))} {
+			for _, fg := range []mygostyle.Color{ink.primary, ink.secondary, ink.accent} {
 				if (stageLuminance(fg)+.05)/(stageLuminance(bg)+.05) < 4.5 {
 					t.Fatalf("unreadable %s: %+v on %+v", s, fg, bg)
 				}
@@ -114,9 +118,15 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 	first, second := song("1", "A"), song("2", "B")
 	first.Source, second.Source = "fake", "fake"
 	a.pl.Cue([]music.Track{first})
-	a.saveStageChoice("fume", "monet")
+	apply := func(style, bg string) {
+		a.stagePanelOpen.Set(true)
+		a.beginStageTrial(a.pl.Current())
+		a.stageTrial.look.Style, a.stageTrial.look.Background = style, bg
+		a.applyStageTrial()
+	}
+	apply("fume", "monet")
 	a.pl.Cue([]music.Track{second})
-	a.saveStageChoice("partita", "sora")
+	apply("partita", "sora")
 	a.pl.Cue([]music.Track{first})
 	assertChoice := func(style, bg string) {
 		t.Helper()
@@ -138,7 +148,7 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 	defer service.Close()
 	a.settings.AIBaseURL, a.settings.AIModel = service.URL, "fixture"
 	a.generateStagePalette(a.pl.Current())
-	a.saveStageChoice("", "latent")
+	apply("fume", "latent")
 	until(t, posted, func() bool { return len(a.stagePalette.jobs) == 0 })
 	assertChoice("fume", "latent")
 	if !a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {

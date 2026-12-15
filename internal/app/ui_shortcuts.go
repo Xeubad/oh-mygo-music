@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -8,20 +9,18 @@ type shortcutEditor struct {
 	recording shortcutAction
 	candidate string
 	held      ui.Key
-	handle    ui.Handle
-	hadFocus  bool
 	confirm   bool
 	error     error
 	errors    map[shortcutAction]error
 }
 
-func (a *app) startShortcutRecording(c *ui.Context, id shortcutAction) {
+func (a *app) startShortcutRecording(id shortcutAction) {
 	a.endShortcutRecording()
 	a.globalShortcuts.pause()
 	a.shortcutEdit.recording = id
 	a.shortcutEdit.error = nil
 	delete(a.shortcutEdit.errors, id)
-	a.shortcutEdit.handle.Focus(c)
+	bump(a.settingsRev)
 }
 
 func (a *app) endShortcutRecording() {
@@ -29,13 +28,13 @@ func (a *app) endShortcutRecording() {
 		return
 	}
 	a.shortcutEdit.recording, a.shortcutEdit.candidate = "", ""
-	a.shortcutEdit.held, a.shortcutEdit.hadFocus = ui.KeyUnknown, false
+	a.shortcutEdit.held = ui.KeyUnknown
 	if a.quitting {
 		a.globalShortcuts.stop()
 	} else {
 		a.globalShortcuts.resume()
 	}
-	a.redraw()
+	bump(a.settingsRev)
 }
 
 func (a *app) recordShortcut(ev ui.InputEvent) bool {
@@ -62,6 +61,7 @@ func (a *app) recordShortcut(ev ui.InputEvent) bool {
 		}
 		editor.errors[editor.recording] = err
 		editor.candidate, editor.held = candidate, key
+		bump(a.settingsRev)
 		return true
 	case ui.InputKeyUp:
 		key := shortcutInputKey(ev)
@@ -83,43 +83,44 @@ func (a *app) recordShortcut(ev ui.InputEvent) bool {
 	return false
 }
 
-func (a *app) shortcutSettings(c *ui.Context, p palette, row settingsRow, block settingsBlock) {
+func (a *app) shortcutSettings(p palette, row settingsRow, block settingsBlock) {
 	manager := a.globalShortcuts
 	row(T("Global Shortcuts"), T("Control music while another app is in front"), func() {
-		on := manager.config.Enabled
-		if ui.Switch(c.Key("shortcuts-enabled"), &on).Label(T("Global Shortcuts")).Disabled(a.shortcutEdit.recording != "").Changed() {
+		on := ui.NewSignal(manager.config.Enabled)
+		ui.Switch(on, "").Label(T("Global Shortcuts")).Key("shortcuts-enabled").Disabled(a.shortcutEdit.recording != "").OnChange(func() {
 			cfg := manager.config.clone()
-			cfg.Enabled = on
+			cfg.Enabled = on.Peek()
 			a.applyShortcutConfig(cfg, true, "")
-		}
+		})
 	})
 	block(T("Shortcut Help"), func() {
-		ui.Column(c).Padding(10, 16).Gap(5).Children(func() {
-			ui.Text(c, shortcutHelpText()).FontSize(12).TextColor(p.muted)
-			ui.Text(c, T("While recording, all global shortcuts are paused. Hold a key to trigger only once.")).FontSize(12).TextColor(p.muted)
+		ui.Column().Style(s.Padding(6, 16), s.Gap(3)).Children(func() {
+			ui.Text(shortcutHelpText()).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Text(T("While recording, all global shortcuts are paused. Hold a key to trigger only once.")).Style(s.FontSize(12), s.TextColor(p.muted))
 			if a.shortcutEdit.error != nil {
-				ui.Text(c, a.shortcutEdit.error.Error()).FontSize(12).TextColor(p.accent)
+				ui.Text(a.shortcutEdit.error.Error()).Style(s.FontSize(12), s.TextColor(p.accent))
 			}
 		})
 	})
 	for _, def := range shortcutDefaults {
 		def := def
 		block(T(def.label), func() {
-			a.shortcutSettingsRow(c.Key(string(def.id)), p, def.id, T(def.label))
+			a.shortcutSettingsRow(p, def.id, T(def.label))
 		})
 	}
 	block(T("Restore All Default Keys"), func() {
-		ui.Column(c.Key("restore-all")).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column().Key("restore-all").Style(s.Padding(12, 16), s.Gap(8)).Children(func() {
 			if !a.shortcutEdit.confirm {
-				ui.Button(c, T("Restore All Default Keys")).Disabled(a.shortcutEdit.recording != "").OnClick(func() {
+				ui.Button(T("Restore All Default Keys")).Disabled(a.shortcutEdit.recording != "").OnClick(func() {
 					a.shortcutEdit.confirm = true
+					bump(a.settingsRev)
 				})
 				return
 			}
-			ui.Text(c, T("Restore all keys? Your enabled choices will be kept.")).FontSize(12).TextColor(p.muted)
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Button(c, T("Cancel")).OnClick(func() { a.shortcutEdit.confirm = false })
-				ui.Button(c, T("Restore All")).OnClick(func() {
+			ui.Text(T("Restore all keys? Your enabled choices will be kept.")).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button(T("Cancel")).OnClick(func() { a.shortcutEdit.confirm = false; bump(a.settingsRev) })
+				ui.Button(T("Restore All")).OnClick(func() {
 					cfg := manager.config.clone()
 					for _, def := range shortcutDefaults {
 						binding := cfg.Bindings[def.id]
@@ -137,7 +138,7 @@ func (a *app) shortcutSettings(c *ui.Context, p palette, row settingsRow, block 
 	})
 }
 
-func (a *app) shortcutSettingsRow(c *ui.Context, p palette, id shortcutAction, label string) {
+func (a *app) shortcutSettingsRow(p palette, id shortcutAction, label string) {
 	manager, editor := a.globalShortcuts, &a.shortcutEdit
 	binding := manager.config.Bindings[id]
 	recording := editor.recording == id
@@ -159,34 +160,37 @@ func (a *app) shortcutSettingsRow(c *ui.Context, p palette, id shortcutAction, l
 	if problem == nil {
 		problem = manager.failures[id]
 	}
-	ui.Column(c).Padding(10, 16).Gap(5).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(13).FontWeight(500).Grow(1).Shrink(1).MinWidth(0)
+	ui.Column().Style(s.Padding(6, 16), s.Gap(3)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(500), s.Grow(1), s.Shrink(1), s.MinWidth(0))
 			if recording {
 				text := T("Press keys…")
 				if editor.candidate != "" {
 					text = shortcutDisplay(editor.candidate)
 				}
-				recorder := ui.ButtonBase(c.Key("recorder")).Bind(&editor.handle).Label(Tf("Record %s", label)).
-					MinWidth(136).Padding(6, 9).Radius(6).Border(1, p.accent).Background(p.hover)
-				recorder.Children(func() { ui.Text(c, text).FontSize(12).TextColor(p.accent) })
-				recorder.HandleInput(a.recordShortcut)
-				if editor.handle.Focused(c) {
-					editor.hadFocus = true
+				recorder := ui.ButtonBase().Key("recorder").Label(Tf("Record %s", label)).
+					Style(s.MinWidth(136), s.Padding(6, 9), s.Radius(6), s.BorderWidth(1), s.BorderColor(p.accent), s.Background(p.hover))
+				recorder.Children(func() {
+					ui.Text(text).Style(s.FontSize(12), s.TextColor(p.accent))
+				})
+				record := func(kind ui.InputKind, ev ui.KeyEvent) bool {
+					return a.recordShortcut(ui.InputEvent{Kind: kind, Key: ev.Key, Physical: ev.Physical, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat})
 				}
-				ui.Button(c, T("Cancel")).OnClick(a.endShortcutRecording)
+				recorder.OnKey(func(ev ui.KeyEvent) bool { return record(ui.InputKeyDown, ev) }).OnKeyUp(func(ev ui.KeyEvent) bool { return record(ui.InputKeyUp, ev) })
+				recorder.Focus()
+				ui.Button(T("Cancel")).OnClick(a.endShortcutRecording)
 			} else {
-				ui.Button(c.Key("key"), shortcutDisplay(binding.Key)).Label(Tf("Change %s shortcut", label)).MinWidth(136).
-					Disabled(editor.recording != "").OnClick(func() { a.startShortcutRecording(c, id) })
-				on := binding.Enabled
-				if ui.Switch(c.Key("enabled"), &on).Label(Tf("Enable %s shortcut", label)).Disabled(editor.recording != "").Changed() {
+				ui.Button(shortcutDisplay(binding.Key)).Key("key").Label(Tf("Change %s shortcut", label)).Style(s.MinWidth(136)).
+					Disabled(editor.recording != "").OnClick(func() { a.startShortcutRecording(id) })
+				on := ui.NewSignal(binding.Enabled)
+				ui.Switch(on, "").Label(Tf("Enable %s shortcut", label)).Key("enabled").Disabled(editor.recording != "").OnChange(func() {
 					cfg := manager.config.clone()
 					next := cfg.Bindings[id]
-					next.Enabled = on
+					next.Enabled = on.Peek()
 					cfg.Bindings[id] = next
 					a.applyShortcutConfig(cfg, true, id)
-				}
-				iconButton(c.Key("restore"), iconRefresh, 14, p.muted, Tf("Restore %s shortcut", label)).
+				})
+				iconButton(iconRefresh, 14, p.muted, Tf("Restore %s shortcut", label)).Key("restore").
 					Disabled(editor.recording != "").OnClick(func() {
 					cfg := manager.config.clone()
 					next := cfg.Bindings[id]
@@ -200,18 +204,18 @@ func (a *app) shortcutSettingsRow(c *ui.Context, p palette, id shortcutAction, l
 				})
 			}
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, status).FontSize(11.5).TextColor(p.muted)
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(status).Style(s.FontSize(11.5), s.TextColor(p.muted))
 			if manager.failures[id] != nil && manager.config.Enabled && binding.Enabled && editor.recording == "" {
-				ui.Button(c.Key("retry"), T("Retry")).Label(Tf("Retry %s shortcut", label)).OnClick(func() {
+				ui.Button(T("Retry")).Key("retry").Label(Tf("Retry %s shortcut", label)).OnClick(func() {
 					delete(editor.errors, id)
 					manager.retry()
-					a.redraw()
+					bump(a.settingsRev)
 				})
 			}
 		})
 		if problem != nil {
-			ui.Text(c, problem.Error()).FontSize(12).TextColor(p.accent)
+			ui.Text(problem.Error()).Style(s.FontSize(12), s.TextColor(p.accent))
 		}
 	})
 }

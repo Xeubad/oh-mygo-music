@@ -6,11 +6,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -85,10 +86,9 @@ func TestMain(m *testing.M) {
 // newFakeSource fills with everything; a test deletes what it wants hidden.
 type fakeSource struct {
 	// 只由测试显式包装，实现可选统计能力，不让普通 fake 自动冒充统计插件。
-	info   music.Info
-	caps   map[string]bool
-	valsMu sync.RWMutex // settings can be written while the test UI reads them
-	vals   map[string]string
+	info music.Info
+	caps map[string]bool
+	vals map[string]string
 
 	signIn  func() (*music.Account, error)
 	signOut func() error
@@ -157,16 +157,12 @@ func newFakeSource(id string) *fakeSource {
 func (s *fakeSource) Info() music.Info     { return s.info }
 func (s *fakeSource) Can(what string) bool { return s.caps[what] }
 func (s *fakeSource) Setting(key string) string {
-	s.valsMu.RLock()
-	defer s.valsMu.RUnlock()
 	return s.vals[key]
 }
 func (s *fakeSource) SetSetting(key, value string) error {
 	if s.setSetting != nil {
 		return s.setSetting(key, value)
 	}
-	s.valsMu.Lock()
-	defer s.valsMu.Unlock()
 	s.vals[key] = value
 	return nil
 }
@@ -444,7 +440,8 @@ func addFake(a *app, src music.Source) *library {
 
 // newTestApp is an app with one source, a fakeSource called "fake": see fake.
 func newTestApp() *app {
-	a := &app{settings: defaultSettings(), settingText: map[string]*string{}, lyricAt: -1, queueAt: -1}
+	a := &app{signInOver: new(atomic.Pointer[mygo.Window]), settings: defaultSettings(), settingText: map[string]*string{}, lyricAt: -1}
+	a.initViewState()
 	a.aiPrefs = newPreferenceStore("")
 	a.library = addFake(a, newFakeSource("fake"))
 	a.route = route{page: pageHome, src: "fake"}
@@ -452,13 +449,26 @@ func newTestApp() *app {
 	a.pl = player.New(func(func()) {})
 	a.pl.Source = a.sourceByID
 	a.pl.SetVolume(0.5)
+	a.pl.Changed = a.syncPlayer
 	return a
+}
+
+// 替换播放器时沿用主窗口的通知方式，同步操作和异步取流都会更新界面。
+func usePostedPlayer(a *app) {
+	a.pl = player.New(func(fn func()) {
+		a.post(func() {
+			fn()
+			a.syncPlayer()
+		})
+	})
+	a.pl.Source = a.sourceByID
+	a.pl.Changed = a.syncPlayer
 }
 
 // pluginsView builds the main window on the Plugins page, as tall as h.
 func pluginsView(a *app, h int) *ui.Tester {
 	a.route = route{page: pagePlugins, src: a.library.id}
-	return ui.NewTester(a.view, 1200, h)
+	return ui.NewTester(a.view, 1200, float32(h))
 }
 
 // fake is the source of an app newTestApp made.
@@ -472,19 +482,13 @@ func posts(a *app) chan func() {
 	return ch
 }
 
-// waitForPosted is how long a test waits for the app to post work to the main
-// thread before failing. Slow CI runners (Windows, while many packages build in
-// parallel) can take several seconds to schedule one render callback, so keep
-// this generous rather than tripping on scheduling jitter.
-const waitForPosted = 15 * time.Second
-
 // runPost runs the next thing posted, waiting for it.
 func runPost(t *testing.T, ch chan func()) {
 	t.Helper()
 	select {
 	case fn := <-ch:
 		fn()
-	case <-time.After(waitForPosted):
+	case <-time.After(2 * time.Second):
 		t.Fatal("nothing was posted")
 	}
 }
@@ -503,7 +507,7 @@ func wait[T any](t *testing.T, ch chan T, what string) T {
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(waitForPosted):
+	case <-time.After(2 * time.Second):
 		t.Fatalf("%s wasn't asked for", what)
 		panic("unreachable")
 	}
@@ -516,6 +520,9 @@ func without(a *app, names ...string) {
 		delete(f.caps, name)
 	}
 	a.libs[0].caps = probeCaps(f)
+	// The sidebar and page read a source's capabilities again as the app learns
+	// they changed, as a plugin reloading them does.
+	bump(a.pageRev)
 }
 
 // song is a track of a source's, as its answers have them.
@@ -548,7 +555,7 @@ func settled(tt *ui.Tester) {
 }
 
 // coverImage is a cover of its own, top to bottom from one color to another.
-func coverImage(from, to ui.Color) *image.RGBA {
+func coverImage(from, to style.Color) *image.RGBA {
 	const size = 96
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for y := range size {

@@ -61,7 +61,7 @@ func TestRecognitionEntryStartsRound(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the recorder was never made")
 	}
-	if !a.recognition.open || a.recognition.phase != recListening {
+	if !ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recListening {
 		t.Fatalf("panel = %+v", a.recognition)
 	}
 	a.stopRecognition()
@@ -129,12 +129,12 @@ func TestRecognitionCancelReleasesCapture(t *testing.T) {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	if a.recognition.open || a.recognition.phase != recIdle {
+	if ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recIdle {
 		t.Fatalf("the panel outlived the round: %+v", a.recognition)
 	}
 	// 迟到的一轮不能再打开面板或改状态。
 	a.finishRecognition(a.recognition.gen+1, []recognition.Candidate{{Name: "Late"}}, nil)
-	if a.recognition.open || len(a.recognition.candidates) != 0 {
+	if ensureSignal(&a.recognition.open).Get() || len(a.recognition.candidates) != 0 {
 		t.Fatalf("a late round changed the panel: %+v", a.recognition)
 	}
 }
@@ -189,7 +189,7 @@ func TestRecognitionFailureRetries(t *testing.T) {
 	// 重试换一个新采集器，旧的一轮不再改写面板。
 	a.recognitionCapture = func(recSource) (audioCapture, error) { return newFakeCapture(), nil }
 	a.restartRecognition()
-	if !a.recognition.open || a.recognition.phase != recListening {
+	if !ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recListening {
 		t.Fatalf("retry did not begin a round: %+v", a.recognition)
 	}
 	a.stopRecognition()
@@ -284,7 +284,7 @@ func TestRecognitionExplicitAmbientKeepsRound(t *testing.T) {
 		t.Fatalf("active = %v", a.recognition.active)
 	}
 	a.recognitionPlaybackChanged()
-	if !a.recognition.open || a.recognition.phase != recListening {
+	if !ensureSignal(&a.recognition.open).Get() || a.recognition.phase != recListening {
 		t.Fatalf("playback ended a round the listener chose: %+v", a.recognition)
 	}
 	a.stopRecognition()

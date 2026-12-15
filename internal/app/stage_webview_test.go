@@ -21,6 +21,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -62,34 +63,68 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 			out := audio.NewPlayer(&silence{})
 			out.SetVolume(0)
 			a.pl.Attach(out)
-			out.Seek(15900 * time.Millisecond)
+			out.Seek(24 * time.Second)
 			defer out.Close()
 			mygo.App.WhenReady(func() {
 				a.settings.StageStyle = "fume"
-				// Windows 有意不重建隐藏窗口。用同一 UI 主线程上的 Tester 驱动生产快照。
-				driver := ui.NewTester(a.view, 1200, 800)
-				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Oh MyGo stage integration", Width: 1200, Height: 800, Hidden: true, Content: ui.View(func(c *ui.Context) {
-					// 隐藏窗口不产生原生输入，在与真实播放页相同的桥上驱动快照。
-					if a.stageWeb.view != nil {
-						ui.WebView(c, a.stageWeb.view).Fill()
-						if a.stageWeb.ready {
-							a.updateWebStage(c, a.pl.Current(), nil)
-						}
-					}
-				})})
-				a.stageWeb.open = true
-				a.openWebStage()
-				if a.stageWeb.failed {
-					result = fmt.Errorf("could not create embedded stage")
+				a.settings.HotComments = true
+				// Windows 会暂停隐藏窗口内的子网页。子视图保留真实命中范围，
+				// 页面和视频导出一样在独立隐藏窗口里绘制，沿用播放器的通信和首帧确认。
+				a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Stage controls", Hidden: true, SkipTaskbar: true,
+					Width: 1200, Height: 800, Content: ui.View(func() {})})
+				view := mygo.NewWindow(mygo.WindowOptions{Title: "Stage renderer", Hidden: true, SkipTaskbar: true,
+					Width: 1200, Height: 800, UseContentSize: true, URL: "about:blank",
+					Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff}})
+				if a.win == nil || view == nil {
+					result = fmt.Errorf("could not create hidden stage windows")
 					mygo.App.Quit()
 					return
 				}
-				view := a.stageWeb.view
-				a.win.Invalidate()
+				var err error
+				a.stageWeb.view, err = a.win.NewWebView(mygo.WebViewOptions{URL: "about:blank", Page: mygo.PageOptions{Untrusted: true}})
+				if err != nil {
+					result = err
+					mygo.App.Quit()
+					return
+				}
+				// 直接在间奏打开，有热评也要先挂上网页，否则收不到首帧回执。
+				cs := a.commentsFor(a.pl.Current())
+				cs.loaded = true
+				cs.list = []music.Comment{{ID: "initial", Author: "Listener", Text: "The tide is out.", Likes: 8}}
+				a.stageWeb.open = true
+				a.connectWebStage(view.Page())
+				driver := ui.NewTester(a.view, 1200, 800)
 				go func() {
 					defer mygo.App.Quit()
 					ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 					defer cancel()
+					// 通过与生产相同的渲染器信号撤下遮罩。
+					var presented bool
+					for !presented {
+						mygo.RunOnMain(func() {
+							driver.Frame()
+							presented = a.stageWeb.presented
+						})
+						if ctx.Err() != nil {
+							result = fmt.Errorf("stage loading did not clear after the first scene")
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					mygo.RunOnMain(func() {
+						settled(driver)
+						_, loading := driver.Find(T("Preparing lyric stage…"))
+						if _, shown := driver.Find("View Comments"); !shown || loading {
+							result = fmt.Errorf("initial interlude: comment visible %t, loading %t", shown, loading)
+							return
+						}
+						cs.list = nil
+						bump(cs.rev)
+						a.pl.Seek(15900 * time.Millisecond)
+					})
+					if result != nil {
+						return
+					}
 					for {
 						mygo.RunOnMain(func() { driver.Frame() })
 						val, err := view.Page().EvalContext(ctx, `window.ohStage?.index()`)
@@ -105,23 +140,10 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(70 * time.Millisecond)
 					}
-					// 通过与生产相同的渲染器信号撤下遮罩。
-					var presented bool
-					for !presented {
-						mygo.RunOnMain(func() {
-							driver.Frame()
-							presented = a.stageWeb.presented
-						})
-						if ctx.Err() != nil {
-							result = fmt.Errorf("stage loading did not clear after the first scene")
-							return
-						}
-						time.Sleep(20 * time.Millisecond)
-					}
 					mygo.RunOnMain(func() {
 						// 隐藏控件时上下边缘都应透出真实网页，标题栏仅保留输入命中区。
 						settled(driver)
-						if _, ok := driver.Find("Progress"); ok || driver.WebViewAt(580, 790) == nil {
+						if _, ok := driver.Find("Progress"); ok || driver.WebViewAt(ui.Point{X: 580, Y: 790}) == nil {
 							result = fmt.Errorf("stage playback controls were not initially hidden")
 							return
 						}
@@ -173,45 +195,53 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(20 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
-						driver.Move(580, 200)
+						driver.MoveTo(ui.Point{X: 580, Y: 200})
 						settled(driver)
-						if driver.WebViewAt(580, 10) != nil {
+						if driver.WebViewAt(ui.Point{X: 580, Y: 10}) != nil {
 							result = fmt.Errorf("stage webview covered the window drag strip")
 							return
 						}
 						progress, ok := driver.Find("Progress")
-						if !ok || driver.WebViewAt(progress.X+progress.W/2, progress.Y+progress.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: progress.X + progress.W/2, Y: progress.Y + progress.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered the native progress bar after hovering")
 							return
 						}
 						play, ok := driver.Find("Play/Pause")
-						if !ok || driver.WebViewAt(play.X+play.W/2, play.Y+play.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: play.X + play.W/2, Y: play.Y + play.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered the native play button after hovering")
 							return
 						}
-						wasPlaying := a.pl.Playing()
-						if err := driver.Click("Play/Pause"); err != nil || a.pl.Playing() == wasPlaying {
-							result = fmt.Errorf("native play control did not toggle playback: %v, playing %v→%v", err, wasPlaying, a.pl.Playing())
+						// Attach 从播放状态开始，暂停后切换样式和定位，不依赖播放时钟推进。
+						if err := driver.Click("Play/Pause"); err != nil || a.pl.Playing() {
+							result = fmt.Errorf("native play control did not pause playback: %v", err)
 							return
 						}
 						rect, ok := driver.Find("Stage Style")
-						if !ok || driver.WebViewAt(rect.X+rect.W/2, rect.Y+rect.H/2) != nil {
+						if !ok || driver.WebViewAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2}) != nil {
 							result = fmt.Errorf("stage webview covered native style menu")
 							return
 						}
-						if driver.WebViewAt(580, 200) == nil || a.npWindowTheme != mygo.ThemeLight {
-							result = fmt.Errorf("light stage did not keep the webpage interactive and use dark window buttons")
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) == nil {
+							result = fmt.Errorf("native controls blocked the middle of the stage")
+							return
+						}
+						if a.npWindowTheme != mygo.ThemeLight {
+							result = fmt.Errorf("light stage window buttons: theme %v, background %v", a.npWindowTheme, a.stagePalette.ink.bg)
 							return
 						}
 						if err := driver.Click("Stage Style"); err != nil {
 							result = err
 							return
 						}
-						if driver.WebViewAt(580, 200) != nil {
-							result = fmt.Errorf("stage webpage still takes input behind the style panel")
+						if driver.WebViewAt(ui.Point{X: 1050, Y: 200}) != nil || driver.WebViewAt(ui.Point{X: 580, Y: 200}) == nil {
+							result = fmt.Errorf("stage webpage input did not follow the side panel")
 							return
 						}
-						driver.Scroll(595, 345, 0, 250)
+						// 收起前一组，让场景卡片进入可点击区域，不依赖上方有几行样式。
+						if err := driver.Click("Beat-driven"); err != nil {
+							result = err
+							return
+						}
 						settled(driver)
 						if err := driver.Click("Monet"); err != nil {
 							result = err
@@ -240,9 +270,11 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
-						a.saveStageChoice("", "common")
-						driver.Frame()
-						result = driver.Click("Style settings")
+						for _, label := range []string{"Background", "Common", "Adjust", "Style settings"} {
+							if result = driver.Click(label); result != nil {
+								return
+							}
+						}
 					})
 					if result != nil {
 						return
@@ -262,7 +294,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						result = err
 						return
 					}
-					// 真正点击上游通用背景的开关，确认设置经过本地桥保存。
+					// 点击通用背景的开关，本地桥只能更新试用草稿。
 					for {
 						val, err := view.Page().EvalContext(ctx, `(() => { const control = document.querySelector('aside.options [role=switch]'); if (!control) return false; control.click(); return true; })()`)
 						if val == true {
@@ -279,8 +311,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						mygo.RunOnMain(func() {
 							driver.Frame()
 							var tuning struct{ DisableVignette bool }
-							_ = json.Unmarshal(a.settings.StageTunings["bg:common"], &tuning)
-							saved = tuning.DisableVignette
+							_ = json.Unmarshal(a.stageLookFor(a.pl.Current()).Tunings["bg:common"], &tuning)
+							saved = tuning.DisableVignette && a.settings.StageTunings["bg:common"] == nil
 						})
 						if saved {
 							break
@@ -322,6 +354,9 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						time.Sleep(40 * time.Millisecond)
 					}
 					mygo.RunOnMain(func() {
+						if result = driver.Click("Apply to this song"); result != nil {
+							return
+						}
 						a.setStageFullScreen(true)
 						if !a.win.IsFullScreen() {
 							result = fmt.Errorf("stage did not enter the operating-system full screen")
@@ -339,19 +374,16 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						driver.SetDark(false)
 						tr := a.pl.Current()
-						a.settings.HotComments = true
-						a.comments = commentState{track: tr.Source + "\x00" + tr.ID, lib: a.library, loaded: true,
-							list: []music.Comment{{ID: "one", Author: "Listener", Text: "A quiet moment by the sea.", Likes: 12}}}
-						a.pl.Seek(24 * time.Second)
-						a.quiet = quietState{}
-						lines, loaded := a.pl.Lyrics()
-						if cm, _ := a.quietComment(tr, lines, loaded, a.lyricPosition()); cm == nil {
-							result = fmt.Errorf("host comment fixture is inactive at %s, track %q, comments %q", a.lyricPosition(), a.lyricKey(tr), a.comments.track)
-							return
-						}
 						driver.SetPreferences(ui.Preferences{ReduceMotion: true})
+						a.pl.Seek(24 * time.Second)
 						settled(driver)
-						if driver.WebViewAt(580, 200) != nil {
+						// 模拟暂停在间奏时热评才返回，沿用评论页的刷新信号。
+						cs := a.commentsFor(tr)
+						cs.loaded = true
+						cs.list = []music.Comment{{ID: "one", Author: "Listener", Text: "A quiet moment by the sea.", Likes: 12}}
+						bump(cs.rev)
+						settled(driver)
+						if _, ok := driver.Find("View Comments"); !ok || driver.WebViewAt(ui.Point{X: 580, Y: 200}) != nil {
 							result = fmt.Errorf("quiet comment did not hide the stage webpage")
 							return
 						}
@@ -364,13 +396,40 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							result = err
 							return
 						}
+						a.pl.Seek(8 * time.Second)
+						settled(driver)
+						if _, ok := driver.Find("View Comments"); ok || driver.WebViewAt(ui.Point{X: 580, Y: 200}) != a.stageWeb.view {
+							result = fmt.Errorf("leaving an interlude did not restore the stage webpage")
+							return
+						}
+						a.pl.Seek(24 * time.Second)
+						settled(driver)
 						if err := driver.Click("View Comments"); err != nil {
 							result = err
 							return
 						}
-						driver.Frame()
-						if a.npPane != paneComments || a.npWindowTheme != mygo.ThemeDark {
-							result = fmt.Errorf("quiet comment did not switch to comments and restore dark title bar")
+						// 间奏热评打开右栏，只有真正切到歌词页才卸载网页并恢复深色标题栏。
+						settled(driver)
+						if a.npPane.Peek() != paneStage || a.npDrawer.Peek() != paneComments || !a.webStageVisible() {
+							result = fmt.Errorf("quiet comment did not open the comments drawer on the stage")
+							return
+						}
+						a.pl.Seek(8 * time.Second)
+						settled(driver)
+						if driver.WebViewAt(ui.Point{X: 580, Y: 200}) != a.stageWeb.view || driver.WebViewAt(ui.Point{X: 1050, Y: 200}) != nil {
+							result = fmt.Errorf("stage webpage input overlapped the comments drawer")
+							return
+						}
+						if result = driver.Click("Lyrics"); result != nil {
+							return
+						}
+						settled(driver)
+						if a.npPane.Peek() != paneLyrics || a.npDrawer.Peek() != 0 || a.npWindowTheme != mygo.ThemeDark {
+							result = fmt.Errorf("switching to lyrics did not dismiss comments and restore the dark title bar")
+							return
+						}
+						if a.stageWeb.open || a.stageWeb.view != nil {
+							result = fmt.Errorf("stage webpage remained after leaving the stage")
 						}
 					})
 				}()
@@ -410,7 +469,6 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 			}
 		}
 		mygo.App.WhenReady(func() {
-			var view *mygo.WebView
 			width, height := 1200, 800
 			if os.Getenv("MM_STAGE_MOTION") == "1" {
 				width, height = 900, 640
@@ -430,25 +488,17 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					return
 				}
 			}
-			win := mygo.NewWindow(mygo.WindowOptions{Title: "Stage frame test", Hidden: true, Width: width, Height: height,
-				Content: ui.View(func(c *ui.Context) {
-					if view != nil {
-						ui.WebView(c, view).Fill()
-					}
-				})})
-			if win == nil {
+			// Windows 会把隐藏宿主的子 WebView 一并停画。与视频导出一样让页面直接占用隐藏窗口。
+			view := mygo.NewWindow(mygo.WindowOptions{
+				Title: "Stage frame test", Hidden: true, SkipTaskbar: true, Width: width, Height: height, UseContentSize: true,
+				URL:  origin + "/mygo/index.html?obs=1",
+				Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff},
+			})
+			if view == nil {
 				result = fmt.Errorf("no hidden host")
 				mygo.App.Quit()
 				return
 			}
-			var err error
-			view, err = win.NewWebView(mygo.WebViewOptions{URL: origin + "/mygo/index.html?obs=1", Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewEphemeralSession(), BackgroundThrottling: mygo.ThrottlingOff}})
-			if err != nil {
-				result = err
-				mygo.App.Quit()
-				return
-			}
-			win.Invalidate()
 			go func() {
 				defer mygo.App.Quit()
 				page := view.Page()
@@ -467,12 +517,24 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					}
 					time.Sleep(100 * time.Millisecond)
 				}
+				// 模组有自己的异常处理，启动失败时外层容器和背景仍可能正常显示。
+				if _, err := page.EvalContext(ctx, `(() => {
+					const root = document.documentElement;
+					const fail = message => { root.dataset.stageError ||= String(message); };
+					window.addEventListener('error', e => fail(e.message));
+					window.addEventListener('unhandledrejection', e => fail(e.reason));
+					const log = console.error;
+					console.error = (...args) => { fail(args.join(' ')); log(...args); };
+				})()`); err != nil {
+					result = err
+					return
+				}
 				song := a.pl.Current()
 				scene := map[string]any{"epoch": 1, "seed": "tide", "mode": "fume", "bg": "latent", "title": song.Name, "artist": song.ArtistNames(), "duration": 42, "light": false, "subtitle": true, "lang": "zh-CN", "lines": webLines(fixture), "fontScale": 1,
 					"theme": map[string]any{"name": "Tide", "fontStyle": "serif", "backgroundColor": "#152333", "primaryColor": "#fff5da", "secondaryColor": "#a4c3d4", "accentColor": "#f8ba62", "animationIntensity": "normal"}}
 				if os.Getenv("MM_STAGE_COVER") == "1" {
 					var encoded bytes.Buffer
-					if err := png.Encode(&encoded, coverImage(ui.Hex("#a04e37"), ui.Hex("#2f799e"))); err != nil {
+					if err := png.Encode(&encoded, coverImage(s.Hex("#a04e37"), s.Hex("#2f799e"))); err != nil {
 						result = err
 						return
 					}
@@ -498,7 +560,14 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 					deadline := time.Now().Add(12 * time.Second)
 					for {
 						// 确认旧层离场，重型场景还须在自己的样式层完成画布初始化。
-						val, err := page.EvalContext(ctx, `(()=>{const layers=[...document.querySelectorAll('[data-visualizer-style]')];const layer=layers[0];return layers.length===1 && layer.dataset.visualizerStyle==='`+mode+`' && layer.childElementCount>0 && (!['machi','metaphor','lumiere','hanabi','sonnet','tempera','nebbia','diorama','fume','cadenza'].includes('`+mode+`') || !!layer.querySelector('canvas'));})()`)
+						val, err := page.EvalContext(ctx, `(() => {
+							const layers = document.querySelectorAll('[data-visualizer-style]');
+							const layer = layers[0];
+							if (layers.length !== 1 || layer.dataset.visualizerStyle !== '`+mode+`' || !layer.childElementCount) return false;
+							if (`+strconv.FormatBool(origin == stageOrigin)+` && (document.documentElement.dataset.held !== '1' || layer.querySelector('[data-picture-arriving]'))) return false;
+							const canvas = ['machi','metaphor','lumiere','hanabi','sonnet','tempera','nebbia','diorama','fume','cadenza','mod:visualizer52hz:rings','mod:sweet-lyrics:sweet-lyrics'];
+							return !canvas.includes(layer.dataset.visualizerStyle) || !!layer.querySelector('canvas');
+						})()`)
 						if err != nil {
 							result = err
 							return
@@ -513,13 +582,20 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 						}
 						time.Sleep(50 * time.Millisecond)
 					}
-					time.Sleep(600 * time.Millisecond)
+					if origin != stageOrigin {
+						// 对照版没有暂停标记，仍需给样式的入场动画留时间。
+						time.Sleep(600 * time.Millisecond)
+					}
+					if failure, err := page.EvalContext(ctx, `document.documentElement.dataset.stageError || ''`); err != nil || failure != "" {
+						result = fmt.Errorf("%s renderer error: %v, %v", mode, failure, err)
+						return
+					}
 					png, err := view.CapturePage()
 					if err != nil || len(png) < 500 {
 						result = fmt.Errorf("%s capture %d bytes: %v", mode, len(png), err)
 						return
 					}
-					if err = os.WriteFile(filepath.Join(dir, mode+".png"), png, 0644); err != nil {
+					if err = os.WriteFile(filepath.Join(dir, strings.ReplaceAll(mode, ":", "-")+".png"), png, 0644); err != nil {
 						result = err
 						return
 					}
@@ -592,7 +668,7 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 						b, _ := json.MarshalIndent(metrics, "", "  ")
-						if err = os.WriteFile(filepath.Join(dir, mode+"-performance.json"), b, 0644); err != nil {
+						if err = os.WriteFile(filepath.Join(dir, strings.ReplaceAll(mode, ":", "-")+"-performance.json"), b, 0644); err != nil {
 							result = err
 							return
 						}
@@ -681,8 +757,8 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 							return
 						}
 					}
-					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume"}, mode) {
-						// 逐个测四个主打主题，防止只有循环最后一项接受暂停验收。
+					if origin == stageOrigin && slices.Contains([]string{"classic", "partita", "cadenza", "fume", "nebbia", "mod:visualizer52hz:rings", "mod:iron-time:iron-time"}, mode) {
+						// 逐个测主打主题和曾在暂停时空白的样式，防止只有循环最后一项接受暂停验收。
 						if result = checkStagePause(ctx, page, view, mode); result != nil {
 							return
 						}
@@ -699,8 +775,22 @@ func TestFoliaEmbeddedFrames(t *testing.T) {
 	}
 }
 
-func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.WebView, label string) error {
-	time.Sleep(800 * time.Millisecond)
+func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.Window, label string) error {
+	// 背景淡入用的是浏览器合成动画，可能比歌词的帧时钟更晚结束。
+	until := time.Now().Add(8 * time.Second)
+	for {
+		stopped, err := page.EvalContext(ctx, `document.documentElement.dataset.held === '1' && !document.getAnimations().some(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))`)
+		if err != nil {
+			return err
+		}
+		if stopped == true {
+			break
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("%s did not settle after pause", label)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	before, err := page.EvalContext(ctx, `ohStage.frames()`)
 	if err != nil {
 		return err
@@ -722,7 +812,7 @@ func checkStagePause(ctx context.Context, page *mygo.Page, view *mygo.WebView, l
 }
 
 // 静态通用背景以前会同时丢失图形和暗角；在页面上逐项确认两层独立显隐。
-func checkStaticCommonBackground(ctx context.Context, page *mygo.Page, view *mygo.WebView, scene map[string]any) error {
+func checkStaticCommonBackground(ctx context.Context, page *mygo.Page, view *mygo.Window, scene map[string]any) error {
 	common := make(map[string]any, len(scene))
 	for k, v := range scene {
 		common[k] = v
@@ -853,8 +943,8 @@ func checkStageReading(ctx context.Context, page *mygo.Page, mode string, scene 
 	return err
 }
 
-func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.WebView, dir, mode string, scene map[string]any) error {
-	folder := filepath.Join(dir, mode)
+func captureStageMotion(ctx context.Context, page *mygo.Page, view *mygo.Window, dir, mode string, scene map[string]any) error {
+	folder := filepath.Join(dir, strings.ReplaceAll(mode, ":", "-"))
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return err
 	}

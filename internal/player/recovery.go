@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"time"
-
-	"mygo-music/internal/music"
 )
 
 // 一次歌曲播放与一次加载不同；恢复须沿用本次机会和进入歌曲时的播放意图。
@@ -32,28 +30,6 @@ type recoveryTiming struct {
 	policy  playbackPolicy
 }
 
-func currentPlaybackPolicy(ctx context.Context, source music.Source, previous playbackPolicy) playbackPolicy {
-	src, ok := source.(music.PlaybackTimingSource)
-	if !ok {
-		return previous
-	}
-	// 可选配置读取也必须可取消；失败时保留最近一次有效设置，不能无限等待读设置。
-	read, cancel := context.WithTimeout(ctx, previous.candidate)
-	defer cancel()
-	timing, err := src.PlaybackTiming(read)
-	if err != nil || timing == nil {
-		return previous
-	}
-	next := previous
-	next.candidate = positiveBudget(timing.CandidateTimeoutMs, previous.candidate)
-	next.stall = positiveBudget(timing.StallTimeoutMs, previous.stall)
-	next.recovery = positiveBudget(timing.RecoveryTimeoutMs, previous.recovery)
-	if next.stall >= next.recovery {
-		return previous
-	}
-	return next
-}
-
 func (p *Player) monitorDownload(gen int, out audioOutput, s stream) {
 	if p.monitorCancel != nil {
 		p.monitorCancel()
@@ -62,7 +38,6 @@ func (p *Player) monitorDownload(gen int, out audioOutput, s stream) {
 	watch, previous := p.watch, p.playback.policy
 	expectedPlayback := p.playback
 	transition, voiceID := p.transition, p.transitionID
-	source := p.sourceOf(p.track)
 	ctx, cancel := context.WithCancel(context.Background())
 	p.monitorCancel = cancel
 	go func() {
@@ -77,7 +52,7 @@ func (p *Player) monitorDownload(gen int, out audioOutput, s stream) {
 		var timing *recoveryTiming
 		var position time.Duration
 		begin := func(started time.Time) *recoveryTiming {
-			return &recoveryTiming{started: started, policy: currentPlaybackPolicy(ctx, source, previous)}
+			return &recoveryTiming{started: started, policy: previous}
 		}
 		interrupt := func(err error) {
 			if transition != nil {
@@ -180,7 +155,8 @@ func (p *Player) interruptedAt(err error, timing *recoveryTiming) {
 		source := p.track.Source
 		p.stop()
 		p.pending = from
-		p.loadFailed(source, &cooperativeFailure{err: err, limit: playback.policy.failureLimit}, playback.skipped, playback.dir)
+		p.feedback.Stage = "recovering"
+		p.loadFailed(source, err, playback.skipped, playback.dir)
 		return
 	}
 	playback.recoveryUsed = true

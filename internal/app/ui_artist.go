@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -14,46 +15,44 @@ import (
 // with album, a link to its album, as far as the source has these pages. An
 // artist credited by name alone is plain text. An episode's host and show, in
 // its artists' and album's place, link to the show's page.
-func (a *app) artistLinks(c *ui.Context, tr *music.Track, color, hover ui.Color, album ...bool) ui.Element {
+func (a *app) artistLinks(tr *music.Track, color, hover style.Color, album ...bool) ui.Element {
 	lib := a.trackLib(tr)
 	show := route{page: pageShow, src: lib.id, id: tr.ShowID}
 	links := tr.ShowID != "" && lib.can("show")
-	return ui.RichText(c).TextColor(color).Children(func() {
+	return ui.RichText(func() {
 		for i, ar := range tr.Artists {
 			if i > 0 {
-				ui.Text(c, ", ")
+				ui.Text(", ")
 			}
 			switch {
 			case links:
-				a.link(c.Key(i), ar.Name, color, hover, show)
+				a.link(ar.Name, color, hover, show)
 			case ar.ID != "" && lib.can("artist"):
-				a.link(c.Key(i), ar.Name, color, hover, route{page: pageArtist, src: lib.id, id: ar.ID})
+				a.link(ar.Name, color, hover, route{page: pageArtist, src: lib.id, id: ar.ID})
 			default:
-				ui.Text(c, ar.Name)
+				ui.Text(ar.Name)
 			}
 		}
 		if len(album) > 0 && album[0] && tr.Album.Name != "" {
 			if len(tr.Artists) > 0 {
-				ui.Text(c, " — ")
+				ui.Text(" — ")
 			}
 			switch {
 			case links:
-				a.link(c.Key("album"), tr.Album.Name, color, hover, show)
+				a.link(tr.Album.Name, color, hover, show)
 			case tr.Album.ID != "" && lib.can("album"):
-				a.link(c.Key("album"), tr.Album.Name, color, hover, route{page: pageAlbum, src: lib.id, id: tr.Album.ID})
+				a.link(tr.Album.Name, color, hover, route{page: pageAlbum, src: lib.id, id: tr.Album.ID})
 			default:
-				ui.Text(c, tr.Album.Name)
+				ui.Text(tr.Album.Name)
 			}
 		}
-	})
+	}).Style(style.TextColor(color))
 }
 
 // link is text in a RichText that opens a page.
-func (a *app) link(c *ui.Context, text string, color, hover ui.Color, r route) {
-	link := ui.Link(c, text, "").TextColor(color)
-	if link.Hovered() {
-		link.TextColor(hover)
-	}
+func (a *app) link(text string, color, hover style.Color, r route) {
+	link := ui.Link(text, "").Style(style.TextColor(color))
+	link.Style(style.Hover(style.TextColor(hover)))
 	// Once built: a song's row is in a list, which a new page resets.
 	link.OnClick(func() { a.openPage(r) })
 }
@@ -102,6 +101,7 @@ func (a *app) loadArtist(lib *library, id string) {
 			if !a.libraryCurrent(lib, epoch) || lib.artists[id] != d {
 				return
 			}
+			defer bump(a.pageRev)
 			d.loading = false
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this artist"), "Artist")
@@ -126,6 +126,7 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 	ar := &d.page.Artist
 	follow := !ar.Following
 	ar.Following, d.following = follow, true
+	bump(a.pageRev)
 	id := ar.ID
 	go func() {
 		err := lib.src.FollowArtist(id, follow)
@@ -133,6 +134,7 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 			d.following = false
 			if err != nil {
 				ar.Following = !follow
+				bump(a.pageRev)
 				a.actionFailed(lib, err, T("That didn't work. Try again later."), "Follow Artist")
 				return
 			}
@@ -147,7 +149,7 @@ func (a *app) toggleFollow(lib *library, d *artistData) {
 }
 
 // artistPage shows who an artist is over their songs or their albums.
-func (a *app) artistPage(c *ui.Context) {
+func (a *app) artistPage() {
 	id := a.route.id
 	lib := a.library
 	d := a.artists[id]
@@ -157,11 +159,14 @@ func (a *app) artistPage(c *ui.Context) {
 	}
 	if d.page == nil {
 		if !d.loading {
-			a.centered(c, d.err, func() { a.loadArtist(lib, id) })
+			a.centered(d.err, func() {
+				a.loadArtist(lib, id)
+				bump(a.pageRev)
+			})
 			return
 		}
-		s := a.pageShimmer(c)
-		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.artistHeaderSkeleton(c, s) })
+		s := a.pageShimmer()
+		a.trackSkeleton(s, true, func() { a.artistHeaderSkeleton(s) })
 		return
 	}
 	if a.restoreArtistTab {
@@ -170,12 +175,14 @@ func (a *app) artistPage(c *ui.Context) {
 	defer func() {
 		if a.artistTab >= 0 && a.artistTab != d.tab {
 			// 显式切换内容从顶部开始；历史恢复则沿用对应列表或卡片的独立位置。
-			a.pageScroll.Y = 0
-			a.trackList.ScrollTo(0, ui.Start)
+			a.pageScroll.ScrollTo(0, 0)
+			if a.trackList != nil {
+				a.trackList.ScrollTo(0, style.Start)
+			}
 		}
 		a.artistTab = d.tab
 	}()
-	header := func(c *ui.Context) { a.artistHeader(c, d) }
+	header := func() { a.artistHeader(d) }
 	tab := d.tab
 	switch {
 	case len(d.page.Tracks) == 0:
@@ -184,16 +191,16 @@ func (a *app) artistPage(c *ui.Context) {
 		tab = artistSongs
 	}
 	if tab == artistAlbums {
-		a.scrollPage(c, func() {
-			header(c)
-			a.albumGrid(c, d.page.Albums)
+		a.scrollPage(func() {
+			header()
+			a.albumGrid(d.page.Albums)
 			if len(d.page.Albums) == 0 {
-				a.empty(c, T("No albums"))
+				a.empty(T("No albums"))
 			}
-			if rows := a.resourceSectionRows(c, d.page.Sections); len(rows) != 0 {
-				ui.Column(c.Key("artist-sections")).Margin(28, 0, 0, 0).Children(func() {
+			if rows := a.resourceSectionRows(d.page.Sections); len(rows) != 0 {
+				ui.Column().Key("artist-sections").Style(style.Margin(28, 0, 0, 0)).Children(func() {
 					for _, row := range rows {
-						row(c)
+						row()
 					}
 				})
 			}
@@ -202,44 +209,38 @@ func (a *app) artistPage(c *ui.Context) {
 	}
 	// 没有专辑时只显示歌曲列表，推荐仍需有可达的入口。
 	if len(d.page.Albums) == 0 {
-		a.trackRows(c, d.page.Tracks, true, header, a.resourceSectionRows(c, d.page.Sections)...)
+		a.trackRows(d.page.Tracks, true, header, a.resourceSectionRows(d.page.Sections)...)
 		return
 	}
-	a.trackRows(c, d.page.Tracks, true, header)
+	a.trackRows(d.page.Tracks, true, header)
 }
 
 // scrollPage scrolls a page of cards and rows, inset as one of tracks is:
 // a tab of a page that lists tracks puts its header in the same place.
-func (a *app) scrollPage(c *ui.Context, content func()) {
+func (a *app) scrollPage(content func()) {
 	a.rowKeys = trackRowKeys{}
-	top, bottom := a.insets(c)
-	ui.Scroll(c.Key(a.route)).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
-		a.startMark(c)
-		defer a.endMark(c)
-		content()
-	})
+	top, bottom := a.insets()
+	ui.ScrollView().Key(a.route).TrackScroll(a.pageScroll).Style(style.Grow(1), a.pagePadding(top+pageGap, pagePad-12, bottom+32)).ScrollbarInsets(style.Pad(top, 0, bottom, 0)).Children(content)
 }
 
 // empty says a list has nothing in it.
-func (a *app) empty(c *ui.Context, msg string) {
-	ui.Text(c, msg).FontSize(13).TextColor(a.pal.muted).Padding(40, 0).AlignSelf(ui.Center)
+func (a *app) empty(msg string) {
+	ui.Text(msg).Style(style.FontSize(13), style.TextColor(a.pal.muted), style.Padding(40, 0), style.AlignSelf(style.Center))
 }
 
-// artistPhotoSize is the width of an artist's round photo on their page.
-const artistPhotoSize = 212
-
-func (a *app) artistHeader(c *ui.Context, d *artistData) {
-	p := a.pal
+func (a *app) artistHeader(d *artistData) {
+	p := a.collectionPalette()
 	ar := &d.page.Artist
 	songs := d.page.Tracks
 	lib := a.library
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 8, 0).Children(func() {
-		ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-			a.coverFill(c, ar.ImageURL, 600, artistPhotoSize/2)
+	size := collectionArtSize
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(10, 18), style.Radius(20), style.TextColor(p.text), style.Background(a.detailColor(ar.ImageURL)), hoverColor120).Children(func() {
+		ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(999), style.Shadow(style.BoxShadow{Y: 9, Blur: 24, Spread: -6, Color: p.cardShade})).Children(func() {
+			a.coverFill(ar.ImageURL, 600, 999)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, T("Artist")).FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, ar.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(lib.name()+" · "+T("Artist")).Style(style.FontSize(12), style.TextColor(p.muted), style.FontWeight(600), style.SingleLine(true))
+			ui.Text(ar.Name).Style(style.FontSize(func() float32 { return min(44, size()*.21+5) }), style.FontWeight(700), style.LetterSpacing(-0.6), style.SingleLine(true)).TooltipTruncated()
 			var meta []string
 			if len(songs) > 0 {
 				meta = append(meta, i18n.Songs(len(songs)))
@@ -249,20 +250,24 @@ func (a *app) artistHeader(c *ui.Context, d *artistData) {
 			} else if n > 1 {
 				meta = append(meta, Tf("%d albums", n))
 			}
-			ui.Text(c, strings.Join(meta, " · ")).FontSize(13).TextColor(p.muted)
-			ui.Row(c).Wrap().Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				if len(songs) > 0 {
-					a.playButtons(c, songs)
-				}
-				if a.can("followArtist") {
-					icon, label := iconPlus, T("Follow")
-					if ar.Following {
-						icon, label = iconCheck, T("Following")
+			if len(meta) > 0 {
+				ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(13), style.TextColor(p.muted))
+			}
+			ui.DynamicOn(compactCollection, func(bool) {
+				ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(6), style.MarginTop(4)).Children(func() {
+					if len(songs) > 0 {
+						a.playButtons(songs)
 					}
-					if pillButton(c.Key("follow"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
-						a.toggleFollow(lib, d)
+					if a.can("followArtist") {
+						icon, label := iconPlus, T("Follow")
+						if ar.Following {
+							icon, label = iconCheck, T("Following")
+						}
+						pillButton(icon, label, p.text.Alpha(.12), p.text).Style(style.Radius(999), style.Hover(style.Background(p.text.Alpha(.2)))).Key("follow").OnClick(func() {
+							a.toggleFollow(lib, d)
+						})
 					}
-				}
+				})
 			})
 		})
 	})
@@ -270,31 +275,30 @@ func (a *app) artistHeader(c *ui.Context, d *artistData) {
 	if d.tab == artistAlbums || len(songs) == 0 {
 		title = T("Albums")
 	}
-	ui.Row(c).AlignItems(ui.Center).Margin(34, 0, 14, 0).Children(func() {
-		ui.Text(c, title).FontSize(19).FontWeight(700).LetterSpacing(-0.3)
-		ui.Spacer(c)
+	ui.Row().Style(style.Align(style.Center), style.Margin(10, 0, 6, 0)).Children(func() {
+		ui.Text(title).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3))
+		ui.Spacer()
 		if len(songs) > 0 && len(d.page.Albums) > 0 {
-			segmented(c.Key("tab"), &d.tab, T("Songs"), T("Albums"))
+			segmented(&d.tab, func(i int) {
+				d.tab = i
+				bump(a.pageRev)
+			}, T("Songs"), T("Albums")).Key("tab")
 		}
 	})
 }
 
-func (a *app) artistHeaderSkeleton(c *ui.Context, s shimmer) {
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 8, 0).Children(func() {
-		s.bone(c, artistPhotoSize/2).Size(artistPhotoSize, artistPhotoSize)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			s.text(c, 12, 1.3).Width(24)
-			s.text(c, 30, 1.2).WidthPercent(32)
-			s.text(c, 13, 1.3).Width(160)
-			ui.Column(c).Margin(2, 0, 0, 0).Children(func() {
-				s.text(c, 12.5, 1.45).WidthPercent(78)
-				s.text(c, 12.5, 1.45).WidthPercent(52)
-			})
-			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				s.bone(c, 18).Size(92, 36)
-				s.bone(c, 18).Size(120, 36)
+func (a *app) artistHeaderSkeleton(s shimmer) {
+	ui.Row().Style(style.Gap(18), style.Align(style.Center), style.Padding(10, 18)).Children(func() {
+		s.bone(999).Style(style.Width(collectionArtSize), style.Height(collectionArtSize))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			s.text(12, 1.3).Style(style.Width(24))
+			s.text(30, 1.2).Style(style.Width(style.Percent(32)))
+			s.text(13, 1.3).Style(style.Width(160))
+			ui.Row().Style(style.Gap(10), style.MarginTop(4)).Children(func() {
+				s.bone(18).Style(style.Width(92), style.Height(36))
+				s.bone(18).Style(style.Width(120), style.Height(36))
 			})
 		})
 	})
-	a.section(c, T("Songs"))
+	a.section(T("Songs"))
 }

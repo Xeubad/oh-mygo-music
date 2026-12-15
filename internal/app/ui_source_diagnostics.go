@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/local"
@@ -20,17 +21,21 @@ type sourceDiagnosticStep struct {
 var diagnosticVersion = regexp.MustCompile(`^[vV]?[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}$`)
 var diagnosticProgram = regexp.MustCompile(`^(?:\*|[\pL\pN_][\pL\pN_. -]{0,79})$`)
 
-func (a *app) sourceHealthSummary(c *ui.Context, lib *library, p palette) {
+func (a *app) sourceHealthSummary(lib *library, p palette) {
 	if failure := lib.health.failure; !failure.at.IsZero() {
-		ui.Text(c, sourceFailureSummary(failure, a.currentTime())).FontSize(11.5).TextColor(p.accent).SingleLine().MinWidth(0)
+		if failure.operation == "Account" && (lib.accountBusy || lib.needsSignIn || lib.needsSetup) {
+			return
+		}
+		ui.Text(sourceFailureSummary(failure, a.currentTime())).Style(s.FontSize(11.5), s.TextColor(p.accent), s.SingleLine(true), s.MinWidth(0))
 	}
 }
 
-func (a *app) sourceDiagnosisButton(c *ui.Context, lib *library, p palette) {
+func (a *app) sourceDiagnosisButton(lib *library, p palette) {
 	label := T("Source diagnostics")
-	if iconButton(c.Key("diagnosis"), iconFlask, 16, p.muted, label).Tooltip(label).Clicked() {
+	iconButton(iconFlask, 16, p.muted, label).Key("diagnosis").Tooltip(label).OnClick(func() {
 		a.sourceDiagnosis = lib
-	}
+		ensureSignal(&a.diagnosisOpen).Set(true)
+	})
 }
 
 func (a *app) sourceDiagnosticSteps(lib *library) []sourceDiagnosticStep {
@@ -67,6 +72,8 @@ func (a *app) sourceDiagnosticSteps(lib *library) []sourceDiagnosticStep {
 			status = T("Sign in required")
 		} else if lib.account != nil {
 			status = T("Signed in")
+		} else if lib.accountFailed {
+			status, failed = T("Account check failed"), true
 		} else if lib.accountAsked {
 			status, failed = T("Sign in required"), true
 		}
@@ -129,51 +136,47 @@ func (a *app) sourceDiagnostics(lib *library) string {
 
 const timeFormatDiagnostic = "2006-01-02 15:04:05 -0700"
 
-func (a *app) sourceDiagnosisView(c *ui.Context) {
+func (a *app) sourceDiagnosisView() {
+	c := ui.Current()
 	lib := a.sourceDiagnosis
-	open := lib != nil
+	open := a.diagnosisOpen
+	ui.OnCleanup(func() { a.sourceDiagnosis = nil })
 	p := a.pal
-	ui.DialogBase(c.Key("source-diagnosis"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		w, h := c.Size()
-		panel.Width(min(560, w-24)).Height(min(460, h-24)).Padding(20).Radius(18).Gap(12).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Label(T("Source diagnostics")).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+		panel.Style(s.Width(func() float32 { return min(560, c.Size().Get().Width-24) }), s.Height(func() float32 { return min(460, c.Size().Get().Height-24) }), s.Padding(20), s.Radius(18), s.Gap(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -12, Color: s.RGBA(0, 0, 0, 0.4)})).
+			Label(T("Source diagnostics")).Style(s.Enter(s.Scale(0.94)), s.Exit(s.Scale(0.96)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}))
 		panel.Children(func() {
 			if lib == nil {
 				return
 			}
-			ui.Text(c, T("Source diagnostics")+" · "+lib.name()).FontSize(17).FontWeight(700).SingleLine()
-			ui.Scroll(c.Key("steps")).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).Gap(14).Children(func() {
+			ui.Text(T("Source diagnostics")+" · "+lib.name()).Style(s.FontSize(17), s.FontWeight(700), s.SingleLine(true))
+			ui.ScrollView().Key("steps").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Gap(14)).Children(func() {
 					for i, step := range a.sourceDiagnosticSteps(lib) {
 						color := p.muted
 						if step.failed {
 							color = p.accent
 						}
-						ui.Column(c.Key(i)).Gap(4).Children(func() {
-							ui.Text(c, step.label).FontSize(12.5).FontWeight(600).TextColor(color)
-							ui.Text(c, step.detail).FontSize(12).TextColor(color).LineHeight(1.4)
+						ui.Column().Key(i).Style(s.Gap(4)).Children(func() {
+							ui.Text(step.label).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(color))
+							ui.Text(step.detail).Style(s.FontSize(12), s.TextColor(color), s.LineHeight(1.4))
 						})
 					}
 				})
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if pillButton(c.Key("copy"), nil, T("Copy diagnostics"), p.hover.Over(p.bg), p.text).Clicked() {
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				pillButton(nil, T("Copy diagnostics"), p.hover.Over(p.bg), p.text).Key("copy").OnClick(func() {
 					if err := copyText(a.sourceDiagnostics(lib)); err != nil {
 						a.toast = T("Could not copy diagnostics")
 					} else {
 						a.toast = T("Copied diagnostics")
 					}
-				}
-				if pillButton(c.Key("close"), nil, T("Close"), p.hover.Over(p.bg), p.text).Clicked() {
-					open = false
-				}
+				})
+				pillButton(nil, T("Close"), p.hover.Over(p.bg), p.text).Key("close").OnClick(func() {
+					open.Set(false)
+				})
 			})
 		})
 	})
-	if !open {
-		a.sourceDiagnosis = nil
-	}
 }

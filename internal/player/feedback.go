@@ -1,13 +1,21 @@
 package player
 
+import "slices"
+
 // PlaybackFeedback 只提供已知阶段和错误分类，不把插件的原始错误交给界面。
 type PlaybackFeedback struct {
-	Attempt int
-	Source  string
-	Stage   string
-	Failure string
-	Tried   int
-	target  failureTarget
+	Attempt     int
+	Source      string
+	Stage       string
+	Failure     string
+	Tried       int
+	PausedAfter int
+	target      failureTarget
+}
+
+// FailedAhead 区分曲尾准备失败和当前曲目本身的失败。
+func (f PlaybackFeedback) FailedAhead() bool {
+	return f.Failure != "" && f.target.entry != 0 && f.target.playback == 0
 }
 
 // 队列 ID 区分重复入队，播放 ID 区分同一位置的不同播放实例。
@@ -75,7 +83,7 @@ func (p *Player) Feedback() PlaybackFeedback {
 
 func (p *Player) setFailure(source string, err error, target failureTarget) {
 	p.liveMu.Lock()
-	if p.liveGen == p.gen {
+	if p.liveGen == p.gen && (target.entry == 0 || target.playback != 0) {
 		if p.liveStage != "" {
 			p.feedback.Stage = p.liveStage
 		}
@@ -95,10 +103,22 @@ func (p *Player) setFailure(source string, err error, target failureTarget) {
 
 // RetryCurrent 只重试按钮所属的一次失败，保留队列与当前位置。
 func (p *Player) RetryCurrent(attempt int) {
-	if attempt != p.gen || p.loading || p.err == "" || p.at < 0 || p.track == nil || p.sourceOf(p.track) == nil {
+	if attempt != p.gen || p.loading || p.err == "" || p.at < 0 || p.track == nil {
 		return
 	}
-	p.loadSkipping(p.at, 0, stay, true, p.Position())
+	if p.feedback.FailedAhead() {
+		// 按原队列位置重试，不能重播已经结束的歌曲或误选同名项。
+		index := p.queuedIndex(p.feedback.target.entry)
+		if index >= 0 && p.sourceOf(&p.queue[index]) != nil {
+			if at := slices.Index(p.order, index); at >= 0 {
+				p.loadSkipping(at, 0, stay, true, 0)
+			}
+		}
+		return
+	}
+	if p.sourceOf(p.track) != nil {
+		p.loadSkipping(p.at, 0, stay, true, p.Position())
+	}
 }
 
 // InvalidateSource 隔离退出账号、停用或替换之前发出的回调，同时保留队列。
@@ -111,6 +131,10 @@ func (p *Player) InvalidateSource(id string) {
 		// 下个位置可能来自被切换的来源，不能从旧的预取直接交接。
 		p.dropAhead()
 		p.cancelTransitionPreparation()
+		if p.feedback.FailedAhead() && p.feedback.Source == id {
+			p.err, p.feedback = "", PlaybackFeedback{}
+			p.sync()
+		}
 		return
 	}
 	from := p.Position()
@@ -119,6 +143,6 @@ func (p *Player) InvalidateSource(id string) {
 	p.pending = from
 	p.loading, p.playing, p.err = false, false, ""
 	p.feedback = PlaybackFeedback{}
-	p.lyrics, p.lyricsSource, p.lyricsLoaded = nil, nil, false
+	p.clearLyrics()
 	p.sync()
 }
