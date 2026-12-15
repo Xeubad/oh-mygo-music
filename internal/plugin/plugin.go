@@ -177,8 +177,6 @@ type Plugin struct {
 	mu               sync.Mutex // guards what follows
 	settings         map[string]string
 	storage          map[string]json.RawMessage
-	candidateChanges chan struct{}
-	candidateGate    chan struct{} // 独立于存储锁，最终开播等待门禁时仍可由原截止取消。
 	granted          bool          // the listener let it start programs
 	vm               *vm
 	prompt           func(music.SignInPrompt)
@@ -533,10 +531,6 @@ func asError(code, message string) error {
 		known = music.ErrSetup
 	case "unavailable":
 		known = music.ErrUnavailable
-	case "playbackBlocked":
-		known = music.ErrPlaybackBlocked
-	case "recordingSelectionRequired":
-		known = music.ErrRecordingSelectionRequired
 	case "unsupported":
 		known = music.ErrUnsupported
 	default:

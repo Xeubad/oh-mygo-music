@@ -29,21 +29,6 @@ type Album struct {
 	Saved bool `json:"saved,omitempty"`
 }
 
-// AggregateSource is the raw account/list identity behind an aggregate track.
-type AggregateSource struct {
-	Platform  string `json:"platform"`
-	AccountID string `json:"accountID"`
-	TrackID   string `json:"trackID"`
-	ListID    string `json:"listID,omitempty"`
-	ListName  string `json:"listName,omitempty"`
-}
-
-// AggregateLink is an explicit manual relation edge between two source tracks.
-type AggregateLink struct {
-	Left  AggregateSource `json:"left"`
-	Right AggregateSource `json:"right"`
-}
-
 type Track struct {
 	ID string `json:"id"`
 	// Source is the ID of the source the track came from, which it plays
@@ -66,10 +51,6 @@ type Track struct {
 	Resume bool `json:"resume,omitempty"`
 	// Unavailable says the listener can't play it, for a source that knows.
 	Unavailable bool `json:"unavailable,omitempty"`
-	// 聚合曲目保留可播放来源的原始平台、账号、曲目 ID 与列表归属。
-	AggregateSources []AggregateSource `json:"aggregateSources,omitempty"`
-	AggregateLinks   []AggregateLink   `json:"aggregateLinks,omitempty"`
-	AggregateManual  bool              `json:"aggregateManual,omitempty"`
 	// 该队列位置成功开播的版本；不改原始 ID，也不传播到重复入队的其他位置。
 	PlaybackID string `json:"playbackID,omitempty"`
 

@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"errors"
 	"log"
@@ -253,42 +252,6 @@ export function signOut() { host.credentials.remove("resolver-key"); }
 	check(p.SignOut())
 }
 
-// 脚本把已读取凭据带入日志或解析异常时，宿主诊断仍须脱敏并保留错误分类。
-func TestCredentialsDoNotLeakThroughPlaybackDiagnostics(t *testing.T) {
-	const secret = "synthetic-diagnostic-secret-never-log"
-	previous := systemCredentials
-	systemCredentials = &memoryCredentials{values: map[string]string{}}
-	t.Cleanup(func() { systemCredentials = previous })
-	var logs bytes.Buffer
-	previousOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previousOutput) })
-	p := load(t, plain, `
-export function signIn() {
- host.credentials.set("resolver", "synthetic-diagnostic-secret-never-log");
- return {};
-}
-export function resolveCandidate() {
- const key = host.credentials.get("resolver");
- console.error("resolve failed", key);
- throw Object.assign(new Error("key denied: " + key), {code:"playbackBlocked"});
-}
-`)
-	if _, err := p.SignIn(); err != nil {
-		t.Fatal("合成凭据保存失败")
-	}
-	_, err := p.ResolveCandidate(context.Background(), "one", "diagnostic-round", music.PlaybackCandidate{ID: "candidate", Platform: "wy", TrackID: "one", Quality: "flac"})
-	if !errors.Is(err, music.ErrPlaybackBlocked) {
-		t.Fatal("脱敏不能丢失全局封锁分类")
-	}
-	if strings.Contains(err.Error(), secret) || strings.Contains(logs.String(), secret) {
-		t.Fatal("已读取凭据泄漏到解析异常或宿主日志")
-	}
-	if !strings.Contains(music.Reason(err), "key denied") || !strings.Contains(logs.String(), "resolve failed") {
-		t.Fatal("脱敏不能丢弃全部安全诊断上下文")
-	}
-}
-
 // 登录凭据常以 JSON 保存；脚本拆出 Cookie 或 token 后，诊断仍不能泄漏字段原文。
 func TestCredentialsStructuredValuesStayPrivate(t *testing.T) {
 	previous := systemCredentials
@@ -303,7 +266,7 @@ export function signIn() {
  host.credentials.set("account", JSON.stringify({cookie:"sid=synthetic-structured-cookie", session:{token:"synthetic-structured-token"}}));
  return {};
 }
-export function resolveCandidate() {
+export function home() {
  const saved = JSON.parse(host.credentials.get("account"));
  console.error("account request failed", saved.cookie);
  throw Object.assign(new Error("account denied: " + saved.session.token), {code:"signIn"});
@@ -312,7 +275,7 @@ export function resolveCandidate() {
 	if _, err := p.SignIn(); err != nil {
 		t.Fatal("合成结构化凭据保存失败")
 	}
-	_, err := p.ResolveCandidate(context.Background(), "one", "diagnostic-round", music.PlaybackCandidate{ID: "candidate", Platform: "wy", TrackID: "one", Quality: "flac"})
+	_, err := p.Home()
 	if !errors.Is(err, music.ErrSignIn) {
 		t.Fatal("结构化凭据脱敏丢失登录错误分类")
 	}
@@ -344,7 +307,7 @@ export async function signIn() {
  console.error("login response received", cookie);
  return {id:cookie, name:"synthetic account"};
 }
-export function resolveCandidate() {
+export function home() {
  throw Object.assign(new Error("login rejected: " + saved), {code:"signIn"});
 }
 `)
@@ -352,7 +315,7 @@ export function resolveCandidate() {
 	if err != nil || account.ID != cookie {
 		t.Fatal("诊断保护改变了网页登录返回值")
 	}
-	_, err = p.ResolveCandidate(context.Background(), "one", "diagnostic-round", music.PlaybackCandidate{ID: "candidate", Platform: "wy", TrackID: "one", Quality: "flac"})
+	_, err = p.Home()
 	if !errors.Is(err, music.ErrSignIn) {
 		t.Fatal("网页登录诊断丢失登录错误分类")
 	}
@@ -408,31 +371,6 @@ export async function signIn() {
 				t.Fatal("Cookie 拆分脱敏丢失安全诊断上下文")
 			}
 		})
-	}
-}
-
-// 临时解析密钥不经过系统凭据库，也必须在进入脚本前纳入诊断保护。
-func TestCredentialsTemporaryResolverKeyDiagnostics(t *testing.T) {
-	const secret = "synthetic-temporary-key-never-log"
-	var logs bytes.Buffer
-	previousOutput := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previousOutput) })
-	p := load(t, plain, `
-export function aggregate({input}) {
- console.warn("temporary key rejected", input.value);
- throw Object.assign(new Error("cannot use temporary key: " + input.value), {code:"setup"});
-}
-`)
-	_, err := p.Aggregate("setResolverKey", map[string]any{"value": secret, "temporary": true})
-	if !errors.Is(err, music.ErrSetup) {
-		t.Fatal("临时密钥错误的设置分类丢失")
-	}
-	if strings.Contains(err.Error(), secret) || strings.Contains(logs.String(), secret) {
-		t.Fatal("临时解析密钥泄漏到脚本异常或宿主日志")
-	}
-	if !strings.Contains(music.Reason(err), "cannot use temporary key") || !strings.Contains(logs.String(), "temporary key rejected") {
-		t.Fatal("临时密钥脱敏丢失安全诊断上下文")
 	}
 }
 
