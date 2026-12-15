@@ -315,24 +315,32 @@ func (a *app) roamConfigView() {
 		}
 		// 每次刷新的首数：歌多时封面墙更满，不再是几首来回铺。
 		ui.Text(T("Songs per Refresh")).Style(s.FontSize(12), s.TextColor(p.muted))
-		ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-			for _, n := range roamBatchOptions {
-				n := n
-				a.sourceChip(fmt.Sprintf("roam-batch-%d", n), Tf("%d songs", n), a.settings.roamBatchOf() == n).OnClick(func() {
-					a.settings.RoamBatch = n
-					a.settings.save()
-				})
-			}
+		ui.Dynamic(func() {
+			a.pageRev.Get() // 选中哪一档要立刻换成选中样式
+			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+				for _, n := range roamBatchOptions {
+					n := n
+					a.sourceChip(fmt.Sprintf("roam-batch-%d", n), Tf("%d songs", n), a.settings.roamBatchOf() == n).OnClick(func() {
+						a.settings.RoamBatch = n
+						a.settings.save()
+						bump(a.pageRev)
+					})
+				}
+			})
 		})
 		// 内容少时不撑满：按来源数估一个高度，来源多时再在固定高度里滚动。
 		listHeight := float32(min(460, max(180, 40+len(a.roamSources())*150)))
 		ui.ScrollView().Key("roam-config-list").Style(s.Height(listHeight)).Children(func() {
-			for _, lib := range a.roamSources() {
-				a.roamSourceCard(lib)
-			}
-			if len(a.roamSources()) == 0 {
-				ui.Text(T("No source can roam yet")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
-			}
+			// 站点和频率存在普通 map 里，只有重建才换得出选中样式。
+			ui.Dynamic(func() {
+				a.pageRev.Get()
+				for _, lib := range a.roamSources() {
+					a.roamSourceCard(lib)
+				}
+				if len(a.roamSources()) == 0 {
+					ui.Text(T("No source can roam yet")).Style(s.FontSize(13), s.TextColor(p.muted), s.Padding(8, 10))
+				}
+			})
 		})
 	})
 
@@ -364,6 +372,7 @@ func (a *app) roamSourceCard(lib *library) {
 				delete(a.roam.picks, lib.id)
 				a.roam.closed[lib.id] = true
 				a.saveRoamConfig()
+				bump(a.pageRev)
 			})
 			for _, st := range lib.stations {
 				st := st
@@ -371,6 +380,7 @@ func (a *app) roamSourceCard(lib *library) {
 					a.roam.picks[lib.id] = st.ID
 					delete(a.roam.closed, lib.id)
 					a.saveRoamConfig()
+					bump(a.pageRev)
 				})
 			}
 		})
@@ -386,6 +396,7 @@ func (a *app) roamSourceCard(lib *library) {
 					a.sourceChip("roam-weight-"+lib.id+"-"+string(rune('0'+weight)), roamWeightLabel(weight), a.roam.weights[lib.id] == weight).OnClick(func() {
 						a.roam.weights[lib.id] = weight
 						a.saveRoamConfig()
+						bump(a.pageRev)
 					})
 				}
 			})

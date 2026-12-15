@@ -3,7 +3,10 @@ package app
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
 )
@@ -160,5 +163,40 @@ func TestRoamMixSkipsRepeats(t *testing.T) {
 	// 已经入队过的歌不会再给一次。
 	if again := a.roamMix([]*library{a.library}); len(again) != 0 {
 		t.Fatalf("mixed %d songs again, want none", len(again))
+	}
+}
+
+// 在来源弹层里点站点和频率要真的换上：配置写进设置，页面摘要随即跟着变。
+// 回归：只写完配置不重画的话，chip 还是旧的选中样式，看着像点不动。
+func TestRoamConfigChipsPickStation(t *testing.T) {
+	a := newTestApp()
+	a.route = route{page: pageRoam, src: "fake"}
+	a.library.account = &music.Account{ID: "1", Name: "Me"}
+	a.library.stations = []music.Station{{ID: "fm", Name: "Late Night"}, {ID: "heart", Name: "Dawn"}}
+	a.roam = roamState{
+		picks:   map[string]string{"fake": "fm"},
+		weights: map[string]int{"fake": 1},
+	}
+	ensureSignal(&a.roam.config).Set(true)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+
+	if err := tt.Click("Dawn"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if a.roam.picks["fake"] != "heart" || a.settings.RoamPicks["fake"] != "heart" {
+		t.Fatalf("picked %q and saved %q, want heart", a.roam.picks["fake"], a.settings.RoamPicks["fake"])
+	}
+
+	if err := tt.Click(roamWeightLabel(2)); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if a.roam.weights["fake"] != 2 || a.settings.RoamWeights["fake"] != 2 {
+		t.Fatalf("weight %d and saved %d, want 2", a.roam.weights["fake"], a.settings.RoamWeights["fake"])
+	}
+	if texts := strings.Join(tt.Texts(), "\n"); !strings.Contains(texts, "（"+roamWeightLabel(2)+"）") {
+		t.Fatalf("the page summary did not follow the pick: %q", texts)
 	}
 }
