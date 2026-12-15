@@ -131,6 +131,7 @@ func guardedPageJS(expr string) string {
 			Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
 			el.dispatchEvent(new Event('input', {bubbles:true}));
 		};
+		const editorKit = el => el.matches('.editor-kit-container[data-zone-container]');
 		const checkDescription = (selector, text) => {
 			if (!text) return true;
 			const el = field(selector);
@@ -139,6 +140,12 @@ func guardedPageJS(expr string) string {
 			if (!el.isContentEditable) return el.value.trim() === expected || 'description';
 			// innerText 保留段落边界，但会多算空行、合并空格。再用原始文本核对行内空格和署名。
 			const lines = s => s.trim().replace(/[ \u00a0]+/g, ' ').replace(/\n+/g, '\n');
+			if (editorKit(el)) {
+				// 抖音每行末尾有一个零宽换行标记。按实际行核对，保留空行和行内空格。
+				const rows = [...el.querySelectorAll(':scope > .ace-line')];
+				const raw = rows.map(row => row.textContent.replace(/\u200b$/, '')).join('\n');
+				return raw === expected && lines(el.innerText.replace(/\u200b/g, '')) === lines(expected) || 'description';
+			}
 			const body = s => s.trim().replace(/\u00a0/g, ' ').replace(/[\r\n]/g, '');
 			if (lines(el.innerText) !== lines(expected)) return 'description';
 			return body(el.textContent) === body(expected) || 'description';
@@ -182,6 +189,15 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 		const text = %s.replace(/\r\n?/g, '\n');
 		if (el.isContentEditable) {
 			el.focus();
+			if (editorKit(el)) {
+				// insertText 只在页面上暂时分行。先同步选区，再让编辑器自己接收整段纯文本。
+				if (document.activeElement !== el || !document.execCommand('selectAll')) return 'description-input';
+				document.dispatchEvent(new Event('selectionchange'));
+				const data = new DataTransfer();
+				data.setData('text/plain', text);
+				const paste = new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data});
+				return el.dispatchEvent(paste) ? 'description-input' : 'pasted';
+			}
 			window.getSelection().selectAllChildren(el);
 			if (!document.execCommand('insertText', false, text)) return 'description-input';
 			return checkDescription(selector, text);
@@ -197,6 +213,18 @@ func fillPostField(ctx context.Context, w *mygo.Window, selector, value string) 
 	})()`, jsString(selector), jsString(value), selector == bilibiliTitle))
 	v, err := w.Page().EvalContext(ctx, script)
 	if err != nil || v == true {
+		return err
+	}
+	if v == "pasted" {
+		// 编辑器异步重绘，等待时只读，不重复粘贴或覆盖后续改动。
+		check := fmt.Sprintf(`(() => {
+			const result = checkDescription(%s, %s);
+			return result === 'description' ? false : result;
+		})()`, jsString(selector), jsString(value))
+		err := waitJS(ctx, w, guardedPageJS(check), 3*time.Second)
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return FormDescription
+		}
 		return err
 	}
 	if err := pageProblem(v); err != nil {

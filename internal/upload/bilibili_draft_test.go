@@ -349,6 +349,73 @@ func TestDouyinFormRedraw(t *testing.T) {
 	}
 }
 
+// 抖音的 Editor Kit 会把普通 insertText 的多行合成一行。等编辑器重绘，再核对空行、署名和话题。
+func TestDouyinDescriptionRedraw(t *testing.T) {
+	if os.Getenv("MYGO_E2E") == "" {
+		t.Skip("set MYGO_E2E=1 to run the local WebView test")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
+	defer w.Destroy()
+	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live"><div>选择封面</div>
+<div id="desc" class="zone-container editor-kit-container editor" data-zone-container="*" contenteditable="true" style="white-space:pre-wrap"></div>
+<button onclick="window.clicks++">发布</button><script>
+	const editor = document.querySelector('#desc');
+	function render(value) {
+		editor.replaceChildren(...value.split('\n').map(text => {
+			const row = document.createElement('div'), end = document.createElement('span');
+			row.className = 'ace-line';
+			end.dataset.enter = 'true';
+			end.textContent = '\u200b';
+			row.append(text, end);
+			return row;
+		}));
+	}
+	render('旧标题');
+	// 选区和内容分别更新，直接插文本只会保存合并后的可见文字。
+	let selected = false;
+	document.addEventListener('selectionchange', () => { selected = !getSelection().isCollapsed; });
+	editor.oninput = () => setTimeout(() => render(editor.textContent), 0);
+	editor.onpaste = event => {
+		event.preventDefault();
+		const text = event.clipboardData.getData('text/plain') + (selected ? '' : '旧标题');
+		setTimeout(() => render(text), 0);
+	};
+	window.clicks = 0;
+</script>`, "")
+	if err := waitJS(ctx, w, `window.clicks === 0`, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	post := Post{Title: "Live", Description: "Artist  - Live\n\nCredits\nhttps://example.org/source", Tags: []string{"音乐", "音乐可视化"}}
+	text := douyinDescriptionText(post)
+	if err := fillPostField(ctx, w, douyinDescription, text); err != nil {
+		t.Fatal(err)
+	}
+	script := func(click bool) string { return localCreatorPage(douyinUploadURL, douyinButtonJS(post, click)) }
+	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
+		t.Fatalf("description after redraw: %v", err)
+	}
+	for _, missing := range []string{"\n", " ", "Credits", "/source", " #音乐可视化"} {
+		if _, err := w.Page().EvalContext(ctx, `render(`+jsString(strings.Replace(text, missing, "", 1))+`)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, FormDescription) {
+			t.Fatalf("lost %q: %v", missing, err)
+		}
+	}
+	if v, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || v != float64(0) {
+		t.Fatalf("clicked after a change: %v, %v", v, err)
+	}
+	// 编辑器没接收粘贴时不能回退到会丢换行的输入方式。
+	if _, err := w.Page().EvalContext(ctx, `editor.onpaste = null`); err != nil {
+		t.Fatal(err)
+	}
+	if err := fillPostField(ctx, w, douyinDescription, text); !errors.Is(err, FormDescriptionInput) {
+		t.Fatalf("unhandled paste: %v", err)
+	}
+}
+
 // 投稿前要区分无法唯一定位的简介框、拒绝输入和内容被改写，不能向两个编辑器试填。
 func TestBilibiliDescriptionEditor(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" {
