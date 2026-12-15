@@ -5,6 +5,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/upload"
 )
 
 // 导出前确认和导出后补投共用预览。重试只预选失败项，成功和未核对的目标不能再选。
@@ -80,7 +82,8 @@ func (a *app) uploadAskDialog() {
 					ui.Column().Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
 						for _, id := range ask.targets {
 							fields := posts[id]
-							if strings.TrimSpace(fields.title) == "" {
+							tooLong := id == "douyin" && upload.DouyinTitleLength(fields.title) > upload.DouyinTitleLimit
+							if tooLong || strings.TrimSpace(fields.title) == "" {
 								valid = false
 							}
 							ui.Column().Key(id).Style(s.Gap(5), s.Padding(12, 14), s.Radius(10), s.Background(p.sidebar)).Children(func() {
@@ -100,6 +103,9 @@ func (a *app) uploadAskDialog() {
 									ui.Text(T("Set a title in Video Publishing")).Style(s.FontSize(13), s.TextColor(p.accent))
 								} else {
 									ui.Text(fields.title).Style(s.FontSize(14), s.FontWeight(600), s.LineHeight(1.4))
+									if tooLong {
+										ui.Text(uploadProblem(upload.FormDouyinTitleLimit, "")).Style(s.FontSize(13), s.TextColor(p.accent))
+									}
 								}
 								if fields.description != "" {
 									ui.Text(fields.description).Style(s.FontSize(12.5), s.TextColor(p.muted), s.LineHeight(1.45))

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mygo-music/internal/music"
+	"mygo-music/internal/upload"
 )
 
 // 两个版本只共享歌曲和投稿记录。同一平台换画幅也不能绕过待核对状态。
@@ -394,6 +395,9 @@ func (a *app) confirmVideoWorkUpload(w *videoWork, p uploadPlatform) {
 		r := w.Results[p.id]
 		acc := a.uploadAccount(p.id)
 		if a.quitting || w.busy() || (r != nil && !r.retryable()) || acc.checking || acc.message != "" || !a.settings.UploadSignedIn[p.id] {
+			return false
+		}
+		if p.id == "douyin" && upload.DouyinTitleLength(fields.title) > upload.DouyinTitleLimit {
 			return false
 		}
 		if fields.title == "" || p.id == "bilibili" && len(fields.tags) == 0 {

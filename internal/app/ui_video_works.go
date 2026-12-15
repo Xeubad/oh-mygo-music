@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/upload"
 )
 
 func videoShape(portrait bool) string {
@@ -477,6 +479,13 @@ func (a *app) videoPublishPage() {
 				})
 			})
 		})
+		title := ui.NewSignal(post.Title)
+		description := ui.NewSignal(post.Description)
+		tags := ui.NewSignal(post.Tags)
+		save := func() {
+			post.Title, post.Description, post.Tags = title.Peek(), description.Peek(), tags.Peek()
+			a.saveVideoWorks()
+		}
 		ui.Column().Style(s.Width(panel), s.Padding(15), s.Radius(12), s.Background(p.sidebar), s.Gap(12)).Children(func() {
 			segmented(&index, func(i int) {
 				index = i
@@ -497,20 +506,30 @@ func (a *app) videoPublishPage() {
 				videoField(T("Video version"), func() {
 					segmented(&version, func(i int) { post.Portrait = i == 1; a.saveVideoWorks(); bump(choices) }, videoShape(false), videoShape(true))
 				})
-				for _, field := range []struct {
-					label     string
-					text      *string
-					multiline bool
-				}{{T("Title"), &post.Title, false}, {T("Description"), &post.Description, true}, {T("Tags"), &post.Tags, false}} {
-					ui.Text(field.label).Style(s.FontSize(13), s.FontWeight(550))
-					value := ui.NewSignal(*field.text)
-					save := func() { *field.text = value.Peek(); a.saveVideoWorks() }
-					if field.multiline {
-						ui.TextArea(value).Key(field.label).Label(field.label).Style(s.Height(74), s.FontSize(13)).OnChange(save)
-					} else {
-						ui.TextInput(value).Key(field.label).Label(field.label).Style(s.FontSize(13)).OnChange(save)
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinHeight(24)).Children(func() {
+					ui.Text(T("Title")).Style(s.FontSize(13), s.FontWeight(550), s.Grow(1))
+					if platform.id == "douyin" {
+						ui.Dynamic(func() {
+							n := upload.DouyinTitleLength(strings.TrimSpace(title.Get()))
+							color := p.muted
+							if n > upload.DouyinTitleLimit {
+								color = p.accent
+								if short := shortDouyinTitle(w.Track); short != "" {
+									ui.Button(T("Use short title")).Key("short-title").Style(s.FontSize(12), s.Padding(3, 8)).Tooltip(short).OnClick(func() {
+										title.Set(short)
+										save()
+									})
+								}
+							}
+							ui.Text(fmt.Sprintf("%d/%d", n, upload.DouyinTitleLimit)).Style(s.FontSize(12), s.TextColor(color))
+						})
 					}
-				}
+				})
+				ui.TextInput(title).Key("title").Label(T("Title")).Style(s.FontSize(13)).OnChange(save)
+				ui.Text(T("Description")).Style(s.FontSize(13), s.FontWeight(550))
+				ui.TextArea(description).Key("description").Label(T("Description")).Style(s.Height(74), s.FontSize(13)).OnChange(save)
+				ui.Text(T("Tags")).Style(s.FontSize(13), s.FontWeight(550))
+				ui.TextInput(tags).Key("tags").Label(T("Tags")).Style(s.FontSize(13)).OnChange(save)
 				cover := videoCoverLabel(w.Versions[version])
 				if platform.id == "douyin" {
 					cover = T("Selected by platform")
@@ -523,7 +542,18 @@ func (a *app) videoPublishPage() {
 				a.tasksRev.Get()
 				v := w.Versions[version]
 				r := w.Results[platform.id]
-				if r != nil {
+				tooLong := false
+				if platform.id == "douyin" {
+					current := strings.TrimSpace(title.Get())
+					tooLong = upload.DouyinTitleLength(current) > upload.DouyinTitleLimit
+					// 标题修正后不再用上次失败覆盖当前校验，任务卡仍保留历史结果。
+					if r != nil && r.State == uploadFailed && r.Title != current && (r.FormError == upload.FormTitle || r.FormError == upload.FormDouyinTitleLimit) {
+						r = nil
+					}
+				}
+				if tooLong && (r == nil || r.retryable()) {
+					ui.Text(uploadProblem(upload.FormDouyinTitleLimit, "")).Style(s.FontSize(13), s.TextColor(p.accent))
+				} else if r != nil {
 					ui.Text(videoResultLabel(r)).Style(s.FontSize(13), s.TextColor(p.accent))
 					if r.State == uploadUncertain {
 						ui.Button(T("Check submission")).Key("review").OnClick(func() { a.reviewVideoWorkUpload(w, platform) })
@@ -541,7 +571,7 @@ func (a *app) videoPublishPage() {
 				if !ready {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
-				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.text, p.bg).Key("confirm").Disabled(w.busy() || !ready).OnClick(func() {
+				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.text, p.bg).Key("confirm").Disabled(w.busy() || !ready || tooLong).OnClick(func() {
 					if strings.TrimSpace(post.Title) == "" {
 						a.toast = T("Enter a post title")
 						return

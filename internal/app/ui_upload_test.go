@@ -157,6 +157,55 @@ func TestUploadEditFailedPost(t *testing.T) {
 	}
 }
 
+// 旧稿标题超限时先留在预览页，主动采用短标题后只提交抖音原成片，保留简介和 B 站回执。
+func TestUploadShortenDouyinTitle(t *testing.T) {
+	a := newTestApp()
+	tr := stageVideoTestTrack()
+	tr.Name = "Northern Lights"
+	tr.Artists = []music.Artist{{Name: "River"}, {Name: "Summer Orchestra"}}
+	a.openStageVideoExport(tr)
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, true)
+	a.settings.UploadSignedIn = map[string]bool{"douyin": true}
+	post := w.Posts["douyin"]
+	full := stageVideoUploadTitle(tr)
+	post.Title, post.Description, post.Tags = full, full+"\n\nCredits", "Music,Live"
+	w.Results["bilibili"] = &uploadResult{State: uploadConfirmed}
+	w.Results["douyin"] = &uploadResult{State: uploadFailed, Title: full, FormError: upload.FormTitle, problem: upload.FormTitle}
+	a.openVideoPublish(w)
+	ch := posts(a)
+	var calls []uploadAttempt
+	fakeUpload(t, func(ctx context.Context, attempt uploadAttempt, _ upload.Progress) error {
+		calls = append(calls, attempt)
+		return nil
+	})
+	tt := ui.NewTester(a.view, 880, 580)
+	settled(tt)
+	review := T("Review Post") + " · " + T(platformName("douyin"))
+	button, ok := tt.Find(review)
+	if !ok {
+		t.Fatal("missing post review")
+	}
+	tt.ClickAt(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
+	settled(tt)
+	if a.uploadAsk != nil || len(a.uploadQueue) != 0 || post.Title != full {
+		t.Fatal("accepted or rewrote an overlong draft")
+	}
+	for _, label := range []string{T("Use short title"), review, T("I checked the account, video, cover and attribution"), T("Publish publicly")} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+	}
+	until(t, ch, func() bool { return len(a.uploadQueue) == 0 })
+	if len(calls) != 1 || calls[0].platform != "douyin" || calls[0].video != w.Versions[1].Output || w.Results["bilibili"].State != uploadConfirmed {
+		t.Fatal("retried the wrong platform or video")
+	}
+	if f := calls[0].fields; f.title != "River - Northern Lights" || f.description != full+"\n\nCredits" || !slices.Equal(f.tags, []string{"Music", "Live"}) {
+		t.Fatalf("unexpected post: %+v", f)
+	}
+}
+
 // 用实际弹窗和任务中心检查多平台、长简介和小窗口下的排版，不访问创作中心。
 func TestUploadPipelineFrames(t *testing.T) {
 	dir := framesDir(t)
