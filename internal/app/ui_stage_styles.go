@@ -124,12 +124,18 @@ func stageStyleID(id string) string {
 	return id
 }
 
-func (a *app) stageStyleButton() {
+func (a *app) stageStyleButton(narrow bool) {
 	hot := ui.NewSignal(false)
-	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-style").Style(style.Padding(0, 6), style.Shrink(1), style.MinWidth(84), style.Justify(style.Center), style.Gap(3), style.Align(style.Center)).
+	b := a.npStageGlassControl(ui.ButtonBase().Key("stage-style").Style(style.Padding(0, 6), style.Shrink(1), style.Justify(style.Center), style.Gap(3), style.Align(style.Center)).
 		FocusRing(false).Label(T("Stage Style")).Tooltip(T("Stage Style"))).OnHover(hot.Set)
 	fg := ui.AnimateColorTo(func() style.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	b.Children(func() {
+		if narrow {
+			b.Style(style.MinWidth(32))
+			ui.Icon(iconWaveform).Style(style.Width(16), style.Height(16), style.TextColor(fg.Get))
+			return
+		}
+		b.Style(style.MinWidth(84))
 		ui.Text(func() string {
 			a.stageTrialRev.Get()
 			return T(stageStyleChoice(a.stageStyleFor(a.pl.Current())).label)

@@ -122,12 +122,18 @@ func (a *app) stageExportButton() {
 	})
 }
 
-func (a *app) stageLanguageButton() {
+func (a *app) stageLanguageButton(narrow bool) {
 	hot := ui.NewSignal(false)
-	button := a.npStageGlassControl(ui.ButtonBase().Key("stage-language").Style(s.Padding(0, 6), s.Shrink(1), s.MinWidth(64), s.Justify(s.Center), s.Gap(3), s.Align(s.Center)).
+	button := a.npStageGlassControl(ui.ButtonBase().Key("stage-language").Style(s.Padding(0, 6), s.Shrink(1), s.Justify(s.Center), s.Gap(3), s.Align(s.Center)).
 		FocusRing(false).Label(T("Stage Language")).Tooltip(T("Stage Language"))).OnHover(hot.Set)
 	foreground := ui.AnimateColorTo(func() s.Color { return a.npStageControlText(hot) }, ui.Animation{Duration: 120 * time.Millisecond})
 	button.Children(func() {
+		if narrow {
+			button.Style(s.MinWidth(32))
+			ui.Icon(iconGlobe).Style(s.Width(16), s.Height(16), s.TextColor(foreground.Get))
+			return
+		}
+		button.Style(s.MinWidth(64))
 		ui.Text(func() string {
 			a.stageTrialRev.Get()
 			return stageVideoLanguageLabel(a.stageLookFor(a.pl.Current()).Language)

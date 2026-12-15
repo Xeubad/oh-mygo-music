@@ -608,7 +608,11 @@ func shellGlass(dark bool, lightAlpha, darkAlpha float32) (res struct{ tint, bor
 // 顶栏在滚动区之上独占一行，窗口按钮保留自己的可点击区域。
 func (a *app) pageTop() {
 	p, c := a.pal, ui.Current()
-	top, _ := a.insets()
+	// macOS 窗口按钮会随全屏状态变化，顶栏高度交给样式跟踪。
+	top := func() float32 {
+		height, _ := a.insets()
+		return height
+	}
 	right := func() float32 { return max(20, c.TitleBar().Get().Right+8) }
 	ui.Row().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top), s.Padding(0, 0, 0, 18), s.PaddingEnd(right), s.Gap(4), s.Align(s.Center), s.Background(p.bg)).DragWindow().Children(func() {
 		ui.DynamicOn(a.pageRev.Get, func(int) {

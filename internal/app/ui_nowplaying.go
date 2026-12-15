@@ -828,8 +828,8 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 			ui.Spacer()
 			switch pane {
 			case paneStage:
-				a.stageStyleButton()
-				a.stageLanguageButton()
+				a.stageStyleButton(narrow)
+				a.stageLanguageButton(narrow)
 				a.stageExportButton()
 				a.lyricTimingButton(tr, narrow)
 			case paneMV:
