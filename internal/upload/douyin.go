@@ -69,12 +69,6 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	if err := post.Progress.advance(ctx, Editing); err != nil {
 		return err
 	}
-	// 上传完会弹「视频预览功能」气泡，不关掉会挡住后面的点击。
-	_, _ = w.Page().EvalContext(ctx, `(() => {
-		const tip = [...document.querySelectorAll('button')].find(b => (b.innerText || '').trim() === '我知道了');
-		if (tip) tip.click();
-		return true;
-	})()`)
 
 	if post.Title != "" {
 		if err := fillPostField(ctx, w, douyinTitle, post.Title); err != nil {
@@ -92,6 +86,14 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	if err := waitJS(ctx, w, douyinButtonJS(post, false), 10*time.Minute); err != nil {
 		return fmt.Errorf("upload: douyin publish button: %w", err)
 	}
+	// 预览提示在上传后才出现，只关闭这条提示，之后还要重新核对表单。
+	_, _ = w.Page().EvalContext(ctx, guardedPageJS(`(() => {
+		if (location.origin !== 'https://creator.douyin.com') return false;
+		const tips = [...document.querySelectorAll('button')].filter(b => visible(b) && b.innerText.trim() === '我知道了' &&
+			b.parentElement?.parentElement?.innerText.includes('视频预览功能'));
+		if (tips.length === 1) tips[0].click();
+		return true;
+	})()`))
 	since := time.Now()
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, douyinButtonJS(post, true))
@@ -118,10 +120,13 @@ func douyinDescriptionText(post Post) string {
 func douyinButtonJS(post Post, click bool) string {
 	return guardedPageJS(fmt.Sprintf(`(() => {
 		if (location.origin !== 'https://creator.douyin.com') return false;
-		// 标题框和发布按钮会比视频解析器先挂载，此时点击可能被页面忽略。
-		const body = document.body.innerText;
-		if (!/选择封面|重新上传|更换视频/.test(body) || body.includes('文件解析中')) return false;
-		const buttons = [...document.querySelectorAll('button')].filter(b => visible(b) && b.innerText.trim() === '发布');
+		const shown = selector => [...document.querySelectorAll(selector)].filter(visible);
+		if (shown('[class*="progress-sub"]').some(el => el.innerText.includes('上传失败'))) return 'rejected';
+		// 「选择封面」在传输前就有。预览区拿到视频 ID 后才显示重新上传或更换视频。
+		if (shown('[class*="uploading-container"], [class^="encoding-"]').length) return false;
+		const actions = shown('[class*="preview-button"], [class*="source-change-text"]');
+		if (!actions.some(el => /^(重新上传|更换视频)$/.test(el.innerText.trim()))) return false;
+		const buttons = shown('button').filter(b => b.innerText.trim() === '发布');
 		if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
 		const title = field(%s), expected = %s;
 		if (!title || (expected && title.value !== expected)) return 'title';

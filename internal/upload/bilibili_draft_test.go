@@ -307,7 +307,7 @@ func TestSubmissionReceipt(t *testing.T) {
 	}
 }
 
-// 抖音重绘时可能把描述重置为标题，点击前要确保署名和话题仍在。
+// 回归：选择封面在视频传完前就出现，预览就绪后还得防止页面重绘把描述重置为标题。
 func TestDouyinFormRedraw(t *testing.T) {
 	if os.Getenv("MYGO_E2E") == "" {
 		t.Skip("set MYGO_E2E=1 to run the local WebView test")
@@ -317,14 +317,15 @@ func TestDouyinFormRedraw(t *testing.T) {
 	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
 	defer w.Destroy()
 	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live">
-<div id="stage">文件解析中，请稍等...</div>
+<div>选择封面</div><div id="stage"><div class="uploading-container-demo">文件解析中，请稍等...</div></div>
+<div hidden class="preview-button-demo">重新上传</div>
 <div hidden><div class="zone-container editor-kit-container editor" contenteditable="true"></div></div>
 <div id="desc" class="zone-container editor-kit-container editor" contenteditable="true"></div>
 <button onclick="window.clicks++">发布</button><script>window.clicks = 0;</script>`, "")
 	if err := waitJS(ctx, w, `window.clicks === 0`, 25*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	post := Post{Title: "Live", Description: "Artist\nCredits", Tags: []string{"Music"}}
+	post := Post{Title: "Live", Description: "Artist\n重新上传", Tags: []string{"Music"}}
 	script := func(click bool) string { return localCreatorPage(douyinUploadURL, douyinButtonJS(post, click)) }
 	if err := fillPostField(ctx, w, douyinDescription, douyinDescriptionText(post)); err != nil {
 		t.Fatal(err)
@@ -332,9 +333,30 @@ func TestDouyinFormRedraw(t *testing.T) {
 	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) {
 		t.Fatalf("published before the editor was ready: %v", err)
 	}
-	if _, err := w.Page().EvalContext(ctx, `document.querySelector('#stage').innerText = '选择封面'`); err != nil {
-		t.Fatal(err)
+	setStage := func(html string) {
+		t.Helper()
+		if _, err := w.Page().EvalContext(ctx, `document.querySelector('#stage').innerHTML = `+jsString(html)); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// 重绘时旧的预览操作可能还在，传输或处理中都不能提前放行。
+	const preview = `<div class="preview-button-demo"><button>重新上传</button></div>`
+	for _, stage := range []string{
+		`<div class="uploading-container-demo">已上传：1MB/168MB</div>`,
+		`<div class="uploading-container-demo">取消上传</div>` + preview,
+		`<div class="encoding-demo">处理中</div>` + preview,
+		``, // 只剩选择封面、隐藏的按钮和简介里的同名文字。
+	} {
+		setStage(stage)
+		if ready, err := w.Page().EvalContext(ctx, script(false)); err != nil || ready != false {
+			t.Fatalf("ready before video preview: %v, %v (%s)", ready, err, stage)
+		}
+	}
+	setStage(`<div class="progress-sub-demo">上传失败，重新上传</div>`)
+	if err := clickSubmit(ctx, w, script(true)); !errors.Is(err, ErrNotClicked) || !errors.Is(err, ErrRejected) {
+		t.Fatalf("failed transfer: %v", err)
+	}
+	setStage(preview)
 	if err := waitJS(ctx, w, script(false), 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -347,6 +369,16 @@ func TestDouyinFormRedraw(t *testing.T) {
 	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(0) {
 		t.Fatalf("published after a redraw: %v, %v", n, err)
 	}
+	if err := fillPostField(ctx, w, douyinDescription, douyinDescriptionText(post)); err != nil {
+		t.Fatal(err)
+	}
+	setStage(`<span class="source-change-text-demo">更换视频</span>`)
+	if err := clickSubmit(ctx, w, script(true)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Page().EvalContext(ctx, `window.clicks`); err != nil || n != float64(1) {
+		t.Fatalf("wanted one click with video and description ready: %v, %v", n, err)
+	}
 }
 
 // 抖音的 Editor Kit 会把普通 insertText 的多行合成一行。等编辑器重绘，再核对空行、署名和话题。
@@ -358,7 +390,7 @@ func TestDouyinDescriptionRedraw(t *testing.T) {
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{Hidden: true, Width: 640, Height: 480, Page: mygo.PageOptions{Untrusted: true}})
 	defer w.Destroy()
-	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live"><div>选择封面</div>
+	w.Page().LoadHTML(`<input placeholder="填写作品标题" value="Live"><div class="preview-button-demo">重新上传</div>
 <div id="desc" class="zone-container editor-kit-container editor" data-zone-container="*" contenteditable="true" style="white-space:pre-wrap"></div>
 <button onclick="window.clicks++">发布</button><script>
 	const editor = document.querySelector('#desc');
