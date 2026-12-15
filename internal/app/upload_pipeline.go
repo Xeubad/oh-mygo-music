@@ -27,6 +27,7 @@ type uploadResult struct {
 	started      time.Time
 	elapsed      time.Duration
 	problem      error // 运行时据此提供对应操作，不把页面错误写入恢复记录。
+	handled      bool // 已把用户送到创作者中心处理，界面不再重复催同一件事。
 }
 
 const (

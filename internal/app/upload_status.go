@@ -80,3 +80,11 @@ func uploadProblem(err error, step upload.Step) string {
 		return Tf("Failed · %s", uploadStepText(step))
 	}
 }
+
+// 用户已经去过创作者中心后，同一句催办会让人以为处理没生效。
+func uploadResultText(r *uploadResult) string {
+	if r.handled && errors.Is(r.problem, upload.ErrPendingVideos) {
+		return T("Local pending videos · retry when done")
+	}
+	return uploadProblem(r.problem, r.Step)
+}

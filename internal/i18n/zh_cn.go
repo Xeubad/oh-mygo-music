@@ -509,6 +509,7 @@ var zhCN = map[string]string{
 	"Checking account…":                                                           "正在检查账号…",
 	"Sign in and retry":                                                           "请登录后重试",
 	"Resolve pending videos in Creator Center":                                    "请先处理未提交的视频",
+	"Local pending videos · retry when done":                                      "本地未提交的视频 · 处理完可直接重试",
 	"Verify your account in Creator Center":                                       "需在创作中心完成验证",
 	"Platform rejected the upload":                                                "平台未接受本次上传",
 	"Upload window closed":                                                        "投稿窗口已关闭",
