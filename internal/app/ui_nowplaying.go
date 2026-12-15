@@ -232,7 +232,7 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 			}
 			return mygostyle.Transform{}
 		}),
-	).PassThrough(func() bool {
+	).IgnoreInput(func() bool {
 		return !npOpen.Get()
 	})
 
@@ -361,14 +361,13 @@ func (a *app) nowPlayingLayer(npOpen *ui.Memo[bool]) {
 	})
 }
 
-// npFromRect is the player bar's cover, in a window w by h, that Now
-// Playing grows out of: where the bar last showed it, or where the bar
-// would, before it has.
+// npFromRect follows the bar across resizes, including keyboard opens.
 func (a *app) npFromRect(w, h float32) ui.Rect {
-	if a.npFrom.W > 0 {
-		return a.npFrom
+	b := a.barCover.LayoutBounds()
+	if b.W > 0 && b.H > 0 && b.X >= 0 && b.X+b.W <= w && b.Y >= h-playerBarHeight && b.Y+b.H <= h {
+		return b
 	}
-	// 尚未点过小封面时也要落在底栏中线。
+	// 底栏隐藏或尚未布局时，按当前窗口估算，不沿用上次点击的位置。
 	return ui.Rect{X: 20, Y: h - (playerBarHeight+48)/2, W: 48, H: 48}
 }
 
