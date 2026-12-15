@@ -332,10 +332,15 @@ func TestPlaybackFailureRecoveryActionsAndInvalidation(t *testing.T) {
 			// 切歌后旧错误与旧重试代次必须失效。
 			staleAttempt := a.pl.Feedback().Attempt
 			a.pl.Next()
-			tt.Frame()
+			// 一帧不能保证后台已请求下一首。等新错误返回，避免加载状态掩盖失效重试。
+			until(t, ch, func() bool { return a.pl.Err() != "" })
+			nextAttempt := a.pl.Feedback().Attempt
+			if nextAttempt == staleAttempt || a.pl.Current().ID != second.ID {
+				t.Fatal("next did not start a new attempt for the second song")
+			}
 			a.pl.RetryCurrent(staleAttempt)
-			if got := requests.Load(); got != 2 {
-				t.Fatalf("expected 2 requests (first + next), got %d after stale retry", got)
+			if got := requests.Load(); got != 2 || a.pl.Feedback().Attempt != nextAttempt {
+				t.Fatalf("stale retry changed the second attempt: %d requests, attempt %d, want 2 and %d", got, a.pl.Feedback().Attempt, nextAttempt)
 			}
 		})
 	}
