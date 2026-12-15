@@ -53,7 +53,7 @@ func (a *app) webSignIn(o plugin.WebSignIn) (string, error) {
 		MinWidth:  360,
 		MinHeight: 480,
 		Parent:    over,
-		Page:      mygo.PageOptions{Session: session, UserAgent: o.UserAgent},
+		Page:      mygo.PageOptions{Session: session, BackgroundThrottling: webViewThrottling(), UserAgent: o.UserAgent},
 	})
 	closed := make(chan struct{})
 	win.OnClosed(func() { close(closed) })

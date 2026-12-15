@@ -136,7 +136,7 @@ func (a *app) openUploadSignIn(p uploadPlatform) {
 	defer bump(a.settingsRev)
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:  Tf("Sign in to %s", T(p.name)),
-		Page:   mygo.PageOptions{Untrusted: true},
+		Page:   mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling()},
 		URL:    p.loginURL,
 		Width:  480,
 		Height: 680,
@@ -162,7 +162,10 @@ func (a *app) openUploadSettings() {
 
 // 和投稿窗口共用账号，避免系统浏览器打开另一个账号导致用户核对错稿件。
 func (a *app) openCreatorPage(p uploadPlatform, url string) {
-	if mygo.NewWindow(mygo.WindowOptions{Title: Tf("%s Creator Center", T(p.name)), URL: url, Width: 1180, Height: 900, Page: mygo.PageOptions{Untrusted: true}}) == nil {
+	if mygo.NewWindow(mygo.WindowOptions{
+		Title: Tf("%s Creator Center", T(p.name)), URL: url, Width: 1180, Height: 900,
+		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling()},
+	}) == nil {
 		a.toast = T("Could not open Creator Center")
 	}
 }

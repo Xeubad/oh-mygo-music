@@ -273,6 +273,15 @@ func vibrancyForPlatform() mygo.Vibrancy {
 	return mygo.VibrancySidebar
 }
 
+// Windows 的原生主窗口不启动 WebView2。首个网页决定整个进程的限速策略，
+// 预览、登录等入口先打开时，也要让后续隐藏的投稿页能持续上传。
+func webViewThrottling() mygo.BackgroundThrottling {
+	if runtime.GOOS == "windows" {
+		return mygo.ThrottlingOff
+	}
+	return mygo.ThrottlingOn
+}
+
 type pageKind int
 
 const (
@@ -883,11 +892,7 @@ func Run() error {
 			// macOS 保留侧栏玻璃。
 			Vibrancy:        vibrancyForPlatform(),
 			BackgroundColor: "light-dark(#ffffff, #141416)",
-			// 投稿要在隐藏窗口里把视频传完，而网页被判定为看不见时上传会停住。
-			// WebView2 的「关掉后台节流」参数在创建内核时定死，只有第一个页面能设，
-			// 所以放在主窗口上；代价是窗口最小化后也照常渲染。
-			Page:    mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
-			Content: ui.View(a.safeView),
+			Content:         ui.View(a.safeView),
 		})
 		a.pl.StartSystemMedia()
 		a.setMenu()

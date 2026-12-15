@@ -155,7 +155,7 @@ func (a *app) startStageVideo(tr music.Track, outputPath string, options stageVi
 		Title:          "mygo stage video",
 		// 与主舞台共用 WebView 存储：模组参数、上传的背景图、立绘和表情都在
 		// 那里；导出页只读，不打开设置面板。
-		Page: mygo.PageOptions{Untrusted: true, Session: mygo.NewSession("folia-stage")},
+		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling(), Session: mygo.NewSession("folia-stage")},
 	})
 	if win == nil {
 		return nil, errors.New("could not create the stage window")

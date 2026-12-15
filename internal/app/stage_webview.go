@@ -355,7 +355,7 @@ func (a *app) newStageView() (*mygo.WebView, error) {
 	}
 	return a.win.NewWebView(mygo.WebViewOptions{
 		URL: "about:blank", BackgroundColor: "#10141d",
-		Page: mygo.PageOptions{Untrusted: true, Session: a.stageWeb.session},
+		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling(), Session: a.stageWeb.session},
 	})
 }
 
