@@ -84,7 +84,7 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 		ui.Text(T(p.name)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pal.text), s.Shrink(0))
 		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(color), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Tooltip(label)
 		switch {
-		case r.State == uploadUncertain && u.task.state != backgroundTaskRunning:
+		case r.canReview() && u.task.state != backgroundTaskRunning && (u.work == nil || u.work.Results[p.id] == r):
 			ui.Button(T("Review")).Key("review-"+p.id).Style(s.FontSize(12), s.Padding(3, 9)).Label(Tf("Review %s submission", T(p.name))).OnClick(func() {
 				a.uploadAsk = &uploadAsk{track: u.track, upload: u, review: &p}
 				bump(a.exportRev)
@@ -123,12 +123,12 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 // 结果未知时必须先由用户核对。即使确认平台没有收到，也只解锁重试，不在这里投稿。
 func (a *app) resolveUpload(u *videoUpload, id string, found bool) {
 	task, r := u.task, u.results[id]
-	if task.removed || task.state == backgroundTaskRunning || r == nil || r.State != uploadUncertain || u.work != nil && u.work.Results[id] != r {
+	if task.removed || task.state == backgroundTaskRunning || r == nil || !r.canReview() || u.work != nil && u.work.Results[id] != r {
 		return
 	}
 	r.Step = ""
 	if found {
-		r.State = uploadConfirmed
+		r.State, r.problem = uploadConfirmed, nil
 	} else {
 		r.State, r.problem = uploadFailed, errUploadNotSubmitted
 	}

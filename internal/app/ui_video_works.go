@@ -145,13 +145,17 @@ func (a *app) videoWorksPage() {
 							}
 						})
 						pillButton(nil, T("Continue Editing"), s.Transparent, p.muted).Style(s.Padding(0, 6)).Key("edit").OnClick(func() { a.editVideoWork(w, false) })
+						target, review := w.publishTarget()
 						label := T("Post Preview")
-						for _, r := range w.Results {
-							if r.State == uploadUncertain {
-								label = T("Check submission")
-							}
+						if review {
+							label = T("Check submission")
 						}
-						pillButton(nil, label, s.Transparent, p.text).Style(s.Padding(0, 6)).Key("publish").OnClick(func() { a.openVideoPublish(w) })
+						pillButton(nil, label, s.Transparent, p.text).Style(s.Padding(0, 6)).Key("publish").OnClick(func() {
+							a.openVideoPost(w, target.id)
+							if review {
+								a.reviewVideoWorkUpload(w, target)
+							}
+						})
 					})
 					if open == w.ID {
 						for i, v := range w.Versions {
@@ -492,7 +496,11 @@ func (a *app) videoPublishPage() {
 				a.route.query = uploadPlatforms[i].id
 				bump(choices)
 			}, T(uploadPlatforms[0].name), T(uploadPlatforms[1].name)).Style(s.AlignSelf(s.Start))
-			ui.ScrollView().Key(platform.id).Style(s.Grow(1), s.MinHeight(0), s.Gap(10), s.Padding(0, 10, 4, 0)).Children(func() {
+			gap := float32(10)
+			if height < 440 {
+				gap = 6 // 矮窗也给固定核对区上方留出完整的一行简介。
+			}
+			ui.ScrollView().Key(platform.id).Style(s.Grow(1), s.MinHeight(0), s.Gap(gap), s.Padding(0, 10, 4, 0)).Children(func() {
 				ui.DynamicOn(a.settingsRev.Get, func(int) {
 					acc := a.uploadAccount(platform.id)
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -551,16 +559,21 @@ func (a *app) videoPublishPage() {
 						r = nil
 					}
 				}
-				if tooLong && (r == nil || r.retryable()) {
-					ui.Text(uploadProblem(upload.FormDouyinTitleLimit, "")).Style(s.FontSize(13), s.TextColor(p.accent))
-				} else if r != nil {
+				label, bg, fg := T("Review Post"), p.text, p.bg
+				if r != nil && r.canReview() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(videoResultLabel(r)).Style(s.FontSize(13), s.TextColor(p.accent), s.Grow(1))
+						pillButton(nil, T("Check submission"), p.text, p.bg).Key("review").Style(s.Shrink(0)).OnClick(func() { a.reviewVideoWorkUpload(w, platform) })
+					})
+					label, bg, fg = T("Retry upload"), p.bg, p.text
+				} else if r != nil && (!tooLong || !r.retryable()) {
 					ui.Text(videoResultLabel(r)).Style(s.FontSize(13), s.TextColor(p.accent))
-					if r.State == uploadUncertain {
-						ui.Button(T("Check submission")).Key("review").OnClick(func() { a.reviewVideoWorkUpload(w, platform) })
-					}
-					if !r.retryable() {
-						return
-					}
+				}
+				if r != nil && !r.retryable() {
+					return
+				}
+				if tooLong {
+					ui.Text(uploadProblem(upload.FormDouyinTitleLimit, "")).Style(s.FontSize(13), s.TextColor(p.accent))
 				}
 				if v.State != videoReady {
 					ui.Button(Tf("Export %s", videoShape(portrait))).Key("edit").Disabled(w.busy()).OnClick(func() { a.editVideoWork(w, portrait) })
@@ -571,7 +584,7 @@ func (a *app) videoPublishPage() {
 				if !ready {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
-				pillButton(nil, T("Review Post")+" · "+T(platform.name), p.text, p.bg).Key("confirm").Disabled(w.busy() || !ready || tooLong).OnClick(func() {
+				pillButton(nil, label+" · "+T(platform.name), bg, fg).Key("confirm").Disabled(w.busy() || !ready || tooLong).OnClick(func() {
 					if strings.TrimSpace(post.Title) == "" {
 						a.toast = T("Enter a post title")
 						return

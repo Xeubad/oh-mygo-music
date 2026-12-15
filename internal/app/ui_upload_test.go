@@ -124,6 +124,49 @@ func TestUploadReviewDoesNotSubmit(t *testing.T) {
 	}
 }
 
+// 旧版确认未提交后只保存失败状态和标题，后来找到稿件也应能补记回执，不能再次上传。
+func TestUploadReviewAfterMissingPost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "works.json")
+	a := newTestApp()
+	a.restoreVideoWorks(path)
+	a.openStageVideoExport(stageVideoTestTrack())
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, true)
+	w.Results["bilibili"] = &uploadResult{State: uploadConfirmed}
+	w.Results["douyin"] = &uploadResult{State: uploadFailed, Title: "Live"}
+	if !a.saveVideoWorks() {
+		t.Fatal("could not save the previous review")
+	}
+
+	b := newTestApp()
+	b.restoreVideoWorks(path)
+	b.settings.UploadSignedIn = map[string]bool{"douyin": true}
+	w = b.videoWorks[0]
+	b.open(route{page: pageVideoWorks})
+	tt := ui.NewTester(b.view, 880, 580)
+	settled(tt)
+	for _, action := range []string{"Check submission", "Confirmed not submitted", "Check submission", "I found the post"} {
+		if err := tt.Click(T(action)); err != nil {
+			t.Fatal(err)
+		}
+		settled(tt)
+		if len(b.uploadQueue) != 0 || w.Results["bilibili"].State != uploadConfirmed {
+			t.Fatal("review started an upload or changed another platform")
+		}
+	}
+	if b.uploadAsk != nil || w.Results["douyin"].State != uploadConfirmed || len(b.backgroundTasks) != 1 || b.backgroundTasks[0].upload.canUpload() {
+		t.Fatal("the matched post can still be retried")
+	}
+	c := newTestApp()
+	c.restoreVideoWorks(path)
+	c.settings.UploadSignedIn = b.settings.UploadSignedIn
+	w = c.videoWorks[0]
+	c.confirmVideoWorkUpload(w, uploadPlatforms[1])
+	if c.uploadAsk != nil || w.Results["douyin"].State != uploadConfirmed || w.Results["bilibili"].State != uploadConfirmed {
+		t.Fatal("restart lost a submission or allowed a duplicate")
+	}
+}
+
 // 从任务卡编辑投稿应打开原作品的失败平台，其他平台的核对状态和全局投稿模板保持不变。
 func TestUploadEditFailedPost(t *testing.T) {
 	a := newTestApp()

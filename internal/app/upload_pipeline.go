@@ -42,6 +42,17 @@ func (r *uploadResult) retryable() bool {
 	return r.State == uploadFailed || r.State == uploadCanceled
 }
 
+// 旧版人工确认未提交后只留下失败状态和原题，重开时会被标为中断。允许再次核对，不能据此自动认定收稿。
+func (r *uploadResult) canReview() bool {
+	if r.State == uploadUncertain {
+		return true
+	}
+	if r.State != uploadFailed || r.Step != "" || r.Title == "" || r.FormError != "" {
+		return false
+	}
+	return errors.Is(r.problem, errUploadNotSubmitted) || errors.Is(r.problem, errUploadInterrupted)
+}
+
 // 任务卡拥有导出文件和平台结果。窗口、定时器和录制用的大块数据不跟随卡片。
 type videoUpload struct {
 	work           *videoWork

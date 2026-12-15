@@ -338,23 +338,28 @@ func (v *videoWorkVersion) fileReady() bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() == v.Size && info.ModTime().UnixNano() == v.Modified
 }
 
-func (a *app) openVideoPublish(w *videoWork) {
-	// 从作品列表进入时先核对可能已提交的稿件，其次优先显示失败的平台。
-	platform := ""
+// 从作品列表进入时先核对可能已提交的稿件，其次显示可以补记结果的旧稿，最后才是普通失败。
+func (w *videoWork) publishTarget() (target uploadPlatform, review bool) {
 	for _, p := range uploadPlatforms {
 		r := w.Results[p.id]
 		if r == nil {
 			continue
 		}
 		if r.State == uploadUncertain {
-			platform = p.id
-			break
+			return p, true
 		}
-		if platform == "" && r.State == uploadFailed {
-			platform = p.id
+		if r.canReview() && !review {
+			target, review = p, true
+		} else if r.State == uploadFailed && target.id == "" {
+			target = p
 		}
 	}
-	a.openVideoPost(w, platform)
+	return target, review
+}
+
+func (a *app) openVideoPublish(w *videoWork) {
+	target, _ := w.publishTarget()
+	a.openVideoPost(w, target.id)
 }
 
 func (a *app) openVideoPost(w *videoWork, platform string) {
@@ -441,7 +446,7 @@ func (a *app) confirmVideoWorkUpload(w *videoWork, p uploadPlatform) {
 
 func (a *app) reviewVideoWorkUpload(w *videoWork, p uploadPlatform) {
 	r := w.Results[p.id]
-	if a.uploadAsk != nil || r == nil || r.State != uploadUncertain {
+	if a.uploadAsk != nil || r == nil || !r.canReview() {
 		return
 	}
 	var u *videoUpload
