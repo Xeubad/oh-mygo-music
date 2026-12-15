@@ -333,6 +333,7 @@ var zhCN = map[string]string{
 	"Local Stats":                                "本地统计",
 	"Loading listening stats":                    "正在加载听歌统计",
 	"Platform stats and local listening history": "平台统计与本机听歌记录",
+	"More platforms appear once their plugins are up to date": "更多平台会在对应插件更新后出现",
 	"Weekly daily average":                       "本周日均收听",
 
 	"%d play":             "%d 次播放",

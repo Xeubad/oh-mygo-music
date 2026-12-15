@@ -424,3 +424,27 @@ func TestPlayStatsPageFrame(t *testing.T) {
 	tt.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + 4})
 	saveFrame(t, dir, "listening-stats-trend-hover-dark.png", tt.Image())
 }
+
+// 有插件等更新时统计页底部给出更新入口，点了进插件页；没有就不占位。
+func TestPlayStatsPluginHintLeadsToPlugins(t *testing.T) {
+	a := withPlayStatsEvents(t)
+	// 真实页面总有当前音源，插件页也要它才不落到首页。
+	a.route = route{page: pagePlayStats, src: "fake"}
+	// 提示在页面最底部，窗口开高些，不用滚动就点得到。
+	tt := ui.NewTester(a.view, 1000, 2400)
+	settled(tt)
+	hint := T("More platforms appear once their plugins are up to date")
+	if _, ok := tt.Find(hint); ok {
+		t.Fatal("the hint showed with no plugin update waiting")
+	}
+
+	a.settings.PluginUpdates = map[string]string{"fake": "9.9.9"}
+	bump(a.installer.updateRev)
+	settled(tt)
+	if err := tt.Click(hint); err != nil {
+		t.Fatal(err)
+	}
+	if a.route.page != pagePlugins {
+		t.Fatalf("the hint opened %v, want the plugins page", a.route.page)
+	}
+}
