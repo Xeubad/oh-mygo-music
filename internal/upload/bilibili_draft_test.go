@@ -281,6 +281,9 @@ func TestSubmissionReceipt(t *testing.T) {
 	// 平台成功提示只是离开原页的信号，重新打开管理页后仍须匹配同一张卡片。
 	const bili = `<div class="article-card"><div class="meta-title"><a class="name">Live</a></div><div class="pubdate is-success"><span class="date">` + fresh + `</span></div></div>`
 	const douyin = `<article class="creator-work-card-abc"><button class="creator-work-card__title-def">Live</button><div class="creator-work-card__publish-ghi">2025年03月04日 18:02</div></article>`
+	// 抖音把标题、简介和话题合在一个按钮里，管理页会折叠原稿中的空白。
+	post := Post{Title: "Live", Description: "Artist  - Live\n\nCredits", Tags: []string{"Music", "现场"}}
+	combined := strings.Replace(douyin, ">Live<", ">Live Artist - Live Credits #Music #现场<", 1)
 	for _, tc := range []struct {
 		name, page, body string
 		ready, matched   bool
@@ -292,12 +295,19 @@ func TestSubmissionReceipt(t *testing.T) {
 		{"douyin stale list", DouyinManageURL, "<div>发布成功</div>" + strings.Replace(douyin, "18:02", "18:01", 1), true, false},
 		{"douyin background transfer", DouyinManageURL, "<div>发布成功</div><div>作品上传中</div>" + douyin, false, false},
 		{"douyin card", DouyinManageURL, douyin, true, true},
+		{"douyin full caption", DouyinManageURL, combined, true, true},
+		{"douyin other description", DouyinManageURL, strings.Replace(combined, "Credits", "Other", 1), false, false},
+		{"douyin missing topic", DouyinManageURL, strings.Replace(combined, " #现场", "", 1), false, false},
+		{"douyin longer title", DouyinManageURL, strings.Replace(combined, ">Live ", ">Live Mix ", 1), false, false},
+		{"douyin adjacent", DouyinManageURL, strings.Replace(combined, "18:02", "18:01", 1) + strings.Replace(combined, "Credits", "Other", 1), false, false},
+		{"douyin full caption uploading", DouyinManageURL, "<div>作品上传中</div>" + combined, false, false},
+		{"douyin caption without card", DouyinManageURL, "Live Artist - Live Credits #Music #现场<br>编辑作品<br>2025年03月04日 18:02", true, true},
 	} {
-		url := BilibiliManageURL
+		url, titles := BilibiliManageURL, []string{post.Title}
 		if tc.page == DouyinManageURL {
-			url = DouyinManageURL
+			url, titles = DouyinManageURL, douyinRecordTitles(post)
 		}
-		record := recordJS(url, []string{"Live"}, false, since)
+		record := recordJS(url, titles, false, since)
 		for script, want := range map[string]bool{publicationReadyJS(url, record): tc.ready, record: tc.matched} {
 			got, err := w.Page().EvalContext(ctx, "document.body.innerHTML = "+jsString(tc.body)+"; return "+localCreatorPage(tc.page, script))
 			if err != nil || got != want {

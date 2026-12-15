@@ -350,7 +350,7 @@ func waitBilibiliNotChallenged(ctx context.Context, w *mygo.Window) error {
 
 func waitBilibiliRecord(ctx context.Context, w *mygo.Window, post BilibiliPost, draft bool, since time.Time) error {
 	if !draft {
-		return waitPublished(ctx, w, BilibiliManageURL, post.Title, since, 3*time.Minute)
+		return waitPublished(ctx, w, BilibiliManageURL, []string{post.Title}, since, 3*time.Minute)
 	}
 	// 草稿有时只显示去掉扩展名的文件名，公开投稿只能按标题核验。
 	name := filepath.Base(post.Video)

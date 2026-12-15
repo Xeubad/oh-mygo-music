@@ -98,7 +98,7 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, douyinButtonJS(post, true))
 	}, func() error {
-		return waitPublished(ctx, w, DouyinManageURL, post.Title, since, 15*time.Minute)
+		return waitPublished(ctx, w, DouyinManageURL, douyinRecordTitles(post), since, 15*time.Minute)
 	})
 }
 
@@ -114,6 +114,15 @@ func douyinDescriptionText(post Post) string {
 		text = strings.TrimSpace(text + " #" + tag)
 	}
 	return text
+}
+
+// 创作中心可能只显示标题，也可能把标题、简介和话题合为一行。只核对完整文案，避免前缀相同的作品串稿。
+func douyinRecordTitles(post Post) []string {
+	titles := []string{post.Title}
+	if text := douyinDescriptionText(post); post.Title != "" && text != "" {
+		titles = append(titles, strings.Join(strings.Fields(post.Title+" "+text), " "))
+	}
+	return titles
 }
 
 // 等待和点击时都检查标题及带话题的完整描述，避免重绘后提交默认值。

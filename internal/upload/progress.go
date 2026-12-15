@@ -274,11 +274,11 @@ func publicationReadyJS(manageURL, record string) string {
 	})()`)
 }
 
-func waitPublished(ctx context.Context, w *mygo.Window, manageURL, title string, since time.Time, timeout time.Duration) error {
+func waitPublished(ctx context.Context, w *mygo.Window, manageURL string, titles []string, since time.Time, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	record := recordJS(manageURL, []string{title}, false, since)
-	if err := waitJS(ctx, w, publicationReadyJS(manageURL, record), timeout); err != nil || title == "" {
+	record := recordJS(manageURL, titles, false, since)
+	if err := waitJS(ctx, w, publicationReadyJS(manageURL, record), timeout); err != nil || len(titles) == 0 || titles[0] == "" {
 		return err
 	}
 	// 管理页可能晚几秒才收录，只重读列表，绝不重试提交。
@@ -316,12 +316,13 @@ func recordJS(manageURL string, titles []string, draft bool, since time.Time) st
 		if (location.origin === 'https://creator.douyin.com') {
 			if (lines.some(s => s.includes('作品上传中'))) return false;
 			if (!titles[0]) return lines.includes('发布成功');
+			const matchesTitle = text => titles.includes(text) || (text && titles.includes(text.replace(/\s+/g, ' ')));
 			const cards = [...document.querySelectorAll('article[class*="creator-work-card"]')];
 			if (cards.length) return cards.some(card => visible(card) &&
-				card.querySelector('[class*="creator-work-card__title"]')?.innerText.trim() === titles[0] &&
+				matchesTitle(card.querySelector('[class*="creator-work-card__title"]')?.innerText.trim()) &&
 				recent(card.querySelector('[class*="creator-work-card__publish"]')?.innerText.trim()));
 			return lines.some((s, i) => {
-				if (s !== titles[0] || lines[i+1] !== '编辑作品') return false;
+				if (!matchesTitle(s) || lines[i+1] !== '编辑作品') return false;
 				let j = i+2;
 				while (['设置权限','作品置顶','取消置顶','分享','删除作品'].includes(lines[j])) j++;
 				return recent(lines[j]);
