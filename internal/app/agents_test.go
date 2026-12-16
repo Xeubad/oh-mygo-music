@@ -628,3 +628,50 @@ func TestAgentGetsStats(t *testing.T) {
 		t.Errorf("a period that doesn't exist answered %s", out)
 	}
 }
+
+// 代理看得到首页推荐和聚合漫游，并能在漫游里留歌。
+func TestAgentRecommends(t *testing.T) {
+	a, ch := agentTestApp(t)
+	fake(a).home = func() (*music.Browse, error) {
+		return &music.Browse{Sections: []music.Section{
+			{Title: "Daily Mix", Tracks: []music.Track{song("1", "One"), song("2", "Two")}},
+			{Title: "Playlists", Playlists: []music.Playlist{{ID: "pl1", Name: "Night"}}},
+			{Title: "Nothing"},
+		}}, nil
+	}
+	out, isErr := agentTool(t, a, ch, "get_home", `{"limit":1}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	for _, want := range []string{`"title":"Daily Mix"`, `"ref":"track:fake:1"`, `"ref":"playlist:fake:pl1"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("get_home answered %s, without %s", out, want)
+		}
+	}
+	if strings.Contains(out, `"Two"`) || strings.Contains(out, `"Nothing"`) {
+		t.Errorf("get_home answered more than it was asked for: %s", out)
+	}
+
+	a.libs[0].stations = []music.Station{{ID: "s1", Name: "Mine"}}
+	a.settings.RoamPicks = map[string]string{"fake": "s1"}
+	a.settings.RoamWeights = map[string]int{"fake": 2}
+	state, isErr := agentTool(t, a, ch, "roam", `{}`)
+	if isErr {
+		t.Fatal(state)
+	}
+	for _, want := range []string{`"live":false`, `"station":"Mine"`, `"weight":2`} {
+		if !strings.Contains(state, want) {
+			t.Errorf("roam answered %s, without %s", state, want)
+		}
+	}
+	fake(a).stationNext = func(string) ([]music.Track, error) {
+		return []music.Track{song("1", "One")}, nil
+	}
+	if out, isErr := agentTool(t, a, ch, "roam", `{"action":"start"}`); isErr {
+		t.Fatal(out)
+	}
+	until(t, ch, a.roamLive)
+	if out, isErr := agentTool(t, a, ch, "roam", `{"action":"stop"}`); isErr || !strings.Contains(out, "keeps playing") {
+		t.Fatalf("stop answered %s", out)
+	}
+}

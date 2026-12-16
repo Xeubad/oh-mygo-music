@@ -48,6 +48,8 @@ func init() {
 		"get_downloads":    (*agentCall).getDownloads,
 		"sleep_timer":      (*agentCall).sleepTimer,
 		"get_stats":        (*agentCall).getStats,
+		"get_home":         (*agentCall).getHome,
+		"roam":             (*agentCall).roam,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2262,6 +2264,185 @@ func (c *agentCall) getStats(args json.RawMessage) (any, error) {
 		Plays: sum.Plays, Songs: sum.Songs, Artists: sum.Artists, ActiveDays: sum.ActiveDays,
 		TopSongs: statsTops(sum.TopSongs, limit), TopArtists: statsTops(sum.TopArtists, limit),
 		TopAlbums: statsTops(sum.TopAlbums, limit), Sources: statsTops(sum.Sources, limit),
+	}
+	return out, nil
+}
+
+// homeItemOut is something a Home section offers.
+type homeItemOut struct {
+	Name string `json:"name"`
+	Ref  string `json:"ref,omitempty"`
+}
+
+// homeSectionItems lists what a Home section holds, with refs to pass on.
+func homeSectionItems(source string, sec music.Section, limit int) []homeItemOut {
+	var out []homeItemOut
+	take := func(name string, r ref) {
+		if name == "" || len(out) >= limit {
+			return
+		}
+		item := homeItemOut{Name: name}
+		if r.id != "" {
+			item.Ref = r.String()
+		}
+		out = append(out, item)
+	}
+	for _, tr := range sec.Tracks {
+		src := tr.Source
+		if src == "" {
+			src = source
+		}
+		take(tr.Name, ref{"track", src, tr.ID})
+	}
+	for _, al := range sec.Albums {
+		take(al.Name, ref{"album", source, al.ID})
+	}
+	for _, ar := range sec.Artists {
+		take(ar.Name, ref{"artist", source, ar.ID})
+	}
+	for _, pl := range sec.Playlists {
+		take(pl.Name, ref{"playlist", source, pl.ID})
+	}
+	for _, sh := range sec.Shows {
+		take(sh.Name, ref{"show", source, sh.ID})
+	}
+	for _, st := range sec.Stations {
+		take(st.Name, ref{"station", source, st.ID})
+	}
+	return out
+}
+
+// homeSectionOut is a Home section, as agents see it.
+type homeSectionOut struct {
+	Title string        `json:"title"`
+	Items []homeItemOut `json:"items"`
+}
+
+// getHome is what the Home page recommends at a source: the daily mixes, and
+// what the source makes up itself.
+func (c *agentCall) getHome(args json.RawMessage) (any, error) {
+	var in struct {
+		Source string `json:"source"`
+		Limit  int    `json:"limit"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	limit := 20
+	if in.Limit > 0 {
+		limit = min(in.Limit, 100)
+	}
+	lib, err := c.lib(in.Source)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.able(lib, "home", "recommend anything of its own"); err != nil {
+		return nil, err
+	}
+	browse, err := ask(c, lib, func() (*music.Browse, error) { return answered(lib.src.Home()) })
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		Source   string           `json:"source"`
+		Title    string           `json:"title,omitempty"`
+		Sections []homeSectionOut `json:"sections"`
+	}{Source: lib.id, Title: browse.Title}
+	for i, sec := range browse.Sections {
+		if i >= 20 {
+			break
+		}
+		items := homeSectionItems(lib.id, sec, limit)
+		if len(items) == 0 {
+			continue
+		}
+		out.Sections = append(out.Sections, homeSectionOut{Title: sec.Title, Items: items})
+	}
+	return out, nil
+}
+
+// roamSourceOut is one source of Mixed Radio, as agents see it.
+type roamSourceOut struct {
+	Source  string `json:"source"`
+	Name    string `json:"name"`
+	Station string `json:"station,omitempty"`
+	Weight  int    `json:"weight"`
+	Problem string `json:"problem,omitempty"`
+}
+
+// roamOut is Mixed Radio's state, as agents see it.
+type roamOut struct {
+	Live     bool            `json:"live"`
+	Starting bool            `json:"starting"`
+	Sources  []roamSourceOut `json:"sources"`
+}
+
+// roamState reads Mixed Radio. Main thread.
+func (a *app) roamState() roamOut {
+	a.ensureRoam()
+	out := roamOut{Live: a.roamLive(), Starting: a.roam.starting}
+	for _, lib := range a.roamSources() {
+		if a.roam.picks[lib.id] == "" {
+			continue
+		}
+		out.Sources = append(out.Sources, roamSourceOut{
+			Source: lib.id, Name: lib.name(), Station: a.roamStationName(lib),
+			Weight: max(a.roam.weights[lib.id], 1), Problem: a.roam.errs[lib.id],
+		})
+	}
+	return out
+}
+
+// roam drives Mixed Radio: the station that takes songs from several sources
+// in turn, as the app's Mixed Radio page does.
+func (c *agentCall) roam(args json.RawMessage) (any, error) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	if in.Action == "" {
+		in.Action = "status"
+	}
+	var out roamOut
+	var err error
+	e := c.main(func() {
+		a := c.a
+		switch in.Action {
+		case "start":
+			a.ensureRoam()
+			if len(a.roamSelected()) == 0 {
+				err = errors.New("no source is on for Mixed Radio: the user turns one on in MyGo Music's Mixed Radio page, or plays a station instead")
+				return
+			}
+			a.startRoam()
+			c.did(T("Started Mixed Radio"))
+		case "refresh":
+			if !a.roamLive() {
+				err = errors.New("Mixed Radio isn't on: start it to have something to refresh")
+				return
+			}
+			a.refreshRoam()
+			c.did(T("Refreshed Mixed Radio"))
+		case "stop":
+			a.exitRadio()
+			return
+		case "status":
+		default:
+			err = fmt.Errorf("action is status, start, refresh or stop, not %q", in.Action)
+			return
+		}
+		out = a.roamState()
+	})
+	if e != nil {
+		return nil, e
+	}
+	if err != nil {
+		return nil, err
+	}
+	if in.Action == "stop" {
+		return "Left Mixed Radio; the song playing keeps playing.", nil
 	}
 	return out, nil
 }

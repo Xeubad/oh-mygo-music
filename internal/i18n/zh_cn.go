@@ -1862,6 +1862,8 @@ var zhCN = map[string]string{
 	"Set a sleep timer for %d minutes":                 "已将睡眠定时设为 %d 分钟",
 	"Sleep at the end of this track":                   "将在当前曲目结束后暂停",
 	"Canceled the sleep timer":                         "已取消睡眠定时",
+	"Started Mixed Radio":                              "已开始聚合漫游",
+	"Refreshed Mixed Radio":                            "已刷新聚合漫游",
 	"Turned shuffle on":                                "已开启随机播放",
 	"Turned shuffle off":                               "已关闭随机播放",
 	"Changed repeat":                                   "已更改循环模式",

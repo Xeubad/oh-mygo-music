@@ -116,6 +116,17 @@ var agentToolDefs = []mcp.Tool{
 			"period":{"type":"string","enum":["today","week","month","year","all"],"default":"month"},
 			"limit":{"type":"integer","minimum":1,"maximum":50,"default":5,"description":"How many of the top songs, artists, albums and sources"}
 		}}`),
+	tool("get_home", "What Home Recommends", readOnlyOpen,
+		`What the app's Home page recommends at a source: its sections, such as daily mixes, with their songs', albums' and playlists' refs. Play them with the play tool's refs.`,
+		`{"type":"object","properties":{
+			"source":{"type":"string","description":"The id of a source, from list_sources; the one open in the app if left out"},
+			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"How many items of each section"}
+		}}`),
+	tool("roam", "Mixed Radio", changes,
+		`The station that plays songs from several sources in turn, as the app's Mixed Radio page does: its sources and stations, start it, refresh it, or leave it.`,
+		`{"type":"object","properties":{
+			"action":{"type":"string","enum":["status","start","refresh","stop"],"default":"status"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
