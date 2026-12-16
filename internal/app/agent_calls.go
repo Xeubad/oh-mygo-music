@@ -51,6 +51,7 @@ func init() {
 		"get_home":         (*agentCall).getHome,
 		"roam":             (*agentCall).roam,
 		"get_related":      (*agentCall).getRelated,
+		"get_comments":     (*agentCall).getComments,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2525,6 +2526,58 @@ func (c *agentCall) getRelated(args json.RawMessage) (any, error) {
 	}
 	if len(out.Similar) == 0 && len(out.Alternatives) == 0 {
 		return nil, errors.New("nothing like that song is available at its source")
+	}
+	return out, nil
+}
+
+// commentOut is what a listener said of a song.
+type commentOut struct {
+	Author string `json:"author"`
+	Text   string `json:"text"`
+	Likes  int    `json:"likes,omitempty"`
+	Liked  bool   `json:"liked,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+// getComments reads what listeners said of a song.
+func (c *agentCall) getComments(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref    string `json:"ref"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	limit := 20
+	if in.Limit > 0 {
+		limit = min(in.Limit, 100)
+	}
+	tr, lib, err := c.track(in.Ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.able(lib, "comments", "show comments"); err != nil {
+		return nil, err
+	}
+	page, err := ask(c, lib, func() (*music.CommentPage, error) {
+		return answered(lib.src.Comments(tr.ID, max(in.Offset, 0)))
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		Track    trackOut     `json:"track"`
+		Total    int          `json:"total,omitempty"`
+		More     bool         `json:"more,omitempty"`
+		Comments []commentOut `json:"comments"`
+	}{Track: trackInfo(tr), Total: page.Total, More: page.More, Comments: []commentOut{}}
+	for _, cm := range page.Comments[:min(len(page.Comments), limit)] {
+		o := commentOut{Author: cm.Author, Text: cm.Text, Likes: cm.Likes, Liked: cm.Liked}
+		if cm.Time > 0 {
+			o.At = time.UnixMilli(cm.Time).Format("2006-01-02 15:04")
+		}
+		out.Comments = append(out.Comments, o)
 	}
 	return out, nil
 }

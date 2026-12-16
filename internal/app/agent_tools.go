@@ -134,6 +134,13 @@ var agentToolDefs = []mcp.Tool{
 			"which":{"type":"string","enum":["both","similar","alternatives"],"default":"both","description":"Songs like it, other versions of it, or both"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
 		}}`),
+	tool("get_comments", "Get Comments", readOnlyOpen,
+		`What listeners said of a song: who, what and how many liked it, a page at a time.`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"A song's ref; the song playing if left out"},
+			"offset":{"type":"integer","minimum":0,"default":0},
+			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

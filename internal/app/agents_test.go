@@ -700,3 +700,28 @@ func TestAgentFindsRelatedSongs(t *testing.T) {
 		}
 	}
 }
+
+// 代理能读一首歌的评论，作者、内容和时间都带上。
+func TestAgentReadsComments(t *testing.T) {
+	a, ch := agentTestApp(t)
+	fake(a).comments = func(track string, offset int) (*music.CommentPage, error) {
+		if track != "1" || offset != 1 {
+			return &music.CommentPage{}, nil
+		}
+		return &music.CommentPage{Total: 12, More: true, Comments: []music.Comment{
+			{Author: "Ann", Text: "Lovely", Likes: 3, Liked: true, Time: 1700000000000},
+		}}, nil
+	}
+	searching(a, song("1", "One"))
+	out, _ := agentTool(t, a, ch, "search", `{"query":"x"}`)
+	refs := refsIn(t, out)
+	got, isErr := agentTool(t, a, ch, "get_comments", `{"ref":"`+refs[0]+`","offset":1}`)
+	if isErr {
+		t.Fatal(got)
+	}
+	for _, want := range []string{`"author":"Ann"`, `"text":"Lovely"`, `"total":12`, `"more":true`, `"at":"2023-11-1`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("get_comments answered %s, without %s", got, want)
+		}
+	}
+}
