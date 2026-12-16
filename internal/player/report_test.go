@@ -150,6 +150,38 @@ func TestReportPauseDoesNotSettle(t *testing.T) {
 	}
 }
 
+// 关掉平台上报后，暂停和手动归零仍交给续听，系统恢复不能越过冲突选择。
+func TestListeningCheckpoints(t *testing.T) {
+	ch, p := posted()
+	defer p.out.Close()
+	p.after = func(time.Duration, func()) {}
+	for len(ch) > 0 {
+		(<-ch)()
+	}
+	p.playing = true
+	p.track = &music.Track{ID: "1", Duration: 600000}
+	p.Record = func(string) bool { return false }
+	var reasons []string
+	p.Checkpoint = func(_ music.Track, pos, duration time.Duration, reason string) {
+		reasons = append(reasons, reason)
+		if reason == "seek" && pos != 0 {
+			t.Fatal(pos)
+		}
+	}
+	p.TogglePlay()
+	p.Seek(0)
+	var local func()
+	p.BeforeResume = func(_ music.Track, resume func()) bool { local = resume; return true }
+	p.TogglePlay()
+	if len(reasons) != 2 || reasons[0] != "pause" || reasons[1] != "seek" || p.playing || local == nil {
+		t.Fatalf("恢复越过冲突或遗漏事件 %v", reasons)
+	}
+	local()
+	if !p.playing {
+		t.Fatal("未恢复")
+	}
+}
+
 // 播放中每 30 秒把位置交给音源，官方进度不用等暂停或切歌。
 func TestProgressReportsWhilePlaying(t *testing.T) {
 	ch, p := posted()

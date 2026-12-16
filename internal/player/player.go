@@ -65,6 +65,9 @@ type Player struct {
 	// Progress, if set, hears where playback stands every progressEvery while
 	// it plays, for sources that sync their position to a service.
 	Progress func(track music.Track, position time.Duration)
+	// 独立于平台上报，接收用户明确授权的跨设备续听事件。
+	Checkpoint   func(track music.Track, position, duration time.Duration, reason string)
+	BeforeResume func(track music.Track, local func()) bool
 
 	// progressAt 是距上次向音源回传位置累计的播放时长。
 	progressAt  time.Duration
@@ -194,6 +197,7 @@ func (p *Player) sync() {
 
 func (p *Player) ended() {
 	// 到达结尾就是这首歌播完了；下一首无论怎么来，这次播放先结算。
+	p.checkpoint("finish", p.Position())
 	p.settleReport(true)
 	p.commitTransitions()
 	if p.stopAfterTrack {
@@ -816,6 +820,20 @@ func (p *Player) Reload() {
 
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
+	if !p.playing && p.track != nil && p.BeforeResume != nil {
+		track, gen := p.track, p.gen
+		if p.BeforeResume(*track, func() {
+			if track == p.track && gen == p.gen && !p.playing {
+				p.toggleLocal()
+			}
+		}) {
+			return
+		}
+	}
+	p.toggleLocal()
+}
+
+func (p *Player) toggleLocal() {
 	p.commitTransitions()
 	if !p.playing && p.feedback.FailedAhead() {
 		p.RetryCurrent(p.gen)
@@ -860,6 +878,7 @@ func (p *Player) TogglePlay() {
 	}
 	out := p.out
 	if p.playing {
+		p.checkpoint("pause", p.Position())
 		if p.transition != nil {
 			p.transition.setAllowed(false)
 			if !p.transition.startedID(p.transitionID) {
@@ -944,6 +963,7 @@ func (p *Player) Seek(t time.Duration) {
 	p.commitTransitions()
 	// 听众自己选了位置，报告不再拿起播点兜底。
 	p.playFrom = 0
+	p.checkpoint("seek", t)
 	if p.playback != nil {
 		// 定位延续本次播放；过渡路径也必须先清除完成标记，避免续播又回到曲首。
 		p.playback.completed = false
@@ -1218,6 +1238,7 @@ func (p *Player) record() {
 	}
 	// 开播先结算上一首；上报结束的源不一定也实现 Recorder，两者分开判断。
 	p.beginReport()
+	p.checkpoint("start", max(p.Position(), p.playFrom))
 	if src, ok := p.sourceOf(p.track).(music.Recorder); ok && (p.Record == nil || p.Record(p.track.Source)) {
 		t := *p.track
 		done := p.PlayedDone
@@ -1238,6 +1259,9 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 
 func (p *Player) beginPlayback(at int, play bool, from time.Duration, playback *playbackAttempt, t music.Track, src music.Source) int {
 	// 切歌那一帧的位置先算给上一首，结算时不会漏掉最后不到一秒。
+	if p.playing && p.out != nil && !p.report.done && playback != p.playback {
+		p.checkpoint("switch", p.Position())
+	}
 	p.report.tick(p.Position(), p.playing)
 	if playback != p.playback {
 		p.stagePlaybackID++

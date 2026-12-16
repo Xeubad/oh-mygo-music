@@ -85,11 +85,23 @@ func (p *Player) settleReport(finished bool) {
 	p.Reported(*end)
 }
 
+func (p *Player) checkpoint(reason string, pos time.Duration) {
+	if p.Checkpoint == nil || p.track == nil {
+		return
+	}
+	var duration time.Duration
+	// 章节条目里的时长可能只是按字数估算的。
+	if p.out != nil && p.transition == nil {
+		duration = p.out.Duration()
+	}
+	p.Checkpoint(*p.track, max(pos, 0), duration, reason)
+}
+
 // sampleReport 每秒取一次位置交给计时；暂停后链停，恢复播放再由 sync 启动。
 // 采样间隔与 reportTick 对齐，正常播放的增量刚好一秒。
 func (p *Player) sampleReport() {
 	// 没人关心结算或位置就不必计时，也让不设回调的测试完全不碰到定时器。
-	if p.after == nil || p.sampling || !p.playing || (p.Reported == nil && p.Progress == nil && p.Listened == nil) {
+	if p.after == nil || p.sampling || !p.playing || (p.Reported == nil && p.Progress == nil && p.Listened == nil && p.Checkpoint == nil) {
 		return
 	}
 	quiet := p.Quiet
@@ -105,13 +117,17 @@ func (p *Player) sampleReport() {
 			p.sampling = false
 			pos := p.Position()
 			p.report.tick(pos, p.playing)
-			if p.playing && p.Progress != nil && p.track != nil {
+			if p.playing && (p.Progress != nil || p.Checkpoint != nil) && p.track != nil {
 				p.progressAt += reportTick
 				if p.progressAt >= progressEvery {
 					p.progressAt = 0
-					// 回传可能等网络，不能挡住播放器所在的采样链。
-					track := *p.track
-					go p.Progress(track, pos)
+					if p.out != nil {
+						p.checkpoint("tick", pos)
+					}
+					if p.Progress != nil {
+						track := *p.track
+						go p.Progress(track, pos)
+					}
 				}
 			}
 			p.sampleReport()
