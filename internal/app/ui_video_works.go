@@ -588,6 +588,10 @@ func (a *app) videoPublishPage() {
 				if !ready {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
+				// 按钮被导出或另一个平台的投稿挡住时要说明原因，否则看起来只是点不动。
+				if w.busy() {
+					ui.Text(T("Wait for the running export or upload to finish")).Style(s.FontSize(12), s.TextColor(p.muted))
+				}
 				pillButton(nil, label+" · "+T(platform.name), bg, fg).Key("confirm").Disabled(w.busy() || !ready || tooLong).OnClick(func() {
 					if strings.TrimSpace(post.Title) == "" {
 						a.toast = T("Enter a post title")
