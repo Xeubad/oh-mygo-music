@@ -141,6 +141,12 @@ var agentToolDefs = []mcp.Tool{
 			"offset":{"type":"integer","minimum":0,"default":0},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
 		}}`),
+	tool("plugins", "Sources", idempotentChange,
+		`The source plugins and local files the app has, on or off, with their versions and who's signed in; turn one on or off as the Plugins page does. A source that's off disappears from the sidebar, though its songs stay.`,
+		`{"type":"object","properties":{
+			"action":{"type":"string","enum":["list","enable","disable"],"default":"list"},
+			"source":{"type":"string","description":"For enable and disable: the id of the source, from list_sources"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

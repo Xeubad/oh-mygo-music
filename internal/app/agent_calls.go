@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"mygo-music/internal/local"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/mcp"
 	"mygo-music/internal/music"
@@ -52,6 +53,7 @@ func init() {
 		"roam":             (*agentCall).roam,
 		"get_related":      (*agentCall).getRelated,
 		"get_comments":     (*agentCall).getComments,
+		"plugins":          (*agentCall).plugins,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2578,6 +2580,93 @@ func (c *agentCall) getComments(args json.RawMessage) (any, error) {
 			o.At = time.UnixMilli(cm.Time).Format("2006-01-02 15:04")
 		}
 		out.Comments = append(out.Comments, o)
+	}
+	return out, nil
+}
+
+// pluginSourceOut is a source plugin, as agents see it.
+type pluginSourceOut struct {
+	Source   string `json:"source"`
+	Name     string `json:"name"`
+	Version  string `json:"version,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	SignedIn bool   `json:"signedIn,omitempty"`
+	BuiltIn  bool   `json:"builtIn,omitempty"`
+}
+
+// pluginSources lists every source plugin, on or off. Main thread.
+func (a *app) pluginSources() []pluginSourceOut {
+	out := make([]pluginSourceOut, 0, len(a.allLibs))
+	for _, lib := range a.allLibs {
+		info := lib.src.Info()
+		out = append(out, pluginSourceOut{
+			Source: lib.id, Name: lib.name(), Version: info.Version,
+			Enabled: slices.Contains(a.libs, lib), SignedIn: !lib.signedOut(),
+			BuiltIn: lib.id == local.ID,
+		})
+	}
+	return out
+}
+
+// plugins lists the sources, and turns one on or off as the Plugins page does.
+func (c *agentCall) plugins(args json.RawMessage) (any, error) {
+	var in struct {
+		Action string `json:"action"`
+		Source string `json:"source"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	if in.Action == "" {
+		in.Action = "list"
+	}
+	var out struct {
+		Sources []pluginSourceOut `json:"sources"`
+	}
+	var err error
+	e := c.main(func() {
+		a := c.a
+		switch in.Action {
+		case "list":
+		case "enable", "disable":
+			lib, e := a.agentLib(in.Source)
+			if e != nil {
+				// 停用的来源不在侧栏里，按插件页的视角从全部来源里找。
+				for _, l := range a.allLibs {
+					if strings.EqualFold(l.id, strings.TrimSpace(in.Source)) || strings.EqualFold(l.name(), strings.TrimSpace(in.Source)) {
+						lib, e = l, nil
+						break
+					}
+				}
+			}
+			if e != nil {
+				err = e
+				return
+			}
+			on := in.Action == "enable"
+			if slices.Contains(a.libs, lib) != on {
+				a.setPluginEnabled(lib, on)
+			}
+			if !on && slices.Contains(a.libs, lib) {
+				err = errors.New("the last source on can't be turned off: turn another on first")
+				return
+			}
+			if on {
+				c.did(Tf("Enabled %s", lib.name()))
+			} else {
+				c.did(Tf("Disabled %s", lib.name()))
+			}
+		default:
+			err = fmt.Errorf("action is list, enable or disable, not %q", in.Action)
+			return
+		}
+		out.Sources = a.pluginSources()
+	})
+	if e != nil {
+		return nil, e
+	}
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

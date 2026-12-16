@@ -1864,6 +1864,8 @@ var zhCN = map[string]string{
 	"Canceled the sleep timer":                         "已取消睡眠定时",
 	"Started Mixed Radio":                              "已开始聚合漫游",
 	"Refreshed Mixed Radio":                            "已刷新聚合漫游",
+	"Enabled %s":                                       "已启用 %s",
+	"Disabled %s":                                      "已停用 %s",
 	"Turned shuffle on":                                "已开启随机播放",
 	"Turned shuffle off":                               "已关闭随机播放",
 	"Changed repeat":                                   "已更改循环模式",

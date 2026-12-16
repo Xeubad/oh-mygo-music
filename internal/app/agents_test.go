@@ -725,3 +725,34 @@ func TestAgentReadsComments(t *testing.T) {
 		}
 	}
 }
+
+// 代理能列出来源插件，并在不止一个时停用、再启用其中一个。
+func TestAgentListsPlugins(t *testing.T) {
+	a, ch := agentTestApp(t)
+	addFake(a, newFakeSource("two"))
+	out, isErr := agentTool(t, a, ch, "plugins", `{}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	for _, want := range []string{`"source":"fake"`, `"source":"two"`, `"enabled":true`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plugins answered %s, without %s", out, want)
+		}
+	}
+	off, isErr := agentTool(t, a, ch, "plugins", `{"action":"disable","source":"fake"}`)
+	if isErr {
+		t.Fatal(off)
+	}
+	if !strings.Contains(off, `"source":"fake","name":"fake","enabled":false`) {
+		t.Errorf("after disable: %s", off)
+	}
+	if out, isErr := agentTool(t, a, ch, "plugins", `{"action":"disable","source":"two"}`); !isErr {
+		t.Errorf("the last source on was turned off: %s", out)
+	}
+	if out, isErr := agentTool(t, a, ch, "plugins", `{"action":"enable","source":"fake"}`); isErr {
+		t.Fatalf("enable answered %s", out)
+	}
+	if !slices.Contains(a.libs, a.libOf("fake")) {
+		t.Error("fake is still off after enable")
+	}
+}
