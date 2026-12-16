@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/music"
 )
 
@@ -133,7 +134,7 @@ func (s *Session) Resume(id string) Result {
 	}
 	if len(r.Queue) > 0 {
 		if !number.MatchString(r.Tone) {
-			return Result{Err: errors.New("无法识别音色")}
+			return Result{Err: errors.New(i18n.T("Could not read the voice"))}
 		}
 		for i := range r.Queue {
 			r.Queue[i].Source = Source

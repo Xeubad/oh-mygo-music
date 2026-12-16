@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/credential"
 )
 
@@ -26,7 +27,7 @@ const maxSize = 2 << 20
 var (
 	number  = regexp.MustCompile(`^[0-9]{1,24}$`)
 	device  = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	invalid = errors.New("进度文件格式异常，已保留本机记录")
+	invalid = errors.New(i18n.T("The progress file looks wrong, the local record is kept"))
 )
 
 type Mark struct {
@@ -72,11 +73,11 @@ type Config struct {
 func (c Config) Normalize() (Config, error) {
 	u, err := url.Parse(strings.TrimSpace(c.Server))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return c, errors.New("请填写 HTTPS 地址，用户名和密码单独填写")
+		return c, errors.New(i18n.T("Enter an HTTPS address; username and password go in their own fields"))
 	}
 	c.Username = strings.TrimSpace(c.Username)
 	if c.Username == "" || strings.Contains(c.Username, ":") {
-		return c, errors.New("请填写有效的 WebDAV 用户名")
+		return c, errors.New(i18n.T("Enter a valid WebDAV username"))
 	}
 	c.Server = strings.TrimRight(u.String(), "/") + "/"
 	if strings.TrimSpace(c.Directory) == "" {
@@ -88,7 +89,7 @@ func (c Config) Normalize() (Config, error) {
 			continue
 		}
 		if s == "." || s == ".." || strings.Contains(s, `\`) {
-			return c, errors.New("请填写 WebDAV 相对目录")
+			return c, errors.New(i18n.T("Enter a WebDAV folder"))
 		}
 		parts = append(parts, s)
 	}
@@ -110,12 +111,12 @@ func (c Config) target() string { return "OhMyGoMusic/listening/" + c.Binding() 
 func (c Config) Store(password string) error {
 	if password == "" {
 		if _, ok, err := credential.Get(c.target()); err != nil || !ok {
-			return errors.New("请填写 WebDAV 密码")
+			return errors.New(i18n.T("Enter the WebDAV password"))
 		}
 		return nil
 	}
 	if credential.Set(c.target(), password) != nil {
-		return errors.New("无法保存到 Windows 凭据管理器")
+		return errors.New(i18n.T("Could not save to the Windows Credential Manager"))
 	}
 	return nil
 }
@@ -128,17 +129,17 @@ type Folder struct {
 func (c Config) Open(user string) (*Folder, error) {
 	safe, err := c.Normalize()
 	if err != nil || safe != c {
-		return nil, errors.New("请重新确认 WebDAV 设置")
+		return nil, errors.New(i18n.T("Check the WebDAV settings again"))
 	}
 	if user != "guest" {
 		if !number.MatchString(user) {
-			return nil, errors.New("请先确认番茄登录身份")
+			return nil, errors.New(i18n.T("Confirm the Tomato login first"))
 		}
 		user = hash(user)
 	}
 	password, ok, err := credential.Get(c.target())
 	if err != nil || !ok || password == "" {
-		return nil, errors.New("请重新保存 WebDAV 密码")
+		return nil, errors.New(i18n.T("Save the WebDAV password again"))
 	}
 	dir := strings.TrimPrefix(c.Directory, "/") + "fanqie/v1/" + user + "/"
 	return &Folder{client: http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -149,7 +150,7 @@ func (f *Folder) request(ctx context.Context, method, rel string, data []byte) (
 	target := f.base + (&url.URL{Path: rel}).EscapedPath()
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, errors.New("WebDAV 地址无效")
+		return nil, 0, errors.New(i18n.T("That WebDAV address is not valid"))
 	}
 	req.SetBasicAuth(f.username, f.password)
 	if method == "PROPFIND" {
@@ -161,7 +162,7 @@ func (f *Folder) request(ctx context.Context, method, rel string, data []byte) (
 	}
 	res, err := f.client.Do(req)
 	if err != nil {
-		return nil, 0, errors.New("无法连接 WebDAV，请检查网络和 HTTPS 证书")
+		return nil, 0, errors.New(i18n.T("Could not reach WebDAV: check the network and the HTTPS certificate"))
 	}
 	defer res.Body.Close()
 	code := res.StatusCode
@@ -169,7 +170,7 @@ func (f *Folder) request(ctx context.Context, method, rel string, data []byte) (
 		return nil, code, nil
 	}
 	if code < 200 || code >= 300 {
-		return nil, code, fmt.Errorf("WebDAV 请求失败 (HTTP %d)", code)
+		return nil, code, fmt.Errorf(i18n.T("WebDAV request failed (HTTP %d)"), code)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
 	if err != nil || len(body) > maxSize {

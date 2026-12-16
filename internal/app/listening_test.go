@@ -71,7 +71,7 @@ func TestListeningSettings(t *testing.T) {
 	settled(tt)
 	clickShortcut(t, tt, Tf("Manage %s", a.library.name()))
 	settled(tt)
-	if err := tt.Click("听书进度同步"); err != nil {
+	if err := tt.Click("Audiobook progress sync"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return a.books.status.User != "" })
@@ -83,7 +83,7 @@ func TestListeningSettings(t *testing.T) {
 		saveFrame(t, dir, "listening-settings.png", tt.Image())
 	}
 	a.books.password = "draft"
-	if err := tt.Click("关闭"); err != nil {
+	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
@@ -145,7 +145,7 @@ func testListeningConflict(t *testing.T, offline bool) {
 	if offline {
 		server.Close()
 	}
-	if err := tt.Click("使用此进度"); err != nil {
+	if err := tt.Click("Use this position"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return a.pl.Current().ID == "9001-8002" && !a.books.busy })

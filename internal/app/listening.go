@@ -88,7 +88,7 @@ func (a *app) readListener(lib *library) {
 				v.reset()
 			}
 			if status.User == "" {
-				v.message = "暂时无法确认番茄登录身份，请重新登录"
+				v.message = T("Could not confirm the Tomato login, please sign in again")
 			} else if v.session == nil {
 				v.message = ""
 			}
@@ -97,7 +97,7 @@ func (a *app) readListener(lib *library) {
 				v.session = listening.New(p, *c, status)
 				a.syncListening(false)
 			} else if status.Binding != "" && v.session == nil {
-				v.message = "WebDAV 位置已变更，请重新确认"
+				v.message = T("The WebDAV location changed, please confirm again")
 			}
 			bump(v.rev)
 		})
@@ -199,7 +199,7 @@ func (a *app) bookCheckpoint(track music.Track, pos, duration time.Duration, rea
 				return
 			}
 			if r.Fallback && sameTrack(a.pl.Current(), &track) {
-				a.toast = "上次音色不可用，已改用默认音色，位置为估算值"
+				a.toast = T("Last voice unavailable, using the default one and an estimated position")
 				if r.Position != pos.Milliseconds() {
 					a.pl.Seek(time.Duration(r.Position) * time.Millisecond)
 				}
@@ -293,11 +293,11 @@ func (a *app) resumeBook(track music.Track, local func()) bool {
 				return
 			}
 			if r.Missing {
-				a.toast = "目录里没有找到这一章，请重新选章"
+				a.toast = T("Chapter not found in the catalog, please pick another")
 				return
 			}
 			if offline {
-				a.toast = "暂用本机进度，联网后再同步"
+				a.toast = T("Using the local position until the sync is back")
 				a.syncListening(true)
 			}
 			s.Playing(track.ShowID)
@@ -317,7 +317,7 @@ func (a *app) resumeBook(track music.Track, local func()) bool {
 			key := toneKey(track.ShowID)
 			if lib.src.Setting(key) != value {
 				if err := lib.src.SetSetting(key, value); err != nil {
-					a.toast = "无法切换续听音色，请重试"
+					a.toast = T("Could not switch the voice, try again")
 					return
 				}
 				a.pl.InvalidateSource(lib.id)

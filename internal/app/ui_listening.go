@@ -17,22 +17,22 @@ func (v *listeningView) summary() string {
 	case v.message != "":
 		return v.message
 	case v.busy:
-		return "同步中…"
+		return T("Syncing…")
 	case v.session == nil:
-		return "未开启"
+		return T("Off")
 	case len(v.status.Conflicts) > 0:
-		return fmt.Sprintf("%d 本书需要选择进度", len(v.status.Conflicts))
+		return fmt.Sprintf(T("%d books need a position"), len(v.status.Conflicts))
 	case v.status.Last > 0:
-		return "上次同步 " + time.UnixMilli(v.status.Last).Format("01-02 15:04")
+		return T("Last synced ") + time.UnixMilli(v.status.Last).Format("01-02 15:04")
 	default:
-		return "等待首次同步"
+		return T("Waiting for the first sync")
 	}
 }
 
 func (a *app) listeningButton(lib *library, p palette) {
 	v := &a.books
 	ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-		ui.Button("听书进度同步").Key("listening-settings").OnClick(func() {
+		ui.Button(T("Audiobook progress sync")).Key("listening-settings").OnClick(func() {
 			v.draft = listening.Config{Directory: "myMusic/"}
 			if a.settings.Listening != nil {
 				v.draft = *a.settings.Listening
@@ -65,14 +65,14 @@ func (a *app) listeningDialog() {
 			if lib == nil {
 				return
 			}
-			title := "听书进度同步"
+			title := T("Audiobook progress sync")
 			if v.book != "" {
-				title = "选择续听位置"
+				title = T("Choose where to continue")
 			}
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
 				ui.Text(title).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(p.text))
 				ui.Spacer()
-				ui.Button("关闭").OnClick(func() { open.Set(false) })
+				ui.Button(T("Close")).OnClick(func() { open.Set(false) })
 			})
 			if v.book != "" {
 				a.listeningChoices(v.book, p)
@@ -81,11 +81,11 @@ func (a *app) listeningDialog() {
 				}
 				return
 			}
-			name := "游客"
+			name := T("Guest")
 			if v.status.User == "" {
-				name = "等待确认身份"
+				name = T("Waiting for identity")
 			} else if v.status.User != "guest" {
-				name = "已登录"
+				name = T("Signed in")
 				if lib.account != nil {
 					name = lib.account.Name
 				}
@@ -93,33 +93,33 @@ func (a *app) listeningDialog() {
 			ui.Text(name+"  ·  "+v.summary()).Style(s.FontSize(13), s.TextColor(p.muted))
 			ui.ScrollView().Style(s.MaxHeight(370), s.Gap(10)).Children(func() {
 				if v.session == nil {
-					ui.Text("沿用 myMusic 的地址和目录。密码存入 Windows 凭据管理器。").Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+					ui.Text(T("Reuses myMusic's address and folder. The password goes to the Windows Credential Manager.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 					field := func(label, hint string, value *string, secret bool) {
 						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 							ui.Text(label).Style(s.Width(64), s.FontSize(13))
 							draftInput(value).Placeholder(hint).Password(secret).Key(label).Label(label).Disabled(v.saving).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13))
 						})
 					}
-					field("服务器", "https://example.com/dav/", &v.draft.Server, false)
-					field("目录", "myMusic/", &v.draft.Directory, false)
-					field("用户名", "WebDAV 用户名", &v.draft.Username, false)
-					field("密码", "已保存时可留空", &v.password, true)
+					field(T("Server"), "https://example.com/dav/", &v.draft.Server, false)
+					field(T("Folder"), "myMusic/", &v.draft.Directory, false)
+					field(T("Username"), T("WebDAV username"), &v.draft.Username, false)
+					field(T("Password"), T("Leave empty to keep the saved one"), &v.password, true)
 					blocked := v.saving || v.status.User == ""
 					if v.status.Legacy > 0 {
-						ui.Text(fmt.Sprintf("旧版有 %d 本书，是否同步到当前身份？", v.status.Legacy)).Style(s.FontSize(13))
+						ui.Text(fmt.Sprintf(T("%d books from the old profile: sync them to this one?"), v.status.Legacy)).Style(s.FontSize(13))
 						ui.Row().Style(s.Gap(8)).Children(func() {
-							ui.Button("归入当前身份并开启").Disabled(blocked).OnClick(func() { a.configureListening(lib, "import") })
-							ui.Button("旧记录只留本机并开启").Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
+							ui.Button(T("Merge into this profile and turn on")).Disabled(blocked).OnClick(func() { a.configureListening(lib, "import") })
+							ui.Button(T("Keep old records on this computer and turn on")).Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
 						})
 					} else {
-						ui.Button("开启同步").Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
+						ui.Button(T("Turn on sync")).Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
 					}
 				} else {
 					c := v.session.Config
 					ui.Text(c.Server+"  ·  "+c.Directory).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(p.muted))
 					ui.Row().Style(s.Gap(10)).Children(func() {
-						ui.Button("立即同步").Disabled(v.busy || v.saving).OnClick(func() { a.syncListening(true) })
-						ui.Button("关闭同步").Disabled(v.saving).OnClick(func() { a.configureListening(lib, "") })
+						ui.Button(T("Sync now")).Disabled(v.busy || v.saving).OnClick(func() { a.syncListening(true) })
+						ui.Button(T("Turn off sync")).Disabled(v.saving).OnClick(func() { a.configureListening(lib, "") })
 					})
 					var books []string
 					for book := range v.status.Conflicts {
@@ -137,7 +137,7 @@ func (a *app) listeningDialog() {
 
 func (a *app) listeningChoices(book string, p palette) {
 	v := &a.books
-	name := "书号 " + book
+	name := T("Book ") + book
 	chapters := map[string]string{}
 	if lib := a.libOf(listening.Source); lib != nil {
 		if d := lib.shows[book]; d != nil && d.show != nil {
@@ -152,18 +152,18 @@ func (a *app) listeningChoices(book string, p palette) {
 		for _, mark := range v.status.Conflicts[book] {
 			chapter := chapters[book+"-"+mark.Chapter]
 			if chapter == "" {
-				chapter = "章节 " + mark.Chapter
+				chapter = T("Chapter ") + mark.Chapter
 			}
-			label := fmt.Sprintf("设备 %.6s", mark.Device)
+			label := fmt.Sprintf(T("Device %.6s"), mark.Device)
 			if mark.Device == v.status.Device {
-				label = "这台电脑"
+				label = T("This computer")
 			}
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Text(chapter+"   "+clock(time.Duration(mark.Position/1000)*time.Second)).Style(s.FontSize(14), s.SingleLine(true))
 					ui.Text(label+"  ·  "+time.UnixMilli(mark.Updated).Format("01-02 15:04")).Style(s.FontSize(12), s.TextColor(p.muted))
 				})
-				ui.Button("使用此进度").Key(mark.Device).Disabled(v.saving).OnClick(func() { a.chooseListening(book, mark) })
+				ui.Button(T("Use this position")).Key(mark.Device).Disabled(v.saving).OnClick(func() { a.chooseListening(book, mark) })
 			})
 		}
 	})
@@ -209,7 +209,7 @@ func (a *app) configureListening(lib *library, legacy string) {
 				if legacy != "" {
 					a.settings.Listening = &c
 					if a.settings.save() != nil {
-						r.Err = errors.New("无法保存 WebDAV 设置，请重试")
+						r.Err = errors.New(T("Could not save the WebDAV settings, try again"))
 					} else {
 						v.session = listening.New(p, c, r)
 						a.syncListening(false)

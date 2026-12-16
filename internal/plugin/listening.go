@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"mygo-music/internal/i18n"
 	"mygo-music/internal/listening"
 )
 
@@ -14,7 +15,7 @@ func (p *Plugin) Listening(ctx context.Context, req listening.Request) listening
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if p.manifest.ID != listening.Source || p.callContext(ctx, "listening", req, &out) != nil {
-		out.Err = errors.New("未能读取听书进度，请确认番茄插件版本和登录身份")
+		out.Err = errors.New(i18n.T("Could not read the audiobook progress: check the Tomato plugin version and login"))
 	}
 	return out
 }
