@@ -841,3 +841,36 @@ func TestAgentExportsStageVideo(t *testing.T) {
 		t.Fatalf("stage_video answered %s", out)
 	}
 }
+
+// 代理能把投稿对话框填好交给用户确认，始终不会自己发布。
+func TestAgentStagesUpload(t *testing.T) {
+	a, ch := agentTestApp(t)
+	file := filepath.Join(t.TempDir(), "one.mp4")
+	if err := os.WriteFile(file, []byte("mp4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &videoWork{ID: 1, Track: music.Track{ID: "1", Source: "fake", Name: "One"},
+		Posts: map[string]*videoWorkPost{"douyin": {Title: "One"}}, Results: map[string]*uploadResult{}}
+	w.Versions[0] = videoWorkVersion{Output: file, State: videoReady, Size: info.Size(), Modified: info.ModTime().UnixNano()}
+	a.videoWorks = append(a.videoWorks, w)
+	a.settings.UploadSignedIn = map[string]bool{"douyin": true}
+	out, isErr := agentTool(t, a, ch, "upload", `{"platform":"douyin"}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	if a.uploadAsk == nil || a.uploadAsk.track.ID != "1" {
+		t.Fatal("the publish dialog didn't open")
+	}
+	for _, task := range a.backgroundTasks {
+		if task.upload != nil {
+			t.Fatal("the agent published without the user")
+		}
+	}
+	if !strings.Contains(out, `"platform":"douyin"`) || !strings.Contains(out, `"title":"One"`) {
+		t.Errorf("upload answered %s", out)
+	}
+}

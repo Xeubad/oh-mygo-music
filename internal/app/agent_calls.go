@@ -62,6 +62,7 @@ func init() {
 		"settings":         (*agentCall).settings,
 		"share_card":       (*agentCall).shareCard,
 		"stage_video":      (*agentCall).stageVideo,
+		"upload":           (*agentCall).upload,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2959,5 +2960,109 @@ func (c *agentCall) stageVideo(args json.RawMessage) (any, error) {
 		return nil, errors.New("the export didn't start; a stage video may be exporting already")
 	}
 	c.main(func() { c.did(T("Started a stage video export")) })
+	return out, nil
+}
+
+// uploadOut is an upload put in front of the user.
+type uploadOut struct {
+	Platform string `json:"platform"`
+	Title    string `json:"title"`
+	File     string `json:"file"`
+	Portrait bool   `json:"portrait"`
+	Note     string `json:"note"`
+}
+
+// upload stages a video work's upload on a platform: the window's confirmation
+// dialog opens with the post filled in, and the user publishes it, never an
+// agent, because that puts the song in front of everyone.
+func (c *agentCall) upload(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref      string `json:"ref"`
+		Platform string `json:"platform"`
+		Path     string `json:"path"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	var p uploadPlatform
+	found := false
+	for _, q := range uploadPlatforms {
+		if q.id == strings.TrimSpace(in.Platform) {
+			p, found = q, true
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("platform is bilibili or douyin, not %q", in.Platform)
+	}
+	var out uploadOut
+	var bad error
+	e := c.main(func() {
+		a := c.a
+		refArg, path := strings.TrimSpace(in.Ref), strings.TrimSpace(in.Path)
+		var r ref
+		var refErr error
+		if refArg != "" {
+			r, _, refErr = a.parseRef(refArg)
+		}
+		var w *videoWork
+		for _, cand := range a.videoWorks {
+			if path != "" {
+				if cand.Versions[0].Output == path || cand.Versions[1].Output == path {
+					w = cand
+					break
+				}
+				continue
+			}
+			if refArg == "" || refErr == nil && r.kind == "track" && r.source == cand.Track.Source && r.id == cand.Track.ID {
+				w = cand
+				break
+			}
+		}
+		if w == nil {
+			bad = errors.New("no video work matches: give the song's ref or the exported file's path, or export the video in Video Works first")
+			return
+		}
+		post := *w.Posts[p.id]
+		v := w.Versions[videoVersionIndex(post.Portrait)]
+		result := w.Results[p.id]
+		acc := a.uploadAccount(p.id)
+		switch {
+		case a.quitting || w.busy():
+			bad = errors.New("a video of this song is exporting or uploading right now")
+			return
+		case result != nil && !result.retryable():
+			bad = errors.New("this work's last upload to the platform hasn't finished or failed, so it can't be sent again yet")
+			return
+		case acc.checking:
+			bad = errors.New("the platform's sign-in is still being checked")
+			return
+		case acc.message != "":
+			bad = errors.New(acc.message)
+			return
+		case !a.settings.UploadSignedIn[p.id]:
+			bad = fmt.Errorf("nobody's signed in to %s: sign in on the Upload page first", p.name)
+			return
+		case !v.fileReady():
+			bad = errors.New("the video file isn't there: export it again in Video Works")
+			return
+		case post.fields().title == "":
+			bad = errors.New("the post has no title yet: fill it in on the Video Works page")
+			return
+		}
+		a.confirmVideoWorkUpload(w, p)
+		if a.uploadAsk == nil {
+			bad = errors.New("the publish dialog didn't open")
+			return
+		}
+		out = uploadOut{Platform: p.id, Title: post.fields().title, File: v.Output, Portrait: post.Portrait,
+			Note: T("The publish dialog is open: the user confirms it")}
+	})
+	if e != nil {
+		return nil, e
+	}
+	if bad != nil {
+		return nil, bad
+	}
+	c.main(func() { c.did(T("Filled in the publish dialog")) })
 	return out, nil
 }

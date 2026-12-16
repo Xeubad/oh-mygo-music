@@ -170,6 +170,13 @@ var agentToolDefs = []mcp.Tool{
 			"path":{"type":"string","description":"Where to save it; defaults to a name of its own in the stage video folder"},
 			"portrait":{"type":"boolean","default":false,"description":"A 9:16 version for phones"}
 		}}`),
+	tool("upload", "Prepare an Upload", changesOpen,
+		`Fill in the window's publish dialog for a video work's upload to Bilibili or Douyin. Publishing puts the song in front of everyone, so it's the user's click, never this tool's: an agent only stages the post and says what's missing (sign-in, an export, a title).`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"The song's ref; its newest video work is used"},
+			"path":{"type":"string","description":"The exported .mp4 instead of a ref"},
+			"platform":{"type":"string","enum":["bilibili","douyin"]}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

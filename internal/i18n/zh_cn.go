@@ -1872,6 +1872,8 @@ var zhCN = map[string]string{
 	"Changed the sound settings":                       "已修改声音设置",
 	"Saved a share card":                               "已保存分享卡",
 	"Started a stage video export":                     "已开始导出舞台视频",
+	"Filled in the publish dialog":                     "已填好投稿确认框",
+	"The publish dialog is open: the user confirms it": "发布确认框已打开，需要用户自己确认",
 	"Turned shuffle on":                                "已开启随机播放",
 	"Turned shuffle off":                               "已关闭随机播放",
 	"Changed repeat":                                   "已更改循环模式",
