@@ -129,7 +129,7 @@ func (a *app) resolveUpload(u *videoUpload, id string, found bool) {
 	if task.removed || task.state == backgroundTaskRunning || r == nil || !r.canReview() || u.work != nil && u.work.Results[id] != r {
 		return
 	}
-	r.Step = ""
+	r.Step, r.Problem = "", ""
 	if found {
 		r.State, r.problem = uploadConfirmed, nil
 	} else {

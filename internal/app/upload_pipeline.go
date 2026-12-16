@@ -24,10 +24,11 @@ type uploadResult struct {
 	Title        string           `json:"title,omitempty"` // 重启后核对原稿，不能用后来修改的模板重算。
 	DefaultCover bool             `json:"defaultCover,omitempty"`
 	FormError    upload.FormError `json:"formError,omitempty"`
+	Problem      string           `json:"problem,omitempty"` // 只留原因代码，重启后仍能说清该去登录还是去核对。
 	started      time.Time
 	elapsed      time.Duration
 	problem      error // 运行时据此提供对应操作，不把页面错误写入恢复记录。
-	handled      bool // 已把用户送到创作者中心处理，界面不再重复催同一件事。
+	handled      bool  // 已把用户送到创作者中心处理，界面不再重复催同一件事。
 }
 
 const (
@@ -245,6 +246,7 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		default:
 			r.State, r.problem = uploadFailed, err
 		}
+		r.Problem = uploadProblemCode(r.problem)
 		if r.State == uploadFailed {
 			errors.As(r.problem, &r.FormError)
 		}

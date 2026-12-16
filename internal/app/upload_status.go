@@ -88,3 +88,35 @@ func uploadResultText(r *uploadResult) string {
 	}
 	return uploadProblem(r.problem, r.Step)
 }
+
+// 恢复记录只保存原因代码：重启后登录失效仍要给出登录，不能一律说成上次中断。
+var uploadProblems = []struct {
+	code string
+	err  error
+}{
+	{"sign-in", upload.ErrSignInRequired},
+	{"pending-videos", upload.ErrPendingVideos},
+	{"verification", upload.ErrVerification},
+	{"rejected", upload.ErrRejected},
+	{"window-closed", upload.ErrWindowClosed},
+	{"file", errUploadFile},
+	{"checkpoint", errUploadCheckpoint},
+}
+
+func uploadProblemCode(err error) string {
+	for _, p := range uploadProblems {
+		if errors.Is(err, p.err) {
+			return p.code
+		}
+	}
+	return ""
+}
+
+func uploadProblemError(code string) error {
+	for _, p := range uploadProblems {
+		if p.code == code {
+			return p.err
+		}
+	}
+	return nil
+}
