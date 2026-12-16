@@ -103,8 +103,7 @@ func TestFragmentedAAC(t *testing.T) {
 	if db := snr(got[prime*2:], whole); db < 20 {
 		t.Errorf("%.1f dB from the whole file", db)
 	}
-	// 系统解码器（MediaFoundation、GStreamer、AudioToolbox）seek 后的头几个采样比直解略低，实测差 0.052，故留一点余量。
-	seekLands(t, b, got, 0.06, 0, 1, 4096, 50000, 123457)
+	seekLands(t, b, got, 0.05, 0, 1, 4096, 50000, 123457)
 }
 
 // AAC's packets each decode to 1024 frames, whatever its container says they
