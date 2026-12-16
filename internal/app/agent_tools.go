@@ -29,13 +29,21 @@ var agentToolDefs = []mcp.Tool{
 		`What MyGo Music is playing: the song, whether it's playing or paused, how far in, the line of lyrics being sung, the volume, shuffle and repeat, and the next few songs.`,
 		`{"type":"object","properties":{}}`),
 	tool("control_playback", "Control Playback", changes,
-		`Play, pause, skip, go back, seek, set the volume, shuffle or repeat. Give any of the fields; they apply in this order: action, seek, volume, shuffle, repeat. Answers what's playing after.`,
+		`Play, pause, skip, go back, seek, set the volume, the speed, shuffle or repeat. Give any of the fields; they apply in this order: action, seek, volume, speed, shuffle, repeat. Answers what's playing after.`,
 		`{"type":"object","properties":{
 			"action":{"type":"string","enum":["play","pause","toggle","next","previous"],"description":"play resumes, toggle plays or pauses, next and previous skip"},
 			"seek":{"type":"number","minimum":0,"description":"Seconds into the song to go to"},
 			"volume":{"type":"integer","minimum":0,"maximum":100,"description":"Volume in percent"},
+			"speed":{"type":"number","minimum":0.5,"maximum":3,"description":"Playback speed, as for podcasts and audiobooks; 1 is normal"},
 			"shuffle":{"type":"boolean"},
 			"repeat":{"type":"string","enum":["off","all","one"]}
+		}}`),
+	tool("sleep_timer", "Sleep Timer", changes,
+		`Stop the music on a timer, as the app's sleep timer does: at a time in minutes, or at the end of the song or episode playing. Without an action it says how long is left.`,
+		`{"type":"object","properties":{
+			"action":{"type":"string","enum":["set","cancel","status"],"default":"status"},
+			"minutes":{"type":"integer","minimum":1,"maximum":720,"description":"For set: how long from now"},
+			"mode":{"type":"string","enum":["deadline","end_of_track"],"default":"deadline","description":"For set: pause at that time, or at the end of the track playing"}
 		}}`),
 	tool("search", "Search Music", readOnlyOpen,
 		`Search the user's music sources (local files and plugins) for songs, albums, artists, playlists or podcasts. Each result has a ref to pass to play, get_details, like or the playlist tools. Without a source, searches every source that can, the one open in the app first.`,

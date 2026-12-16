@@ -561,3 +561,34 @@ func TestAgentDownloads(t *testing.T) {
 		}
 	}
 }
+
+// 代理能改倍速、设睡眠定时，并在播放状态里读回来。
+func TestAgentSpeedAndSleepTimer(t *testing.T) {
+	a, ch := agentTestApp(t)
+	a.pl.Cue([]music.Track{{ID: "1", Source: "fake", Name: "One"}})
+	if out, isErr := agentTool(t, a, ch, "control_playback", `{"speed":1.5}`); isErr {
+		t.Fatal(out)
+	}
+	if a.settings.PlaybackSpeed != 1.5 {
+		t.Fatalf("speed is %v", a.settings.PlaybackSpeed)
+	}
+	if out, isErr := agentTool(t, a, ch, "control_playback", `{"speed":9}`); isErr || a.settings.PlaybackSpeed != 3 {
+		t.Fatalf("speed above the range: %v %s", a.settings.PlaybackSpeed, out)
+	}
+	out, isErr := agentTool(t, a, ch, "sleep_timer", `{"action":"set","minutes":30}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	if !a.sleep.active || a.sleep.mode != sleepModeAtDeadline {
+		t.Fatalf("sleep timer %+v", a.sleep)
+	}
+	if !strings.Contains(out, `"remainingSeconds":18`) {
+		t.Errorf("sleep_timer answered %s", out)
+	}
+	if now, _ := agentTool(t, a, ch, "get_now_playing", `{}`); !strings.Contains(now, `"sleepTimer":"30:`) {
+		t.Errorf("now playing says %s", now)
+	}
+	if out, isErr := agentTool(t, a, ch, "sleep_timer", `{"action":"cancel"}`); isErr || a.sleep.active {
+		t.Fatalf("cancel left %+v: %s", a.sleep, out)
+	}
+}

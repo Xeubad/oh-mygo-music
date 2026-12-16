@@ -46,6 +46,7 @@ func init() {
 		"get_details":      (*agentCall).getDetails,
 		"download":         (*agentCall).download,
 		"get_downloads":    (*agentCall).getDownloads,
+		"sleep_timer":      (*agentCall).sleepTimer,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -595,6 +596,8 @@ type nowOut struct {
 	Volume          int        `json:"volume"`
 	Shuffle         bool       `json:"shuffle"`
 	Repeat          string     `json:"repeat"`
+	Speed           float64    `json:"speed"`
+	SleepTimer      string     `json:"sleepTimer,omitempty"`
 	UpNext          []trackOut `json:"upNext,omitempty"`
 }
 
@@ -603,7 +606,13 @@ var repeatNames = map[player.RepeatMode]string{player.RepeatOff: "off", player.R
 // agentNow is what plays, as an agent hears it. Main thread.
 func (a *app) agentNow() nowOut {
 	pl := a.pl
-	out := nowOut{Volume: int(math.Round(a.volume * 100)), Shuffle: pl.Shuffle(), Repeat: repeatNames[pl.Repeat()]}
+	out := nowOut{Volume: int(math.Round(a.volume * 100)), Shuffle: pl.Shuffle(), Repeat: repeatNames[pl.Repeat()], Speed: a.settings.PlaybackSpeed}
+	switch {
+	case a.sleep.waitingForEnd:
+		out.SleepTimer = "at the end of this track"
+	case a.sleep.active:
+		out.SleepTimer = clock(a.sleepRemaining())
+	}
 	tr := pl.Current()
 	if tr == nil {
 		out.State = "stopped"
@@ -713,6 +722,7 @@ func (c *agentCall) controlPlayback(args json.RawMessage) (any, error) {
 		Action  string   `json:"action"`
 		Seek    *float64 `json:"seek"`
 		Volume  *float64 `json:"volume"`
+		Speed   *float64 `json:"speed"`
 		Shuffle *bool    `json:"shuffle"`
 		Repeat  string   `json:"repeat"`
 	}
@@ -729,8 +739,8 @@ func (c *agentCall) controlPlayback(args json.RawMessage) (any, error) {
 	default:
 		return nil, fmt.Errorf("repeat is off, all or one, not %q", p.Repeat)
 	}
-	if p.Action == "" && p.Seek == nil && p.Volume == nil && p.Shuffle == nil && p.Repeat == "" {
-		return nil, errors.New("give an action, seek, volume, shuffle or repeat")
+	if p.Action == "" && p.Seek == nil && p.Volume == nil && p.Speed == nil && p.Shuffle == nil && p.Repeat == "" {
+		return nil, errors.New("give an action, seek, volume, speed, shuffle or repeat")
 	}
 	var err error
 	var did []string
@@ -788,6 +798,11 @@ func (c *agentCall) controlPlayback(args json.RawMessage) (any, error) {
 			v := min(max(*p.Volume, 0), 100) / 100
 			a.setPlayerVolume(v)
 			did = append(did, Tf("Set the volume to %d%%", int(math.Round(v*100))))
+		}
+		if p.Speed != nil {
+			v := math.Round(min(max(*p.Speed, 0.5), 3)*100) / 100
+			a.setPlaybackSpeed(v)
+			did = append(did, Tf("Set the playback speed to %gx", v))
 		}
 		if p.Shuffle != nil && pl.Shuffle() != *p.Shuffle {
 			pl.ToggleShuffle()
@@ -2094,6 +2109,88 @@ func (c *agentCall) getDownloads(args json.RawMessage) (any, error) {
 	})
 	if e != nil {
 		return nil, e
+	}
+	return out, nil
+}
+
+// sleepOut says what the sleep timer is doing.
+type sleepOut struct {
+	Active           bool   `json:"active"`
+	Mode             string `json:"mode"`
+	WaitingForEnd    bool   `json:"waitingForEnd,omitempty"`
+	RemainingSeconds *int   `json:"remainingSeconds,omitempty"`
+}
+
+// sleepState is the sleep timer, as agents see it. Main thread.
+func sleepState(a *app) sleepOut {
+	out := sleepOut{Active: a.sleep.active, Mode: "deadline", WaitingForEnd: a.sleep.waitingForEnd}
+	if a.sleep.mode == sleepModeEndOfTrack {
+		out.Mode = "end_of_track"
+	}
+	if rem := a.sleepRemaining(); rem > 0 {
+		secs := int(rem / time.Second)
+		out.RemainingSeconds = &secs
+	}
+	return out
+}
+
+// sleepTimer stops the music on a timer, as the app's sleep timer does.
+func (c *agentCall) sleepTimer(args json.RawMessage) (any, error) {
+	var in struct {
+		Action  string `json:"action"`
+		Minutes int    `json:"minutes"`
+		Mode    string `json:"mode"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	if in.Action == "" {
+		in.Action = "status"
+	}
+	mode := sleepModeAtDeadline
+	switch in.Mode {
+	case "", "deadline":
+	case "end_of_track":
+		mode = sleepModeEndOfTrack
+	default:
+		return nil, fmt.Errorf("mode is deadline or end_of_track, not %q", in.Mode)
+	}
+	var out sleepOut
+	var err error
+	e := c.main(func() {
+		switch in.Action {
+		case "set":
+			if in.Minutes < minSleepMinutes || in.Minutes > maxSleepMinutes {
+				err = fmt.Errorf("minutes is from %d to %d", minSleepMinutes, maxSleepMinutes)
+				return
+			}
+			if c.a.pl == nil || c.a.pl.Current() == nil {
+				err = errors.New("nothing is playing: start something with play first")
+				return
+			}
+			c.a.startSleepTimer(in.Minutes, mode)
+			if mode == sleepModeEndOfTrack {
+				c.did(T("Sleep at the end of this track"))
+			} else {
+				c.did(Tf("Set a sleep timer for %d minutes", in.Minutes))
+			}
+		case "cancel":
+			if c.a.sleep.active {
+				c.a.cancelSleepTimer()
+				c.did(T("Canceled the sleep timer"))
+			}
+		case "status":
+		default:
+			err = fmt.Errorf("action is set, cancel or status, not %q", in.Action)
+			return
+		}
+		out = sleepState(c.a)
+	})
+	if e != nil {
+		return nil, e
+	}
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
