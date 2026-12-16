@@ -61,6 +61,7 @@ func init() {
 		"plugins":          (*agentCall).plugins,
 		"settings":         (*agentCall).settings,
 		"share_card":       (*agentCall).shareCard,
+		"stage_video":      (*agentCall).stageVideo,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2890,4 +2891,73 @@ func (c *agentCall) shareCard(args json.RawMessage) (any, error) {
 		ensureSignal(&draft.open).Set(false)
 	})
 	return shareOut{Path: path, Title: tr.Name}, nil
+}
+
+// stageVideoOut is an export an agent started.
+type stageVideoOut struct {
+	Path           string `json:"path"`
+	Portrait       bool   `json:"portrait"`
+	EncoderPending bool   `json:"encoderPending,omitempty"`
+}
+
+// stageVideo exports the stage video of a song, as "Export Now" does, into the
+// folder for stage videos rather than a save dialog, and answers the path while
+// it renders in the background.
+func (c *agentCall) stageVideo(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref      string `json:"ref"`
+		Path     string `json:"path"`
+		Portrait bool   `json:"portrait"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	tr, _, err := c.track(in.Ref)
+	if err != nil {
+		return nil, err
+	}
+	var out stageVideoOut
+	var bad error
+	c.main(func() {
+		a := c.a
+		dir := strings.TrimSpace(a.settings.StageVideoDirectory)
+		if dir == "" {
+			dir, _ = mygo.App.Path(mygo.PathDownloads)
+		}
+		path := strings.TrimSpace(in.Path)
+		if path == "" {
+			path = filepath.Join(dir, songFileName(&tr, "mp4"))
+			for n := 2; ; n++ {
+				if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+					break
+				}
+				path = filepath.Join(dir, strings.TrimSuffix(songFileName(&tr, "mp4"), ".mp4")+fmt.Sprintf(" (%d).mp4", n))
+			}
+		} else if filepath.Ext(path) == "" {
+			path += ".mp4"
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			bad = fmt.Errorf("the folder for the video can't be made: %v", err)
+			return
+		}
+		if a.videoPathBusy(path) {
+			bad = fmt.Errorf("%s is being made already; give another path", path)
+			return
+		}
+		d := a.stageVideoDraftFor(tr, true)
+		d.portrait = in.Portrait
+		a.startStageVideoTask(d, path)
+		out = stageVideoOut{Path: path, Portrait: in.Portrait, EncoderPending: !a.stageVideoFFmpegReady()}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if bad != nil {
+		return nil, bad
+	}
+	if out.Path == "" {
+		return nil, errors.New("the export didn't start; a stage video may be exporting already")
+	}
+	c.main(func() { c.did(T("Started a stage video export")) })
+	return out, nil
 }

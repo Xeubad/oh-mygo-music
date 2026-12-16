@@ -1871,6 +1871,7 @@ var zhCN = map[string]string{
 	"Switched the theme":                               "已切换主题",
 	"Changed the sound settings":                       "已修改声音设置",
 	"Saved a share card":                               "已保存分享卡",
+	"Started a stage video export":                     "已开始导出舞台视频",
 	"Turned shuffle on":                                "已开启随机播放",
 	"Turned shuffle off":                               "已关闭随机播放",
 	"Changed repeat":                                   "已更改循环模式",

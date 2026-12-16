@@ -163,6 +163,13 @@ var agentToolDefs = []mcp.Tool{
 		`{"type":"object","properties":{
 			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"}
 		}}`),
+	tool("stage_video", "Export a Stage Video", changesOpen,
+		`Export the song's stage video, as Export Now does, with the stage's look, into the folder for stage videos; it renders in the background and shows in the tasks. The first export may need the video encoder downloaded, which asks the user.`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"},
+			"path":{"type":"string","description":"Where to save it; defaults to a name of its own in the stage video folder"},
+			"portrait":{"type":"boolean","default":false,"description":"A 9:16 version for phones"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

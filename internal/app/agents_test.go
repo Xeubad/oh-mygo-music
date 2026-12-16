@@ -811,3 +811,33 @@ func TestAgentSharesCard(t *testing.T) {
 		t.Errorf("no card at %s: %v", got.Path, err)
 	}
 }
+
+// 代理能按舞台当前外观导出视频，直接定好路径，不用文件对话框。
+func TestAgentExportsStageVideo(t *testing.T) {
+	a, ch := agentTestApp(t)
+	dir := t.TempDir()
+	a.settings.StageVideoDirectory = dir
+	a.pl.Cue([]music.Track{{ID: "1", Source: "fake", Name: "One"}})
+	previousFind := findStageVideoFFmpeg
+	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
+	defer func() { findStageVideoFFmpeg = previousFind }()
+	var output string
+	var portrait bool
+	previousStart := startStageVideoFunc
+	startStageVideoFunc = func(a *app, tr music.Track, out string, options stageVideoOptions) (*stageVideoJob, error) {
+		output, portrait = out, options.portrait
+		return &stageVideoJob{track: tr, options: options, status: "Preparing…"}, nil
+	}
+	defer func() { startStageVideoFunc = previousStart }()
+	out, isErr := agentTool(t, a, ch, "stage_video", `{"portrait":true}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	if filepath.Dir(output) != dir || filepath.Ext(output) != ".mp4" || !portrait {
+		t.Fatalf("exported %s portrait=%v, want an .mp4 in %s, portrait", output, portrait, dir)
+	}
+	var got stageVideoOut
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.Path != output || !got.Portrait {
+		t.Fatalf("stage_video answered %s", out)
+	}
+}
