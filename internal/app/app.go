@@ -812,7 +812,8 @@ func Run() error {
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()
 		}
-		a.startupTray = initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
+		// 代理拉起的实例先待在托盘里：它的请求不需要窗口，弹到前台会打断用户。
+		a.startupTray = os.Getenv(agentLaunchEnv) != "" || initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
 		a.initViewState()
 		a.makeSources()
 		// 登录 Cookie 只从系统凭据库读入内存；失败时按未登录继续。

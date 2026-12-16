@@ -989,3 +989,11 @@ func TestAgentMusicVideos(t *testing.T) {
 		t.Error("Now Playing didn't switch to the MV pane")
 	}
 }
+
+// 客户端（pi 的要求之一）拒收没有 version 的 serverInfo：开发构建里框架给不出
+// 版本，得用 release.json 的。
+func TestAgentServerInfoHasVersion(t *testing.T) {
+	if v := agentServerDesc().Info.Version; v == "" {
+		t.Error("the MCP server info has no version")
+	}
+}

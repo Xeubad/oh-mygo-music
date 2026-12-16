@@ -185,6 +185,8 @@ func agentCommand() (string, []string) {
 // agent's tool calls go on to the app, which starts if it isn't running.
 func ServeMCP() error {
 	log.SetPrefix("mygo-music mcp: ")
+	// 与运行中的实例用同一套目录：显示名改过之后路径仍指向旧目录。
+	preserveLegacyAppData()
 	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 		exe, args := agentCommand()
 		fmt.Fprintf(os.Stderr, "This is MyGo Music's MCP server, for coding agents: it speaks MCP on stdin and stdout.\nAdd it to an agent rather than running it here, as with:\n\n  claude mcp add mygo-music -- %s\n\n", shellQuote(exe, args))
@@ -214,6 +216,10 @@ func launchApp() error {
 	}
 	return startDetached(exe)
 }
+
+// agentLaunchEnv marks an app an agent started, which waits in the tray
+// instead of taking the window and the focus from what the user is doing.
+const agentLaunchEnv = "MYGO_AGENT_LAUNCH"
 
 // appBundle is the .app an executable is in, or "".
 func appBundle(exe string) string {

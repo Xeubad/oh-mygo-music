@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"mygo-music/internal/buildinfo"
 	"mygo-music/internal/mcp"
 )
 
@@ -176,7 +177,8 @@ var agentToolDefs = []mcp.Tool{
 			"ref":{"type":"string","description":"The song's ref; its newest video work is used"},
 			"path":{"type":"string","description":"The exported .mp4 instead of a ref"},
 			"platform":{"type":"string","enum":["bilibili","douyin"]}
-		}}`),
+		},
+		"required":["platform"]}`),
 	tool("suggest_playlist", "Suggest a Playlist", changesOpen,
 		`Ask the listener's own AI model which of their playlists fits a song, as the like button's suggestion does. It only answers the suggestion and its reason; putting the song in the playlist is the user's click, on the bar that shows it. Needs AI set up in Settings.`,
 		`{"type":"object","properties":{
@@ -274,9 +276,18 @@ func agentPrompt(name string, args map[string]string) (*mcp.PromptResult, error)
 }
 
 // agentServerDesc is the server as agents see it, without its tools' calls.
+
+// appVersion is MyGo's version, or the one release.json records when this
+// isn't a packaged build and the framework knows of none.
+func appVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return buildinfo.Version()
+}
 func agentServerDesc() mcp.Server {
 	return mcp.Server{
-		Info:         mcp.Implementation{Name: "mygo-music", Title: "MyGo Music", Version: mygo.App.Version()},
+		Info:         mcp.Implementation{Name: "mygo-music", Title: "MyGo Music", Version: appVersion()},
 		Instructions: agentInstructions,
 		Tools:        agentToolDefs,
 		Prompts:      agentPrompts,

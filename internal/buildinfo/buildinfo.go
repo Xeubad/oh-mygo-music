@@ -38,3 +38,16 @@ func PluginVersion() string {
 	}
 	return release.UpstreamVersion
 }
+
+// Version returns this build's version from release.json. The framework
+// reports none for an unpackaged build, and MCP clients reject a server
+// info without one.
+func Version() string {
+	var release struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(releaseJSON, &release); err != nil {
+		panic(err)
+	}
+	return release.Version
+}
