@@ -520,3 +520,44 @@ func TestAgentLibraryPages(t *testing.T) {
 		t.Errorf("paged source: %v, more %v", refs, more)
 	}
 }
+
+// 代理下载按设置里的目录直接入队，不弹确认框；问它下载结果时能看到进度和失败。
+func TestAgentDownloads(t *testing.T) {
+	a, ch := agentTestApp(t)
+	a.settings.DownloadDirectory = t.TempDir()
+	a.settings.PromptDownload = true
+	searching(a, song("1", "One"))
+	out, _ := agentTool(t, a, ch, "search", `{"query":"x"}`)
+	refs := refsIn(t, out)
+	answer, isErr := agentTool(t, a, ch, "download", `{"refs":["`+refs[0]+`"]}`)
+	if isErr {
+		t.Fatal(answer)
+	}
+	if !strings.Contains(answer, `"queued":1`) {
+		t.Fatalf("download answered %s", answer)
+	}
+	if len(a.downloads.tasks) != 1 || a.downloads.tasks[0].track.ID != "1" {
+		t.Fatalf("downloads are %v", a.downloads.tasks)
+	}
+	if a.downloadPrompt.open != nil && a.downloadPrompt.open.Peek() {
+		t.Fatal("the download prompt opened for an agent")
+	}
+
+	prog := 0.42
+	running := &downloadTask{track: song("2", "Two")}
+	a.attachDownload(running)
+	running.card.state = backgroundTaskRunning
+	running.card.progress = &prog
+	failed := &downloadTask{track: song("3", "Three")}
+	a.attachDownload(failed)
+	failed.card.state = backgroundTaskFailed
+	state, isErr := agentTool(t, a, ch, "get_downloads", `{}`)
+	if isErr {
+		t.Fatal(state)
+	}
+	for _, want := range []string{`"running":1`, `"failed"`, `"percent":42`, `"name":"Three"`} {
+		if !strings.Contains(state, want) {
+			t.Errorf("get_downloads answered %s, without %s", state, want)
+		}
+	}
+}

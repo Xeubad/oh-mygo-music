@@ -44,6 +44,8 @@ func init() {
 		"like":             (*agentCall).like,
 		"get_library":      (*agentCall).getLibrary,
 		"get_details":      (*agentCall).getDetails,
+		"download":         (*agentCall).download,
+		"get_downloads":    (*agentCall).getDownloads,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -1948,4 +1950,150 @@ func (c *agentCall) showApp(args json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return "MyGo Music is in front.", nil
+}
+
+// downloadOut is what the download tool queued.
+type downloadOut struct {
+	Queued  int    `json:"queued"`
+	Skipped int    `json:"skipped"`
+	Folder  string `json:"folder,omitempty"`
+}
+
+// download keeps songs on this computer, as the app's Download buttons do, but
+// without their prompt: an agent can't fill in a dialog.
+func (c *agentCall) download(args json.RawMessage) (any, error) {
+	var in struct {
+		Refs   []string `json:"refs"`
+		Query  string   `json:"query"`
+		Source string   `json:"source"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	var tracks []music.Track
+	switch {
+	case len(in.Refs) > 0:
+		got, _, err := c.tracks(in.Refs)
+		if err != nil {
+			return nil, err
+		}
+		tracks = got
+	case strings.TrimSpace(in.Query) != "":
+		tr, err := c.topTrack(in.Query, in.Source)
+		if err != nil {
+			return nil, err
+		}
+		tracks = []music.Track{tr}
+	default:
+		return nil, errors.New("give refs or a query")
+	}
+	tracks = tracks[:min(len(tracks), maxTracks)]
+	var out downloadOut
+	var failure error
+	e := c.main(func() {
+		items, skipped := c.a.collectDownloadPromptItems(tracks)
+		out.Skipped = skipped
+		if len(items) == 0 {
+			failure = errors.New("that source can't keep songs on this computer: the user picks a downloadable source in the app")
+			return
+		}
+		dir, err := c.a.resolveAndEnsureDownloadDir(c.a.downloadFolder(), strings.TrimSpace(c.a.settings.DownloadDirectory) == "")
+		if err != nil {
+			failure = errors.New("the download folder can't be used: the user sets one in MyGo Music's Settings, under Downloads")
+			return
+		}
+		out.Folder = dir
+		out.Queued = c.a.enqueuePromptItems(items, skipped, len(items) > 1, dir, c.a.downloadQuality(), c.a.settings.DownloadName, "", "")
+		if out.Queued > 0 {
+			c.did(Tf("Queued %d songs for download", out.Queued))
+		}
+	})
+	if e != nil {
+		return nil, e
+	}
+	if failure != nil {
+		return nil, failure
+	}
+	if out.Queued == 0 {
+		return nil, errors.New("nothing was queued: those songs are already downloading, or their source can't download them")
+	}
+	return out, nil
+}
+
+// downloadTaskOut is one download, as agents see it.
+type downloadTaskOut struct {
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Percent *int   `json:"percent,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// getDownloads says what's downloading, and how the recent ones went.
+func (c *agentCall) getDownloads(args json.RawMessage) (any, error) {
+	var in struct {
+		Limit int `json:"limit"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	limit := 20
+	if in.Limit > 0 {
+		limit = min(in.Limit, 100)
+	}
+	out := struct {
+		Downloads []downloadTaskOut `json:"downloads"`
+		Running   int               `json:"running"`
+		Done      int               `json:"done"`
+		Failed    int               `json:"failed"`
+	}{Downloads: []downloadTaskOut{}}
+	e := c.main(func() {
+		for _, d := range c.a.downloads.tasks {
+			name := d.track.Name
+			if name == "" {
+				name = d.track.ID
+			}
+			state := "downloading"
+			percent := 0
+			status := ""
+			if d.card != nil {
+				if d.card.status != "" {
+					status = d.card.status
+				}
+				if d.card.progress != nil {
+					percent = int(math.Round(*d.card.progress * 100))
+				}
+				switch d.card.state {
+				case backgroundTaskSucceeded:
+					state, percent = "done", 100
+				case backgroundTaskFailed:
+					state = "failed"
+				case backgroundTaskCanceled:
+					state = "canceled"
+				}
+			}
+			if d.paused && state == "downloading" {
+				state = "paused"
+			}
+			switch state {
+			case "downloading", "paused":
+				out.Running++
+			case "done":
+				out.Done++
+			case "failed":
+				out.Failed++
+			}
+			t := downloadTaskOut{Name: name, State: state, Status: status, Path: d.path}
+			if state == "downloading" {
+				t.Percent = &percent
+			}
+			out.Downloads = append(out.Downloads, t)
+		}
+		slices.Reverse(out.Downloads)
+		out.Downloads = out.Downloads[:min(len(out.Downloads), limit)]
+	})
+	if e != nil {
+		return nil, e
+	}
+	return out, nil
 }

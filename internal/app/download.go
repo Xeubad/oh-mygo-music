@@ -320,7 +320,7 @@ func (a *app) confirmDownloadPrompt() {
 	a.enqueuePromptItems(p.items, p.skipped, p.batch, dir, quality, p.naming, customName, p.batchName)
 }
 
-func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, naming, customName, batchName string) {
+func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch bool, dir, quality, naming, customName, batchName string) int {
 	added := 0
 	changed := false
 	duplicate := false
@@ -377,6 +377,7 @@ func (a *app) enqueuePromptItems(items []downloadPromptItem, skipped int, batch 
 	case duplicate && added == 0:
 		a.toast = T("Another download is using this file")
 	}
+	return added
 }
 
 // download 按设置决定弹出确认框或直接按默认目录和音质开始单曲下载。

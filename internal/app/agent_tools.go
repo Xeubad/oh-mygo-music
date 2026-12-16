@@ -90,6 +90,18 @@ var agentToolDefs = []mcp.Tool{
 			"ref":{"type":"string"},
 			"limit":{"type":"integer","minimum":1,"maximum":500,"default":100,"description":"How many songs or episodes"}
 		},"required":["ref"]}`),
+	tool("download", "Download for Offline", changesOpen,
+		`Keep songs on this computer, as the app's Download buttons do, in the folder and quality set in its settings. Give refs of songs, or of one album or playlist for all of its songs, or a query to download the best matching song. Songs a source can't download are skipped.`,
+		`{"type":"object","properties":{
+			"refs":{"type":"array","items":{"type":"string"},"description":"Refs of songs, or of one album or playlist"},
+			"query":{"type":"string","description":"Instead of refs: a song to search for and download"},
+			"source":{"type":"string","description":"With query: the id of the source to search"}
+		}}`),
+	tool("get_downloads", "Get Downloads", readOnly,
+		`What's downloading, and how it went: each download's song, state and progress, newest first.`,
+		`{"type":"object","properties":{
+			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"How many downloads to list"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
