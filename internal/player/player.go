@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/audio"
 
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/listening"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
 )
@@ -1115,10 +1116,23 @@ func (p *Player) Duration() time.Duration {
 			return time.Duration(frames)*time.Second/48000 + p.transitionOffset
 		}
 	}
+	if duration := measuredChapterDuration(*p.track, p.stream); duration > 0 {
+		return duration
+	}
 	if p.track.Duration > 0 || p.out == nil {
 		return p.track.Length()
 	}
 	return p.out.Duration() // a source that didn't say
+}
+
+// 番茄章节用完整音轨的时间轴与其他端同步，目录时长可能按字数估算。
+func measuredChapterDuration(track music.Track, source stream) time.Duration {
+	if track.Source == listening.Source && track.ShowID != "" && source != nil {
+		if frames := trustedStreamLength(source); frames > 0 {
+			return time.Duration(frames) * time.Second / time.Duration(source.SampleRate())
+		}
+	}
+	return 0
 }
 
 // Levels returns the spectrum of what plays now.
@@ -1341,7 +1355,7 @@ func (p *Player) loadPlayback(at, skipped, dir int, play bool, from time.Duratio
 			p.noteTrace(gen, step)
 		})
 		settings := p.transitionSettings()
-		if err == nil && p.Transitions != nil && settings.Crossfade {
+		if err == nil && p.Transitions != nil && settings.Crossfade && measuredChapterDuration(t, s) == 0 {
 			s, err = trimSilenceStream(s)
 		}
 		if err == nil && p.Transitions != nil {
