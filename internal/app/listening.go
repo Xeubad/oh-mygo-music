@@ -1,0 +1,346 @@
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"mygo-music/internal/listening"
+	"mygo-music/internal/music"
+)
+
+type listeningView struct {
+	session             *listening.Session
+	status              listening.Result
+	epoch, intent       int
+	busy, again, saving bool
+	retry               *time.Timer
+	message             string
+	open                *ui.Signal[bool]
+	rev                 *ui.Signal[int]
+	draft               listening.Config
+	password, book      string
+	resume              func()
+}
+
+func isBooks(lib *library) bool {
+	return lib != nil && lib.id == listening.Source && lib.src.Can("listening")
+}
+
+func (a *app) setupListening() {
+	a.pl.BeforeResume = a.resumeBook
+	a.pl.Checkpoint = a.bookCheckpoint
+	a.listeningAccount(a.libOf(listening.Source), true)
+}
+
+func (v *listeningView) reset() {
+	if v.session != nil {
+		v.session.Close()
+	}
+	if v.retry != nil {
+		v.retry.Stop()
+	}
+	if v.open != nil {
+		v.open.Set(false)
+	}
+	*v = listeningView{epoch: v.epoch + 1, open: v.open, rev: v.rev}
+	bump(v.rev)
+}
+
+func (a *app) listeningAccount(lib *library, on bool) {
+	if !isBooks(lib) {
+		return
+	}
+	v := &a.books
+	if !on {
+		v.reset()
+		return
+	}
+	if a.settings.Listening == nil && (v.open == nil || !v.open.Peek()) {
+		return
+	}
+	a.readListener(lib)
+}
+
+func (a *app) readListener(lib *library) {
+	p, ok := lib.src.(listening.Plugin)
+	if !ok {
+		return
+	}
+	v := &a.books
+	if v.saving {
+		return
+	}
+	v.epoch++
+	epoch := v.epoch
+	go func() {
+		status := p.Listening(context.Background(), listening.Request{"op": "status"})
+		a.post(func() {
+			if v.epoch != epoch || a.libOf(lib.id) != lib {
+				return
+			}
+			if status.Err != nil {
+				v.message = status.Err.Error()
+				bump(v.rev)
+				return
+			}
+			if v.session != nil && (status.User != v.session.User || status.Binding != v.session.Config.Binding()) {
+				v.reset()
+			}
+			if status.User == "" {
+				v.message = "暂时无法确认番茄登录身份，请重新登录"
+			} else if v.session == nil {
+				v.message = ""
+			}
+			v.status = status
+			if c := a.settings.Listening; c != nil && status.Binding != "" && status.Binding == c.Binding() && v.session == nil {
+				v.session = listening.New(p, *c, status)
+				a.syncListening(false)
+			} else if status.Binding != "" && v.session == nil {
+				v.message = "WebDAV 位置已变更，请重新确认"
+			}
+			bump(v.rev)
+		})
+	}()
+}
+
+func (a *app) syncListening(again bool) {
+	v := &a.books
+	s := v.session
+	if s == nil {
+		return
+	}
+	if v.busy {
+		v.again = v.again || again
+		return
+	}
+	if v.retry != nil {
+		v.retry.Stop()
+	}
+	v.busy = true
+	bump(v.rev)
+	go func() {
+		result := s.Sync()
+		a.post(func() {
+			if v.session != s {
+				return
+			}
+			v.busy = false
+			a.listeningResult(result)
+			if result.Err != nil {
+				v.retry = time.AfterFunc(time.Minute, func() {
+					a.post(func() {
+						if v.session == s {
+							a.syncListening(false)
+						}
+					})
+				})
+			} else if lib := a.libOf(listening.Source); lib != nil {
+				lib.homeAt = time.Time{}
+				if d := lib.browses["history"]; d != nil {
+					d.at = time.Time{}
+				}
+				if a.route.src == lib.id && !a.pl.Playing() {
+					switch a.route.page {
+					case pageHome:
+						if !lib.homeLoading {
+							a.loadHome(lib)
+						}
+					case pageBrowse:
+						if a.route.id == "history" {
+							a.loadBrowse(lib, "history", true)
+						}
+					case pageShow:
+						a.refreshShow(lib, a.route.id)
+					}
+				}
+			}
+			if v.again {
+				v.again = false
+				a.syncListening(false)
+			}
+		})
+	}()
+}
+
+func (a *app) listeningResult(r listening.Result) {
+	v := &a.books
+	if r.User != "" {
+		v.status = r
+	}
+	v.message = ""
+	if r.Err != nil {
+		v.message = r.Err.Error()
+	}
+	bump(v.rev)
+}
+
+func (a *app) bookCheckpoint(track music.Track, pos, duration time.Duration, reason string) {
+	v := &a.books
+	s := v.session
+	if s == nil || track.Source != listening.Source || track.ShowID == "" {
+		return
+	}
+	v.intent++
+	if reason == "start" || reason == "tick" || reason == "seek" && a.pl.Playing() {
+		s.Playing(track.ShowID)
+	} else {
+		s.Playing("")
+	}
+	saved := s.Local(checkpoint(track, pos, duration, reason))
+	go func() {
+		r := <-saved
+		a.post(func() {
+			if v.session != s {
+				return
+			}
+			if r.Err != nil {
+				a.listeningResult(r)
+				return
+			}
+			if r.Fallback && sameTrack(a.pl.Current(), &track) {
+				a.toast = "上次音色不可用，已改用默认音色，位置为估算值"
+				if r.Position != pos.Milliseconds() {
+					a.pl.Seek(time.Duration(r.Position) * time.Millisecond)
+				}
+			}
+			a.syncListening(true)
+		})
+	}()
+}
+
+func checkpoint(track music.Track, pos, duration time.Duration, reason string) listening.Request {
+	return listening.Request{"op": "checkpoint", "id": track.ID, "position": pos.Milliseconds(), "duration": duration.Milliseconds(),
+		"reason": reason, "name": track.Name, "album": track.Album.Name}
+}
+
+// 退出不依赖下一次界面刷新。先等本机写入，再给最后一次上传有限的时间。
+func (a *app) finishListening() {
+	s := a.books.session
+	if s == nil {
+		return
+	}
+	defer s.Close()
+	tr := a.pl.Current()
+	var saved <-chan listening.Result
+	if tr != nil && tr.Source == listening.Source && a.pl.Playing() && !a.pl.Loading() {
+		saved = s.Local(checkpoint(*tr, a.pl.Position(), 0, "quit"))
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if saved != nil {
+			<-saved
+		}
+		s.Sync()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+}
+
+// 恢复是一次有时限的用户操作。切歌、拖动、换账号后，迟到的结果只能留给下一次。
+func (a *app) resumeBook(track music.Track, local func()) bool {
+	v := &a.books
+	s := v.session
+	if s == nil || track.Source != listening.Source || track.ShowID == "" {
+		return false
+	}
+	previous := a.pl.Current()
+	if a.pl.Playing() && previous != nil && previous.Source == track.Source && previous.ShowID == track.ShowID {
+		return false
+	}
+	v.intent++
+	intent := v.intent
+	go func() {
+		// 断网时仍采用插件最后落盘的位置，包括刚刚在冲突弹窗里选中的章节。
+		cached := make(chan listening.Result, 1)
+		ready := make(chan listening.Result, 1)
+		go func() {
+			cached <- s.Resume(track.ID)
+			r := s.Sync()
+			if r.Err == nil {
+				r = s.Resume(track.ID)
+			}
+			ready <- r
+		}()
+		var r listening.Result
+		select {
+		case r = <-ready:
+		case <-time.After(2 * time.Second):
+			r.Err = context.DeadlineExceeded
+		}
+		offline := r.Err != nil
+		if offline {
+			select {
+			case r = <-cached:
+			default:
+			}
+		}
+		a.post(func() {
+			if v.session != s || v.intent != intent || a.pl.Current() != previous {
+				return
+			}
+			if r.Err == nil {
+				a.listeningResult(r)
+			}
+			if len(v.status.Conflicts[track.ShowID]) > 1 {
+				v.book = track.ShowID
+				v.resume = func() { a.resumeBook(track, local) }
+				ensureSignal(&v.open).Set(true)
+				bump(v.rev)
+				return
+			}
+			if r.Missing {
+				a.toast = "目录里没有找到这一章，请重新选章"
+				return
+			}
+			if offline {
+				a.toast = "暂用本机进度，联网后再同步"
+				a.syncListening(true)
+			}
+			s.Playing(track.ShowID)
+			if r.Err != nil || len(r.Queue) == 0 {
+				local()
+				return
+			}
+			lib := a.libOf(track.Source)
+			if lib == nil {
+				return
+			}
+			// 书级音色与播放页抽屉共用同一个设置，不改变全局音色或倍速。
+			value := r.Tone
+			if value == "0" {
+				value = "auto"
+			}
+			key := toneKey(track.ShowID)
+			if lib.src.Setting(key) != value {
+				if err := lib.src.SetSetting(key, value); err != nil {
+					a.toast = "无法切换续听音色，请重试"
+					return
+				}
+				a.pl.InvalidateSource(lib.id)
+			}
+			// 热缓存里已有目录时沿用整套章节，避免用单条历史截断下一章。
+			tracks := r.Queue
+			index := 0
+			if d := lib.shows[track.ShowID]; d != nil {
+				for i := range d.episodes {
+					if sameTrack(&d.episodes[i], &tracks[0]) {
+						tracks = append([]music.Track(nil), d.episodes...)
+						for j := range tracks {
+							tracks[j].StartAt = 0
+							tracks[j].Resume = false
+						}
+						tracks[i].StartAt = r.Queue[0].StartAt
+						index = i
+						break
+					}
+				}
+			}
+			a.pl.PlayTrackInOrder(tracks, index)
+		})
+	}()
+	return true
+}

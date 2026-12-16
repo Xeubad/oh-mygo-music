@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/listening"
 	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 )
@@ -135,7 +136,8 @@ type settings struct {
 	StageVideoDirectory string          `json:"stageVideoDirectory,omitempty"`
 	StageVideoLanguage  string          `json:"stageVideoLanguage,omitempty"`
 	// ShareServerURL is the user's own HTTPS service; its token is stored in the OS credential store.
-	ShareServerURL string `json:"shareServerUrl,omitempty"`
+	ShareServerURL string            `json:"shareServerUrl,omitempty"`
+	Listening      *listening.Config `json:"listeningWebDAV,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
 	StageStyle         string                      `json:"stageStyle,omitempty"`

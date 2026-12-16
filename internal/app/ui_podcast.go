@@ -89,6 +89,9 @@ func (a *app) playEpisodes(d *showData) {
 	if start < 0 {
 		start = 0
 	}
+	if a.resumeBook(d.episodes[start], func() { a.playQueueFrom(a.playSourceName(), d.episodes, start) }) {
+		return
+	}
 	episodes := d.episodes
 	// 点的就是正在播的那一章：接着当前秒数放，不退回本章开头。
 	if cur := a.pl.Current(); cur != nil && sameTrack(cur, &d.episodes[start]) {

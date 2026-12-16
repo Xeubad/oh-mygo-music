@@ -1,0 +1,257 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"mygo-music/internal/listening"
+)
+
+func (v *listeningView) summary() string {
+	switch {
+	case v.message != "":
+		return v.message
+	case v.busy:
+		return "同步中…"
+	case v.session == nil:
+		return "未开启"
+	case len(v.status.Conflicts) > 0:
+		return fmt.Sprintf("%d 本书需要选择进度", len(v.status.Conflicts))
+	case v.status.Last > 0:
+		return "上次同步 " + time.UnixMilli(v.status.Last).Format("01-02 15:04")
+	default:
+		return "等待首次同步"
+	}
+}
+
+func (a *app) listeningButton(lib *library, p palette) {
+	v := &a.books
+	ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Button("听书进度同步").Key("listening-settings").OnClick(func() {
+			v.draft = listening.Config{Directory: "myMusic/"}
+			if a.settings.Listening != nil {
+				v.draft = *a.settings.Listening
+			}
+			v.password, v.book, v.resume = "", "", nil
+			ensureSignal(&v.open).Set(true)
+			a.readListener(lib)
+			bump(v.rev)
+		})
+		ui.DynamicOn(ensureSignal(&v.rev).Get, func(int) {
+			ui.Text(v.summary()).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
+		})
+	})
+}
+
+func (a *app) listeningDialog() {
+	v, p := &a.books, a.pal
+	open := ensureSignal(&v.open)
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on {
+			v.password = ""
+			v.resume = nil
+		}
+	})
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(s.RGBA(0, 0, 0, 0.35)))
+		panel.Style(s.Width(470), s.Padding(22), s.Radius(18), s.Gap(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline))
+		ui.DynamicOn(ensureSignal(&v.rev).Get, func(int) {
+			lib := a.libOf(listening.Source)
+			if lib == nil {
+				return
+			}
+			title := "听书进度同步"
+			if v.book != "" {
+				title = "选择续听位置"
+			}
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				ui.Text(title).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(p.text))
+				ui.Spacer()
+				ui.Button("关闭").OnClick(func() { open.Set(false) })
+			})
+			if v.book != "" {
+				a.listeningChoices(v.book, p)
+				if v.message != "" {
+					ui.Text(v.message).Style(s.FontSize(12), s.TextColor(p.muted))
+				}
+				return
+			}
+			name := "游客"
+			if v.status.User == "" {
+				name = "等待确认身份"
+			} else if v.status.User != "guest" {
+				name = "已登录"
+				if lib.account != nil {
+					name = lib.account.Name
+				}
+			}
+			ui.Text(name+"  ·  "+v.summary()).Style(s.FontSize(13), s.TextColor(p.muted))
+			ui.ScrollView().Style(s.MaxHeight(370), s.Gap(10)).Children(func() {
+				if v.session == nil {
+					ui.Text("沿用 myMusic 的地址和目录。密码存入 Windows 凭据管理器。").Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+					field := func(label, hint string, value *string, secret bool) {
+						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Text(label).Style(s.Width(64), s.FontSize(13))
+							draftInput(value).Placeholder(hint).Password(secret).Key(label).Label(label).Disabled(v.saving).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13))
+						})
+					}
+					field("服务器", "https://example.com/dav/", &v.draft.Server, false)
+					field("目录", "myMusic/", &v.draft.Directory, false)
+					field("用户名", "WebDAV 用户名", &v.draft.Username, false)
+					field("密码", "已保存时可留空", &v.password, true)
+					blocked := v.saving || v.status.User == ""
+					if v.status.Legacy > 0 {
+						ui.Text(fmt.Sprintf("旧版有 %d 本书，是否同步到当前身份？", v.status.Legacy)).Style(s.FontSize(13))
+						ui.Row().Style(s.Gap(8)).Children(func() {
+							ui.Button("归入当前身份并开启").Disabled(blocked).OnClick(func() { a.configureListening(lib, "import") })
+							ui.Button("旧记录只留本机并开启").Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
+						})
+					} else {
+						ui.Button("开启同步").Disabled(blocked).OnClick(func() { a.configureListening(lib, "keep") })
+					}
+				} else {
+					c := v.session.Config
+					ui.Text(c.Server+"  ·  "+c.Directory).Style(s.FontSize(12), s.SingleLine(true), s.TextColor(p.muted))
+					ui.Row().Style(s.Gap(10)).Children(func() {
+						ui.Button("立即同步").Disabled(v.busy || v.saving).OnClick(func() { a.syncListening(true) })
+						ui.Button("关闭同步").Disabled(v.saving).OnClick(func() { a.configureListening(lib, "") })
+					})
+					var books []string
+					for book := range v.status.Conflicts {
+						books = append(books, book)
+					}
+					sort.Strings(books)
+					for _, book := range books {
+						a.listeningChoices(book, p)
+					}
+				}
+			})
+		})
+	})
+}
+
+func (a *app) listeningChoices(book string, p palette) {
+	v := &a.books
+	name := "书号 " + book
+	chapters := map[string]string{}
+	if lib := a.libOf(listening.Source); lib != nil {
+		if d := lib.shows[book]; d != nil && d.show != nil {
+			name = d.show.Name
+			for _, episode := range d.episodes {
+				chapters[episode.ID] = episode.Name
+			}
+		}
+	}
+	ui.Text(name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
+	ui.ScrollView().Key(book).Style(s.MaxHeight(230), s.Gap(6)).Children(func() {
+		for _, mark := range v.status.Conflicts[book] {
+			chapter := chapters[book+"-"+mark.Chapter]
+			if chapter == "" {
+				chapter = "章节 " + mark.Chapter
+			}
+			label := fmt.Sprintf("设备 %.6s", mark.Device)
+			if mark.Device == v.status.Device {
+				label = "这台电脑"
+			}
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(chapter+"   "+clock(time.Duration(mark.Position/1000)*time.Second)).Style(s.FontSize(14), s.SingleLine(true))
+					ui.Text(label+"  ·  "+time.UnixMilli(mark.Updated).Format("01-02 15:04")).Style(s.FontSize(12), s.TextColor(p.muted))
+				})
+				ui.Button("使用此进度").Key(mark.Device).Disabled(v.saving).OnClick(func() { a.chooseListening(book, mark) })
+			})
+		}
+	})
+}
+
+func (a *app) configureListening(lib *library, legacy string) {
+	v := &a.books
+	p, ok := lib.src.(listening.Plugin)
+	if !ok || v.saving {
+		return
+	}
+	password, c, user := v.password, v.draft, v.status.User
+	v.password, v.saving = "", true
+	v.epoch++
+	epoch := v.epoch
+	bump(v.rev)
+	go func() {
+		req := listening.Request{"user": user, "op": "disable"}
+		var err error
+		if legacy != "" {
+			c, err = c.Normalize()
+			if err == nil {
+				err = c.Store(password)
+			}
+			req = listening.Request{"user": user, "op": "enable", "binding": c.Binding(), "legacy": legacy}
+		}
+		r := listening.Result{Err: err}
+		if err == nil {
+			r = p.Listening(context.Background(), req)
+		}
+		a.post(func() {
+			if v.epoch != epoch {
+				return
+			}
+			v.saving = false
+			if r.Err == nil {
+				if old := v.session; old != nil {
+					old.Close()
+					v.session = nil
+					v.busy = false
+					v.again = false
+				}
+				if legacy != "" {
+					a.settings.Listening = &c
+					if a.settings.save() != nil {
+						r.Err = errors.New("无法保存 WebDAV 设置，请重试")
+					} else {
+						v.session = listening.New(p, c, r)
+						a.syncListening(false)
+					}
+				}
+				lib.homeAt = time.Time{}
+				if d := lib.browses["history"]; d != nil {
+					d.at = time.Time{}
+				}
+			}
+			a.listeningResult(r)
+		})
+	}()
+}
+
+func (a *app) chooseListening(book string, m listening.Mark) {
+	v := &a.books
+	session := v.session
+	if session == nil || v.saving {
+		return
+	}
+	v.saving = true
+	bump(v.rev)
+	reply := session.Local(listening.Request{"op": "choose", "book": book, "device": m.Device, "updated": m.Updated})
+	go func() {
+		r := <-reply
+		a.post(func() {
+			if v.session != session {
+				return
+			}
+			v.saving = false
+			a.listeningResult(r)
+			if r.Err != nil {
+				return
+			}
+			if resume := v.resume; v.book == book && resume != nil {
+				v.open.Set(false)
+				v.resume = nil
+				resume()
+			} else {
+				a.syncListening(true)
+			}
+		})
+	}()
+}

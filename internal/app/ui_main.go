@@ -145,6 +145,7 @@ func (a *app) mainView() {
 	// 评论写入可能要求登录，登录框须能接收点击，取消后仍回到原草稿。
 	a.resourceCommentsView()
 	a.signInDialog(a.pal)
+	a.listeningDialog()
 	a.installDialog(a.pal)
 	a.playlistNameDialog()
 	a.aiSuggestionDialog()
@@ -326,6 +327,9 @@ func (a *app) show(r route) {
 	}
 	a.revealPlaylist = r.page == pagePlaylist && r != a.route
 	a.route = r
+	if isBooks(lib) && (r.page == pageHome || r.page == pageBrowse || r.page == pageShow) {
+		a.syncListening(false)
+	}
 	if r.page == pageSettings {
 		a.settingsPage, a.settingsQuery = r.id, r.query
 	} else if r.page == pagePlugins {

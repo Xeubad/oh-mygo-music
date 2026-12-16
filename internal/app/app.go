@@ -15,6 +15,7 @@ import (
 
 	"mygo-music/internal/betterlyrics"
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/listening"
 	"mygo-music/internal/local"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
@@ -352,6 +353,7 @@ type app struct {
 	*library
 	local   *local.Source // the built-in source, nil in tests that have none
 	plugins []*plugin.Plugin
+	books   listeningView
 	headers *headerPlugins // the plugins on, for the headers of their pictures
 	allLibs []*library     // every plugin, on or off; libs are those on
 
@@ -700,6 +702,7 @@ func (a *app) makeSources() {
 // them off in the settings, as by hand, it's the built-in one.
 func (a *app) enabledChanged() {
 	previous := a.libs
+	previousBooks := a.libOf(listening.Source)
 	// 来源增减后旧分组已不完整，下次显示时重新并发搜索。
 	a.cross = nil
 	a.libs = nil
@@ -726,6 +729,11 @@ func (a *app) enabledChanged() {
 			lib.forgetPages()
 			lib.started = false
 		}
+	}
+	// 同名插件热更新后，原来的虚拟机已经关闭，不能再向它提交进度。
+	if books := a.libOf(listening.Source); a.pl != nil && books != previousBooks {
+		a.books.reset()
+		a.listeningAccount(books, true)
 	}
 	if a.headers != nil {
 		var on []*plugin.Plugin
@@ -871,6 +879,7 @@ func Run() error {
 		}
 		a.setBetterLyricsIntegration()
 		a.setupPlayReport()
+		a.setupListening()
 		a.setupPlayStats()
 		a.volume = a.settings.Volume
 		a.mutedFrom = a.settings.MutedFrom
@@ -988,6 +997,7 @@ func Run() error {
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if a.pl != nil {
+			a.finishListening()
 			a.pl.StopSystemMedia()
 		}
 		a.stopBetterLyricsIntegration()
