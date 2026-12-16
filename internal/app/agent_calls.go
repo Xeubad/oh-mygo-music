@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +63,7 @@ func init() {
 		"share_card":       (*agentCall).shareCard,
 		"stage_video":      (*agentCall).stageVideo,
 		"upload":           (*agentCall).upload,
+		"suggest_playlist": (*agentCall).suggestPlaylist,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -3065,4 +3066,127 @@ func (c *agentCall) upload(args json.RawMessage) (any, error) {
 	}
 	c.main(func() { c.did(T("Filled in the publish dialog")) })
 	return out, nil
+}
+
+// suggestionOut is an AI playlist suggestion, for the user to act on.
+type suggestionOut struct {
+	Song       string  `json:"song"`
+	Playlist   string  `json:"playlist,omitempty"`
+	PlaylistID string  `json:"playlistId,omitempty"`
+	Confidence float64 `json:"confidence"`
+	Reason     string  `json:"reason,omitempty"`
+	Note       string  `json:"note,omitempty"`
+}
+
+// suggestPlaylist asks the listener's own model which of their playlists fits
+// a song. It only answers the suggestion: adding is the user's click, on the
+// bar that shows it, even when auto-add is on in settings.
+func (c *agentCall) suggestPlaylist(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref string `json:"ref"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	tr, lib, err := c.track(in.Ref)
+	if err != nil {
+		return nil, err
+	}
+	var out suggestionOut
+	var bad error
+	var task *backgroundTask
+	var savedAutoAdd bool
+	var touchedAutoAdd bool
+	e := c.main(func() {
+		a := c.a
+		if !a.settings.AIEnabled || a.settings.AIBaseURL == "" || a.settings.AIModel == "" {
+			bad = errors.New("AI suggestions are off or not set up: the user turns them on in Settings, with their own model")
+			return
+		}
+		if a.aiBar.track.ID == tr.ID && a.aiBar.stage == aiBarDone {
+			out = suggestionOf(a, &tr)
+			return
+		}
+		before := a.nextBackgroundTask
+		// 关闭自动写入，等这次结果落地再恢复；只写内存，不落盘。
+		savedAutoAdd, touchedAutoAdd = a.settings.AIAutoAdd, true
+		a.settings.AIAutoAdd = false
+		a.autoSuggestPlaylist(lib, tr)
+		for _, t := range a.backgroundTasks {
+			if t.kind == backgroundTaskAI && t.title == tr.Name && t.id > before {
+				task = t
+			}
+		}
+	})
+	if e != nil {
+		return nil, e
+	}
+	defer func() {
+		if touchedAutoAdd {
+			c.main(func() { c.a.settings.AIAutoAdd = savedAutoAdd })
+		}
+	}()
+	if bad != nil {
+		return nil, bad
+	}
+	if out.Playlist != "" || out.Reason != "" {
+		return out, nil
+	}
+	if task == nil {
+		return nil, errors.New("this song was asked about already: the suggestion on screen can be used, or another song asked about")
+	}
+	// 请求在后台跑，模型慢时要等；用户的会话可随时结束。
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var done, failed bool
+		var toast string
+		if e := c.main(func() {
+			a := c.a
+			done = task.removed || a.aiBar.track.ID == tr.ID && a.aiBar.stage == aiBarDone
+			if a.aiToast != nil && strings.HasPrefix(a.aiToast.ID, "ai-suggest-failed-") {
+				failed, toast = true, a.aiToast.Title
+			}
+		}); e != nil {
+			return nil, e
+		}
+		if done || failed {
+			var suggested bool
+			c.main(func() {
+				if a := c.a; a.aiBar.track.ID == tr.ID && a.aiBar.stage == aiBarDone {
+					out = suggestionOf(a, &tr)
+					suggested = true
+				}
+			})
+			if suggested {
+				return out, nil
+			}
+			if failed {
+				return nil, fmt.Errorf("asking the model failed: %s", toast)
+			}
+			return nil, errors.New("no playlist fits well enough to suggest this song")
+		}
+		if time.Now().After(deadline) {
+			c.main(func() {
+				if task.removed {
+					return
+				}
+				if task.cancel != nil {
+					task.cancel()
+				}
+			})
+			return nil, errors.New("the model took too long to answer")
+		}
+		select {
+		case <-c.ctx.Done():
+			return nil, c.ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+// suggestionOf reads the bar's suggestion for a song. Main thread.
+func suggestionOf(a *app, tr *music.Track) suggestionOut {
+	pick := a.aiBar.pick
+	return suggestionOut{Song: tr.Name, Playlist: a.aiBar.name, PlaylistID: pick.PlaylistID,
+		Confidence: pick.Confidence, Reason: pick.Reason, Note: T("The suggestion is on screen: adding it is the user's click")}
 }

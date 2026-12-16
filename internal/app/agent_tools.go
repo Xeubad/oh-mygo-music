@@ -177,6 +177,11 @@ var agentToolDefs = []mcp.Tool{
 			"path":{"type":"string","description":"The exported .mp4 instead of a ref"},
 			"platform":{"type":"string","enum":["bilibili","douyin"]}
 		}}`),
+	tool("suggest_playlist", "Suggest a Playlist", changesOpen,
+		`Ask the listener's own AI model which of their playlists fits a song, as the like button's suggestion does. It only answers the suggestion and its reason; putting the song in the playlist is the user's click, on the bar that shows it. Needs AI set up in Settings.`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

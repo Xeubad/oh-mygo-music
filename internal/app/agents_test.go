@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -872,5 +874,46 @@ func TestAgentStagesUpload(t *testing.T) {
 	}
 	if !strings.Contains(out, `"platform":"douyin"`) || !strings.Contains(out, `"title":"One"`) {
 		t.Errorf("upload answered %s", out)
+	}
+}
+
+// 代理能问出 AI 歌单建议，只返回推荐；即使设置里自动加入已开，也不写歌单。
+func TestAgentSuggestsPlaylist(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{
+				"content": `{"playlist_id":"10","confidence":0.9,"reason":"适合通勤"}`,
+			}}},
+		})
+	}))
+	defer srv.Close()
+	a, ch := agentTestApp(t)
+	a.settings.AIEnabled = true
+	a.settings.AIBaseURL = srv.URL
+	a.settings.AIModel = "m"
+	a.settings.AIAutoAdd = true
+	a.mine = []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}
+	a.account = &music.Account{ID: "1"}
+	a.pl.Cue([]music.Track{song("1", "夜曲", "周杰伦")})
+	var added []string
+	f := fake(a)
+	f.addTo = func(id string, tracks []string) error {
+		added = append(added, id)
+		return nil
+	}
+	out, isErr := agentTool(t, a, ch, "suggest_playlist", `{}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	for _, want := range []string{`"playlist":"通勤"`, `"playlistId":"10"`, `"confidence":0.9`, "适合通勤"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("suggest_playlist answered %s, without %s", out, want)
+		}
+	}
+	if len(added) > 0 {
+		t.Errorf("the suggestion was added by itself: %v", added)
+	}
+	if !a.settings.AIAutoAdd {
+		t.Error("the user's auto-add setting didn't come back")
 	}
 }

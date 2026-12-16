@@ -1917,4 +1917,6 @@ var zhCN = map[string]string{
 	"Add to Queue":       "添加到播放队列",
 	"Playing next":       "将在下一首播放",
 	"Added to the queue": "已添加到播放队列",
+
+	"The suggestion is on screen: adding it is the user's click": "建议已显示在窗口里，加进歌单由用户自己点",
 }
