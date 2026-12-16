@@ -981,6 +981,9 @@ func (a *app) settingsSections(p palette) []settingsSection {
 			})
 		})
 	})
+	add("agents", T("Coding Agents"), iconTerminal, 1, func(row settingsRow, block settingsBlock) {
+		a.agentSettings(p, row, block)
+	})
 	add("plugins", T("Sources and Plugins"), iconPlug, 1, sources)
 	add("ai", T("AI and Online Sharing"), iconSparkles, 1, func(row settingsRow, block settingsBlock) {
 		a.aiSettings(p, s, row, block)

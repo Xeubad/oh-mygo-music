@@ -604,3 +604,56 @@ func TestPlayInOrderUndoEmptyQueue(t *testing.T) {
 		t.Fatalf("撤销后切歌 %d 次，当前曲目 %+v", changes, p.Current())
 	}
 }
+
+// 加入待播排在现有播放顺序之后，当前歌与原有位置不变，不可用的歌不入队。
+func TestEnqueueAllAppendsAfterPlayOrder(t *testing.T) {
+	p := &Player{}
+	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}})
+	p.at = 0
+	p.track = &p.queue[p.order[0]]
+	changed := 0
+	p.Changed = func() { changed++ }
+	p.EnqueueAll([]music.Track{{ID: "x", PlaybackID: "old"}, {ID: "gone", Unavailable: true}, {ID: "z"}})
+	order, at := p.PlayOrder()
+	var got []string
+	for _, queued := range order {
+		got = append(got, p.Queue()[queued].ID)
+	}
+	if !reflect.DeepEqual(got, []string{"a", "b", "x", "z"}) || at != 0 || p.Current().ID != "a" {
+		t.Fatalf("play order %v at %d current %q", got, at, p.Current().ID)
+	}
+	if queued := p.Queue()[order[2]]; queued.PlaybackID != "" {
+		t.Fatalf("new queue position inherited another playback: %+v", queued)
+	}
+	if changed == 0 {
+		t.Fatal("queue change was not announced for session persistence")
+	}
+	p.EnqueueAll(nil)
+	if len(p.Queue()) != 4 {
+		t.Fatal("an empty addition changed the queue")
+	}
+}
+
+// 按展示位置移除会跳过当前项；清空待播只留下已播和正在播的歌。
+func TestRemovePlacedAndClearUpcoming(t *testing.T) {
+	p := &Player{}
+	p.Cue([]music.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}})
+	p.at = 1
+	p.track = &p.queue[p.order[1]]
+	p.RemovePlaced([]int{0, 1, 3})
+	order, at := p.PlayOrder()
+	var got []string
+	for _, queued := range order {
+		got = append(got, p.Queue()[queued].ID)
+	}
+	if !reflect.DeepEqual(got, []string{"b", "c"}) || at != 0 || p.Current().ID != "b" {
+		t.Fatalf("after removing places: order %v at %d current %q", got, at, p.Current().ID)
+	}
+	p.ClearUpcoming()
+	if order, _ := p.PlayOrder(); len(order) != 0 && p.Current() == nil {
+		t.Fatalf("clearing upcoming lost the song playing: %v", order)
+	}
+	if p.Current().ID != "b" || len(p.Queue()) != 1 {
+		t.Fatalf("after clearing upcoming: queue %v current %+v", p.Queue(), p.Current())
+	}
+}

@@ -89,6 +89,19 @@
 
 </details>
 
+## 编程助手
+
+跟 Claude Code、Codex、Cursor 或任何支持 [MCP](https://modelcontextprotocol.io) 的助手说一句「放首歌」「下一首播什么」「这首歌讲什么」，它就能看当前在放什么、控制播放、搜索和点歌、读歌词、收藏以及建歌单。在**设置 > 编程助手**里一键装到 Claude Code、Codex、Cursor 和 VS Code；关掉开关后助手什么也做不了。
+
+服务端就是程序自己的可执行文件，用 `mcp` 参数启动；第一次调用会在后台打开程序，再通过程序数据目录里只有本机用户能访问的套接字通讯。手动添加的写法（Windows 与 Linux 换成程序或 AppImage 的路径）：
+
+```bash
+claude mcp add --scope user mygo-music -- "/Applications/MyGo Music.app/Contents/MacOS/MyGo Music" mcp
+codex mcp add mygo-music -- "/Applications/MyGo Music.app/Contents/MacOS/MyGo Music" mcp
+```
+
+助手拿到的都是 `track:local:42`、`playlist:netease:123` 这样的引用，可以直接传给其它工具；内置的提示词在 Claude Code 里以 `/mcp__mygo-music__vibe` 这类命令出现。
+
 <a id="plugins"></a>
 
 ## 插件

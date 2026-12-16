@@ -184,6 +184,8 @@ func (a *app) initViewState() {
 	a.settingEditsRev = ui.NewSignal(0)
 	a.updaterRev = ui.NewSignal(0)
 	a.sleep.rev = ui.NewSignal(0)
+	a.agents.rev = ui.NewSignal(0)
+	a.agentSetups.rev = ui.NewSignal(0)
 	a.queueOpen = ui.NewSignal(false)
 	a.volumeOpen = ui.NewSignal(false)
 	a.exportRev = ui.NewSignal(0)
@@ -356,7 +358,10 @@ type app struct {
 	wasBehind bool // the window wasn't at the front as last built
 
 	captions  captionState    // the episode playing's captions, and the model they take
+	agents    agentState      // the coding agents connected, and what they did
 	installer pluginInstaller // installing and updating plugins
+	// agentSetups are which coding agents have MyGo Music, for the settings.
+	agentSetups agentSetups
 	community communityState  // the plugins others made, for the Plugins page
 	// links are the app's links opened before its window was made, macOS
 	// handing over the one it was started with first.
@@ -899,6 +904,7 @@ func Run() error {
 		a.initGlobalShortcuts()
 		a.recognitionClient = recognition.NewClient()
 		a.boot()
+		a.startAgents()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
 		if runtime.GOOS == "darwin" {
@@ -987,6 +993,7 @@ func Run() error {
 		if a.tray != nil {
 			a.tray.Destroy()
 		}
+		a.stopAgents()
 		a.closeSources()
 	})
 	mygo.App.OnWindowAllClosed(func() {})
