@@ -54,6 +54,7 @@ func init() {
 		"get_related":      (*agentCall).getRelated,
 		"get_comments":     (*agentCall).getComments,
 		"plugins":          (*agentCall).plugins,
+		"settings":         (*agentCall).settings,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2669,4 +2670,133 @@ func (c *agentCall) plugins(args json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// settingsOut is what agents see and change of the app's preferences.
+type settingsOut struct {
+	Quality          string  `json:"quality"`
+	DownloadQuality  string  `json:"downloadQuality"`
+	Appearance       string  `json:"appearance"`
+	Normalize        bool    `json:"normalize"`
+	Crossfade        bool    `json:"crossfade"`
+	CrossfadeSeconds float64 `json:"crossfadeSeconds"`
+	PlaybackFade     bool    `json:"playbackFade"`
+}
+
+// settingsState reads the preferences agents may change. Main thread.
+func settingsState(a *app) settingsOut {
+	s := a.settings
+	return settingsOut{
+		Quality: s.Quality, DownloadQuality: s.DownloadQuality, Appearance: s.Appearance,
+		Normalize: s.Normalize, Crossfade: s.CrossfadeEnabled,
+		CrossfadeSeconds: float64(s.CrossfadeDurationMs) / 1000, PlaybackFade: s.PlaybackFadeEnabled,
+	}
+}
+
+// settings reads the app's sound and look preferences, and changes the ones
+// agents may.
+func (c *agentCall) settings(args json.RawMessage) (any, error) {
+	var in struct {
+		Quality          *string  `json:"quality"`
+		DownloadQuality  *string  `json:"downloadQuality"`
+		Appearance       *string  `json:"appearance"`
+		Normalize        *bool    `json:"normalize"`
+		Crossfade        *bool    `json:"crossfade"`
+		CrossfadeSeconds *float64 `json:"crossfadeSeconds"`
+		PlaybackFade     *bool    `json:"playbackFade"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	var out settingsOut
+	var err error
+	e := c.main(func() {
+		a, s := c.a, &c.a.settings
+		var did []string
+		sound := false
+		if in.Quality != nil {
+			label, ok := qualityLabel(qualityLevels, *in.Quality)
+			if !ok {
+				err = fmt.Errorf("quality is standard, high or lossless, not %q", *in.Quality)
+				return
+			}
+			s.Quality = *in.Quality
+			did = append(did, Tf("Set the quality to %s", label))
+			sound = true
+		}
+		if in.DownloadQuality != nil {
+			label, ok := qualityLabel(downloadQualityLevels, *in.DownloadQuality)
+			if !ok {
+				err = fmt.Errorf("downloadQuality is follow, standard, high or lossless, not %q", *in.DownloadQuality)
+				return
+			}
+			s.DownloadQuality = *in.DownloadQuality
+			did = append(did, Tf("Set the download quality to %s", label))
+			sound = true
+		}
+		if in.Appearance != nil {
+			switch *in.Appearance {
+			case "system", "light", "dark":
+			default:
+				err = fmt.Errorf("appearance is system, light or dark, not %q", *in.Appearance)
+				return
+			}
+			s.Appearance = *in.Appearance
+			did = append(did, T("Switched the theme"))
+			a.changed()
+		}
+		if in.Normalize != nil && s.Normalize != *in.Normalize {
+			s.Normalize = *in.Normalize
+			a.setPlayerVolume(a.volume)
+			sound = true
+		}
+		transitions := false
+		if in.Crossfade != nil && s.CrossfadeEnabled != *in.Crossfade {
+			s.CrossfadeEnabled = *in.Crossfade
+			transitions = true
+		}
+		if in.CrossfadeSeconds != nil {
+			seconds := min(max(*in.CrossfadeSeconds, 1), 12)
+			ms := int(math.Round(seconds*10)) * 100
+			if s.CrossfadeDurationMs != ms {
+				s.CrossfadeDurationMs = ms
+				transitions = true
+			}
+		}
+		if in.PlaybackFade != nil && s.PlaybackFadeEnabled != *in.PlaybackFade {
+			s.PlaybackFadeEnabled = *in.PlaybackFade
+			transitions = true
+		}
+		switch {
+		case transitions:
+			did = append(did, T("Changed the sound settings"))
+			a.savePlaybackTransitions()
+		case sound:
+			a.changed()
+		}
+		if len(did) > 0 {
+			c.did(strings.Join(did, T(", ")))
+		}
+		out = settingsState(a)
+	})
+	if e != nil {
+		return nil, e
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// qualityLabel is a level's label in the listener's language.
+func qualityLabel(levels []struct{ level, label string }, level string) (string, bool) {
+	for _, q := range levels {
+		if q.level == level {
+			if q.level == "" {
+				return T("Follow Playback"), true
+			}
+			return T(q.label), true
+		}
+	}
+	return "", false
 }

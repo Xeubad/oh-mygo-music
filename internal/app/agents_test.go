@@ -756,3 +756,36 @@ func TestAgentListsPlugins(t *testing.T) {
 		t.Error("fake is still off after enable")
 	}
 }
+
+// 代理能读改音质、主题、归一化和交叉淡化，非法值不落地。
+func TestAgentChangesSettings(t *testing.T) {
+	a, ch := agentTestApp(t)
+	out, isErr := agentTool(t, a, ch, "settings", `{}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	for _, want := range []string{`"quality":"high"`, `"appearance":"dark"`, `"crossfadeSeconds":5`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("settings answered %s, without %s", out, want)
+		}
+	}
+	got, isErr := agentTool(t, a, ch, "settings", `{"quality":"lossless","appearance":"light","crossfadeSeconds":2,"crossfade":false}`)
+	if isErr {
+		t.Fatal(got)
+	}
+	if a.settings.Quality != "lossless" || a.settings.Appearance != "light" {
+		t.Errorf("settings are %q %q", a.settings.Quality, a.settings.Appearance)
+	}
+	if a.settings.CrossfadeDurationMs != 2000 || a.settings.CrossfadeEnabled {
+		t.Errorf("crossfade is %dms on=%v", a.settings.CrossfadeDurationMs, a.settings.CrossfadeEnabled)
+	}
+	if !strings.Contains(got, `"crossfadeSeconds":2`) {
+		t.Errorf("settings answered %s", got)
+	}
+	if out, isErr := agentTool(t, a, ch, "settings", `{"quality":"ultra"}`); !isErr {
+		t.Errorf("an unknown quality was taken: %s", out)
+	}
+	if a.settings.Quality != "lossless" {
+		t.Errorf("a refused change still landed: %q", a.settings.Quality)
+	}
+}

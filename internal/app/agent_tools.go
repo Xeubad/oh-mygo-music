@@ -147,6 +147,17 @@ var agentToolDefs = []mcp.Tool{
 			"action":{"type":"string","enum":["list","enable","disable"],"default":"list"},
 			"source":{"type":"string","description":"For enable and disable: the id of the source, from list_sources"}
 		}}`),
+	tool("settings", "Sound and Look Settings", idempotentChange,
+		`The app's sound and look preferences: the quality asked of sources, the download quality, the theme, evening out loudness, and crossfade and fades. Give any to change them; with none, it reads them. Changes reach the next song, and are kept across restarts.`,
+		`{"type":"object","properties":{
+			"quality":{"type":"string","enum":["standard","high","lossless"],"description":"What's asked of sources"},
+			"downloadQuality":{"type":"string","enum":["","standard","high","lossless"],"description":"Downloads' default; empty follows the quality above"},
+			"appearance":{"type":"string","enum":["system","light","dark"]},
+			"normalize":{"type":"boolean","description":"Even out loudness by what each source measured"},
+			"crossfade":{"type":"boolean"},
+			"crossfadeSeconds":{"type":"number","minimum":1,"maximum":12,"description":"Crossfade length"},
+			"playbackFade":{"type":"boolean","description":"Fade in when resuming, out before pausing"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
