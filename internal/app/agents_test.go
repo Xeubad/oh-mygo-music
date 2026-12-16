@@ -789,3 +789,25 @@ func TestAgentChangesSettings(t *testing.T) {
 		t.Errorf("a refused change still landed: %q", a.settings.Quality)
 	}
 }
+
+// 代理能给一首歌生成分享卡 PNG，落在分享图片目录并返回路径。
+func TestAgentSharesCard(t *testing.T) {
+	a, ch := agentTestApp(t)
+	dir := t.TempDir()
+	a.settings.CardDirectory = dir
+	a.pl.Cue([]music.Track{{ID: "1", Source: "fake", Name: "One"}})
+	out, isErr := agentTool(t, a, ch, "share_card", `{}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	var got shareOut
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("share_card answered %s: %v", out, err)
+	}
+	if filepath.Dir(got.Path) != dir || filepath.Ext(got.Path) != ".png" {
+		t.Errorf("saved to %s, not a PNG in %s", got.Path, dir)
+	}
+	if info, err := os.Stat(got.Path); err != nil || info.Size() == 0 {
+		t.Errorf("no card at %s: %v", got.Path, err)
+	}
+}

@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
 
 	"mygo-music/internal/local"
 	"mygo-music/internal/lyrics"
@@ -55,6 +60,7 @@ func init() {
 		"get_comments":     (*agentCall).getComments,
 		"plugins":          (*agentCall).plugins,
 		"settings":         (*agentCall).settings,
+		"share_card":       (*agentCall).shareCard,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2799,4 +2805,89 @@ func qualityLabel(levels []struct{ level, label string }, level string) (string,
 		}
 	}
 	return "", false
+}
+
+// shareOut is a card made for a song.
+type shareOut struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+// shareCard renders a song's share card as a PNG, as the share sheet does,
+// and saves it where images for sharing go, without the sheet's save dialog.
+func (c *agentCall) shareCard(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref string `json:"ref"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	tr, _, err := c.track(in.Ref)
+	if err != nil {
+		return nil, err
+	}
+	var draft *shareDraft
+	var dir string
+	e := c.main(func() {
+		a := c.a
+		a.openShare(tr)
+		draft = a.sharing
+		dir = strings.TrimSpace(a.settings.CardDirectory)
+		if dir == "" {
+			dir, _ = mygo.App.Path(mygo.PathDownloads)
+		}
+	})
+	if e != nil {
+		return nil, e
+	}
+	if draft == nil {
+		return nil, errors.New("the share sheet didn't open")
+	}
+	// 渲染在后台完成，等到图片或错误落地再取；分享页本身不受影响。
+	deadline := time.Now().Add(30 * time.Second)
+	var png []byte
+	for {
+		var renderErr error
+		var rendering bool
+		if e := c.main(func() {
+			png, renderErr, rendering = draft.png, draft.renderError, draft.rendering
+		}); e != nil {
+			return nil, e
+		}
+		if renderErr != nil {
+			c.main(func() { ensureSignal(&draft.open).Set(false) })
+			return nil, fmt.Errorf("the card can't be made: %v", renderErr)
+		}
+		if len(png) > 0 && !rendering {
+			break
+		}
+		if time.Now().After(deadline) {
+			c.main(func() { ensureSignal(&draft.open).Set(false) })
+			return nil, errors.New("the card took too long to make")
+		}
+		select {
+		case <-c.ctx.Done():
+			return nil, c.ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	path := filepath.Join(dir, songFileName(&tr, "png"))
+	for n := 2; ; n++ {
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		path = filepath.Join(dir, strings.TrimSuffix(songFileName(&tr, "png"), ".png")+fmt.Sprintf(" (%d).png", n))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("the folder for cards can't be made: %v", err)
+	}
+	if err := writeCardPNG(path, png); err != nil {
+		return nil, fmt.Errorf("the card can't be saved: %v", err)
+	}
+	c.main(func() {
+		c.did(T("Saved a share card"))
+		// 代理用完即收，不留一扇挡在窗口前的面板。
+		ensureSignal(&draft.open).Set(false)
+	})
+	return shareOut{Path: path, Title: tr.Name}, nil
 }

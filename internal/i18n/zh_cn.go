@@ -1870,6 +1870,7 @@ var zhCN = map[string]string{
 	"Set the download quality to %s":                   "已将下载音质调为 %s",
 	"Switched the theme":                               "已切换主题",
 	"Changed the sound settings":                       "已修改声音设置",
+	"Saved a share card":                               "已保存分享卡",
 	"Turned shuffle on":                                "已开启随机播放",
 	"Turned shuffle off":                               "已关闭随机播放",
 	"Changed repeat":                                   "已更改循环模式",

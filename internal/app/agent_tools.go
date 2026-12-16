@@ -158,6 +158,11 @@ var agentToolDefs = []mcp.Tool{
 			"crossfadeSeconds":{"type":"number","minimum":1,"maximum":12,"description":"Crossfade length"},
 			"playbackFade":{"type":"boolean","description":"Fade in when resuming, out before pausing"}
 		}}`),
+	tool("share_card", "Share Card", changesOpen,
+		`Make a song's share card as a PNG, as the share sheet's card, with its cover, the lines being sung and its page's QR code, and save it in the folder for share images. It answers the file's path; the share sheet is closed again.`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
