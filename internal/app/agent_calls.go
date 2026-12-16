@@ -50,6 +50,7 @@ func init() {
 		"get_stats":        (*agentCall).getStats,
 		"get_home":         (*agentCall).getHome,
 		"roam":             (*agentCall).roam,
+		"get_related":      (*agentCall).getRelated,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2443,6 +2444,87 @@ func (c *agentCall) roam(args json.RawMessage) (any, error) {
 	}
 	if in.Action == "stop" {
 		return "Left Mixed Radio; the song playing keeps playing.", nil
+	}
+	return out, nil
+}
+
+// relatedOut is what's like a song, and other versions of it.
+type relatedOut struct {
+	Similar      []trackOut `json:"similar,omitempty"`
+	Alternatives []trackOut `json:"alternatives,omitempty"`
+}
+
+// getRelated finds songs like one, and other versions of it at its source.
+func (c *agentCall) getRelated(args json.RawMessage) (any, error) {
+	var in struct {
+		Ref   string `json:"ref"`
+		Which string `json:"which"`
+		Limit int    `json:"limit"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	switch in.Which {
+	case "", "both", "similar", "alternatives":
+	default:
+		return nil, fmt.Errorf("which is similar, alternatives or both, not %q", in.Which)
+	}
+	limit := 20
+	if in.Limit > 0 {
+		limit = min(in.Limit, 100)
+	}
+	tr, lib, err := c.track(in.Ref)
+	if err != nil {
+		return nil, err
+	}
+	var out relatedOut
+	if in.Which != "alternatives" {
+		if e := c.able(lib, "similar", "find similar songs"); e != nil {
+			if in.Which == "similar" {
+				return nil, e
+			}
+		} else {
+			tracks, err := ask(c, lib, func() ([]music.Track, error) {
+				got, err := lib.src.Similar(tr.ID)
+				if got == nil && err == nil {
+					err = errNoAnswer
+				}
+				return got, err
+			})
+			if err != nil {
+				return nil, err
+			}
+			for i := range tracks {
+				if tracks[i].Source == "" {
+					tracks[i].Source = lib.id
+				}
+			}
+			out.Similar = trackInfos(playable(tracks), limit)
+		}
+	}
+	if in.Which != "similar" {
+		var finder music.AlternativeFinder
+		c.main(func() { _, finder = c.a.alternativeSource(&tr) })
+		if finder != nil {
+			tracks, err := finder.Alternatives(tr.ID)
+			if err != nil {
+				return nil, sourceError(lib, err)
+			}
+			kept := make([]music.Track, 0, len(tracks))
+			for _, t := range tracks {
+				if t.ID == "" || t.Unavailable {
+					continue
+				}
+				if t.Source == "" {
+					t.Source = lib.id
+				}
+				kept = append(kept, t)
+			}
+			out.Alternatives = trackInfos(kept, limit)
+		}
+	}
+	if len(out.Similar) == 0 && len(out.Alternatives) == 0 {
+		return nil, errors.New("nothing like that song is available at its source")
 	}
 	return out, nil
 }

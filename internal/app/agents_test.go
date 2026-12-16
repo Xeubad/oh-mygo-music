@@ -675,3 +675,28 @@ func TestAgentRecommends(t *testing.T) {
 		t.Fatalf("stop answered %s", out)
 	}
 }
+
+// 代理能找相似歌曲，和同一来源里的其他版本。
+func TestAgentFindsRelatedSongs(t *testing.T) {
+	a, ch := agentTestApp(t)
+	src := fake(a)
+	src.similar = func(string) ([]music.Track, error) {
+		return []music.Track{song("2", "Two")}, nil
+	}
+	src.alternativesFn = func(string) ([]music.Track, error) {
+		return []music.Track{song("live", "One (Live)")}, nil
+	}
+	searching(a, song("1", "One"))
+	a.libs[0].src = alternativesFake{src}
+	out, _ := agentTool(t, a, ch, "search", `{"query":"x"}`)
+	refs := refsIn(t, out)
+	got, isErr := agentTool(t, a, ch, "get_related", `{"ref":"`+refs[0]+`"}`)
+	if isErr {
+		t.Fatal(got)
+	}
+	for _, want := range []string{`"ref":"track:fake:2"`, `"ref":"track:fake:live"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("get_related answered %s, without %s", got, want)
+		}
+	}
+}

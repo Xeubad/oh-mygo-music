@@ -127,6 +127,13 @@ var agentToolDefs = []mcp.Tool{
 		`{"type":"object","properties":{
 			"action":{"type":"string","enum":["status","start","refresh","stop"],"default":"status"}
 		}}`),
+	tool("get_related", "Related Songs", readOnlyOpen,
+		`Songs like one, and other versions of it at its source, such as a live take or a remaster: refs to play or queue.`,
+		`{"type":"object","properties":{
+			"ref":{"type":"string","description":"A song's ref; the song playing if left out"},
+			"which":{"type":"string","enum":["both","similar","alternatives"],"default":"both","description":"Songs like it, other versions of it, or both"},
+			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
