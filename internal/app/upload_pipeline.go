@@ -344,14 +344,7 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 		return errors.New("upload: webview unavailable")
 	}
 	defer w.Destroy()
-	if attempt.platform == "douyin" {
-		return upload.PublishDouyin(ctx, w, attempt.video, upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags, Progress: progress})
-	}
-	if attempt.platform != "bilibili" {
-		return fmt.Errorf("unknown upload platform %q", attempt.platform)
-	}
-	post := upload.BilibiliPost{Video: attempt.video, Title: fields.title, Tags: fields.tags, Description: fields.description, Progress: progress}
-	// 重启后任务只保留成片路径，B 站公开投稿仍需两种比例的封面。
+	// 重启后任务只保留成片路径：两种平台都要一帧成片当封面，B 站要两种比例，抖音不设封面会被拒绝发布。
 	if len(attempt.cover) == 0 {
 		base, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
@@ -371,9 +364,16 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 		return err
 	}
 	defer os.RemoveAll(dir)
-	post.Cover = filepath.Join(dir, "cover.jpg")
-	if err := os.WriteFile(post.Cover, attempt.cover, 0600); err != nil {
+	cover := filepath.Join(dir, "cover.jpg")
+	if err := os.WriteFile(cover, attempt.cover, 0600); err != nil {
 		return err
 	}
+	if attempt.platform == "douyin" {
+		return upload.PublishDouyin(ctx, w, attempt.video, upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags, Cover: cover, Progress: progress})
+	}
+	if attempt.platform != "bilibili" {
+		return fmt.Errorf("unknown upload platform %q", attempt.platform)
+	}
+	post := upload.BilibiliPost{Video: attempt.video, Title: fields.title, Tags: fields.tags, Description: fields.description, Cover: cover, Progress: progress}
 	return upload.PublishBilibili(ctx, w, post)
 }
