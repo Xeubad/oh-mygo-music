@@ -20,6 +20,7 @@ import (
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/mcp"
 	"mygo-music/internal/music"
+	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 )
 
@@ -63,6 +64,8 @@ func init() {
 		"share_card":       (*agentCall).shareCard,
 		"stage_video":      (*agentCall).stageVideo,
 		"upload":           (*agentCall).upload,
+		"captions":         (*agentCall).captions,
+		"mv":               (*agentCall).mv,
 		"suggest_playlist": (*agentCall).suggestPlaylist,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
@@ -3189,4 +3192,274 @@ func suggestionOf(a *app, tr *music.Track) suggestionOut {
 	pick := a.aiBar.pick
 	return suggestionOut{Song: tr.Name, Playlist: a.aiBar.name, PlaylistID: pick.PlaylistID,
 		Confidence: pick.Confidence, Reason: pick.Reason, Note: T("The suggestion is on screen: adding it is the user's click")}
+}
+
+// captionsOut is how captions stand, with what was said lately.
+type captionsOut struct {
+	Supported      bool     `json:"supported"`
+	ModelInstalled bool     `json:"modelInstalled"`
+	Downloading    bool     `json:"downloading,omitempty"`
+	Downloaded     int64    `json:"downloaded,omitempty"`
+	Total          int64    `json:"total,omitempty"`
+	Enabled        bool     `json:"enabled"`
+	Recognizing    bool     `json:"recognizing"`
+	Episode        string   `json:"episode,omitempty"`
+	Lines          []string `json:"lines,omitempty"`
+	Note           string   `json:"note,omitempty"`
+}
+
+// captions reads how an episode's captions stand, and turns them on or off,
+// and downloads the model that writes them down when asked to.
+func (c *agentCall) captions(args json.RawMessage) (any, error) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	action := strings.TrimSpace(in.Action)
+	if action == "" {
+		action = "status"
+	}
+	var out captionsOut
+	var bad error
+	var did string
+	e := c.main(func() {
+		a := c.a
+		model := &a.captions.model
+		switch action {
+		case "status":
+		case "download":
+			if !a.captionsShown() {
+				bad = errors.New("captions aren't supported on this system")
+				return
+			}
+			if a.modelReady() {
+				did = T("The caption model is already there")
+				break
+			}
+			if !model.downloading {
+				a.startModelDownload()
+			}
+			did = T("Started the caption model download")
+		case "on":
+			if !a.captionsShown() {
+				bad = errors.New("captions aren't supported on this system")
+				return
+			}
+			if !a.modelReady() {
+				bad = errors.New("captions need the model first: ask to download it, then turn them on")
+				return
+			}
+			a.settings.Captions = true
+			if err := a.settings.save(); err != nil {
+				bad = errors.New("couldn't keep the captions setting")
+				return
+			}
+			bump(a.settingsRev)
+			a.syncCaptions()
+			did = T("Turned captions on")
+		case "off":
+			a.settings.Captions = false
+			if err := a.settings.save(); err != nil {
+				bad = errors.New("couldn't keep the captions setting")
+				return
+			}
+			a.stopCaptions()
+			bump(a.settingsRev)
+			did = T("Turned captions off")
+		default:
+			bad = fmt.Errorf("action is status, download, on or off, not %q", in.Action)
+			return
+		}
+		out = captionsOf(a)
+	})
+	if e != nil {
+		return nil, e
+	}
+	if bad != nil {
+		return nil, bad
+	}
+	if did != "" {
+		c.main(func() { c.did(did) })
+	}
+	return out, nil
+}
+
+// captionsOf reads the captions' state, with what the episode said lately.
+// Main thread.
+func captionsOf(a *app) captionsOut {
+	model := &a.captions.model
+	out := captionsOut{Supported: a.captionsShown(), ModelInstalled: a.modelReady(),
+		Downloading: model.downloading, Downloaded: model.done, Total: model.total,
+		Enabled: a.settings.Captions, Recognizing: a.captions.work != nil}
+	cur := a.pl.Current()
+	program := captionKey(cur)
+	if cur != nil && program != "" && a.captions.program == program && len(a.captions.lines) > 0 {
+		out.Episode = cur.Name
+		at := a.lyricPosition()
+		last := 0
+		for i, line := range a.captions.lines {
+			if line.At <= at {
+				last = i
+			}
+		}
+		for _, line := range a.captions.lines[max(0, last-7) : last+1] {
+			if text := strings.TrimSpace(line.Text); text != "" {
+				out.Lines = append(out.Lines, text)
+			}
+		}
+	}
+	if !out.ModelInstalled {
+		out.Note = T("The model writes episodes down on this device; nothing is sent anywhere")
+	}
+	return out
+}
+
+// mvCandidateOut is one music video a search found.
+type mvCandidateOut struct {
+	Source   string `json:"source"`
+	VideoID  string `json:"videoId"`
+	Title    string `json:"title"`
+	Uploader string `json:"uploader,omitempty"`
+	Seconds  int    `json:"seconds,omitempty"`
+}
+
+// mvOut is how music videos stand for a song.
+type mvOut struct {
+	Pane       bool             `json:"pane"`
+	AutoMatch  bool             `json:"autoMatch"`
+	Bound      *mvCandidateOut  `json:"bound,omitempty"`
+	Candidates []mvCandidateOut `json:"candidates,omitempty"`
+	Note       string           `json:"note,omitempty"`
+}
+
+// mv finds the music videos of a song, shows them in Now Playing, or reports
+// what's bound. Watching is still the listener's: the video needs a window.
+func (c *agentCall) mv(args json.RawMessage) (any, error) {
+	var in struct {
+		Action string `json:"action"`
+		Ref    string `json:"ref"`
+		Query  string `json:"query"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	action := strings.TrimSpace(in.Action)
+	if action == "" {
+		action = "status"
+	}
+	var out mvOut
+	var bad error
+	var tr music.Track
+	var cookie string
+	var ranked []mv.Candidate
+	query := strings.TrimSpace(in.Query)
+	if action == "search" && query != "" {
+		// 自由搜索不挂歌，按源原样列出。
+	} else if action != "status" || strings.TrimSpace(in.Ref) != "" {
+		var err error
+		if tr, _, err = c.track(in.Ref); err != nil {
+			return nil, err
+		}
+		if query == "" {
+			query = strings.TrimSpace(tr.Name + " " + tr.ArtistNames())
+		}
+	}
+	var sources []mv.SourceID
+	e := c.main(func() {
+		a := c.a
+		a.ensureMVStore()
+		sources, cookie = a.mvSourceOrder(), a.mvCookie()
+		switch action {
+		case "status":
+		case "open":
+			if a.pl.Current() == nil {
+				bad = errors.New("nothing is playing: give a song's ref")
+				return
+			}
+			a.nowPlaying.Set(true)
+			a.npPane.Set(paneMV)
+		case "close":
+			if a.npPane.Peek() == paneMV {
+				a.npPane.Set(paneLyrics)
+			}
+		case "search":
+		default:
+			bad = fmt.Errorf("action is status, search, open or close, not %q", in.Action)
+			return
+		}
+		out = mvStateOf(a, &tr)
+	})
+	if e != nil {
+		return nil, e
+	}
+	if bad != nil {
+		return nil, bad
+	}
+	if action != "search" {
+		return out, nil
+	}
+	if query == "" {
+		return nil, errors.New("nothing to search for: give a song's ref or a query")
+	}
+	// 两个源一起找，最坏 20 秒，用户的会话可随时结束。
+	type found struct{ candidates []mv.Candidate }
+	ch := make(chan found, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var all []mv.Candidate
+		for _, source := range sources {
+			if list, err := mvSearchSource(ctx, source, query, cookie); err == nil {
+				for _, candidate := range list {
+					candidate.Source = source
+					all = append(all, candidate)
+				}
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		ch <- found{all}
+	}()
+	select {
+	case got := <-ch:
+		ranked = got.candidates
+	case <-c.ctx.Done():
+		return nil, c.ctx.Err()
+	case <-time.After(25 * time.Second):
+		return nil, errors.New("searching music videos took too long")
+	}
+	if tr.ID != "" && tr.Name != "" {
+		ranked = mv.Rank(ranked, tr.Name, tr.ArtistNames(), time.Duration(tr.Duration)*time.Millisecond, 8)
+	} else if len(ranked) > 8 {
+		ranked = ranked[:8]
+	}
+	out.Candidates = mvCandidatesOf(ranked)
+	return out, nil
+}
+
+// mvStateOf reads the pane, whether videos are matched by themselves, and
+// what's bound to the song. Main thread.
+func mvStateOf(a *app, tr *music.Track) mvOut {
+	out := mvOut{Pane: a.npPane.Peek() == paneMV, AutoMatch: a.settings.MVAutoMatch,
+		Note: T("One MV source needs the user signed in on the MV page for its streams")}
+	if tr == nil || tr.ID == "" || a.mvStore == nil {
+		return out
+	}
+	if b, ok := a.mvStore.CurrentBinding(tr.Source, tr.ID); ok {
+		out.Bound = &mvCandidateOut{Source: string(b.MVSource), VideoID: b.VideoID, Title: b.Title, Uploader: b.Uploader}
+	}
+	return out
+}
+
+// mvCandidatesOf lists the videos a search kept.
+func mvCandidatesOf(list []mv.Candidate) []mvCandidateOut {
+	out := make([]mvCandidateOut, 0, len(list))
+	for _, candidate := range list {
+		out = append(out, mvCandidateOut{Source: string(candidate.Source), VideoID: candidate.VideoID,
+			Title: candidate.Title, Uploader: candidate.Uploader, Seconds: int(candidate.Duration / time.Second)})
+	}
+	return out
 }

@@ -18,6 +18,7 @@ import (
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/mcp"
 	"mygo-music/internal/music"
+	"mygo-music/internal/mv"
 )
 
 // agentApp is a test app for agents' calls, which answer without waiting for
@@ -915,5 +916,76 @@ func TestAgentSuggestsPlaylist(t *testing.T) {
 	}
 	if !a.settings.AIAutoAdd {
 		t.Error("the user's auto-add setting didn't come back")
+	}
+}
+
+// 代理能看字幕状态、在模型就绪后开关字幕，缺模型时先去下载。
+func TestAgentCaptions(t *testing.T) {
+	a, ch := agentTestApp(t)
+	previousAvailable, previousInstalled := captionsAvailable, modelInstalled
+	captionsAvailable = func() bool { return true }
+	modelInstalled = func(string) bool { return false }
+	defer func() { captionsAvailable, modelInstalled = previousAvailable, previousInstalled }()
+	a.captions.model.checked, a.captions.model.installed = true, false
+	if out, isErr := agentTool(t, a, ch, "captions", `{"action":"on"}`); !isErr {
+		t.Errorf("captions turned on without the model: %s", out)
+	}
+	out, isErr := agentTool(t, a, ch, "captions", `{}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	for _, want := range []string{`"supported":true`, `"modelInstalled":false`, `"enabled":false`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("captions answered %s, without %s", out, want)
+		}
+	}
+	modelInstalled = func(string) bool { return true }
+	a.captions.model.installed = true
+	on, isErr := agentTool(t, a, ch, "captions", `{"action":"on"}`)
+	if isErr {
+		t.Fatal(on)
+	}
+	if !a.settings.Captions || !strings.Contains(on, `"enabled":true`) {
+		t.Errorf("captions are %v after on: %s", a.settings.Captions, on)
+	}
+	off, isErr := agentTool(t, a, ch, "captions", `{"action":"off"}`)
+	if isErr {
+		t.Fatal(off)
+	}
+	if a.settings.Captions {
+		t.Error("captions stayed on after off")
+	}
+}
+
+// 代理能搜出歌曲的 MV、读出绑定，并把正在播放切到 MV 页。
+func TestAgentMusicVideos(t *testing.T) {
+	a, ch := agentTestApp(t)
+	a.pl.Cue([]music.Track{{ID: "1", Source: "fake", Name: "One"}})
+	previous := mvSearchSource
+	var asked []string
+	mvSearchSource = func(ctx context.Context, source mv.SourceID, query, cookie string) ([]mv.Candidate, error) {
+		asked = append(asked, string(source))
+		return []mv.Candidate{{VideoID: string(source) + "-1", Title: "One · " + query, Uploader: "u", Duration: 200 * time.Second}}, nil
+	}
+	defer func() { mvSearchSource = previous }()
+	out, isErr := agentTool(t, a, ch, "mv", `{"action":"search","query":"one"}`)
+	if isErr {
+		t.Fatal(out)
+	}
+	if len(asked) < 2 || !strings.Contains(out, `"videoId":"`) || !strings.Contains(out, `"seconds":200`) {
+		t.Errorf("mv answered %s from %v", out, asked)
+	}
+	status, isErr := agentTool(t, a, ch, "mv", `{}`)
+	if isErr {
+		t.Fatal(status)
+	}
+	if !strings.Contains(status, `"pane":false`) {
+		t.Errorf("mv status answered %s", status)
+	}
+	if opened, isErr := agentTool(t, a, ch, "mv", `{"action":"open"}`); isErr {
+		t.Fatal(opened)
+	}
+	if a.npPane.Peek() != paneMV {
+		t.Error("Now Playing didn't switch to the MV pane")
 	}
 }

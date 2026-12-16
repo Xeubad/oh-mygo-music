@@ -1919,4 +1919,11 @@ var zhCN = map[string]string{
 	"Added to the queue": "已添加到播放队列",
 
 	"The suggestion is on screen: adding it is the user's click": "建议已显示在窗口里，加进歌单由用户自己点",
+
+	"The caption model is already there": "字幕模型已经在了",
+	"Started the caption model download": "已开始下载字幕模型",
+	"Turned captions on":                 "已开启字幕",
+	"Turned captions off":                "已关闭字幕",
+	"The model writes episodes down on this device; nothing is sent anywhere": "字幕只在本机生成，内容不会上传",
+	"One MV source needs the user signed in on the MV page for its streams":   "有一个 MV 源需要在 MV 页登录后才能取流",
 }

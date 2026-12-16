@@ -182,6 +182,18 @@ var agentToolDefs = []mcp.Tool{
 		`{"type":"object","properties":{
 			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"}
 		}}`),
+	tool("captions", "Captions", changesOpen,
+		`An episode's captions: what was said lately, and whether they're on. Speech is written down on the device, never sent anywhere. Turning them on needs the model first, which downloads some hundreds of megabytes; ask for download, then on.`,
+		`{"type":"object","properties":{
+			"action":{"type":"string","enum":["status","download","on","off"],"default":"status"}
+		}}`),
+	tool("mv", "Music Videos", changesOpen,
+		`A song's music videos: what's bound to it, what the two sources have, and switching Now Playing to the video. Watching needs the window and, for one source, the user signed in on the MV page.`,
+		`{"type":"object","properties":{
+			"action":{"type":"string","enum":["status","search","open","close"],"default":"status"},
+			"ref":{"type":"string","description":"The song, from search or get_library; defaults to the one playing"},
+			"query":{"type":"string","description":"For search: what to look for instead of the song"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{
