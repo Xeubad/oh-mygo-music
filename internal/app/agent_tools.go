@@ -110,6 +110,12 @@ var agentToolDefs = []mcp.Tool{
 		`{"type":"object","properties":{
 			"limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"How many downloads to list"}
 		}}`),
+	tool("get_stats", "Listening Stats", readOnly,
+		`How much the user listened on this computer in a period: the time, plays, songs, artists and active days, and what they played most. Kept only on this computer.`,
+		`{"type":"object","properties":{
+			"period":{"type":"string","enum":["today","week","month","year","all"],"default":"month"},
+			"limit":{"type":"integer","minimum":1,"maximum":50,"default":5,"description":"How many of the top songs, artists, albums and sources"}
+		}}`),
 	tool("create_playlist", "Create a Playlist", changesOpen,
 		`Make a playlist in the user's library, with songs if given: refs of songs, or of albums and playlists for all of their songs. It's made at the source of the songs, or else the one open in the app.`,
 		`{"type":"object","properties":{

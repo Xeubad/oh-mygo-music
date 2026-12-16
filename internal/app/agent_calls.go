@@ -47,6 +47,7 @@ func init() {
 		"download":         (*agentCall).download,
 		"get_downloads":    (*agentCall).getDownloads,
 		"sleep_timer":      (*agentCall).sleepTimer,
+		"get_stats":        (*agentCall).getStats,
 		"create_playlist":  (*agentCall).createPlaylist,
 		"edit_playlist":    (*agentCall).editPlaylist,
 		"list_sources":     (*agentCall).listSources,
@@ -2191,6 +2192,76 @@ func (c *agentCall) sleepTimer(args json.RawMessage) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// statsTopOut is one of what the user played most.
+type statsTopOut struct {
+	Name    string `json:"name"`
+	Artist  string `json:"artist,omitempty"`
+	Plays   int    `json:"plays"`
+	Minutes int    `json:"minutes"`
+}
+
+func statsTops(tops []playStatsTop, limit int) []statsTopOut {
+	out := make([]statsTopOut, 0, min(len(tops), limit))
+	for _, t := range tops[:min(len(tops), limit)] {
+		out = append(out, statsTopOut{Name: t.Name, Artist: t.Artist, Plays: t.Plays, Minutes: int(math.Round(float64(t.Ms) / float64(time.Minute)))})
+	}
+	return out
+}
+
+// getStats is how much the user listened on this computer, from the same local
+// log as the app's statistics page: nothing leaves the machine.
+func (c *agentCall) getStats(args json.RawMessage) (any, error) {
+	var in struct {
+		Period string `json:"period"`
+		Limit  int    `json:"limit"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	period := playStatsMonth
+	switch in.Period {
+	case "", "month":
+	case "today":
+		period = playStatsToday
+	case "week":
+		period = playStatsWeek
+	case "year":
+		period = playStatsYear
+	case "all":
+		period = playStatsAll
+	default:
+		return nil, fmt.Errorf("period is today, week, month, year or all, not %q", in.Period)
+	}
+	limit := 5
+	if in.Limit > 0 {
+		limit = min(in.Limit, 50)
+	}
+	events, err := readPlayStats()
+	if err != nil {
+		return nil, fmt.Errorf("the play history can't be read: %v", err)
+	}
+	from, to := playStatsRange(period, time.Now())
+	sum := summarizePlayStats(filterPlayStats(events, from, to))
+	out := struct {
+		Period     string        `json:"period"`
+		Minutes    int           `json:"minutes"`
+		Plays      int           `json:"plays"`
+		Songs      int           `json:"songs"`
+		Artists    int           `json:"artists"`
+		ActiveDays int           `json:"activeDays"`
+		TopSongs   []statsTopOut `json:"topSongs"`
+		TopArtists []statsTopOut `json:"topArtists"`
+		TopAlbums  []statsTopOut `json:"topAlbums"`
+		Sources    []statsTopOut `json:"sources"`
+	}{
+		Period: statisticsPeriodName(period), Minutes: int(math.Round(float64(sum.TotalMs) / float64(time.Minute))),
+		Plays: sum.Plays, Songs: sum.Songs, Artists: sum.Artists, ActiveDays: sum.ActiveDays,
+		TopSongs: statsTops(sum.TopSongs, limit), TopArtists: statsTops(sum.TopArtists, limit),
+		TopAlbums: statsTops(sum.TopAlbums, limit), Sources: statsTops(sum.Sources, limit),
 	}
 	return out, nil
 }
