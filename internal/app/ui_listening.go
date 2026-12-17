@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/listening"
+	"mygo-music/internal/music"
 )
 
 func (v *listeningView) summary() string {
@@ -20,8 +21,6 @@ func (v *listeningView) summary() string {
 		return T("Syncing…")
 	case v.session == nil:
 		return T("Off")
-	case len(v.status.Conflicts) > 0:
-		return fmt.Sprintf(T("%d books need a position"), len(v.status.Conflicts))
 	case v.status.Last > 0:
 		return T("Last synced ") + time.UnixMilli(v.status.Last).Format("01-02 15:04")
 	default:
@@ -121,11 +120,19 @@ func (a *app) listeningDialog() {
 						ui.Button(T("Sync now")).Disabled(v.busy || v.saving).OnClick(func() { a.syncListening(true) })
 						ui.Button(T("Turn off sync")).Disabled(v.saving).OnClick(func() { a.configureListening(lib, "") })
 					})
-					var books []string
-					for book := range v.status.Conflicts {
+					books := make([]string, 0, len(v.status.Marks))
+					for book := range v.status.Marks {
 						books = append(books, book)
 					}
-					sort.Strings(books)
+					sort.Slice(books, func(i, j int) bool {
+						return v.status.Marks[books[i]].Updated > v.status.Marks[books[j]].Updated
+					})
+					if len(books) > 10 {
+						books = books[:10]
+					}
+					if len(books) > 0 {
+						ui.Text(T("Recent positions")).Style(s.FontSize(13), s.FontWeight(600))
+					}
 					for _, book := range books {
 						a.listeningChoices(book, p)
 					}
@@ -135,8 +142,13 @@ func (a *app) listeningDialog() {
 	})
 }
 
+// 最近进度只读：显示那台设备停在哪儿，点了就从那条进度接着听。
 func (a *app) listeningChoices(book string, p palette) {
 	v := &a.books
+	mark, ok := v.status.Marks[book]
+	if !ok {
+		return
+	}
 	name := T("Book ") + book
 	chapters := map[string]string{}
 	if lib := a.libOf(listening.Source); lib != nil {
@@ -147,25 +159,24 @@ func (a *app) listeningChoices(book string, p palette) {
 			}
 		}
 	}
-	ui.Text(name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
-	ui.ScrollView().Key(book).Style(s.MaxHeight(230), s.Gap(6)).Children(func() {
-		for _, mark := range v.status.Conflicts[book] {
-			chapter := chapters[book+"-"+mark.Chapter]
-			if chapter == "" {
-				chapter = T("Chapter ") + mark.Chapter
-			}
-			label := fmt.Sprintf(T("Device %.6s"), mark.Device)
-			if mark.Device == v.status.Device {
-				label = T("This computer")
-			}
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text(chapter+"   "+clock(time.Duration(mark.Position/1000)*time.Second)).Style(s.FontSize(14), s.SingleLine(true))
-					ui.Text(label+"  ·  "+time.UnixMilli(mark.Updated).Format("01-02 15:04")).Style(s.FontSize(12), s.TextColor(p.muted))
-				})
-				ui.Button(T("Use this position")).Key(mark.Device).Disabled(v.saving).OnClick(func() { a.chooseListening(book, mark) })
-			})
-		}
+	chapter := chapters[book+"-"+mark.Chapter]
+	if chapter == "" {
+		chapter = T("Chapter ") + mark.Chapter
+	}
+	label := fmt.Sprintf(T("Device %.6s"), mark.Device)
+	if mark.Device == v.status.Device {
+		label = T("This computer")
+	}
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(name).Style(s.FontSize(14), s.FontWeight(600), s.SingleLine(true))
+			ui.Text(chapter+"   "+clock(time.Duration(mark.Position/1000)*time.Second)).Style(s.FontSize(13), s.SingleLine(true))
+			ui.Text(label+"  ·  "+time.UnixMilli(mark.Updated).Format("01-02 15:04")).Style(s.FontSize(12), s.TextColor(p.muted))
+		})
+		ui.Button(T("Continue")).Disabled(v.saving).OnClick(func() {
+			track := music.Track{Source: listening.Source, ShowID: book, ID: book + "-" + mark.Chapter, Name: chapter, Resume: true}
+			a.playTrackFrom(name, []music.Track{track}, 0)
+		})
 	})
 }
 
@@ -225,33 +236,3 @@ func (a *app) configureListening(lib *library, legacy string) {
 	}()
 }
 
-func (a *app) chooseListening(book string, m listening.Mark) {
-	v := &a.books
-	session := v.session
-	if session == nil || v.saving {
-		return
-	}
-	v.saving = true
-	bump(v.rev)
-	reply := session.Local(listening.Request{"op": "choose", "book": book, "device": m.Device, "updated": m.Updated})
-	go func() {
-		r := <-reply
-		a.post(func() {
-			if v.session != session {
-				return
-			}
-			v.saving = false
-			a.listeningResult(r)
-			if r.Err != nil {
-				return
-			}
-			if resume := v.resume; v.book == book && resume != nil {
-				v.open.Set(false)
-				v.resume = nil
-				resume()
-			} else {
-				a.syncListening(true)
-			}
-		})
-	}()
-}

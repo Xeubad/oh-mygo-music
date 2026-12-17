@@ -18,7 +18,6 @@ import (
 type bookSource struct {
 	*fakeSource
 	result listening.Result
-	chosen chan string
 }
 
 func (src *bookSource) Listening(_ context.Context, req listening.Request) listening.Result {
@@ -26,10 +25,6 @@ func (src *bookSource) Listening(_ context.Context, req listening.Request) liste
 	switch req["op"] {
 	case "merge":
 		r.File = listening.File{Device: r.Device, Books: map[string]listening.Mark{}}
-	case "choose":
-		src.chosen <- req["device"].(string)
-		src.result.Conflicts = nil
-		r.Conflicts = nil
 	case "resume":
 		r.Queue = []music.Track{{ShowID: "9001", ID: "9001-8002", Name: "第二章", StartAt: 63817}}
 		r.Tone = "4"
@@ -39,7 +34,7 @@ func (src *bookSource) Listening(_ context.Context, req listening.Request) liste
 
 func newDAVBookApp() (*app, *bookSource) {
 	a := newTestApp()
-	src := &bookSource{fakeSource: newFakeSource(listening.Source), chosen: make(chan string, 1)}
+	src := &bookSource{fakeSource: newFakeSource(listening.Source)}
 	src.info.Name = "番茄小说"
 	src.info.Settings = []music.Setting{{Key: "tone", Label: "音色"}}
 	src.caps["listening"] = true
@@ -119,9 +114,9 @@ func testListeningConflict(t *testing.T, offline bool) {
 	}
 	src.result.Binding = c.Binding()
 	src.result.Legacy = 0
-	src.result.Conflicts = map[string][]listening.Mark{"9001": {
-		{Chapter: "8002", Position: 63817, Device: strings.Repeat("b", 32), Updated: 1784196030000},
-		{Chapter: "8001", Position: 23301, Device: src.result.Device, Updated: 1784196090000},
+	src.result.Marks = map[string]listening.Mark{"9001": {
+		Chapter: "8002", Position: 63817, Duration: 112000, Tone: "4",
+		Device: strings.Repeat("b", 32), Updated: 1784196090000,
 	}}
 	a.books.session = listening.New(src, c, src.result)
 	defer a.books.reset()
@@ -134,22 +129,18 @@ func testListeningConflict(t *testing.T, offline bool) {
 	tt := ui.NewTester(a.view, 880, 580)
 	settled(tt)
 	a.pl.TogglePlay()
-	until(t, ch, func() bool { return a.books.open.Peek() || a.pl.Playing() })
+	until(t, ch, func() bool { return a.pl.Current() != nil && a.pl.Current().ID == "9001-8002" })
 	settled(tt)
-	if a.pl.Playing() || !a.books.open.Peek() {
-		t.Fatal("played through conflict")
+	if a.books.open.Peek() {
+		t.Fatal("still asks where to continue")
 	}
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
-		saveFrame(t, dir, "listening-conflict.png", tt.Image())
+		saveFrame(t, dir, "listening-follow.png", tt.Image())
 	}
 	if offline {
 		server.Close()
 	}
-	if err := tt.Click("Use this position"); err != nil {
-		t.Fatal(err)
-	}
-	until(t, ch, func() bool { return a.pl.Current().ID == "9001-8002" && !a.books.busy })
-	if tr := a.pl.Current(); tr == nil || tr.ID != "9001-8002" || tr.StartAt != 63817 || src.Setting("tone:9001") != "4" || <-src.chosen != strings.Repeat("b", 32) {
+	if tr := a.pl.Current(); tr == nil || tr.ID != "9001-8002" || tr.StartAt != 63817 || src.Setting("tone:9001") != "4" {
 		t.Fatalf("wrong resume %+v", tr)
 	}
 }

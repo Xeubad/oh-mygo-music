@@ -1960,6 +1960,8 @@ var zhCN = map[string]string{
 	"Device %.6s":       "设备 %.6s",
 	"This computer":     "这台电脑",
 	"Use this position": "使用此进度",
+	"Recent positions":             "最近进度",
+	"Followed the latest position": "已跟随到最新进度",
 	"Could not save the WebDAV settings, try again":                                    "无法保存 WebDAV 设置，请重试",
 	"Could not switch the voice, try again":                                            "无法切换续听音色，请重试",
 	"Could not confirm the Tomato login, please sign in again":                         "暂时无法确认番茄登录身份，请重新登录",

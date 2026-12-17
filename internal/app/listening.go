@@ -172,9 +172,26 @@ func (a *app) listeningResult(r listening.Result) {
 	if r.Err != nil {
 		v.message = r.Err.Error()
 	}
+	if r.Follow != nil {
+		a.followListening(*r.Follow)
+	}
 	bump(v.rev)
 }
 
+
+// 另一台设备重听了也跟随：同章直接定位，换章按新落点重建队列；没在播这本书就只记下进度。
+func (a *app) followListening(f listening.Follow) {
+	cur := a.pl.Current()
+	if cur == nil || cur.Source != listening.Source || cur.ShowID != f.Book || !a.pl.Playing() {
+		return
+	}
+	if cur.ID == f.Book+"-"+f.Mark.Chapter {
+		a.pl.Seek(time.Duration(f.Mark.Position) * time.Millisecond)
+	} else {
+		a.resumeBookFollow(*cur)
+	}
+	a.toast = T("Followed the latest position")
+}
 func (a *app) bookCheckpoint(track music.Track, pos, duration time.Duration, reason string) {
 	v := &a.books
 	s := v.session
@@ -242,19 +259,28 @@ func (a *app) finishListening() {
 
 // 恢复是一次有时限的用户操作。切歌、拖动、换账号后，迟到的结果只能留给下一次。
 func (a *app) resumeBook(track music.Track, local func()) bool {
+	return a.resumeBookAt(track, local, false)
+}
+
+// 跟随远端进度重来一次：同一本书正在播也允许停下重新定位。
+func (a *app) resumeBookFollow(track music.Track) bool {
+	return a.resumeBookAt(track, func() {}, true)
+}
+
+func (a *app) resumeBookAt(track music.Track, local func(), force bool) bool {
 	v := &a.books
 	s := v.session
 	if s == nil || track.Source != listening.Source || track.ShowID == "" {
 		return false
 	}
 	previous := a.pl.Current()
-	if a.pl.Playing() && previous != nil && previous.Source == track.Source && previous.ShowID == track.ShowID {
+	if !force && a.pl.Playing() && previous != nil && previous.Source == track.Source && previous.ShowID == track.ShowID {
 		return false
 	}
 	v.intent++
 	intent := v.intent
 	go func() {
-		// 断网时仍采用插件最后落盘的位置，包括刚刚在冲突弹窗里选中的章节。
+		// 断网时仍采用插件最后落盘的位置，包括刚刚跟随到的章节。
 		cached := make(chan listening.Result, 1)
 		ready := make(chan listening.Result, 1)
 		go func() {
@@ -284,13 +310,6 @@ func (a *app) resumeBook(track music.Track, local func()) bool {
 			}
 			if r.Err == nil {
 				a.listeningResult(r)
-			}
-			if len(v.status.Conflicts[track.ShowID]) > 1 {
-				v.book = track.ShowID
-				v.resume = func() { a.resumeBook(track, local) }
-				ensureSignal(&v.open).Set(true)
-				bump(v.rev)
-				return
 			}
 			if r.Missing {
 				a.toast = T("Chapter not found in the catalog, please pick another")

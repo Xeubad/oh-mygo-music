@@ -12,19 +12,26 @@ import (
 )
 
 type Result struct {
-	User      string            `json:"user"`
-	Device    string            `json:"device"`
-	Binding   string            `json:"binding"`
-	Last      int64             `json:"last"`
-	Legacy    int               `json:"legacy"`
-	Conflicts map[string][]Mark `json:"conflicts"`
-	File      File              `json:"file"`
-	Queue     []music.Track     `json:"queue"`
-	Tone      string            `json:"tone"`
-	Position  int64             `json:"position"`
-	Fallback  bool              `json:"fallback"`
-	Missing   bool              `json:"missing"`
-	Err       error             `json:"-"`
+	User     string          `json:"user"`
+	Device   string          `json:"device"`
+	Binding  string          `json:"binding"`
+	Last     int64           `json:"last"`
+	Legacy   int             `json:"legacy"`
+	Marks    map[string]Mark `json:"marks"`
+	Follow   *Follow         `json:"follow"`
+	File     File            `json:"file"`
+	Queue    []music.Track   `json:"queue"`
+	Tone     string          `json:"tone"`
+	Position int64           `json:"position"`
+	Fallback bool            `json:"fallback"`
+	Missing  bool            `json:"missing"`
+	Err      error           `json:"-"`
+}
+
+// Follow 是这次合并里另一台设备给出的更新进度，宿主据此跟随正在播的书。
+type Follow struct {
+	Book string `json:"book"`
+	Mark Mark   `json:"mark"`
 }
 
 type Request map[string]any
