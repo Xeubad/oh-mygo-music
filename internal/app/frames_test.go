@@ -231,8 +231,8 @@ func TestRoamFrame(t *testing.T) {
 	a.libs[0].src.(*fakeSource).stations = func() ([]music.Station, error) { return a.library.stations, nil }
 	wave.src.(*fakeSource).stations = func() ([]music.Station, error) { return wave.stations, nil }
 	a.roam = roamState{
-		picks:   map[string][]string{"fake": {"fm"}, "wave": {"suixin"}},
-		weights: map[string]int{roamLane("fake", "fm"): 1, roamLane("wave", "suixin"): 2},
+		picks:   map[string][]string{"fake": {"fm"}, "wave": {"suixin", "daily"}},
+		weights: map[string]int{roamLane("fake", "fm"): 1, roamLane("wave", "suixin"): 2, roamLane("wave", "daily"): 1},
 	}
 	for _, dark := range []bool{false, true} {
 		tt := ui.NewTester(a.view, 1200, 800)
@@ -249,6 +249,10 @@ func TestRoamFrame(t *testing.T) {
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "roam-config-dark.png", tt.Image())
+	a.roam.openFreq[roamLane("wave", "suixin")] = true
+	bump(a.pageRev)
+	settled(tt)
+	saveFrame(t, dir, "roam-config-expanded.png", tt.Image())
 	ensureSignal(&a.roam.config).Set(false)
 	tracks := framesTracks(a)
 	// 用真正的合成电台进入漫游，页面状态才和播放器一致。

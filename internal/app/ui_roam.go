@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -183,7 +184,6 @@ func (a *app) roamToggle(lib *library, stationID string) {
 	a.saveRoamConfig()
 }
 
-
 // roamStationLabel 是卡片标题旁的选择状态，如“私人漫游 +2”。
 func (a *app) roamStationLabel(lib *library) string {
 	picks := a.roamPicksOf(lib)
@@ -205,25 +205,6 @@ func (a *app) roamStationLabel(lib *library) string {
 		name += fmt.Sprintf(" +%d", len(picks)-1)
 	}
 	return name
-}
-
-// roamSummary 把已选组合读成一行，如“网易云音乐 · 私人漫游 +2 · QQ 音乐 · 随心听（较多）”。
-func (a *app) roamSummary() string {
-	var parts []string
-	for _, lib := range a.roamSelected() {
-		label := a.roamStationLabel(lib)
-		// 只勾了一个站点时照旧带上频率；多选时频率逐条在弹层里看。
-		if picks := a.roamPicksOf(lib); len(picks) == 1 {
-			if weight := a.roam.weights[picks[0].key()]; weight > 1 {
-				label += "（" + roamWeightLabel(weight) + "）"
-			}
-		}
-		parts = append(parts, lib.name()+" · "+label)
-	}
-	if len(parts) == 0 {
-		return T("No sources selected yet")
-	}
-	return strings.Join(parts, " · ")
 }
 
 // roamWeightLabel 是权重档位的文字，和 myMusic 一样用“普通/较多/更多”。
@@ -286,7 +267,26 @@ func (a *app) roamCard() {
 				})
 			}
 		})
-		ui.Text(a.roamSummary()).Style(s.FontSize(13), s.TextColor(p.text))
+		ui.Row().Style(s.Wrap(true), s.Gap(7), s.Align(s.Center)).Children(func() {
+			for i, lib := range a.roamSelected() {
+				if i > 0 {
+					ui.Text("·").Style(s.FontSize(12), s.TextColor(p.faint))
+				}
+				picks := a.roamPicksOf(lib)
+				ui.Text(lib.name()).Style(s.FontSize(12), s.TextColor(p.muted))
+				for i, pick := range picks {
+					if i == 0 {
+						ui.Text(a.roamPickName(pick)).Style(s.FontSize(13), s.TextColor(p.text))
+					}
+					if len(picks) == 1 && a.roam.weights[pick.key()] > 1 {
+						ui.Text("（"+roamWeightLabel(a.roam.weights[pick.key()])+"）").Style(s.FontSize(12), s.TextColor(p.muted))
+					}
+				}
+				if len(picks) > 1 {
+					ui.Text(fmt.Sprintf("+%d", len(picks)-1)).Style(s.FontSize(11), s.TextColor(p.accent), s.Padding(2, 6), s.Radius(999), s.Background(p.accent.Alpha(0.10)))
+				}
+			}
+		})
 		ui.Row().Style(s.Wrap(true), s.Gap(10), s.Align(s.Center)).Children(func() {
 			label := T("Start Roaming")
 			switch {
@@ -465,14 +465,14 @@ func (a *app) roamConfigView() {
 func (a *app) roamSourceCard(lib *library) {
 	p := a.pal
 	picks := a.roam.picks[lib.id]
-	ui.Column().Style(s.Padding(14), s.Gap(8), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Margin(0, 0, 10, 0)).Children(func() {
+	ui.Column().Style(s.Padding(14), s.Gap(10), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Margin(0, 0, 10, 0)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(lib.name()).Style(s.FontSize(14), s.FontWeight(700), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			status := T("Off")
 			if label := a.roamStationLabel(lib); label != "" {
 				status = T("Enabled") + " · " + label
 			}
-			ui.Text(status).Style(s.FontSize(12), s.TextColor(p.accent), s.SingleLine(true))
+			ui.Text(status).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
 		})
 		hint := T("Signed in")
 		if lib.signedOut() {
@@ -521,32 +521,37 @@ func (a *app) roamFreqRow(pick roamPick) {
 	p := a.pal
 	key := pick.key()
 	weight := min(3, max(1, a.roam.weights[key]))
-	open := a.roam.openFreq[key]
-	ui.Column().Style(s.Gap(4)).Children(func() {
+	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(a.roamPickName(pick)).Style(s.FontSize(12.5), s.TextColor(p.text), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			label := T("How often") + " · " + roamWeightLabel(weight)
-			freq := ui.ButtonBase().Key("roam-freq-"+pick.widgetKey()).Style(s.Height(26), s.Padding(0, 11, 0, 11), s.Radius(999), s.Align(s.Center), s.Background(p.hover), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(label)
+			freq := ui.ButtonBase().Key("roam-freq-"+pick.widgetKey()).Style(s.Height(26), s.Padding(0, 11, 0, 11), s.Radius(999), s.Align(s.Center), s.Background(p.hover), s.BorderWidth(1), s.BorderColor(p.hairline), s.Hover(s.BorderColor(p.accent.Alpha(0.35)))).Label(label)
 			freq.Children(func() {
-				ui.Text(label).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
+				ui.Text(label+"  ⌄").Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
 			})
 			freq.OnClick(func() {
 				a.roam.openFreq[key] = !a.roam.openFreq[key]
 				bump(a.pageRev)
 			})
 		})
-		if open {
-			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+		ui.Show(func() bool { return a.roam.openFreq[key] }, func() {
+			// 只做进入时的淡入上浮：改动会重建整个弹层，退出动作来不及播。
+			row := ui.Row().Style(s.Wrap(true), s.Gap(8), s.PaddingLeft(12), s.Margin(0, 0, 6, 0))
+			row.Style(s.Enter(s.Opacity(0), s.Y(-3)), ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
+			row.Children(func() {
+				ui.Box().Style(s.Width(2), s.Height(22), s.Radius(999), s.Background(p.accent.Alpha(0.25)))
 				for _, value := range []int{1, 2, 3} {
 					value := value
-					a.sourceChip(fmt.Sprintf("roam-weight-%s-%d", pick.widgetKey(), value), roamWeightLabel(value), weight == value).OnClick(func() {
+					chip := a.sourceChip(fmt.Sprintf("roam-weight-%s-%d", pick.widgetKey(), value), roamWeightLabel(value), weight == value)
+					chip.OnClick(func() {
 						a.roam.weights[key] = value
 						a.saveRoamConfig()
 						bump(a.pageRev)
 					})
 				}
 			})
-		}
+		})
+
 		if msg := a.roam.errs[key]; msg != "" {
 			ui.Text(a.roamPickName(pick)+"："+msg).Style(s.FontSize(11.5), s.TextColor(amber(p)), s.MaxLines(2))
 		}
