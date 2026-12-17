@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,20 +18,22 @@ func roamSong(id, src, name string) music.Track {
 	return music.Track{ID: id, Source: src, Name: name, Artists: []music.Artist{{Name: "Band"}}, Duration: 200000}
 }
 
-// 混排按固定来源顺序和权重交错：每轮按配额取，配额到了就轮到下一个来源。
+// 混排按固定来源顺序和权重交错：每轮按每条轨道的配额取，配额到了就轮到下一条。
 func TestRoamMixInterleavesByWeight(t *testing.T) {
 	a := newTestApp()
 	wave := addFake(a, newFakeSource("wave"))
+	mine := roamPick{a.library, "fm"}
+	theirs := roamPick{wave, "suixin"}
 	a.roam = roamState{
-		weights: map[string]int{"fake": 1, "wave": 2},
+		weights: map[string]int{mine.key(): 1, theirs.key(): 2},
 		buf: map[string][]music.Track{
-			"fake": {roamSong("f1", "fake", "F One"), roamSong("f2", "fake", "F Two")},
-			"wave": {roamSong("w1", "wave", "W One"), roamSong("w2", "wave", "W Two"),
+			mine.key(): {roamSong("f1", "fake", "F One"), roamSong("f2", "fake", "F Two")},
+			theirs.key(): {roamSong("w1", "wave", "W One"), roamSong("w2", "wave", "W Two"),
 				roamSong("w3", "wave", "W Three"), roamSong("w4", "wave", "W Four")},
 		},
 	}
 	var names []string
-	for _, tr := range a.roamMix([]*library{a.library, wave}) {
+	for _, tr := range a.roamMix([]roamPick{mine, theirs}) {
 		names = append(names, tr.Name)
 	}
 	want := []string{"F One", "W One", "W Two", "F Two", "W Three", "W Four"}
@@ -46,14 +50,15 @@ func TestRoamMixInterleavesByWeight(t *testing.T) {
 // 混排按设置的首数取歌：默认 8，可选 16 / 24 / 40。
 func TestRoamMixUsesBatchSetting(t *testing.T) {
 	a := newTestApp()
+	pick := roamPick{a.library, "fm"}
 	mix := func(batch int) int {
 		a.settings.RoamBatch = batch
 		buf := make([]music.Track, 60)
 		for i := range buf {
 			buf[i] = roamSong(fmt.Sprintf("s%d", i), "fake", fmt.Sprintf("S%02d", i))
 		}
-		a.roam = roamState{weights: map[string]int{"fake": 1}, buf: map[string][]music.Track{"fake": buf}}
-		return len(a.roamMix([]*library{a.library}))
+		a.roam = roamState{weights: map[string]int{pick.key(): 1}, buf: map[string][]music.Track{pick.key(): buf}}
+		return len(a.roamMix([]roamPick{pick}))
 	}
 	for _, c := range []struct{ set, want int }{{0, 8}, {8, 8}, {16, 16}, {24, 24}, {40, 40}, {17, 8}} {
 		if got := mix(c.set); got != c.want {
@@ -76,8 +81,8 @@ func TestRefreshRoamReplacesPendingOnly(t *testing.T) {
 	}
 	a.pl.PlayRadio(roamRadioName(), tracks, func(got func([]music.Track)) { got(nil) })
 	a.pl.PlayNext(roamSong("manual", "fake", "Manual"))
-	a.roam.picks = map[string]string{"fake": "fm"}
-	a.roam.weights = map[string]int{"fake": 1}
+	a.roam.picks = map[string][]string{"fake": {"fm"}}
+	a.roam.weights = map[string]int{roamLane("fake", "fm"): 1}
 	a.settings.RoamBatch = 16
 	ch := posts(a)
 	a.refreshRoam()
@@ -105,7 +110,7 @@ func TestRefreshRoamReplacesPendingOnly(t *testing.T) {
 	}
 }
 
-// 一个来源取推荐失败，不挡住其他来源，失败只记在该来源上。
+// 一条轨道取推荐失败，不挡住其他轨道，失败只记在它自己身上。
 func TestRoamKeepsPlayingWhenOneSourceFails(t *testing.T) {
 	a := newTestApp()
 	wave := addFake(a, newFakeSource("wave"))
@@ -116,36 +121,54 @@ func TestRoamKeepsPlayingWhenOneSourceFails(t *testing.T) {
 		return nil, errors.New("the source did not answer")
 	}
 	a.roam = roamState{
-		picks:   map[string]string{"fake": "fm", "wave": "suixin"},
-		weights: map[string]int{"fake": 1, "wave": 1},
+		picks:   map[string][]string{"fake": {"fm"}, "wave": {"suixin"}},
+		weights: map[string]int{roamLane("fake", "fm"): 1, roamLane("wave", "suixin"): 1},
 	}
 	ch := posts(a)
 	a.startRoam()
-	// 两个来源各自回包，等到工作来源起播、失败来源也记下错误为止。
-	until(t, ch, func() bool { return a.roamLive() && a.roam.errs["wave"] != "" })
+	// 两条轨道各自回包，等到工作轨道起播、失败轨道也记下错误为止。
+	until(t, ch, func() bool { return a.roamLive() && a.roam.errs[roamLane("wave", "suixin")] != "" })
 
 	if len(a.pl.Queue()) != 1 || a.pl.Queue()[0].Name != "F One" {
 		t.Fatalf("queue = %v, want only the working source's song", a.pl.Queue())
 	}
-	if a.roam.errs["wave"] == "" {
-		t.Fatal("the failing source has no error to show")
-	}
-	if a.roam.errs["fake"] != "" {
-		t.Fatalf("the working source was marked failed: %q", a.roam.errs["fake"])
+	if a.roam.errs[roamLane("fake", "fm")] != "" {
+		t.Fatalf("the working source was marked failed: %q", a.roam.errs[roamLane("fake", "fm")])
 	}
 }
 
-// 重复的曲目跳过且不占配额：一个来源跳过一首，还会从自己的缓冲里再补一首。
+// 一个来源只有部分站点失败时不进顶部汇总，只有全失败才算这个来源失败。
+func TestRoamErrorNoteOnlyWhenTheWholeSourceFails(t *testing.T) {
+	a := newTestApp()
+	wave := addFake(a, newFakeSource("wave"))
+	a.roam = roamState{
+		picks: map[string][]string{"fake": {"fm", "heart"}, "wave": {"suixin"}},
+		errs: map[string]string{
+			roamLane("fake", "fm"):      "推荐暂不可用",
+			roamLane("wave", "suixin"): "登录已过期",
+		},
+	}
+	if note := a.roamErrorNote(); note != wave.name()+"：登录已过期" {
+		t.Fatalf("note = %q, want only the source that failed everywhere", note)
+	}
+	a.roam.errs[roamLane("fake", "heart")] = "推荐暂不可用"
+	if note := a.roamErrorNote(); !strings.Contains(note, a.library.name()+"：") {
+		t.Fatalf("note = %q, want the source whose stations all failed", note)
+	}
+}
+
+// 重复的曲目跳过且不占配额：一条轨道跳过一首，还会从自己的缓冲里再补一首。
 func TestRoamMixSkipsRepeats(t *testing.T) {
 	a := newTestApp()
+	pick := roamPick{a.library, "fm"}
 	a.roam = roamState{
-		weights: map[string]int{"fake": 1},
-		buf: map[string][]music.Track{"fake": {
+		weights: map[string]int{pick.key(): 1},
+		buf: map[string][]music.Track{pick.key(): {
 			roamSong("f1", "fake", "F One"), roamSong("f1", "fake", "F One"),
 			roamSong("f2", "fake", "F Two"), roamSong("f3", "fake", "F Three"),
 		}},
 	}
-	first := a.roamMix([]*library{a.library})
+	first := a.roamMix([]roamPick{pick})
 	var names []string
 	for _, tr := range first {
 		names = append(names, tr.Name)
@@ -161,40 +184,77 @@ func TestRoamMixSkipsRepeats(t *testing.T) {
 	}
 
 	// 已经入队过的歌不会再给一次。
-	if again := a.roamMix([]*library{a.library}); len(again) != 0 {
+	if again := a.roamMix([]roamPick{pick}); len(again) != 0 {
 		t.Fatalf("mixed %d songs again, want none", len(again))
 	}
 }
 
-// 在来源弹层里点站点和频率要真的换上：配置写进设置，页面摘要随即跟着变。
+// 旧配置每个来源只存一个站点和一份频率：读进来就变成一条轨道，不用手动迁移。
+func TestRoamReadsOldSinglePickSettings(t *testing.T) {
+	var old settings
+	if err := json.Unmarshal([]byte(`{"roamPicks":{"fake":"fm"},"roamWeights":{"fake":2}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp()
+	a.settings.RoamPicks = old.RoamPicks
+	a.settings.RoamWeights = old.RoamWeights
+	a.library.stations = []music.Station{{ID: "fm", Name: "Late Night"}, {ID: "heart", Name: "Dawn"}}
+	a.ensureRoam()
+	if got := a.roam.picks["fake"]; !slices.Equal(got, []string{"fm"}) {
+		t.Fatalf("picks = %v, want the one station of the old settings", got)
+	}
+	if got := a.roam.weights[roamLane("fake", "fm")]; got != 2 {
+		t.Fatalf("weight = %d, want the source's old 2", got)
+	}
+	if _, ok := a.roam.weights["fake"]; ok {
+		t.Fatal("the source-wide weight was kept beside the station's")
+	}
+}
+
+// 在来源弹层里勾站点、调频率要真的生效：多选后站点都进混排，频率按轨道记。
 // 回归：只写完配置不重画的话，chip 还是旧的选中样式，看着像点不动。
-func TestRoamConfigChipsPickStation(t *testing.T) {
+func TestRoamConfigChipsPickStations(t *testing.T) {
 	a := newTestApp()
 	a.route = route{page: pageRoam, src: "fake"}
 	a.library.account = &music.Account{ID: "1", Name: "Me"}
 	a.library.stations = []music.Station{{ID: "fm", Name: "Late Night"}, {ID: "heart", Name: "Dawn"}}
+	lane := roamLane("fake", "fm")
 	a.roam = roamState{
-		picks:   map[string]string{"fake": "fm"},
-		weights: map[string]int{"fake": 1},
+		picks:   map[string][]string{"fake": {"fm"}},
+		weights: map[string]int{lane: 1},
 	}
 	ensureSignal(&a.roam.config).Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
 
+	// 勾上第二个站点：两个都在混排里。
 	if err := tt.Click("Dawn"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.roam.picks["fake"] != "heart" || a.settings.RoamPicks["fake"] != "heart" {
-		t.Fatalf("picked %q and saved %q, want heart", a.roam.picks["fake"], a.settings.RoamPicks["fake"])
+	if !slices.Equal(a.roam.picks["fake"], []string{"fm", "heart"}) || !slices.Equal(a.settings.RoamPicks["fake"], []string{"fm", "heart"}) {
+		t.Fatalf("picked %v and saved %v, want both stations", a.roam.picks["fake"], a.settings.RoamPicks["fake"])
+	}
+	// 再点一次取消它，回到只剩一个。
+	if err := tt.Click("Dawn"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if !slices.Equal(a.roam.picks["fake"], []string{"fm"}) {
+		t.Fatalf("picks = %v, want only the one left", a.roam.picks["fake"])
 	}
 
+	// 频率收在轨道那一行里，点开才出三档。
+	if err := tt.Click(T("How often") + " · " + roamWeightLabel(1)); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
 	if err := tt.Click(roamWeightLabel(2)); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.roam.weights["fake"] != 2 || a.settings.RoamWeights["fake"] != 2 {
-		t.Fatalf("weight %d and saved %d, want 2", a.roam.weights["fake"], a.settings.RoamWeights["fake"])
+	if a.roam.weights[lane] != 2 || a.settings.RoamWeights[lane] != 2 {
+		t.Fatalf("weight %d and saved %d, want 2", a.roam.weights[lane], a.settings.RoamWeights[lane])
 	}
 	if texts := strings.Join(tt.Texts(), "\n"); !strings.Contains(texts, "（"+roamWeightLabel(2)+"）") {
 		t.Fatalf("the page summary did not follow the pick: %q", texts)

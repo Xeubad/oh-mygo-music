@@ -231,8 +231,8 @@ func TestRoamFrame(t *testing.T) {
 	a.libs[0].src.(*fakeSource).stations = func() ([]music.Station, error) { return a.library.stations, nil }
 	wave.src.(*fakeSource).stations = func() ([]music.Station, error) { return wave.stations, nil }
 	a.roam = roamState{
-		picks:   map[string]string{"fake": "fm", "wave": "suixin"},
-		weights: map[string]int{"fake": 1, "wave": 2},
+		picks:   map[string][]string{"fake": {"fm"}, "wave": {"suixin"}},
+		weights: map[string]int{roamLane("fake", "fm"): 1, roamLane("wave", "suixin"): 2},
 	}
 	for _, dark := range []bool{false, true} {
 		tt := ui.NewTester(a.view, 1200, 800)
@@ -254,7 +254,7 @@ func TestRoamFrame(t *testing.T) {
 	// 用真正的合成电台进入漫游，页面状态才和播放器一致。
 	a.pl.PlayRadio(roamRadioName(), tracks, a.radioFeed(roamRadioName()))
 	a.pl.Hold(10 * time.Second)
-	a.roam.errs = map[string]string{"wave": "登录已过期，请重新登录"}
+	a.roam.errs = map[string]string{roamLane("wave", "suixin"): "登录已过期，请重新登录"}
 	tt = ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	tt.Advance(time.Second)

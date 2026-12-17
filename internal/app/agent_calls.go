@@ -2398,13 +2398,11 @@ type roamOut struct {
 func (a *app) roamState() roamOut {
 	a.ensureRoam()
 	out := roamOut{Live: a.roamLive(), Starting: a.roam.starting}
-	for _, lib := range a.roamSources() {
-		if a.roam.picks[lib.id] == "" {
-			continue
-		}
+	for _, pick := range a.roamPicks() {
+		key := pick.key()
 		out.Sources = append(out.Sources, roamSourceOut{
-			Source: lib.id, Name: lib.name(), Station: a.roamStationName(lib),
-			Weight: max(a.roam.weights[lib.id], 1), Problem: a.roam.errs[lib.id],
+			Source: pick.lib.id, Name: pick.lib.name(), Station: a.roamPickName(pick),
+			Weight: max(a.roam.weights[key], 1), Problem: a.roam.errs[key],
 		})
 	}
 	return out

@@ -675,7 +675,7 @@ func TestAgentRecommends(t *testing.T) {
 	}
 
 	a.libs[0].stations = []music.Station{{ID: "s1", Name: "Mine"}}
-	a.settings.RoamPicks = map[string]string{"fake": "s1"}
+	a.settings.RoamPicks = roamPicks{"fake": {"s1"}}
 	a.settings.RoamWeights = map[string]int{"fake": 2}
 	state, isErr := agentTool(t, a, ch, "roam", `{}`)
 	if isErr {

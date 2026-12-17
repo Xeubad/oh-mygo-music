@@ -1956,9 +1956,9 @@ func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 		buf[i].Source = "fake"
 	}
 	a.roam = roamState{
-		picks:   map[string]string{"fake": "station"},
-		weights: map[string]int{"fake": 1},
-		buf:     map[string][]music.Track{"fake": buf},
+		picks:   map[string][]string{"fake": {"station"}},
+		weights: map[string]int{roamLane("fake", "station"): 1},
+		buf:     map[string][]music.Track{roamLane("fake", "station"): buf},
 		seen:    map[string]bool{},
 	}
 	a.pl.AttachRadio(roamRadioName(), a.radioFeed(roamRadioName()))

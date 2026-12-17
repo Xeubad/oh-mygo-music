@@ -907,7 +907,7 @@ var zhCN = map[string]string{
 	"More often":                              "较多",
 	"Most often":                              "更多",
 	"Mixed Radio Sources":                     "聚合漫游来源",
-	"One station per source, saved as you choose": "每个平台选一个站点，选好立即保存",
+	"One or more stations per source, saved as you choose": "每个平台可勾多个站点，选好立即保存",
 	"Personal recommendations need a signed-in account; sources that can't answer are skipped and the rest keep playing.": "个性化推荐需要该平台的有效账号；暂不可用的来源会跳过，其他来源仍可继续。",
 	"Changing sources won't interrupt the song playing; it applies to the next songs.":                                    "修改来源不打断当前歌曲，只更新后续未播放的推荐。",
 	"How often": "推荐频率",

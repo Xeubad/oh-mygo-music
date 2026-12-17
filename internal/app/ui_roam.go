@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -10,19 +11,20 @@ import (
 	"mygo-music/internal/music"
 )
 
-// roamState 是聚合漫游页上的选择：每个来源用哪个站点、每轮取几首，以及取数与混排的临时状态。
-// 播放仍由播放器的电台队列承担，这里只保存页面配置和展示状态。
+// roamState 是聚合漫游页上的选择：每个来源勾了哪些站点、每条轨道每轮取几首，
+// 以及取数与混排的临时状态。播放仍由播放器的电台队列承担，这里只保存配置和展示状态。
 type roamState struct {
-	picks    map[string]string        // 来源 -> 站点 ID；有值即参与
-	weights  map[string]int           // 每个来源每轮取几首，1–3
+	picks    map[string][]string      // 来源 -> 勾选的站点 ID，按目录顺序混排；
+	weights  map[string]int           // 轨道键 -> 每轮取几首，1–3
 	closed   map[string]bool          // 用户主动关掉的来源，站点晚到也不自动补回
+	openFreq map[string]bool          // 展开着频率三档的轨道，只在本次运行里有效
 	config   *ui.Signal[bool]         // 来源配置弹层打开
 	starting bool                     // 正在等第一批推荐
 	started  bool                     // 首批已开播
 	epoch    uint64                   // 本轮启动，丢弃上一轮迟到的回包
-	buf      map[string][]music.Track // 各来源尚未用完的批次
+	buf      map[string][]music.Track // 每条轨道尚未用完的批次
 	seen     map[string]bool          // 已入队的曲目键，避免续取重复
-	errs     map[string]string        // 各来源最近一次失败，只影响该行
+	errs     map[string]string        // 每条轨道最近一次失败，只影响该行
 }
 
 // roamSources 是能提供站点续流的已启用来源。
@@ -36,21 +38,27 @@ func (a *app) roamSources() []*library {
 	return out
 }
 
-// ensureRoam 给还没选过的来源选第一个站点、权重 1；站点异步加载完后也能自动补上。
-// 用户主动关掉的来源记在 closed 里，不再补默认值。选择跨重启保留。
+// ensureRoam 给还没勾过站点的来源勾上第一个、每条轨道频率 1；站点异步加载完后
+// 也能自动补上。用户主动关掉的来源记在 closed 里，不再补默认值。选择跨重启保留。
 func (a *app) ensureRoam() {
 	st := &a.roam
 	if st.picks == nil {
-		st.picks = map[string]string{}
-		for id, pick := range a.settings.RoamPicks {
-			st.picks[id] = pick
+		st.picks = map[string][]string{}
+		for id, picks := range a.settings.RoamPicks {
+			if len(picks) > 0 {
+				st.picks[id] = append([]string(nil), picks...)
+			}
 		}
 	}
 	if st.weights == nil {
 		st.weights = map[string]int{}
-		for id, weight := range a.settings.RoamWeights {
-			st.weights[id] = weight
+		for key, weight := range a.settings.RoamWeights {
+			st.weights[key] = weight
 		}
+	}
+	// 频率行按轨道记住展开，写进这张表前得先有它。
+	if st.openFreq == nil {
+		st.openFreq = map[string]bool{}
 	}
 	if st.closed == nil {
 		st.closed = map[string]bool{}
@@ -60,16 +68,29 @@ func (a *app) ensureRoam() {
 	}
 	changed := false
 	for _, lib := range a.roamSources() {
+		// 旧版按来源记频率，搬到这个来源的每条轨道上，旧键随即删掉。
+		legacy, hadLegacy := st.weights[lib.id]
+		if hadLegacy {
+			delete(st.weights, lib.id)
+			changed = true
+		}
 		if st.closed[lib.id] {
 			continue
 		}
-		if _, ok := st.weights[lib.id]; !ok {
-			st.weights[lib.id] = 1
+		if len(st.picks[lib.id]) == 0 && len(lib.stations) > 0 {
+			st.picks[lib.id] = []string{lib.stations[0].ID}
 			changed = true
 		}
-		if _, ok := st.picks[lib.id]; !ok && len(lib.stations) > 0 {
-			st.picks[lib.id] = lib.stations[0].ID
-			changed = true
+		for _, id := range st.picks[lib.id] {
+			key := roamLane(lib.id, id)
+			if _, ok := st.weights[key]; !ok {
+				weight := 1
+				if hadLegacy {
+					weight = min(3, max(1, legacy))
+				}
+				st.weights[key] = weight
+				changed = true
+			}
 		}
 	}
 	if changed {
@@ -89,37 +110,115 @@ func (a *app) saveRoamConfig() {
 func (a *app) roamSelected() []*library {
 	var out []*library
 	for _, lib := range a.roamSources() {
-		if a.roam.picks[lib.id] != "" {
+		if len(a.roam.picks[lib.id]) > 0 {
 			out = append(out, lib)
 		}
 	}
 	return out
 }
 
-// roamStationName 是这一行当前选中的站点名，未选或站点还没加载时为空。
-func (a *app) roamStationName(lib *library) string {
-	id := a.roam.picks[lib.id]
+// roamPicksOf 是一个来源勾选的站点，按目录顺序；目录里没有的旧选择排在后面，
+// 免得换目录时静默丢掉听众的选择。
+func (a *app) roamPicksOf(lib *library) []roamPick {
+	ids := a.roam.picks[lib.id]
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]roamPick, 0, len(ids))
 	for _, st := range lib.stations {
-		if st.ID == id {
+		if slices.Contains(ids, st.ID) {
+			out = append(out, roamPick{lib, st.ID})
+		}
+	}
+	for _, id := range ids {
+		if !slices.ContainsFunc(out, func(p roamPick) bool { return p.stID == id }) {
+			out = append(out, roamPick{lib, id})
+		}
+	}
+	return out
+}
+
+// roamPickName 是轨道在界面上的站点名，目录里没有时退回站点 ID。
+func (a *app) roamPickName(pick roamPick) string {
+	for _, st := range pick.lib.stations {
+		if st.ID == pick.stID {
 			return st.Name
 		}
 	}
-	return ""
+	return pick.stID
 }
 
-// roamSummary 把已选组合读成一行，如“网易云音乐 · 私人漫游 · QQ 音乐 · 随心听（较多）”。
+// roamOff 关掉一个来源：清空它的站点和频率，记下关闭免得站点晚到又自动补回。
+func (a *app) roamOff(lib *library) {
+	for _, pick := range a.roamPicksOf(lib) {
+		delete(a.roam.weights, pick.key())
+		delete(a.roam.errs, pick.key())
+	}
+	delete(a.roam.picks, lib.id)
+	a.roam.closed[lib.id] = true
+	a.saveRoamConfig()
+}
+
+// roamToggle 勾上或取消一个站点；取消到空就等于关掉这个来源。
+func (a *app) roamToggle(lib *library, stationID string) {
+	key := roamLane(lib.id, stationID)
+	picks := a.roam.picks[lib.id]
+	if !slices.Contains(picks, stationID) {
+		a.roam.picks[lib.id] = append(picks, stationID)
+		if _, ok := a.roam.weights[key]; !ok {
+			a.roam.weights[key] = 1
+		}
+		delete(a.roam.closed, lib.id)
+		a.saveRoamConfig()
+		return
+	}
+	delete(a.roam.weights, key)
+	delete(a.roam.errs, key)
+	rest := slices.DeleteFunc(slices.Clone(picks), func(id string) bool { return id == stationID })
+	if len(rest) == 0 {
+		a.roamOff(lib)
+		return
+	}
+	a.roam.picks[lib.id] = rest
+	a.saveRoamConfig()
+}
+
+
+// roamStationLabel 是卡片标题旁的选择状态，如“私人漫游 +2”。
+func (a *app) roamStationLabel(lib *library) string {
+	picks := a.roamPicksOf(lib)
+	if len(picks) == 0 {
+		return ""
+	}
+	// 站点还没加载时先不写站名，免得闪一下站点 ID。
+	name := ""
+	for _, st := range lib.stations {
+		if st.ID == picks[0].stID {
+			name = st.Name
+			break
+		}
+	}
+	if name == "" {
+		name = T("Choose Station")
+	}
+	if len(picks) > 1 {
+		name += fmt.Sprintf(" +%d", len(picks)-1)
+	}
+	return name
+}
+
+// roamSummary 把已选组合读成一行，如“网易云音乐 · 私人漫游 +2 · QQ 音乐 · 随心听（较多）”。
 func (a *app) roamSummary() string {
 	var parts []string
 	for _, lib := range a.roamSelected() {
-		name := a.roamStationName(lib)
-		if name == "" {
-			name = T("Choose Station")
+		label := a.roamStationLabel(lib)
+		// 只勾了一个站点时照旧带上频率；多选时频率逐条在弹层里看。
+		if picks := a.roamPicksOf(lib); len(picks) == 1 {
+			if weight := a.roam.weights[picks[0].key()]; weight > 1 {
+				label += "（" + roamWeightLabel(weight) + "）"
+			}
 		}
-		weight := a.roam.weights[lib.id]
-		if weight > 1 {
-			name += "（" + roamWeightLabel(weight) + "）"
-		}
-		parts = append(parts, lib.name()+" · "+name)
+		parts = append(parts, lib.name()+" · "+label)
 	}
 	if len(parts) == 0 {
 		return T("No sources selected yet")
@@ -240,14 +339,30 @@ func amber(p palette) s.Color {
 }
 
 // roamErrorNote 把各来源的错误合成一段，格式与 myMusic 一致：来源：错误。
+// roamErrorNote 把整条来源都取不到歌的错误合成一段，格式与 myMusic 一致：来源：错误。
+// 只有部分站点失败时不占这条汇总，各自的卡片里已经有一行。
 func (a *app) roamErrorNote() string {
 	var lines []string
 	for _, lib := range a.roamSources() {
-		if msg := a.roam.errs[lib.id]; msg != "" {
+		if msg := a.roamSourceErr(lib); msg != "" {
 			lines = append(lines, lib.name()+"："+msg)
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// roamSourceErr 是整条来源都失败时的错误；还有任一站点能给歌就不算。
+func (a *app) roamSourceErr(lib *library) string {
+	picks := a.roamPicksOf(lib)
+	if len(picks) == 0 {
+		return ""
+	}
+	for _, pick := range picks {
+		if a.roam.errs[pick.key()] == "" {
+			return ""
+		}
+	}
+	return a.roam.errs[picks[0].key()]
 }
 
 // roamPlatforms 是各平台自己的漫游入口：每个来源一组站点卡，点了播单源电台。
@@ -303,7 +418,7 @@ func (a *app) roamConfigView() {
 		ui.Row().Key("roam-config-title").Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(T("Mixed Radio Sources")).Style(s.FontSize(16), s.FontWeight(700))
-				ui.Text(T("One station per source, saved as you choose")).Style(s.FontSize(12), s.TextColor(p.muted))
+				ui.Text(T("One or more stations per source, saved as you choose")).Style(s.FontSize(12), s.TextColor(p.muted))
 			})
 			iconButton(iconX, 16, p.muted, T("Close")).Key("roam-config-close").OnClick(func() { ensureSignal(&a.roam.config).Set(false) })
 		})
@@ -329,7 +444,7 @@ func (a *app) roamConfigView() {
 			})
 		})
 		// 内容少时不撑满：按来源数估一个高度，来源多时再在固定高度里滚动。
-		listHeight := float32(min(460, max(180, 40+len(a.roamSources())*150)))
+		listHeight := float32(min(460, max(180, 40+len(a.roamSources())*170)))
 		ui.ScrollView().Key("roam-config-list").Style(s.Height(listHeight)).Children(func() {
 			// 站点和频率存在普通 map 里，只有重建才换得出选中样式。
 			ui.Dynamic(func() {
@@ -346,19 +461,16 @@ func (a *app) roamConfigView() {
 
 }
 
-// roamSourceCard 是配置弹层里的一个来源：启用状态、账号提示、站点与频率选择。
+// roamSourceCard 是配置弹层里的一个来源：勾选的站点、每条轨道的频率，或关闭。
 func (a *app) roamSourceCard(lib *library) {
 	p := a.pal
-	selected := a.roam.picks[lib.id]
+	picks := a.roam.picks[lib.id]
 	ui.Column().Style(s.Padding(14), s.Gap(8), s.Radius(14), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline), s.Margin(0, 0, 10, 0)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(lib.name()).Style(s.FontSize(14), s.FontWeight(700), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 			status := T("Off")
-			if selected != "" {
-				status = T("Enabled")
-				if name := a.roamStationName(lib); name != "" {
-					status += " · " + name
-				}
+			if label := a.roamStationLabel(lib); label != "" {
+				status = T("Enabled") + " · " + label
 			}
 			ui.Text(status).Style(s.FontSize(12), s.TextColor(p.accent), s.SingleLine(true))
 		})
@@ -367,39 +479,30 @@ func (a *app) roamSourceCard(lib *library) {
 			hint = T("Not signed in, recommendations need an account")
 		}
 		ui.Text(hint).Style(s.FontSize(11.5), s.TextColor(p.muted))
+		// 站点多选：再点一次取消它，取消到空就等于关闭这个来源。
 		ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-			a.sourceChip("roam-off-"+lib.id, T("Off"), selected == "").OnClick(func() {
-				delete(a.roam.picks, lib.id)
-				a.roam.closed[lib.id] = true
-				a.saveRoamConfig()
+			a.sourceChip("roam-off-"+lib.id, T("Off"), len(picks) == 0).OnClick(func() {
+				a.roamOff(lib)
 				bump(a.pageRev)
 			})
 			for _, st := range lib.stations {
 				st := st
-				a.sourceChip("roam-st-"+lib.id+"-"+st.ID, st.Name, selected == st.ID).OnClick(func() {
-					a.roam.picks[lib.id] = st.ID
-					delete(a.roam.closed, lib.id)
-					a.saveRoamConfig()
+				a.sourceChip("roam-st-"+lib.id+"-"+st.ID, st.Name, slices.Contains(picks, st.ID)).OnClick(func() {
+					a.roamToggle(lib, st.ID)
 					bump(a.pageRev)
 				})
 			}
 		})
-		if selected != "" {
+		// 只勾一个站点时照旧给出它的说明；多选时不铺一长串。
+		if len(picks) == 1 {
 			for _, st := range lib.stations {
-				if st.ID == selected && st.Description != "" {
+				if st.ID == picks[0] && st.Description != "" {
 					ui.Text(st.Description).Style(s.FontSize(11.5), s.TextColor(p.muted), s.MaxLines(2))
 				}
 			}
-			ui.Text(T("How often")).Style(s.FontSize(11.5), s.TextColor(p.muted))
-			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
-				for _, weight := range []int{1, 2, 3} {
-					a.sourceChip("roam-weight-"+lib.id+"-"+string(rune('0'+weight)), roamWeightLabel(weight), a.roam.weights[lib.id] == weight).OnClick(func() {
-						a.roam.weights[lib.id] = weight
-						a.saveRoamConfig()
-						bump(a.pageRev)
-					})
-				}
-			})
+		}
+		for _, pick := range a.roamPicksOf(lib) {
+			a.roamFreqRow(pick)
 		}
 		if len(lib.stations) == 0 {
 			msg := T("This source has no stations")
@@ -410,8 +513,42 @@ func (a *app) roamSourceCard(lib *library) {
 			}
 			ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(p.muted))
 		}
-		if msg := a.roam.errs[lib.id]; msg != "" {
-			ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(amber(p)))
+	})
+}
+
+// roamFreqRow 是一条轨道的频率：平时收起，点开才出普通/较多/更多。
+func (a *app) roamFreqRow(pick roamPick) {
+	p := a.pal
+	key := pick.key()
+	weight := min(3, max(1, a.roam.weights[key]))
+	open := a.roam.openFreq[key]
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(a.roamPickName(pick)).Style(s.FontSize(12.5), s.TextColor(p.text), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
+			label := T("How often") + " · " + roamWeightLabel(weight)
+			freq := ui.ButtonBase().Key("roam-freq-"+pick.widgetKey()).Style(s.Height(26), s.Padding(0, 11, 0, 11), s.Radius(999), s.Align(s.Center), s.Background(p.hover), s.BorderWidth(1), s.BorderColor(p.hairline)).Label(label)
+			freq.Children(func() {
+				ui.Text(label).Style(s.FontSize(11.5), s.TextColor(p.muted), s.SingleLine(true))
+			})
+			freq.OnClick(func() {
+				a.roam.openFreq[key] = !a.roam.openFreq[key]
+				bump(a.pageRev)
+			})
+		})
+		if open {
+			ui.Row().Style(s.Wrap(true), s.Gap(8)).Children(func() {
+				for _, value := range []int{1, 2, 3} {
+					value := value
+					a.sourceChip(fmt.Sprintf("roam-weight-%s-%d", pick.widgetKey(), value), roamWeightLabel(value), weight == value).OnClick(func() {
+						a.roam.weights[key] = value
+						a.saveRoamConfig()
+						bump(a.pageRev)
+					})
+				}
+			})
+		}
+		if msg := a.roam.errs[key]; msg != "" {
+			ui.Text(a.roamPickName(pick)+"："+msg).Style(s.FontSize(11.5), s.TextColor(amber(p)), s.MaxLines(2))
 		}
 	})
 }
