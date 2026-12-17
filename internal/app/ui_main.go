@@ -163,6 +163,7 @@ func (a *app) mainView() {
 		a.uploadAskDialog()
 	})
 	a.shareDialog()
+	a.whatsNewDialogView()
 	a.downloadPromptDialog()
 	a.recognitionDialog()
 	ui.Show(ensureSignal(&a.playlistPick.open), a.playlistPickView)

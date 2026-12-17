@@ -72,6 +72,9 @@ type settings struct {
 	// RoamBatch 是聚合漫游每次刷新取几首：8 / 16 / 24 / 40，0 表示默认 8。
 	// 歌多时封面墙更满，不再是几首来回铺。
 	RoamBatch int `json:"roamBatch,omitempty"`
+	// LastRunVersion 是上次运行的版本：升级后第一次打开时，用它算出跨过
+	// 了哪些版本，弹一次更新内容。
+	LastRunVersion string `json:"lastRunVersion,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`

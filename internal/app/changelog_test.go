@@ -1,0 +1,173 @@
+package app
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"mygo-music/internal/i18n"
+)
+
+// testReleaseNotes 是更新日志的片段，形如仓库里的 FORK_CHANGELOG.md。
+const testReleaseNotes = `# 更新日志
+
+## [1.0.2] - 2026-12-15
+
+- 第二个版本改了什么。
+- 又一条变化。
+
+## [1.0.1] - 2026-12-14
+
+- 第一个版本改了什么。
+
+## [1.0.0] - 2026-12-13
+
+- 首发。
+`
+
+// fakeVersion 替换这次运行的版本，测试结束时还原。
+func fakeVersion(t *testing.T, version string) {
+	t.Helper()
+	old := whatsNewVersion
+	whatsNewVersion = func() string { return version }
+	t.Cleanup(func() { whatsNewVersion = old })
+}
+
+// 更新日志按版本拆开，新的在前，日期和条目都留在各自的版本里。
+func TestParseReleaseNotes(t *testing.T) {
+	versions := parseReleaseNotes(testReleaseNotes)
+	if len(versions) != 3 {
+		t.Fatalf("解析出 %d 个版本：%+v", len(versions), versions)
+	}
+	if versions[0].Version != "1.0.2" || versions[0].Date != "2026-12-15" {
+		t.Fatalf("最新版本是 %+v", versions[0])
+	}
+	if got := strings.Join(versions[0].Lines, "|"); got != "第二个版本改了什么。|又一条变化。" {
+		t.Fatalf("条目是 %q", got)
+	}
+	if versions[2].Version != "1.0.0" || len(versions[2].Lines) != 1 {
+		t.Fatalf("最早版本是 %+v", versions[2])
+	}
+}
+
+// 跨版本升级时列出中间的每个版本；上次的版本不在日志里时只给当前版本，
+// 当前版本不在日志里（开发版）时什么也不给。
+func TestReleaseNotesSince(t *testing.T) {
+	versions := parseReleaseNotes(testReleaseNotes)
+	cases := []struct {
+		name     string
+		current  string
+		last     string
+		expected []string
+	}{
+		{"跨两个版本", "1.0.2", "1.0.0", []string{"1.0.2", "1.0.1"}},
+		{"已经是这个版本", "1.0.2", "1.0.2", nil},
+		{"上次的版本不在日志里", "1.0.2", "0.9.0", []string{"1.0.2"}},
+		{"当前版本不在日志里", "dev", "1.0.0", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			for _, v := range releaseNotesSince(versions, c.current, c.last) {
+				got = append(got, v.Version)
+			}
+			if strings.Join(got, ",") != strings.Join(c.expected, ",") {
+				t.Fatalf("得到 %v，应为 %v", got, c.expected)
+			}
+		})
+	}
+}
+
+// 升级后第一次打开弹出跨过的所有版本，看过之后（换了版本再打开）不再弹；
+// 全新安装不弹，只记下版本。
+func TestWhatsNewAfterUpgrade(t *testing.T) {
+	fakeVersion(t, "1.0.2")
+	a := newTestApp()
+	a.releaseNotes = parseReleaseNotes(testReleaseNotes)
+	a.settings.LastRunVersion = "1.0.0"
+	a.checkWhatsNew()
+	if a.whatsNew.open == nil || !a.whatsNew.open.Peek() {
+		t.Fatal("升级后没有弹更新内容")
+	}
+	if len(a.whatsNew.entries) != 2 || a.whatsNew.entries[1].Version != "1.0.1" {
+		t.Fatalf("弹出的版本是 %+v", a.whatsNew.entries)
+	}
+	if a.settings.LastRunVersion != "1.0.2" {
+		t.Fatalf("记下的版本是 %q", a.settings.LastRunVersion)
+	}
+	// 下次打开还是这个版本：不弹。
+	a.whatsNew = whatsNewDialog{}
+	a.checkWhatsNew()
+	if a.whatsNew.open != nil && a.whatsNew.open.Peek() {
+		t.Fatal("同一个版本又弹了一次")
+	}
+	// 全新安装：没有上次的版本，不弹，但记下版本免得下次从头算。
+	fresh := newTestApp()
+	fresh.releaseNotes = parseReleaseNotes(testReleaseNotes)
+	fresh.checkWhatsNew()
+	if fresh.whatsNew.open != nil && fresh.whatsNew.open.Peek() {
+		t.Fatal("全新安装弹了更新内容")
+	}
+	if fresh.settings.LastRunVersion != "1.0.2" {
+		t.Fatalf("全新安装记下的版本是 %q", fresh.settings.LastRunVersion)
+	}
+}
+
+// 设置里的更新日志默认只展开最新版本，点开旧版本才显示它的变化。
+func TestReleaseNotesPageExpands(t *testing.T) {
+	fakeVersion(t, "1.0.2")
+	a := newTestApp()
+	a.settingsPage = "changelog"
+	a.releaseNotes = parseReleaseNotes(testReleaseNotes)
+	a.releaseNotesOpen = map[string]bool{"1.0.2": true}
+	tt := ui.NewTester(a.settingsView, 900, 700)
+	settled(tt)
+	if err := tt.Click("v1.0.1"); err != nil {
+		t.Fatalf("点不开旧版本：%v", err)
+	}
+	settled(tt)
+	if !a.releaseNotesOpen["1.0.1"] {
+		t.Fatal("旧版本没有展开")
+	}
+}
+
+// With MM_FRAMES set, saves the update dialog and the Release Notes page.
+func TestReleaseNotesFrames(t *testing.T) {
+	dir := framesDir(t)
+	fakeVersion(t, "1.0.2")
+	a := newTestApp()
+	a.releaseNotes = parseReleaseNotes(readReleaseNotesForFrame(t))
+	a.releaseNotesOpen = map[string]bool{a.releaseNotes[0].Version: true}
+	// 截图用在中文界面下，和更新日志正文一致。
+	language := i18n.Language()
+	i18n.SetLanguage(i18n.Chinese)
+	t.Cleanup(func() { i18n.SetLanguage(language) })
+	entries := a.releaseNotes
+	if len(entries) > 3 {
+		entries = entries[:3]
+	}
+	a.whatsNew.entries = entries
+	ensureSignal(&a.whatsNew.open).Set(true)
+	whatsNew := ui.NewTester(a.view, 900, 700)
+	settled(whatsNew)
+	saveFrame(t, dir, "whats-new.png", whatsNew.Image())
+	a.whatsNew.open.Set(false)
+	a.settingsPage = "changelog"
+	tt := ui.NewTester(a.settingsView, 900, 700)
+	settled(tt)
+	saveFrame(t, dir, "release-notes.png", tt.Image())
+}
+
+// readReleaseNotesForFrame 读仓库里的更新日志，截图里才有真实的条目。
+func readReleaseNotesForFrame(t *testing.T) string {
+	t.Helper()
+	for _, path := range []string{"../../" + releaseNotesFile, releaseNotesFile} {
+		if b, err := os.ReadFile(path); err == nil {
+			return string(b)
+		}
+	}
+	t.Skip("没有找到 " + releaseNotesFile)
+	return ""
+}

@@ -341,6 +341,10 @@ type app struct {
 	mvRev, webStageRev      *ui.Signal[int]
 	settingEditsRev         *ui.Signal[int]
 	updaterRev              *ui.Signal[int]
+	// releaseNotes 是随应用发布的更新日志；whatsNew 是升级后要弹的变化。
+	releaseNotes     []changelogVersion
+	releaseNotesOpen map[string]bool
+	whatsNew         whatsNewDialog
 	pal                     palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
@@ -816,6 +820,12 @@ func Run() error {
 		a.settings = loadSettings()
 		a.settings.applyAppearance()
 		i18n.SetLanguage(i18n.Resolve(a.settings.Language, systemLanguages()))
+		a.releaseNotes = parseReleaseNotes(releaseNotesRead())
+		a.releaseNotesOpen = map[string]bool{}
+		if len(a.releaseNotes) > 0 {
+			a.releaseNotesOpen[a.releaseNotes[0].Version] = true
+		}
+		a.checkWhatsNew()
 		openedAtLogin := false
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()

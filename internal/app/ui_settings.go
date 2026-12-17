@@ -1101,6 +1101,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		}
 		row(productName, mygo.App.Version(), func() { ui.Link(T("Website"), "https://github.com/zxbdzh/oh-mygo-music") })
 	})
+	add("changelog", T("Release Notes"), iconRefresh, 2, func(_ settingsRow, block settingsBlock) { a.releaseNotesPage(block) })
 	return sections
 }
 
