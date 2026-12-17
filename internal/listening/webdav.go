@@ -148,19 +148,33 @@ func (c Config) Open(user string) (*Folder, error) {
 
 func (f *Folder) request(ctx context.Context, method, rel string, data []byte) ([]byte, int, error) {
 	target := f.base + (&url.URL{Path: rel}).EscapedPath()
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
+	build := func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
+		if err != nil {
+			return nil, errors.New(i18n.T("That WebDAV address is not valid"))
+		}
+		req.SetBasicAuth(f.username, f.password)
+		if method == "PROPFIND" {
+			req.Header.Set("Depth", "1")
+			req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+		}
+		if method == "PUT" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, nil
+	}
+	req, err := build()
 	if err != nil {
-		return nil, 0, errors.New(i18n.T("That WebDAV address is not valid"))
-	}
-	req.SetBasicAuth(f.username, f.password)
-	if method == "PROPFIND" {
-		req.Header.Set("Depth", "1")
-		req.Header.Set("Content-Type", "application/xml; charset=utf-8")
-	}
-	if method == "PUT" {
-		req.Header.Set("Content-Type", "application/json")
+		return nil, 0, err
 	}
 	res, err := f.client.Do(req)
+	// 电脑休眠或切网之后，连接池里的空闲连接可能已经被对端悄悄丢掉，第一次请求要干等到
+	// 总超时才失败；失败的那条连接 net/http 会自己丢弃，重新构造请求换条连接再试一次。
+	if err != nil && ctx.Err() == nil {
+		if again, buildErr := build(); buildErr == nil {
+			res, err = f.client.Do(again)
+		}
+	}
 	if err != nil {
 		return nil, 0, errors.New(i18n.T("Could not reach WebDAV: check the network and the HTTPS certificate"))
 	}
