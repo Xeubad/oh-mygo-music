@@ -317,6 +317,29 @@ func TestWallPaletteFadesBetweenCovers(t *testing.T) {
 }
 
 // 预览卡点播放后，卡内内容重新进场一次，不把预览直接硬切成播控。
+// 按下后悬停重建会换掉按下的节点：在大卡里抖一下指针再松开，仍然要算一次
+// 点击，否则大墙上的播放和下一首得点好几下才生效。
+func TestWallCardPlayClicksWhilePointerDrifts(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	settled(tt)
+	rb, ok := tt.Find(T("Play"))
+	if !ok {
+		t.Fatal("no play button on the preview card")
+	}
+	at := rb.Center()
+	tt.Press(at, 0)
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: at.X + 2, Y: at.Y})
+	tt.Release(at)
+	tt.Frame()
+	if got := a.pl.Current().Name; got != "歌005" {
+		t.Errorf("playing %s after a drifting click on the card's play, want 歌005", got)
+	}
+}
+
 func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)

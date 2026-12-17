@@ -1061,6 +1061,18 @@ func wallScrollDelta(ev ui.ScrollEvent) (dx, dy float32) {
 	return 0, -ev.DY
 }
 
+// wallOnCard 报告屏幕上的点是否落在展开的大卡里。卡内的按钮和进度条自己
+// 收下指针，墙不为这几次移动重建，按下和松开才落在同一个节点上。
+func (ws *wallState) wallOnCard(p ui.Point) bool {
+	if !ws.expanded || ws.pitch <= 0 {
+		return false
+	}
+	cells := ws.cellsAt(ws.expBX, ws.expBY)
+	r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], ws.pitch, ws.gap)
+	sx, sy := float32(float64(r.X)-ws.cam.x), float32(float64(r.Y)-ws.cam.y)
+	return p.X >= sx && p.X <= sx+r.W && p.Y >= sy && p.Y <= sy+r.H
+}
+
 // wall 是墙的渲染与输入：镜头推进、可见卡片、大卡和手势。
 // 镜头动画、歌词换行和自动跟随共用最近的唤醒时间，静止时不请求帧。
 func (ws *wallState) schedule(wait time.Duration) {
@@ -1104,10 +1116,27 @@ func (a *app) wall(y, w, h float32) {
 		if ws.over && x == ws.pointer.X && y == ws.pointer.Y {
 			return
 		}
+		// 在大卡里移动只为卡内的按钮，不重建整面墙：重建会换掉按下的节点，
+		// 松开就落空，大墙里的播放和下一首因此要点好几下。归位仍按指针静置
+		// 顺延，只是不为卡内的移动重画墙。
+		inside := ws.wallOnCard(ui.Point{X: x, Y: y})
+		if inside && ws.over && ws.wallOnCard(ws.pointer) {
+			ws.pointer = ui.Point{X: x, Y: y}
+			if !ws.followAt.IsZero() {
+				ws.followAt = c.Now().Add(wallFollowIdle)
+			}
+			return
+		}
 		ws.over, ws.pointer = true, ui.Point{X: x, Y: y}
 		// 同一次点击先移动再按下，悬停高亮留到下一帧，避免命中尚未布局的新按钮。
 		if hoverCancel == nil {
-			hoverCancel = c.After(16*time.Millisecond, func() { hoverCancel = nil; activity() })
+			hoverCancel = c.After(16*time.Millisecond, func() {
+				hoverCancel = nil
+				if ws.wallOnCard(ws.pointer) {
+					return
+				}
+				activity()
+			})
 		}
 	})
 	area.OnPointer(func(ev ui.PointerEvent) {
@@ -1123,13 +1152,8 @@ func (a *app) wall(y, w, h float32) {
 			// 指针接管墙，键盘焦点不再显示。
 			ws.focusSet = false
 			// 大卡里的按钮和进度条自己收下按下；墙的手势让开，免得抢走点击。
-			if ws.expanded {
-				cells := ws.cellsAt(ws.expBX, ws.expBY)
-				r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], p, gap)
-				sx, sy := float32(float64(r.X)-ws.cam.x), float32(float64(r.Y)-ws.cam.y)
-				if ev.X >= sx && ev.X <= sx+r.W && ev.Y >= sy && ev.Y <= sy+r.H {
-					return
-				}
+			if ws.wallOnCard(ui.Point{X: ev.X, Y: ev.Y}) {
+				return
 			}
 			defer activity()
 			ws.drag = &wallDrag{
@@ -2011,7 +2035,7 @@ func (a *app) wallBigPreview(tr *music.Track, pos int, entry uint64, r wallRect,
 				pl.PlayNext(*tr)
 				// 选完下一首不立刻换卡：指针静置一会儿再回到当前播放，
 				// 期间一动就顺延。
-				a.wallState.followAt = a.wallState.now.Add(wallFollowIdle)
+				a.wallState.followAt = ui.Current().Now().Add(wallFollowIdle)
 				a.toast = Tf("Queued %s to play next", tr.Name)
 			})
 			more := ui.ButtonBase().Key("wall-card-more").Style(style.Width(moreW), style.Height(h), style.Radius(h/2), style.Background(pal.chip.Alpha(0.9)), style.Align(style.Center), style.Justify(style.Center)).Label(T("More")).FocusRing(false)
