@@ -35,6 +35,14 @@ func fakeVersion(t *testing.T, version string) {
 	t.Cleanup(func() { whatsNewVersion = old })
 }
 
+// oldInstallIs 替换老安装判断：数据目录里有没有旧数据，由测试说了算。
+func oldInstallIs(t *testing.T, old bool) {
+	t.Helper()
+	previous := oldInstall
+	oldInstall = func() bool { return old }
+	t.Cleanup(func() { oldInstall = previous })
+}
+
 // 更新日志按版本拆开，新的在前，日期和条目都留在各自的版本里。
 func TestParseReleaseNotes(t *testing.T) {
 	versions := parseReleaseNotes(testReleaseNotes)
@@ -103,7 +111,8 @@ func TestWhatsNewAfterUpgrade(t *testing.T) {
 	if a.whatsNew.open != nil && a.whatsNew.open.Peek() {
 		t.Fatal("同一个版本又弹了一次")
 	}
-	// 全新安装：没有上次的版本，不弹，但记下版本免得下次从头算。
+	// 全新安装：没有上次的版本，数据目录里也没有别的东西，不弹，但记下版本。
+	oldInstallIs(t, false)
 	fresh := newTestApp()
 	fresh.releaseNotes = parseReleaseNotes(testReleaseNotes)
 	fresh.checkWhatsNew()
@@ -115,7 +124,7 @@ func TestWhatsNewAfterUpgrade(t *testing.T) {
 	}
 	// 这个功能出现前就在用的安装：同样没有上次的版本，但补弹一次当前版本的变化。
 	old := newTestApp()
-	old.settings.existed = true
+	oldInstallIs(t, true)
 	old.releaseNotes = parseReleaseNotes(testReleaseNotes)
 	old.checkWhatsNew()
 	if old.whatsNew.open == nil || !old.whatsNew.open.Peek() {
@@ -123,6 +132,22 @@ func TestWhatsNewAfterUpgrade(t *testing.T) {
 	}
 	if len(old.whatsNew.entries) != 1 || old.whatsNew.entries[0].Version != "1.0.2" {
 		t.Fatalf("补弹的版本是 %+v", old.whatsNew.entries)
+	}
+}
+
+// 关掉「升级后显示更新内容」时不弹，但仍记下版本：重新打开只对以后的升级生效。
+func TestWhatsNewOff(t *testing.T) {
+	fakeVersion(t, "1.0.2")
+	a := newTestApp()
+	a.releaseNotes = parseReleaseNotes(testReleaseNotes)
+	a.settings.LastRunVersion = "1.0.0"
+	a.settings.WhatsNewOff = true
+	a.checkWhatsNew()
+	if a.whatsNew.open != nil && a.whatsNew.open.Peek() {
+		t.Fatal("关掉开关后还弹了更新内容")
+	}
+	if a.settings.LastRunVersion != "1.0.2" {
+		t.Fatalf("关掉时记下的版本是 %q", a.settings.LastRunVersion)
 	}
 }
 
@@ -169,6 +194,13 @@ func TestReleaseNotesFrames(t *testing.T) {
 	tt := ui.NewTester(a.settingsView, 900, 700)
 	settled(tt)
 	saveFrame(t, dir, "release-notes.png", tt.Image())
+	checks, downloads, checked := true, false, 0
+	defer fakeUpdater(&checks, &downloads, &checked)()
+	a.settingsPage = "updates"
+	a.updates = true
+	updates := ui.NewTester(a.settingsView, 900, 760)
+	settled(updates)
+	saveFrame(t, dir, "updates.png", updates.Image())
 }
 
 // readReleaseNotesForFrame 读仓库里的更新日志，截图里才有真实的条目。

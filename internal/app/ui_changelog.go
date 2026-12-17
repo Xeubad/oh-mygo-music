@@ -29,9 +29,12 @@ func (a *app) checkWhatsNew() {
 	}
 	a.settings.LastRunVersion = version
 	a.settings.save()
-	// 全新安装没有设置文件，也没有上次的版本：不弹，只记下版本。
-	// 这个功能出现前就在用的安装同样没记录，补弹一次当前版本的变化。
-	if last == "" && !a.settings.existed {
+	// 关掉时也记下版本：重新打开只对以后的升级生效，不补发积压的变化。
+	if a.settings.WhatsNewOff {
+		return
+	}
+	// 全新安装不弹；带这个功能之前就在用的安装补弹一次当前版本的变化。
+	if last == "" && !oldInstall() {
 		return
 	}
 	entries := releaseNotesSince(a.releaseNotes, version, last)

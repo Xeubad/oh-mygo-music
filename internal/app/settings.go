@@ -257,8 +257,9 @@ type settings struct {
 	WallReshuffle bool `json:"wallReshuffle,omitempty"`
 
 	path string // where they were loaded from, and are saved to
-	// existed 表示读到了已有的设置文件：升级上来的老安装，而不是全新安装。
-	existed bool
+	// WhatsNewOff 关闭升级后的「更新内容」弹窗。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关掉后才跨重启保留。
+	WhatsNewOff bool `json:"whatsNewOff,omitempty"`
 }
 
 func defaultSettings() settings {
@@ -360,7 +361,6 @@ func loadSettings() settings {
 			s.WallZoom = ""
 		}
 		s.path = path
-		s.existed = true
 	}
 	return s
 }

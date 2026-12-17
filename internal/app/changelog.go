@@ -36,6 +36,25 @@ func releaseNotesRead() string {
 	return ""
 }
 
+// oldInstall 判断是不是带「更新内容」之前就在用的安装：用户数据目录里除了
+// 这次启动写下的日志，已有应用放的设置、曲库或播放统计。测试替换它。
+var oldInstall = func() bool {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Name() != "logs" {
+			return true
+		}
+	}
+	return false
+}
+
 // parseReleaseNotes 把更新日志拆成版本，新的在前。只认「## [版本] - 日期」
 // 标题和它下面的「- 」条目，标题、空行和别的行跳过：文件里没有别的内容。
 func parseReleaseNotes(text string) []changelogVersion {

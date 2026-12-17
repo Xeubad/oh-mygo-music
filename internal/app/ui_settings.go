@@ -1086,6 +1086,13 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					setUpdateDownloads(on.Peek())
 				})
 			})
+			row(T("Show What's New After an Update"), T("List what changed since the version you last opened, the first time the app runs a new version"), func() {
+				on := ui.NewSignal(!s.WhatsNewOff)
+				ui.Switch(on, "").Label(T("Show What's New After an Update")).Key("whats-new").OnChange(func() {
+					s.WhatsNewOff = !on.Peek()
+					a.changed()
+				})
+			})
 			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
 				on := ui.NewSignal(!s.PluginAutoUpdateOff)
 				ui.Switch(on, "").Label(T("Update Plugins Automatically")).Key("plugin-auto-update").OnChange(func() {
@@ -1099,6 +1106,12 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				})
 			})
 		}
+		row(T("Release Notes"), T("What changed in every version, newest first"), func() {
+			ui.Button(T("Open")).Key("open-release-notes").OnClick(func() {
+				a.settingsPage = "changelog"
+				bump(a.settingsRev)
+			})
+		})
 		row(productName, mygo.App.Version(), func() { ui.Link(T("Website"), "https://github.com/zxbdzh/oh-mygo-music") })
 	})
 	add("changelog", T("Release Notes"), iconRefresh, 2, func(_ settingsRow, block settingsBlock) { a.releaseNotesPage(block) })
