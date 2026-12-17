@@ -131,7 +131,12 @@ func (s *Session) exchange(ctx context.Context, folder *Folder) Result {
 			}
 		}
 	}
-	return <-s.Local(Request{"op": "done"})
+	// 跟随决定挂在 merge 那次结果上，done 只更新时间戳；丢掉它就等于没有跟随。
+	done := <-s.Local(Request{"op": "done"})
+	if done.Err == nil {
+		done.Follow = merged.Follow
+	}
+	return done
 }
 
 func (s *Session) Resume(id string) Result {
