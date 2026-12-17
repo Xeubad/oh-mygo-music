@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -42,7 +43,20 @@ func (a *app) checkWhatsNew() {
 		return
 	}
 	a.whatsNew.entries = entries
-	ensureSignal(&a.whatsNew.open).Set(true)
+	a.openWhatsNew()
+}
+
+// whatsNewDelay 让弹窗等首页画好再开，别盖在还没载入内容的页面上。
+var whatsNewDelay = 600 * time.Millisecond
+
+// openWhatsNew 打开弹窗。有窗口时稍等再开；测试里没有窗口，直接开。
+func (a *app) openWhatsNew() {
+	open := func() { ensureSignal(&a.whatsNew.open).Set(true) }
+	if a.win == nil {
+		open()
+		return
+	}
+	time.AfterFunc(whatsNewDelay, func() { mygo.RunOnMain(open) })
 }
 
 // whatsNewDialogView 是升级后的「更新内容」：从上次运行到现在，跨过的
