@@ -113,6 +113,17 @@ func TestWhatsNewAfterUpgrade(t *testing.T) {
 	if fresh.settings.LastRunVersion != "1.0.2" {
 		t.Fatalf("全新安装记下的版本是 %q", fresh.settings.LastRunVersion)
 	}
+	// 这个功能出现前就在用的安装：同样没有上次的版本，但补弹一次当前版本的变化。
+	old := newTestApp()
+	old.settings.existed = true
+	old.releaseNotes = parseReleaseNotes(testReleaseNotes)
+	old.checkWhatsNew()
+	if old.whatsNew.open == nil || !old.whatsNew.open.Peek() {
+		t.Fatal("老安装没有补弹更新内容")
+	}
+	if len(old.whatsNew.entries) != 1 || old.whatsNew.entries[0].Version != "1.0.2" {
+		t.Fatalf("补弹的版本是 %+v", old.whatsNew.entries)
+	}
 }
 
 // 设置里的更新日志默认只展开最新版本，点开旧版本才显示它的变化。

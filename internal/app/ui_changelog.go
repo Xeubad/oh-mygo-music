@@ -19,8 +19,8 @@ type whatsNewDialog struct {
 }
 
 // checkWhatsNew 记下这次运行的版本，并在比上次更新的版本第一次打开时
-// 准备弹窗。全新安装没有上次的版本，不弹；跨几个版本升级时，中间所有
-// 版本一起显示。
+// 准备弹窗。跨几个版本升级时中间所有版本一起显示；全新安装不弹，带这个
+// 功能之前就在用的安装补弹一次当前版本。
 func (a *app) checkWhatsNew() {
 	version := strings.TrimSpace(whatsNewVersion())
 	last := a.settings.LastRunVersion
@@ -29,7 +29,9 @@ func (a *app) checkWhatsNew() {
 	}
 	a.settings.LastRunVersion = version
 	a.settings.save()
-	if last == "" {
+	// 全新安装没有设置文件，也没有上次的版本：不弹，只记下版本。
+	// 这个功能出现前就在用的安装同样没记录，补弹一次当前版本的变化。
+	if last == "" && !a.settings.existed {
 		return
 	}
 	entries := releaseNotesSince(a.releaseNotes, version, last)

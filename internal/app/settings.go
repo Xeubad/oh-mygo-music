@@ -257,6 +257,8 @@ type settings struct {
 	WallReshuffle bool `json:"wallReshuffle,omitempty"`
 
 	path string // where they were loaded from, and are saved to
+	// existed 表示读到了已有的设置文件：升级上来的老安装，而不是全新安装。
+	existed bool
 }
 
 func defaultSettings() settings {
@@ -358,6 +360,7 @@ func loadSettings() settings {
 			s.WallZoom = ""
 		}
 		s.path = path
+		s.existed = true
 	}
 	return s
 }
