@@ -17,6 +17,8 @@ const (
 	defaultDataDir      = "./data"
 	defaultTTL          = 7 * 24 * time.Hour
 	maxTTL              = 365 * 24 * time.Hour
+	defaultRetention    = 24 * time.Hour
+	maxRetention        = 30 * 24 * time.Hour
 	maxTokenBytes       = 4096
 )
 
@@ -27,6 +29,7 @@ type Config struct {
 	Token        string
 	DataDir      string
 	TTL          time.Duration
+	Retention    time.Duration
 	FFmpegPath   string
 }
 
@@ -37,6 +40,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PublicOrigin: strings.TrimSpace(getenv("SHARE_PUBLIC_ORIGIN")),
 		DataDir:      strings.TrimSpace(getenv("SHARE_DATA_DIR")),
 		TTL:          defaultTTL,
+		Retention:    defaultRetention,
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = defaultListen
@@ -64,6 +68,16 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("SHARE_TTL must be greater than zero and at most %s", maxTTL)
 		}
 		cfg.TTL = ttl
+	}
+	if raw := strings.TrimSpace(getenv("SHARE_RETENTION")); raw != "" {
+		retention, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("SHARE_RETENTION: %w", err)
+		}
+		if retention < 0 || retention > maxRetention {
+			return Config{}, fmt.Errorf("SHARE_RETENTION must be between 0 and %s", maxRetention)
+		}
+		cfg.Retention = retention
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = defaultDataDir

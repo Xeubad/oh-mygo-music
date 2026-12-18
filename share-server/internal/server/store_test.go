@@ -283,3 +283,134 @@ func TestBeginAudioStateTransitions(t *testing.T) {
 		t.Errorf("revoked share: err = %v, want ErrShareGone", err)
 	}
 }
+
+func TestRemoteFetchLifecycleTransitionsAndRestart(t *testing.T) {
+	store, dir, _ := newTestStore(t)
+	meta := testMetadata()
+	meta.AudioURL = "https://cdn.example/song.mp3"
+	meta.AudioType = "mp3"
+	meta.AudioHeaders = map[string]string{"referer": "https://music.example/"}
+
+	share, created, err := store.CreateWithStatus(meta, "key-fetch-0001", requestKey(meta), statusFetching)
+	if err != nil || !created || share.Status != statusFetching {
+		t.Fatalf("CreateWithStatus = (%+v, %v, %v), want fetching", share, created, err)
+	}
+	// Transient audioUrl/headers must not be persisted on the stored metadata.
+	if share.Metadata.AudioURL != "" || share.Metadata.AudioHeaders != nil {
+		t.Fatalf("transient remote audio fields were persisted: %+v", share.Metadata)
+	}
+	// While fetching, direct client audio upload is rejected as in-progress.
+	if _, err := store.BeginAudio(share.ID); !errors.Is(err, ErrUploadInProgress) {
+		t.Fatalf("BeginAudio during fetching = %v, want ErrUploadInProgress", err)
+	}
+	// Fallback returns to awaiting_upload so the client can upload directly.
+	if !store.FallbackAwaitingUpload(share.ID) {
+		t.Fatal("FallbackAwaitingUpload returned false")
+	}
+	if got, _ := store.Get(share.ID); got.Status != statusAwaitingUpload {
+		t.Fatalf("status after fallback = %q, want awaiting_upload", got.Status)
+	}
+
+	// Second share moves fetching -> processing -> interrupted on restart.
+	second, _, err := store.CreateWithStatus(meta, "key-fetch-0002", requestKey(meta), statusFetching)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(dir, time.Hour)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	if got, ok := reopened.Get(second.ID); !ok || got.Status != statusFailed || got.Error != "interrupted" {
+		t.Fatalf("reopened fetching share = (%+v, %v), want failed/interrupted", got, ok)
+	}
+}
+
+func TestStageAppearanceAffectsRequestKeyAndSanitizesBgURL(t *testing.T) {
+	first := testMetadata()
+	first.StageStyle = "monet"
+	first.StageBg = "url"
+	first.StageAppearance = "dark"
+	first.StageTheme = []byte(`{"dark":{"background":"#111111","primary":"#ffffff","secondary":"#cccccc","accent":"#7aa2ff"}}`)
+
+	second := first
+	second.StageStyle = "fume"
+	if requestKey(first) == requestKey(second) {
+		t.Fatal("different stage styles produced the same requestKey")
+	}
+
+	// Remote audio fields must not alter requestKey (reuse/idempotency contract).
+	withRemote := first
+	withRemote.AudioURL = "https://cdn.example/signed.mp3"
+	withRemote.AudioType = "mp3"
+	if requestKey(first) != requestKey(withRemote) {
+		t.Fatal("transient audioUrl changed requestKey")
+	}
+
+	pub := publicShareFor(Share{ID: "share-id-00000001", Metadata: first, ExpiresAt: time.Now().Add(time.Hour)})
+	if pub.StageBg != "latent" {
+		t.Fatalf("public StageBg = %q, want sanitized latent", pub.StageBg)
+	}
+}
+
+func TestDeleteCleanupAndSelfPruneArtifacts(t *testing.T) {
+	store, dir, advance := newTestStore(t)
+
+	active := publish(t, store, testMetadata(), "key-cleanup-active")
+	stopped := publish(t, store, testMetadata(), "key-cleanup-stopped")
+	if ok, err := store.Revoke(stopped.ID); !ok || err != nil {
+		t.Fatalf("Revoke: %v %v", ok, err)
+	}
+	// Revoke keeps tombstone record for stopped visitor page, while Delete removes it completely.
+	if _, ok := store.Get(stopped.ID); !ok {
+		t.Fatal("Revoke should keep stopped metadata record during retention")
+	}
+
+	purged := publish(t, store, testMetadata(), "key-cleanup-delete")
+	if ok, err := store.Delete(purged.ID); !ok || err != nil {
+		t.Fatalf("Delete: %v %v", ok, err)
+	}
+	if _, ok := store.Get(purged.ID); ok {
+		t.Fatal("Delete left share record behind")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "shares", purged.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete left media directory behind: %v", err)
+	}
+
+	// Plant an orphaned share directory and a stale temp file with old mtime.
+	orphanDir := filepath.Join(dir, "shares", "orphan-dir-12345678")
+	if err := os.MkdirAll(orphanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleTmp := filepath.Join(store.TempDir(), "stale-upload.tmp")
+	if err := os.WriteFile(staleTmp, []byte("tmp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := store.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(orphanDir, oldTime, oldTime)
+	_ = os.Chtimes(staleTmp, oldTime, oldTime)
+	advance(10 * time.Minute)
+	if err := store.Prune(store.Now()); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if _, err := os.Stat(orphanDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Prune did not clean orphaned dir: %v", err)
+	}
+	if _, err := os.Stat(staleTmp); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Prune did not clean stale tmp file: %v", err)
+	}
+
+	// CleanupInactive removes stopped/failed/expired shares while keeping active ones.
+	removed, err := store.CleanupInactive()
+	if err != nil {
+		t.Fatalf("CleanupInactive: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("CleanupInactive removed = %d, want 1", removed)
+	}
+	if _, ok := store.Get(stopped.ID); ok {
+		t.Fatal("CleanupInactive left stopped record behind")
+	}
+	if _, ok := store.Published(active.ID); !ok {
+		t.Fatal("CleanupInactive removed active share")
+	}
+}

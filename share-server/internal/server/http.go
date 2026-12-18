@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"image/png"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,15 +32,16 @@ const (
 	audioRequestTimeout = 10 * time.Minute
 	maxCoverDimension   = 8192
 	maxCoverPixels      = 36_000_000
-	janitorInterval     = 10 * time.Minute
+	janitorInterval     = 2 * time.Minute
 )
 
-// Options lets tests supply a store and transcoder. Both default to the real
-// implementations when nil.
+// Options lets tests supply a store, transcoder, and remote HTTP client. All
+// default to the real implementations when nil.
 type Options struct {
-	Store      *Store
-	Transcoder Transcoder
-	Logger     *slog.Logger
+	Store        *Store
+	Transcoder   Transcoder
+	RemoteClient *http.Client
+	Logger       *slog.Logger
 }
 
 // Server serves the admin API, the public listening page and the media routes.
@@ -46,16 +49,23 @@ type Server struct {
 	cfg        Config
 	store      *Store
 	transcoder Transcoder
+	remoteHTTP *http.Client
 	logger     *slog.Logger
 	mux        *http.ServeMux
 	uploads    chan struct{}
+
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+	wg         sync.WaitGroup
+	fetchMu    sync.Mutex
+	fetches    map[string]context.CancelFunc
 }
 
 func New(cfg Config, opts Options) (*Server, error) {
 	store := opts.Store
 	if store == nil {
 		var err error
-		store, err = OpenStore(cfg.DataDir, cfg.TTL)
+		store, err = OpenStoreWithRetention(cfg.DataDir, cfg.TTL, cfg.Retention)
 		if err != nil {
 			return nil, err
 		}
@@ -68,19 +78,34 @@ func New(cfg Config, opts Options) (*Server, error) {
 		}
 		transcoder = NewFFmpeg(path)
 	}
+	remoteHTTP := opts.RemoteClient
+	if remoteHTTP == nil {
+		remoteHTTP = newRemoteHTTPClient(false)
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	server := &Server{
 		cfg:        cfg,
 		store:      store,
 		transcoder: transcoder,
+		remoteHTTP: remoteHTTP,
 		logger:     logger,
 		uploads:    make(chan struct{}, uploadConcurrency),
+		baseCtx:    baseCtx,
+		baseCancel: baseCancel,
+		fetches:    make(map[string]context.CancelFunc),
 	}
 	server.routes()
 	return server, nil
+}
+
+// Close cancels background remote fetches and waits for them to settle.
+func (s *Server) Close() {
+	s.baseCancel()
+	s.wg.Wait()
 }
 
 // Handler exposes the routing tree for tests and for embedding.
@@ -119,6 +144,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	err = httpServer.Serve(listener)
 	close(finished)
+	s.Close()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -149,18 +175,29 @@ func (s *Server) janitor(ctx context.Context) {
 
 func (s *Server) routes() {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.handleHome)
+	mux.HandleFunc("HEAD /{$}", s.handleHome)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.Handle("POST /api/shares", s.admin(http.HandlerFunc(s.handleCreate)))
 	mux.Handle("GET /api/shares", s.admin(http.HandlerFunc(s.handleList)))
 	mux.Handle("POST /api/shares/reuse", s.admin(http.HandlerFunc(s.handleReuse)))
+	mux.Handle("POST /api/shares/cleanup", s.admin(http.HandlerFunc(s.handleCleanup)))
 	mux.Handle("GET /api/shares/{id}", s.admin(http.HandlerFunc(s.handleGet)))
 	mux.Handle("DELETE /api/shares/{id}", s.admin(http.HandlerFunc(s.handleDelete)))
+	mux.Handle("POST /api/shares/{id}/revoke", s.admin(http.HandlerFunc(s.handleRevoke)))
+	mux.Handle("POST /api/shares/{id}/delete", s.admin(http.HandlerFunc(s.handlePurge)))
 	mux.Handle("PUT /api/shares/{id}/cover", s.admin(http.HandlerFunc(s.handleCover)))
 	mux.Handle("PUT /api/shares/{id}/audio", s.admin(http.HandlerFunc(s.handleAudio)))
 	mux.HandleFunc("GET /api/public/{id}", s.handlePublicJSON)
+	mux.HandleFunc("POST /api/public/{id}/open", s.handlePublicOpen)
 	mux.HandleFunc("GET /s/{id}", s.handlePage)
 	mux.HandleFunc("GET /s/{id}/audio", s.handlePublicAudio)
 	mux.HandleFunc("GET /s/{id}/cover", s.handlePublicCover)
+	mux.HandleFunc("GET /_stage/{path...}", s.handleStageAsset)
+	mux.HandleFunc("HEAD /_stage/{path...}", s.handleStageAsset)
+	mux.HandleFunc("POST /_stage/action/{token}", s.handleStageAction)
+	mux.HandleFunc("GET /_stage-previews/{name}", s.handleStagePreview)
+	mux.HandleFunc("HEAD /_stage-previews/{name}", s.handleStagePreview)
 	s.mux = mux
 }
 
@@ -224,10 +261,18 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
 		return
 	}
-	share, created, err := s.store.Create(metadata, key, requestKey(metadata))
+	initialStatus := statusAwaitingUpload
+	remote, canRemote := parseRemoteAudio(metadata)
+	if canRemote && s.transcoderAvailable() {
+		initialStatus = statusFetching
+	}
+	share, created, err := s.store.CreateWithStatus(metadata, key, requestKey(metadata), initialStatus)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
+	}
+	if created && share.Status == statusFetching {
+		s.startRemoteFetch(share, remote)
 	}
 	status := http.StatusOK
 	if created {
@@ -270,11 +315,50 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.store.Revoke(r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	q := r.URL.Query()
+	if q.Get("purge") == "1" || q.Get("delete") == "1" {
+		s.purgeShare(w, id)
+		return
+	}
+	s.revokeShare(w, id)
+}
+
+func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
+	s.revokeShare(w, r.PathValue("id"))
+}
+
+func (s *Server) handlePurge(w http.ResponseWriter, r *http.Request) {
+	s.purgeShare(w, r.PathValue("id"))
+}
+
+func (s *Server) revokeShare(w http.ResponseWriter, id string) {
+	s.cancelFetch(id)
+	if _, err := s.store.Revoke(id); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) purgeShare(w http.ResponseWriter, id string) {
+	s.cancelFetch(id)
+	if _, err := s.store.Delete(id); err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
+	removed, err := s.store.CleanupInactive()
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Removed int `json:"removed"`
+	}{Removed: removed})
 }
 
 func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +426,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	case statusReady:
 		writeJSON(w, http.StatusOK, s.shareResult(share))
 		return
-	case statusProcessing:
+	case statusFetching, statusProcessing:
 		writeError(w, http.StatusConflict, "upload_in_progress")
 		return
 	}
@@ -436,6 +520,27 @@ func (s *Server) handlePublicJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, publicShareFor(share))
 }
 
+func (s *Server) handlePublicOpen(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	share, exists := s.store.Get(id)
+	if !exists {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if share.Status == statusRevoked || share.Status == statusExpired {
+		writeError(w, http.StatusGone, "share_gone")
+		return
+	}
+	if share.Status != statusReady || !share.HasAudio {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	s.store.TouchOpened(id)
+	writeJSON(w, http.StatusOK, struct {
+		ExpiresAt string `json:"expiresAt"`
+	}{ExpiresAt: formatTime(share.ExpiresAt)})
+}
+
 func (s *Server) handlePublicAudio(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	share, ok := s.store.Published(id)
@@ -484,11 +589,52 @@ func (s *Server) handlePublicCover(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "cover.png", modtime, file)
 }
 
+func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
+	nonce, err := newNonce()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	page := homePage{
+		Nonce:        nonce,
+		PublicOrigin: s.cfg.PublicOrigin,
+		TTLLabel:     formatTTL(s.cfg.TTL),
+		Style:        template.CSS(homePageCSS),
+		Script:       template.JS(homePageJS),
+	}
+	var body strings.Builder
+	if err := homePageTemplate.Execute(&body, page); err != nil {
+		s.logger.Error("could not render home page", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	setPageHeaders(w, nonce)
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, body.String())
+	}
+}
+
+func formatTTL(ttl time.Duration) string {
+	if ttl%(24*time.Hour) == 0 {
+		days := int(ttl / (24 * time.Hour))
+		return fmt.Sprintf("%d 天", days)
+	}
+	if ttl%time.Hour == 0 {
+		return fmt.Sprintf("%d 小时", int(ttl/time.Hour))
+	}
+	return ttl.String()
+}
+
 func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	share, ok := s.store.Published(id)
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found")
+		reason := ""
+		if rec, exists := s.store.Get(id); exists {
+			reason = rec.Status
+		}
+		s.renderUnavailablePage(w, reason)
 		return
 	}
 	nonce, err := newNonce()
@@ -496,10 +642,15 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	pub := publicShareFor(share)
 	page := sharePage{
-		PublicShare: publicShareFor(share),
+		PublicShare: pub,
 		Nonce:       nonce,
 		HasCover:    share.HasCover,
+		PageURL:     s.publicURL(share.ID),
+		ShareJSON:   pub,
+		Style:       template.CSS(sharePageCSS),
+		Script:      template.JS(sharePageJS),
 	}
 	var body strings.Builder
 	if err := sharePageTemplate.Execute(&body, page); err != nil {
@@ -507,6 +658,45 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	setPageHeaders(w, nonce)
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body.String())
+	s.store.TouchOpened(id)
+}
+
+func (s *Server) renderUnavailablePage(w http.ResponseWriter, reason string) {
+	nonce, err := newNonce()
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	data := unavailablePage{
+		Nonce:   nonce,
+		Title:   "分享不可用",
+		Heading: "分享不存在或已删除",
+		Message: "找不到此分享链接，可能已被共享者删除或地址有误。",
+	}
+	switch reason {
+	case statusRevoked:
+		data.Title = "共享者已停止分享"
+		data.Heading = "共享者已停止分享"
+		data.Message = "此分享链接已由共享者主动停止共享并下架，音频与封面已停止访问。"
+	case statusExpired:
+		data.Title = "分享已过期"
+		data.Heading = "分享已过期"
+		data.Message = "此分享链接已超过有效期限，相关媒体文件已自动清理。"
+	}
+	var body strings.Builder
+	if err := shareUnavailableTemplate.Execute(&body, data); err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	setPageHeaders(w, nonce)
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, body.String())
+}
+
+func setPageHeaders(w http.ResponseWriter, nonce string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -514,11 +704,8 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", fmt.Sprintf(
-		"default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'nonce-%s'; script-src 'nonce-%s'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+		"default-src 'none'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; font-src 'self' data:; style-src 'nonce-%s'; script-src 'nonce-%s'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 		nonce, nonce))
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, body.String())
-	s.store.TouchOpened(id)
 }
 
 func (s *Server) decodeMetadata(w http.ResponseWriter, r *http.Request) (Metadata, bool) {

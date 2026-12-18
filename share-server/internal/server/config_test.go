@@ -141,3 +141,36 @@ func TestLoadConfigListen(t *testing.T) {
 		t.Fatal("expected an error for an invalid listen address")
 	}
 }
+
+func TestLoadConfigRetention(t *testing.T) {
+	base := map[string]string{"SHARE_TOKEN": "token-123", "SHARE_DATA_DIR": t.TempDir()}
+	for _, tc := range []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", defaultRetention},
+		{"0s", 0},
+		{"12h", 12 * time.Hour},
+	} {
+		env := map[string]string{"SHARE_RETENTION": tc.raw}
+		for k, v := range base {
+			env[k] = v
+		}
+		cfg, err := loadFrom(t, env)
+		if err != nil {
+			t.Fatalf("SHARE_RETENTION=%q: %v", tc.raw, err)
+		}
+		if cfg.Retention != tc.want {
+			t.Errorf("SHARE_RETENTION=%q got %s, want %s", tc.raw, cfg.Retention, tc.want)
+		}
+	}
+	for _, bad := range []string{"-1h", "later", "900h"} {
+		env := map[string]string{"SHARE_RETENTION": bad}
+		for k, v := range base {
+			env[k] = v
+		}
+		if _, err := loadFrom(t, env); err == nil {
+			t.Errorf("SHARE_RETENTION=%q expected error", bad)
+		}
+	}
+}

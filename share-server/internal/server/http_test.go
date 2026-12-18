@@ -10,9 +10,12 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -516,5 +519,321 @@ func TestUnpublishedShareIsInvisible(t *testing.T) {
 		if recorder := do(handler, "GET", target, nil, nil); recorder.Code != http.StatusNotFound {
 			t.Errorf("%s = %d, want 404", target, recorder.Code)
 		}
+	}
+	unavailable := do(handler, "GET", "/s/"+created.ID, nil, nil)
+	if !strings.Contains(unavailable.Body.String(), "分享不可用") {
+		t.Errorf("404 share page missing unavailable message")
+	}
+}
+
+func TestStageAssetsAndAllPreviewThumbnailsServe(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	handler := server.Handler()
+
+	index := do(handler, "GET", "/_stage/mygo/index.html", nil, nil)
+	if index.Code != http.StatusOK || !strings.Contains(index.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("stage index = %d %q", index.Code, index.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(index.Body.String(), "Oh MyGo Music") {
+		t.Fatalf("unexpected stage index content")
+	}
+	if etag := index.Header().Get("ETag"); etag != "" {
+		notModified := do(handler, "GET", "/_stage/mygo/index.html", nil, map[string]string{"If-None-Match": etag})
+		if notModified.Code != http.StatusNotModified {
+			t.Errorf("If-None-Match = %d, want 304", notModified.Code)
+		}
+	}
+	action := do(handler, "POST", "/_stage/action/share", []byte(`{"action":"ready"}`), nil)
+	if action.Code != http.StatusNoContent {
+		t.Errorf("stage action = %d, want 204", action.Code)
+	}
+
+	// Verify every preview referenced by share.js resolves to a valid JPEG.
+	previewPattern := regexp.MustCompile(`preview:\s*'([^']+)'`)
+	matches := previewPattern.FindAllStringSubmatch(sharePageJS, -1)
+	if len(matches) != 55 {
+		t.Fatalf("found %d style previews in share.js, want 55", len(matches))
+	}
+	for _, match := range matches {
+		res := do(handler, "GET", "/_stage-previews/"+match[1], nil, nil)
+		if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "image/jpeg" || res.Body.Len() == 0 {
+			t.Fatalf("preview %s = %d %q len=%d", match[1], res.Code, res.Header().Get("Content-Type"), res.Body.Len())
+		}
+	}
+	if missing := do(handler, "GET", "/_stage-previews/..%2f..%2fetc%2fpasswd.jpg", nil, nil); missing.Code != http.StatusNotFound {
+		t.Errorf("traversal preview = %d, want 404", missing.Code)
+	}
+	if missing := do(handler, "GET", "/_stage-previews/nonexistent.jpg", nil, nil); missing.Code != http.StatusNotFound {
+		t.Errorf("missing preview = %d, want 404", missing.Code)
+	}
+}
+
+func TestPublicOpenEndpointAndStageAppearancePage(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	handler := server.Handler()
+	meta := testMetadata()
+	meta.StageStyle = "monet"
+	meta.StageBg = "sora"
+	meta.StageAppearance = "dark"
+	meta.StageTheme = json.RawMessage(`{"dark":{"background":"#141824","primary":"#f0f1ef","secondary":"#c6ceda","accent":"#ffd88a"}}`)
+	meta.StageTuning = json.RawMessage(`{"speed":1.1}`)
+	meta.HotComments = []HotComment{{Text: "Great track", Author: "Alice", Likes: 42}}
+
+	created := createShare(t, handler, meta, "idem-stage-0001")
+	if res := uploadAudio(t, handler, created.ID, "audio/mpeg", http.StatusOK); res.Code != http.StatusOK {
+		t.Fatalf("upload audio = %d", res.Code)
+	}
+
+	openRes := do(handler, "POST", "/api/public/"+created.ID+"/open", nil, nil)
+	if openRes.Code != http.StatusOK || !strings.Contains(openRes.Body.String(), "expiresAt") {
+		t.Fatalf("open = %d %s", openRes.Code, openRes.Body.String())
+	}
+
+	pub := decode[PublicShare](t, do(handler, "GET", "/api/public/"+created.ID, nil, nil), http.StatusOK)
+	if pub.StageStyle != "monet" || pub.StageBg != "sora" || string(pub.StageTuning) != `{"speed":1.1}` {
+		t.Fatalf("public stage appearance = %+v", pub)
+	}
+
+	page := do(handler, "GET", "/s/"+created.ID, nil, nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("page = %d", page.Code)
+	}
+	html := page.Body.String()
+	for _, needle := range []string{"/_stage/mygo/index.html#share", "window.__SHARE__", "monet", "Great track"} {
+		if !strings.Contains(html, needle) {
+			t.Errorf("page missing %q", needle)
+		}
+	}
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src 'self'") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("unexpected CSP: %q", csp)
+	}
+
+	if res := do(handler, "DELETE", "/api/shares/"+created.ID, nil, adminHeaders(nil)); res.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d", res.Code)
+	}
+	if gone := do(handler, "POST", "/api/public/"+created.ID+"/open", nil, nil); gone.Code != http.StatusGone {
+		t.Errorf("open after revoke = %d, want 410", gone.Code)
+	}
+}
+
+func TestRemoteFetchPublishesAndFallsBackSafely(t *testing.T) {
+	var seenReferer string
+	remoteClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/ok.mp3" {
+				seenReferer = r.Header.Get("Referer")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"audio/mpeg"}},
+					Body:       io.NopCloser(strings.NewReader(testMusicBody)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader("forbidden")),
+			}, nil
+		}),
+	}
+
+	store, err := OpenStore(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcoder := &stubTranscoder{}
+	server, err := New(Config{
+		Listen:       "127.0.0.1:0",
+		PublicOrigin: testOrigin,
+		Token:        testToken,
+		TTL:          time.Hour,
+	}, Options{
+		Store:        store,
+		Transcoder:   transcoder,
+		RemoteClient: remoteClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	handler := server.Handler()
+
+	// 1. Successful remote download -> fetching -> ready.
+	meta := testMetadata()
+	meta.AudioURL = "https://cdn.example/ok.mp3"
+	meta.AudioType = "mp3"
+	meta.AudioHeaders = map[string]string{"referer": "https://music.example/"}
+	created := decode[shareResult](t, do(handler, "POST", "/api/shares", jsonBody(t, meta), adminHeaders(map[string]string{
+		"Content-Type":    "application/json",
+		"Idempotency-Key": "idem-remote-ok",
+	})), http.StatusCreated)
+	if created.Status != statusFetching {
+		t.Fatalf("created status = %q, want fetching", created.Status)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var current shareResult
+	for time.Now().Before(deadline) {
+		current = decode[shareResult](t, do(handler, "GET", "/api/shares/"+created.ID, nil, adminHeaders(nil)), http.StatusOK)
+		if current.Status == statusReady {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if current.Status != statusReady || current.URL == "" {
+		t.Fatalf("remote fetch did not reach ready: %+v", current)
+	}
+	if seenReferer != "https://music.example/" {
+		t.Errorf("remote fetch Referer = %q, want https://music.example/", seenReferer)
+	}
+
+	// 2. Failed upstream response -> fetching falls back to awaiting_upload.
+	failMeta := testMetadata()
+	failMeta.Title = "Fallback Track"
+	failMeta.AudioURL = "https://cdn.example/403.mp3"
+	failMeta.AudioType = "mp3"
+	failed := decode[shareResult](t, do(handler, "POST", "/api/shares", jsonBody(t, failMeta), adminHeaders(map[string]string{
+		"Content-Type":    "application/json",
+		"Idempotency-Key": "idem-remote-fallback",
+	})), http.StatusCreated)
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		current = decode[shareResult](t, do(handler, "GET", "/api/shares/"+failed.ID, nil, adminHeaders(nil)), http.StatusOK)
+		if current.Status == statusAwaitingUpload {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if current.Status != statusAwaitingUpload {
+		t.Fatalf("failed remote fetch stayed at %q, want awaiting_upload", current.Status)
+	}
+
+	// 3. Disallowed header (Cookie) skips remote fetch and starts in awaiting_upload.
+	unsafeMeta := testMetadata()
+	unsafeMeta.Title = "Unsafe Header"
+	unsafeMeta.AudioURL = "https://cdn.example/ok.mp3"
+	unsafeMeta.AudioType = "mp3"
+	unsafeMeta.AudioHeaders = map[string]string{"cookie": "secret=1"}
+	unsafe := decode[shareResult](t, do(handler, "POST", "/api/shares", jsonBody(t, unsafeMeta), adminHeaders(map[string]string{
+		"Content-Type":    "application/json",
+		"Idempotency-Key": "idem-remote-unsafe",
+	})), http.StatusCreated)
+	if unsafe.Status != statusAwaitingUpload {
+		t.Fatalf("unsafe remote header status = %q, want awaiting_upload", unsafe.Status)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestRemoteFetchSSRFProtectionBlocksPrivateIPs(t *testing.T) {
+	for _, rawIP := range []string{"127.0.0.1", "10.0.0.1", "172.16.0.5", "192.168.1.10", "169.254.169.254", "100.64.0.1", "::1", "fc00::1", "fe80::1"} {
+		ip := net.ParseIP(rawIP)
+		if isSafePublicIP(ip) {
+			t.Errorf("isSafePublicIP(%q) = true, want false", rawIP)
+		}
+	}
+	if !isSafePublicIP(net.ParseIP("93.184.216.34")) {
+		t.Error("isSafePublicIP rejected public IPv4")
+	}
+	client := newRemoteHTTPClient(false)
+	if _, err := client.Get("http://127.0.0.1:1/audio.mp3"); err == nil || !strings.Contains(err.Error(), "blocked address") {
+		t.Fatalf("client allowed loopback dial: %v", err)
+	}
+}
+
+func TestHomePageServesCleanlyWithoutLeakingShares(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	handler := server.Handler()
+
+	// Create a secret published share; it must never appear on the homepage.
+	meta := testMetadata()
+	meta.Title = "Secret Unpublished Title"
+	created := createShare(t, handler, meta, "idem-home-secret")
+	if res := uploadAudio(t, handler, created.ID, "audio/mpeg", http.StatusOK); res.Code != http.StatusOK {
+		t.Fatalf("upload audio = %d", res.Code)
+	}
+
+	home := do(handler, "GET", "/", nil, nil)
+	if home.Code != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200", home.Code)
+	}
+	body := home.Body.String()
+	for _, want := range []string{"Oh MyGo Share", "把此刻的歌", "进入试听", "1 小时", "https://github.com/Xeubad/oh-mygo-music"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home page missing %q", want)
+		}
+	}
+	for _, secret := range []string{created.ID, meta.Title, testToken, "zxbdzh/oh-mygo-music"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("home page leaked %q", secret)
+		}
+	}
+	if csp := home.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "nonce-") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("home CSP = %q, want nonce-scoped default-src 'none'", csp)
+	}
+
+	// Unknown routes must still return 404 rather than matching GET /{$}.
+	if notFound := do(handler, "GET", "/no-such-route", nil, nil); notFound.Code != http.StatusNotFound {
+		t.Errorf("GET /no-such-route = %d, want 404", notFound.Code)
+	}
+}
+
+func TestStopSharingVsDeleteAndCleanupHTTP(t *testing.T) {
+	server, store, _ := newTestServer(t)
+	handler := server.Handler()
+
+	// 1. Stop sharing keeps revoked status and renders "共享者已停止分享" on /s/{id}.
+	stopped := createShare(t, handler, testMetadata(), "idem-stop-0001")
+	if res := uploadAudio(t, handler, stopped.ID, "audio/mpeg", http.StatusOK); res.Code != http.StatusOK {
+		t.Fatalf("upload audio = %d", res.Code)
+	}
+	if res := do(handler, "POST", "/api/shares/"+stopped.ID+"/revoke", nil, adminHeaders(nil)); res.Code != http.StatusNoContent {
+		t.Fatalf("stop sharing = %d, want 204", res.Code)
+	}
+	stoppedPage := do(handler, "GET", "/s/"+stopped.ID, nil, nil)
+	if stoppedPage.Code != http.StatusNotFound {
+		t.Fatalf("stopped page status = %d, want 404", stoppedPage.Code)
+	}
+	if !strings.Contains(stoppedPage.Body.String(), "共享者已停止分享") {
+		t.Errorf("stopped page missing stopped message: %s", stoppedPage.Body.String())
+	}
+	if _, ok := store.Get(stopped.ID); !ok {
+		t.Fatal("stopped share should remain visible in admin list until cleanup/retention")
+	}
+
+	// 2. Delete share (?purge=1) permanently removes record and renders "分享不存在或已删除".
+	deleted := createShare(t, handler, testMetadata(), "idem-del-0001")
+	if res := uploadAudio(t, handler, deleted.ID, "audio/mpeg", http.StatusOK); res.Code != http.StatusOK {
+		t.Fatalf("upload audio = %d", res.Code)
+	}
+	if res := do(handler, "DELETE", "/api/shares/"+deleted.ID+"?purge=1", nil, adminHeaders(nil)); res.Code != http.StatusNoContent {
+		t.Fatalf("delete share = %d, want 204", res.Code)
+	}
+	if res := do(handler, "GET", "/api/shares/"+deleted.ID, nil, adminHeaders(nil)); res.Code != http.StatusNotFound {
+		t.Errorf("admin GET after purge = %d, want 404", res.Code)
+	}
+	deletedPage := do(handler, "GET", "/s/"+deleted.ID, nil, nil)
+	if deletedPage.Code != http.StatusNotFound || !strings.Contains(deletedPage.Body.String(), "分享不存在或已删除") {
+		t.Errorf("deleted page = %d %s", deletedPage.Code, deletedPage.Body.String())
+	}
+
+	// 3. Active share survives cleanup while stopped share is cleaned up.
+	active := createShare(t, handler, testMetadata(), "idem-active-0001")
+	if res := uploadAudio(t, handler, active.ID, "audio/mpeg", http.StatusOK); res.Code != http.StatusOK {
+		t.Fatalf("upload audio = %d", res.Code)
+	}
+	cleanup := decode[struct {
+		Removed int `json:"removed"`
+	}](t, do(handler, "POST", "/api/shares/cleanup", nil, adminHeaders(nil)), http.StatusOK)
+	if cleanup.Removed != 1 {
+		t.Fatalf("cleanup removed = %d, want 1", cleanup.Removed)
+	}
+	list := decode[struct {
+		Shares []shareListItem `json:"shares"`
+	}](t, do(handler, "GET", "/api/shares", nil, adminHeaders(nil)), http.StatusOK)
+	if len(list.Shares) != 1 || list.Shares[0].ID != active.ID {
+		t.Fatalf("list after cleanup = %+v, want only %s", list.Shares, active.ID)
 	}
 }
