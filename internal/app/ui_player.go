@@ -408,9 +408,13 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 	pl := a.pl
 	empty := pl.Current() == nil
 	bg, face := lightPalette.accent, white
+	playHover := pillHoverColor(bg)
 	skip, modeSize := size*0.85, size*0.62
 	if len(neutral) > 0 {
 		bg, face = color, neutral[0]
+		// 底栏的底色跟着当前页面走（播放页是深色），悬停色也按这两个颜色算，
+		// 不走主题色，否则播放页上白色播放键一悬停就变成深灰。
+		playHover = bg.Mix(face, 0.12)
 		skip, modeSize = size+2, 16
 	}
 	if empty {
@@ -431,7 +435,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 		})
 		barButton(playButton(a.ps.playing.Get, size, face)).Key("play").Disabled(empty).Style(
 			style.Width(size+20), style.Height(size+20), style.NoShrink(true),
-			style.Background(bg), style.Hover(style.Background(pillHoverColor(bg))),
+			style.Background(bg), style.Hover(style.Background(playHover)),
 		).OnClick(func() {
 			pl.TogglePlay()
 		})

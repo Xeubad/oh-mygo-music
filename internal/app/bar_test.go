@@ -52,3 +52,31 @@ func TestBarButtonsSwellAndGive(t *testing.T) {
 		}
 	}
 }
+
+// On the Now Playing page the play button stays light under the pointer: its
+// hover color used to come from the window theme, which turned the white
+// button dark gray there.
+func TestPlayButtonStaysLightWhenHoveredOnNowPlaying(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "甲", "乙")})
+	a.pl.SetLyrics(nil)
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if err := tt.Hover(T("Play/Pause")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	r, ok := tt.Find(T("Play/Pause"))
+	if !ok {
+		t.Fatal("no play button")
+	}
+	cr, cg, cb, _ := tt.Image().At(int(r.X+r.W/2), int(r.Y+5)).RGBA()
+	if cr>>8 < 200 || cg>>8 < 200 || cb>>8 < 200 {
+		t.Errorf("the play button went dark under the pointer: #%02x%02x%02x", cr>>8, cg>>8, cb>>8)
+	}
+}
