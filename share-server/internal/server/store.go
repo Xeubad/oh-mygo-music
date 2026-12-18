@@ -16,6 +16,7 @@ import (
 
 const (
 	statusAwaitingUpload = "awaiting_upload"
+	statusFetching       = "fetching"
 	statusProcessing     = "processing"
 	statusReady          = "ready"
 	statusFailed         = "failed"
@@ -25,6 +26,10 @@ const (
 	indexVersion       = 1
 	maxShares          = 500
 	terminalRetention  = 24 * time.Hour
+	abandonedDraftTTL  = 24 * time.Hour
+	stuckActiveTTL     = 30 * time.Minute
+	orphanDirGrace     = 10 * time.Minute
+	staleTempFileAge   = time.Hour
 	lastOpenedInterval = time.Minute
 )
 
@@ -60,6 +65,7 @@ type Store struct {
 	tmpDir    string
 	indexPath string
 	ttl       time.Duration
+	retention time.Duration
 
 	mu     sync.Mutex
 	shares map[string]*Share
@@ -71,16 +77,25 @@ type indexFile struct {
 	Shares  []Share `json:"shares"`
 }
 
-// OpenStore loads or creates the data directory. Interrupted uploads are
-// demoted to failed, missing media is noticed, expired shares are pruned, and
-// orphaned directories are removed before the store is handed out.
+// OpenStore loads or creates the data directory using the default 24h terminal
+// retention window.
 func OpenStore(dir string, ttl time.Duration) (*Store, error) {
+	return OpenStoreWithRetention(dir, ttl, terminalRetention)
+}
+
+// OpenStoreWithRetention loads or creates the data directory with an explicit
+// terminal record retention window (0 purges stopped/expired records immediately).
+func OpenStoreWithRetention(dir string, ttl, retention time.Duration) (*Store, error) {
+	if retention < 0 {
+		retention = terminalRetention
+	}
 	store := &Store{
 		dir:       dir,
 		sharesDir: filepath.Join(dir, "shares"),
 		tmpDir:    filepath.Join(dir, "tmp"),
 		indexPath: filepath.Join(dir, "shares.json"),
 		ttl:       ttl,
+		retention: retention,
 		shares:    make(map[string]*Share),
 		now:       time.Now,
 	}
@@ -157,7 +172,7 @@ func (s *Store) reconcileLocked(now time.Time) bool {
 			}
 		}
 		switch share.Status {
-		case statusProcessing:
+		case statusFetching, statusProcessing:
 			share.Status = statusFailed
 			share.Error = "interrupted"
 			share.UpdatedAt = now
@@ -201,6 +216,25 @@ func (s *Store) pruneLocked(now time.Time) (bool, []string) {
 			changed = true
 			terminal = true
 		}
+		if !terminal && (share.Status == statusFailed || share.Status == statusAwaitingUpload) && now.Sub(share.UpdatedAt) >= abandonedDraftTTL {
+			share.Status = statusExpired
+			share.TerminalAt = timePtr(now)
+			share.HasAudio, share.HasCover = false, false
+			share.CoverHash = ""
+			share.UpdatedAt = now
+			dirs = append(dirs, s.shareDir(id))
+			changed = true
+			terminal = true
+		}
+		if !terminal && (share.Status == statusFetching || share.Status == statusProcessing) && now.Sub(share.UpdatedAt) >= stuckActiveTTL {
+			share.Status = statusFailed
+			share.Error = "timeout"
+			share.HasAudio, share.HasCover = false, false
+			share.CoverHash = ""
+			share.UpdatedAt = now
+			dirs = append(dirs, s.shareDir(id))
+			changed = true
+		}
 		if !terminal {
 			continue
 		}
@@ -208,7 +242,7 @@ func (s *Store) pruneLocked(now time.Time) (bool, []string) {
 			share.TerminalAt = timePtr(now)
 			changed = true
 		}
-		if now.Sub(*share.TerminalAt) >= terminalRetention {
+		if now.Sub(*share.TerminalAt) >= s.retention {
 			delete(s.shares, id)
 			dirs = append(dirs, s.shareDir(id))
 			changed = true
@@ -248,12 +282,22 @@ func (s *Store) removeOrphans() error {
 	return nil
 }
 
-// Create registers a new share, or returns the one already stored under the
-// same idempotency key. The bool reports whether a new share was created.
+// Create registers a new share in awaiting_upload, or returns the one already
+// stored under the same idempotency key.
 func (s *Store) Create(metadata Metadata, idempotencyKey, requestKey string) (Share, bool, error) {
+	return s.CreateWithStatus(metadata, idempotencyKey, requestKey, statusAwaitingUpload)
+}
+
+// CreateWithStatus registers a new share with the given initial status
+// (statusAwaitingUpload or statusFetching), or returns the existing idempotent match.
+func (s *Store) CreateWithStatus(metadata Metadata, idempotencyKey, requestKey, initialStatus string) (Share, bool, error) {
 	if idempotencyKey == "" {
 		return Share{}, false, errors.New("idempotency key is required")
 	}
+	if initialStatus != statusAwaitingUpload && initialStatus != statusFetching {
+		initialStatus = statusAwaitingUpload
+	}
+	metadata = sanitizeMetadata(metadata)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -275,6 +319,16 @@ func (s *Store) Create(metadata Metadata, idempotencyKey, requestKey string) (Sh
 		return s.effectiveLocked(share, now), false, nil
 	}
 	if len(s.shares) >= maxShares {
+		if freed, dirs := s.evictStaleLocked(now); freed {
+			if err := s.saveLocked(); err != nil {
+				return Share{}, false, err
+			}
+			for _, path := range dirs {
+				_ = os.RemoveAll(path)
+			}
+		}
+	}
+	if len(s.shares) >= maxShares {
 		return Share{}, false, ErrTooManyShares
 	}
 	id, err := newShareID()
@@ -283,7 +337,7 @@ func (s *Store) Create(metadata Metadata, idempotencyKey, requestKey string) (Sh
 	}
 	share := &Share{
 		ID:             id,
-		Status:         statusAwaitingUpload,
+		Status:         initialStatus,
 		Metadata:       metadata,
 		RequestKey:     requestKey,
 		IdempotencyKey: idempotencyKey,
@@ -297,6 +351,33 @@ func (s *Store) Create(metadata Metadata, idempotencyKey, requestKey string) (Sh
 		return Share{}, false, err
 	}
 	return *share, true, nil
+}
+
+// evictStaleLocked drops failed or terminal records when the store hits maxShares
+// so abandoned drafts cannot block new shares.
+func (s *Store) evictStaleLocked(now time.Time) (bool, []string) {
+	var dirs []string
+	var candidates []*Share
+	for _, share := range s.shares {
+		effective := s.effectiveLocked(share, now)
+		if effective.Status == statusRevoked || effective.Status == statusExpired || effective.Status == statusFailed {
+			candidates = append(candidates, share)
+		}
+	}
+	if len(candidates) == 0 {
+		return false, nil
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		return candidates[i].UpdatedAt.Before(candidates[j].UpdatedAt)
+	})
+	for _, share := range candidates {
+		delete(s.shares, share.ID)
+		dirs = append(dirs, s.shareDir(share.ID))
+		if len(s.shares) < maxShares {
+			break
+		}
+	}
+	return true, dirs
 }
 
 func (s *Store) Get(id string) (Share, bool) {
@@ -377,7 +458,7 @@ func (s *Store) BeginAudio(id string) (Share, error) {
 	switch s.effectiveLocked(share, s.now()).Status {
 	case statusReady:
 		return Share{}, ErrAlreadyReady
-	case statusProcessing:
+	case statusFetching, statusProcessing:
 		return Share{}, ErrUploadInProgress
 	case statusRevoked, statusExpired:
 		return Share{}, ErrShareGone
@@ -391,6 +472,53 @@ func (s *Store) BeginAudio(id string) (Share, error) {
 		return Share{}, err
 	}
 	return *share, nil
+}
+
+// BeginFetchedAudio transitions a share from fetching to processing once the
+// server has finished downloading the remote audio source.
+func (s *Store) BeginFetchedAudio(id string) (Share, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, err := s.mutableLocked(id)
+	if err != nil {
+		return Share{}, err
+	}
+	switch s.effectiveLocked(share, s.now()).Status {
+	case statusRevoked, statusExpired:
+		return Share{}, ErrShareGone
+	case statusFetching:
+	default:
+		return Share{}, ErrNotUploadable
+	}
+	previous := *share
+	share.Status = statusProcessing
+	share.Error = ""
+	share.UpdatedAt = s.now()
+	if err := s.saveLocked(); err != nil {
+		*share = previous
+		return Share{}, err
+	}
+	return *share, nil
+}
+
+// FallbackAwaitingUpload returns a share from fetching/processing back to
+// awaiting_upload so the desktop client can upload the audio directly.
+func (s *Store) FallbackAwaitingUpload(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, err := s.mutableLocked(id)
+	if err != nil {
+		return false
+	}
+	status := s.effectiveLocked(share, s.now()).Status
+	if status != statusFetching && status != statusProcessing {
+		return false
+	}
+	share.Status = statusAwaitingUpload
+	share.Error = ""
+	share.UpdatedAt = s.now()
+	_ = s.saveLocked()
+	return true
 }
 
 // FinishAudio moves the transcoded file into place and publishes the share.
@@ -544,6 +672,57 @@ func (s *Store) Revoke(id string) (bool, error) {
 	return true, nil
 }
 
+// Delete permanently removes a share record from the index and deletes its
+// media directory on disk. Unlike Revoke, it leaves no tombstone record behind.
+func (s *Store) Delete(id string) (bool, error) {
+	if !validID(id) {
+		return false, nil
+	}
+	s.mu.Lock()
+	previous, ok := s.shares[id]
+	if !ok {
+		s.mu.Unlock()
+		_ = os.RemoveAll(s.shareDir(id))
+		return false, nil
+	}
+	copied := *previous
+	delete(s.shares, id)
+	err := s.saveLocked()
+	if err != nil {
+		s.shares[id] = &copied
+	}
+	s.mu.Unlock()
+	_ = os.RemoveAll(s.shareDir(id))
+	if err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// CleanupInactive immediately purges all revoked, expired, and failed shares
+// together with their media directories and any expired orphans.
+func (s *Store) CleanupInactive() (int, error) {
+	now := s.now()
+	s.mu.Lock()
+	_, dirs := s.pruneLocked(now)
+	removed := 0
+	for id, share := range s.shares {
+		effective := s.effectiveLocked(share, now)
+		if effective.Status == statusRevoked || effective.Status == statusExpired || effective.Status == statusFailed {
+			delete(s.shares, id)
+			dirs = append(dirs, s.shareDir(id))
+			removed++
+		}
+	}
+	err := s.saveLocked()
+	s.mu.Unlock()
+	for _, path := range dirs {
+		_ = os.RemoveAll(path)
+	}
+	s.cleanupStaleArtifacts(now, 0, staleTempFileAge)
+	return removed, err
+}
+
 // TouchOpened records that the page was viewed, at most once a minute so a
 // refresh loop cannot rewrite the index continuously.
 func (s *Store) TouchOpened(id string) {
@@ -561,7 +740,8 @@ func (s *Store) TouchOpened(id string) {
 	_ = s.saveLocked()
 }
 
-// Prune expires due shares and reclaims media. It is safe to call on a timer.
+// Prune expires due shares and reclaims media, orphaned share directories, and
+// stale temporary files. It is safe to call on a timer.
 func (s *Store) Prune(now time.Time) error {
 	s.mu.Lock()
 	changed, dirs := s.pruneLocked(now)
@@ -573,7 +753,40 @@ func (s *Store) Prune(now time.Time) error {
 	for _, path := range dirs {
 		_ = os.RemoveAll(path)
 	}
+	s.cleanupStaleArtifacts(now, orphanDirGrace, staleTempFileAge)
 	return err
+}
+
+func (s *Store) cleanupStaleArtifacts(now time.Time, dirGrace, tmpGrace time.Duration) {
+	entries, err := os.ReadDir(s.sharesDir)
+	if err == nil {
+		s.mu.Lock()
+		known := make(map[string]bool, len(s.shares))
+		for id := range s.shares {
+			known[id] = true
+		}
+		s.mu.Unlock()
+		for _, entry := range entries {
+			if known[entry.Name()] {
+				continue
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil || (dirGrace > 0 && now.Sub(info.ModTime()) < dirGrace) {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(s.sharesDir, entry.Name()))
+		}
+	}
+	tmpEntries, err := os.ReadDir(s.tmpDir)
+	if err == nil {
+		for _, entry := range tmpEntries {
+			info, infoErr := entry.Info()
+			if infoErr != nil || (tmpGrace > 0 && now.Sub(info.ModTime()) < tmpGrace) {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(s.tmpDir, entry.Name()))
+		}
+	}
 }
 
 func (s *Store) Count() int {

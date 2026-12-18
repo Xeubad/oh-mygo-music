@@ -28,13 +28,16 @@
 | `PUT /api/shares/{id}/audio` | 上传音频，服务端完成处理后才可发布 |
 | `GET /api/shares/{id}` | 查询状态与已发布链接 |
 | `GET /api/shares` | 返回 `{ "shares": [...] }` |
-| `DELETE /api/shares/{id}` | 撤销分享，使同一个链接和媒体 URL 不可继续访问 |
+| `DELETE /api/shares/{id}` | 停止共享（下架媒体并标记为 `revoked`，试听页展示“共享者已停止分享”；带 `?purge=1` 则彻底删除记录与目录） |
+| `POST /api/shares/{id}/revoke` | 停止共享（等价于不带参数的 `DELETE`） |
+| `POST /api/shares/{id}/delete` | 彻底删除分享记录及服务端目录（等价于 `DELETE ?purge=1`） |
+| `POST /api/shares/cleanup` | 立即清理所有已停止、已过期、失败记录及孤儿临时文件 |
 
-发布器可处理 `awaiting_upload`、`processing`、`ready`、`failed`、`revoked`、`expired`。公开入口 `/s/{id}`，访客元数据 `/api/public/{id}`，音频与封面分别是 `/s/{id}/audio` 与 `/s/{id}/cover`；都不需要管理令牌。`clip` 模式的 `durationMs` 是片段长度，逐行与逐字时间按片段起点重新对齐。公开元数据不包含音源、账号及播放内部标识，也不透出原音源 URL。
+发布器可处理 `awaiting_upload`、`fetching`、`processing`、`ready`、`failed`、`revoked`、`expired`。当桌面端提供安全可直连的 `audioUrl` 时，服务端先进入 `fetching` 并由带 SSRF 防护的下载器拉取转码；拉取或转码失败时自动回退到 `awaiting_upload` 由客户端补传。公开入口 `/s/{id}`，访客元数据 `/api/public/{id}`，打开登记 `/api/public/{id}/open`，音频与封面分别是 `/s/{id}/audio` 与 `/s/{id}/cover`，内置舞台资源与预览缩略图分别是 `/_stage/{path...}` 与 `/_stage-previews/{name}`；都不需要管理令牌。`clip` 模式的 `durationMs` 是片段长度，逐行与逐字时间按片段起点重新对齐。公开元数据保留分享者配置的舞台外观（样式、背景、明暗、配色与参数），但不包含音源、账号及播放内部标识，也不透出原音源 URL。
 
 ## 实现布局与容量
 
 - `cmd/share-server` 读取环境变量、组装服务并启动 HTTP 监听。
-- `internal/server/model.go` 定义桌面快照、复用身份和公开投影；`store.go` 维护生命周期与文件持久化；`transcode.go` 通过接口封装 FFmpeg；`http.go` / `page.go` 处理客户端和浏览器请求。
+- `internal/server/model.go` 定义桌面快照、复用身份和公开投影；`store.go` 维护生命周期与文件持久化；`fetch.go` 负责直链音频的安全代下与回退；`transcode.go` 通过接口封装 FFmpeg；`stageassets.go` 提供内置播放舞台资源与预览缩略图；`http.go` / `page.go` / `web/` 处理客户端接口与全屏律动试听页。
 - 存储使用私有目录中的 JSON 索引和媒体文件。索引原子替换；不支持多个进程共写同一目录。最多保留 500 条分享记录；撤销或过期会移除媒体，终态记录保留 24 小时后清理。
 - 音频请求体上限 200 MiB、封面 20 MiB，转码并发为 2；成功输出 MP3 后才公开。首版同步处理音频上传，不做集群任务队列。

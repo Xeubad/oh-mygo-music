@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,8 @@ const (
 	maxArtistsRunes    = 500
 	maxFieldRunes      = 300
 	maxTemplateRunes   = 64
+	maxStageStyleRunes = 128
+	maxStageJSONBytes  = 32 * 1024
 	maxDurationMs      = int64(24 * 60 * 60 * 1000)
 	maxTimelineMs      = maxDurationMs * 2
 	maxLyricLines      = 5000
@@ -63,6 +66,17 @@ type Metadata struct {
 	ClipEndMs           int64        `json:"clipEndMs"`
 	SourceURL           string       `json:"sourceUrl,omitempty"`
 	CoverHash           string       `json:"coverHash,omitempty"`
+	// Create-only remote audio fields; never stored permanently or hashed into requestKey.
+	AudioURL     string            `json:"audioUrl,omitempty"`
+	AudioType    string            `json:"audioType,omitempty"`
+	AudioHeaders map[string]string `json:"audioHeaders,omitempty"`
+	// Stage appearance fields forwarded to the public listening stage.
+	StageStyle      string          `json:"stageStyle,omitempty"`
+	StageAppearance string          `json:"stageAppearance,omitempty"`
+	StageTheme      json.RawMessage `json:"stageTheme,omitempty"`
+	StageBg         string          `json:"stageBg,omitempty"`
+	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
+	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
 }
 
 type LyricLine struct {
@@ -135,6 +149,26 @@ func (m Metadata) Validate() error {
 	}
 	if len(m.CoverHash) > 128 {
 		return metadataError("coverHash is too long")
+	}
+	if utf8.RuneCountInString(m.StageStyle) > maxStageStyleRunes {
+		return metadataError("stageStyle is too long")
+	}
+	switch m.StageAppearance {
+	case "", "dark", "light":
+	default:
+		return metadataError("stageAppearance must be dark or light")
+	}
+	switch m.StageBg {
+	case "", "latent", "common", "monet", "nomand", "sora", "url":
+	default:
+		return metadataError("stageBg is unsupported")
+	}
+	for name, raw := range map[string]json.RawMessage{
+		"stageTheme": m.StageTheme, "stageTuning": m.StageTuning, "stageBgTuning": m.StageBgTuning,
+	} {
+		if err := validateJSONObject(name, raw); err != nil {
+			return err
+		}
 	}
 	if m.Mode == "clip" {
 		if m.DurationMs <= 0 {
@@ -234,18 +268,28 @@ func requestKey(m Metadata) string {
 		Lyrics              []line    `json:"lyrics"`
 		SelectedLineIndexes []int     `json:"selectedLineIndexes"`
 		HotComments         []comment `json:"hotComments,omitempty"`
-		ClipStartMs         int64     `json:"clipStartMs"`
-		ClipEndMs           int64     `json:"clipEndMs"`
-		SourceURL           string    `json:"sourceUrl"`
-		CoverHash           string    `json:"coverHash"`
+		ClipStartMs         int64           `json:"clipStartMs"`
+		ClipEndMs           int64           `json:"clipEndMs"`
+		SourceURL           string          `json:"sourceUrl"`
+		CoverHash           string          `json:"coverHash"`
+		StageStyle          string          `json:"stageStyle,omitempty"`
+		StageAppearance     string          `json:"stageAppearance,omitempty"`
+		StageTheme          json.RawMessage `json:"stageTheme,omitempty"`
+		StageBg             string          `json:"stageBg,omitempty"`
+		StageTuning         json.RawMessage `json:"stageTuning,omitempty"`
+		StageBgTuning       json.RawMessage `json:"stageBgTuning,omitempty"`
 	}
 
+	sanitized := sanitizeMetadata(m)
 	snapshot := canonical{
-		Title: m.Title, Artists: m.Artists, SourceID: m.SourceID, AccountID: m.AccountID,
-		TrackID: m.TrackID, PlaybackID: m.PlaybackID, Quality: m.Quality, Template: m.Template,
-		CardSquare: m.CardSquare, DefaultView: m.DefaultView, Mode: m.Mode,
-		DurationMs: m.DurationMs, ClipStartMs: m.ClipStartMs, ClipEndMs: m.ClipEndMs,
-		SourceURL: m.SourceURL, CoverHash: m.CoverHash,
+		Title: sanitized.Title, Artists: sanitized.Artists, SourceID: sanitized.SourceID, AccountID: sanitized.AccountID,
+		TrackID: sanitized.TrackID, PlaybackID: sanitized.PlaybackID, Quality: sanitized.Quality, Template: sanitized.Template,
+		CardSquare: sanitized.CardSquare, DefaultView: sanitized.DefaultView, Mode: sanitized.Mode,
+		DurationMs: sanitized.DurationMs, ClipStartMs: sanitized.ClipStartMs, ClipEndMs: sanitized.ClipEndMs,
+		SourceURL: sanitized.SourceURL, CoverHash: sanitized.CoverHash,
+		StageStyle: sanitized.StageStyle, StageAppearance: sanitized.StageAppearance,
+		StageTheme: sanitized.StageTheme, StageBg: sanitized.StageBg,
+		StageTuning: sanitized.StageTuning, StageBgTuning: sanitized.StageBgTuning,
 	}
 	if snapshot.Mode != "clip" {
 		snapshot.ClipStartMs, snapshot.ClipEndMs = 0, 0
@@ -277,17 +321,24 @@ func requestKey(m Metadata) string {
 // PublicShare is what a listener's browser may see. It deliberately contains
 // no account, source, playback, quality, or cover-hash fields.
 type PublicShare struct {
-	ID          string        `json:"id"`
-	Title       string        `json:"title"`
-	Artists     string        `json:"artists"`
-	Template    string        `json:"template,omitempty"`
-	CardSquare  bool          `json:"cardSquare"`
-	DefaultView string        `json:"defaultView,omitempty"`
-	Mode        string        `json:"mode"`
-	DurationMs  int64         `json:"durationMs"`
-	Lyrics      []PublicLyric `json:"lyrics"`
-	HotComments []HotComment  `json:"hotComments,omitempty"`
-	ExpiresAt   string        `json:"expiresAt"`
+	ID              string          `json:"id"`
+	Title           string          `json:"title"`
+	Artists         string          `json:"artists"`
+	Template        string          `json:"template,omitempty"`
+	CardSquare      bool            `json:"cardSquare"`
+	DefaultView     string          `json:"defaultView,omitempty"`
+	Mode            string          `json:"mode"`
+	DurationMs      int64           `json:"durationMs"`
+	HasCover        bool            `json:"hasCover"`
+	Lyrics          []PublicLyric   `json:"lyrics"`
+	HotComments     []HotComment    `json:"hotComments,omitempty"`
+	ExpiresAt       string          `json:"expiresAt"`
+	StageStyle      string          `json:"stageStyle,omitempty"`
+	StageAppearance string          `json:"stageAppearance,omitempty"`
+	StageTheme      json.RawMessage `json:"stageTheme,omitempty"`
+	StageBg         string          `json:"stageBg,omitempty"`
+	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
+	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
 }
 
 type PublicLyric struct {
@@ -320,8 +371,15 @@ func publicShareFor(share Share) PublicShare {
 	return PublicShare{
 		ID: share.ID, Title: m.Title, Artists: m.Artists, Template: m.Template,
 		CardSquare: m.CardSquare, DefaultView: m.DefaultView, Mode: m.Mode,
-		DurationMs: duration, Lyrics: projectLyrics(m, duration), HotComments: comments,
-		ExpiresAt: share.ExpiresAt.UTC().Format(time.RFC3339),
+		DurationMs: duration, HasCover: share.HasCover,
+		Lyrics: projectLyrics(m, duration), HotComments: comments,
+		ExpiresAt:       share.ExpiresAt.UTC().Format(time.RFC3339),
+		StageStyle:      m.StageStyle,
+		StageAppearance: m.StageAppearance,
+		StageTheme:      compactJSONObject(m.StageTheme),
+		StageBg:         sanitizeStageBg(m.StageBg),
+		StageTuning:     compactJSONObject(m.StageTuning),
+		StageBgTuning:   compactJSONObject(m.StageBgTuning),
 	}
 }
 
@@ -390,4 +448,59 @@ func projectLyrics(m Metadata, duration int64) []PublicLyric {
 		out = append(out, projected)
 	}
 	return out
+}
+
+func validateJSONObject(name string, raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if len(trimmed) > maxStageJSONBytes {
+		return metadataError(name + " is too large")
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return metadataError(name + " must be a JSON object")
+	}
+	return nil
+}
+
+func compactJSONObject(raw json.RawMessage) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return nil
+	}
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+func sanitizeStageBg(bg string) string {
+	switch bg {
+	case "latent", "common", "monet", "nomand", "sora":
+		return bg
+	case "url":
+		return "latent"
+	default:
+		return ""
+	}
+}
+
+// sanitizeMetadata strips transient create-only remote audio hints and normalizes
+// stage fields before persistence and requestKey hashing.
+func sanitizeMetadata(m Metadata) Metadata {
+	m.AudioURL = ""
+	m.AudioType = ""
+	m.AudioHeaders = nil
+	m.StageBg = sanitizeStageBg(m.StageBg)
+	m.StageTheme = compactJSONObject(m.StageTheme)
+	m.StageTuning = compactJSONObject(m.StageTuning)
+	m.StageBgTuning = compactJSONObject(m.StageBgTuning)
+	return m
 }

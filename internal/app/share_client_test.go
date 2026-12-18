@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -492,4 +493,160 @@ func TestShareClientFallsBackToUpload(t *testing.T) {
 	if result.Status != "processing" || string(uploaded) != "audio-payload" {
 		t.Fatalf("fallback status=%s audio=%q", result.Status, uploaded)
 	}
+}
+
+type shareRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f shareRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+// 停止共享与删除共享使用区分的请求契约，批量清理调用 /api/shares/cleanup。
+func TestShareClientDistinguishesRevokeDeleteAndCleanup(t *testing.T) {
+	var seen []string
+	client, err := newShareClient("https://share.example.com", "secret", &http.Client{
+		Transport: shareRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			target := r.Method + " " + r.URL.RequestURI()
+			seen = append(seen, target)
+			switch target {
+			case "DELETE /api/shares/share-1", "DELETE /api/shares/share-1?purge=1":
+				return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
+			case "POST /api/shares/cleanup":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"removed":3}`)),
+				}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.revoke(context.Background(), "share-1"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if err := client.deleteShare(context.Background(), "share-1"); err != nil {
+		t.Fatalf("deleteShare: %v", err)
+	}
+	removed, err := client.cleanupInactive(context.Background())
+	if err != nil || removed != 3 {
+		t.Fatalf("cleanupInactive = (%d, %v), want (3, nil)", removed, err)
+	}
+	want := []string{
+		"DELETE /api/shares/share-1",
+		"DELETE /api/shares/share-1?purge=1",
+		"POST /api/shares/cleanup",
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("requests = %v, want %v", seen, want)
+	}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Fatalf("request[%d] = %q, want %q", i, seen[i], want[i])
+		}
+	}
+}
+
+// 停止共享保留记录并标为已停止，删除共享则同时从列表与服务端彻底移除。
+func TestMySharesUIStopsAndDeletesSeparately(t *testing.T) {
+	var mu sync.Mutex
+	items := []shareListItem{
+		{ID: "share-a", Title: "Song A", Artists: "Artist A", Status: "ready", URL: "https://share.example.com/s/share-a"},
+		{ID: "share-b", Title: "Song B", Artists: "Artist B", Status: "revoked"},
+	}
+	clientHTTP := &http.Client{
+		Transport: shareRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/shares":
+				data, _ := json.Marshal(struct {
+					Shares []shareListItem `json:"shares"`
+				}{Shares: items})
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(string(data))),
+				}, nil
+			case r.Method == http.MethodDelete && r.URL.Path == "/api/shares/share-a" && r.URL.RawQuery == "":
+				items[0].Status = "revoked"
+				items[0].URL = ""
+				return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
+			case r.Method == http.MethodDelete && r.URL.Path == "/api/shares/share-b" && r.URL.RawQuery == "purge=1":
+				items = items[:1]
+				return &http.Response{StatusCode: http.StatusNoContent, Body: io.NopCloser(strings.NewReader(""))}, nil
+			case r.Method == http.MethodPost && r.URL.Path == "/api/shares/cleanup":
+				removed := len(items)
+				items = nil
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"removed":` + string(rune('0'+removed)) + `}`)),
+				}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+		}),
+	}
+
+	oldHTTP := defaultShareHTTPClient
+	defaultShareHTTPClient = func() *http.Client { return clientHTTP }
+	defer func() { defaultShareHTTPClient = oldHTTP }()
+
+	oldSecret := getShareServiceSecret
+	getShareServiceSecret = func(string) ([]byte, error) { return []byte("service-secret"), nil }
+	defer func() { getShareServiceSecret = oldSecret }()
+
+	a := newTestApp()
+	a.settings.ShareServerURL = "https://share.example.com"
+	a.sharing = &shareDraft{
+		open: ui.NewSignal(true), onlineID: "share-a", onlineURL: "https://share.example.com/s/share-a",
+	}
+	posted := posts(a)
+	tester := ui.NewTester(a.settingsView, 780, 800)
+	tester.Frame()
+	if err := tester.Click("AI and Online Sharing"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tester)
+	tester.Key(ui.Cmd, ui.KeyF)
+	tester.Type("My Shares")
+	settled(tester)
+	if err := tester.Click("Refresh"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool { tester.Frame(); return tester.HasText("Song A") && tester.HasText("Song B") })
+
+	// Stop sharing Song A: keeps it in list with Revoked status and clears draft link.
+	if err := tester.Click("Revoke"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool {
+		tester.Frame()
+		return !a.shareListLoading && len(a.shareList) == 2 && a.shareList[0].Status == "revoked"
+	})
+	if a.sharing.onlineURL != "" || a.sharing.onlineID != "" {
+		t.Fatalf("stopping share did not clear active draft link: %+v", a.sharing)
+	}
+
+	// Delete Song B: removes it completely from list and server.
+	if err := tester.Click("Delete Song B"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool {
+		tester.Frame()
+		return !a.shareListLoading && len(a.shareList) == 1 && !tester.HasText("Song B")
+	})
+
+	// Clean Up removes remaining inactive Song A.
+	if err := tester.Click("Clean Up"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool {
+		tester.Frame()
+		return !a.shareListLoading && len(a.shareList) == 0 && tester.HasText("No online shares yet")
+	})
 }
