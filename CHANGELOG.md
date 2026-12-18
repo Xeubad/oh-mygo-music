@@ -2,6 +2,18 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.27] - 2026-12-13
+
+### Added
+
+- Coding agents such as Claude Code, Codex, Cursor and VS Code can control playback, search, play and queue music, read lyrics, like songs and make playlists over MCP (`mcp` subcommand). Settings > Coding Agents installs the server with a click, shows who's connected and what they did, and lets you turn agents off.
+- Songs' menus gain Play Next and Add to Queue.
+
+### Changed
+
+- Cut idle CPU and memory use in Now Playing and caches: lyrics and the stage redraw only when the line or word changes, Now Playing releases its backdrop canvases when it closes, cover, page and playlist caches are bounded, and vinyl and cassette art renders only for the style in use.
+- Updated MyGo to v1.0.0-beta.12.
+
 ## [0.1.26] - 2026-11-25
 
 ### Added
@@ -258,6 +270,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.27]: https://github.com/egoist/mygo-music/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/egoist/mygo-music/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/egoist/mygo-music/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/egoist/mygo-music/compare/v0.1.23...v0.1.24

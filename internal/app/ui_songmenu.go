@@ -61,7 +61,8 @@ func (a *app) songMoreButton(tr *music.Track, pid string, size float32, color s.
 	return button.Menu(a.songItems(tr, pid))
 }
 
-// songItems builds the right-click menu of tr: copying its title, its title with its
+// songItems builds the menu of what can be done with tr, behind its dots
+// or a right click on its row: playing it next or last, copying its title, its title with its
 // artists, or the link to its page, downloading it, opening its artists',
 // album's or show's, and adding it to a playlist or taking it out of pid, the
 // playlist it is listed in, if set; as far as its source can.
@@ -74,6 +75,15 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 				next.Source = lib.id
 			}
 			a.pl.PlayNext(next)
+			a.toast = T("Playing next")
+		})
+		m.Item(T("Add to Queue")).Icon(menuIcon(iconQueue)).Disabled(tr.Unavailable || lib == nil).OnClick(func() {
+			queued := *tr
+			if queued.Source == "" {
+				queued.Source = lib.id
+			}
+			a.pl.EnqueueAll([]music.Track{queued})
+			a.toast = T("Added to the queue")
 		})
 		// 灰显曲目不能直接点播，仍可从菜单选择来源提供的其他版本。
 		if tr.Unavailable {

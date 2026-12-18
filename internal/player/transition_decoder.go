@@ -24,9 +24,9 @@ func newTransitionDecoder(decoder audio.Decoder) *transitionDecoder {
 	// MP3/部分流媒体的 Len 来自标注或码率估算，不能据此提前截歌。
 	switch source := decoder.(type) {
 	case *watched:
-		length = trustedTransitionLength(source.stream)
+		length = trustedStreamLength(source.stream)
 	case stream:
-		length = trustedTransitionLength(source)
+		length = trustedStreamLength(source)
 	}
 	if length >= 0 {
 		length = (length*48000 + int64(decoder.SampleRate()) - 1) / int64(decoder.SampleRate())
@@ -34,10 +34,10 @@ func newTransitionDecoder(decoder audio.Decoder) *transitionDecoder {
 	return &transitionDecoder{decoder: decoder, length: length}
 }
 
-func trustedTransitionLength(source stream) int64 {
+func trustedStreamLength(source stream) int64 {
 	switch original := source.(type) {
 	case *preparedStream:
-		return trustedTransitionLength(original.stream)
+		return trustedStreamLength(original.stream)
 	case *silenceTrimStream:
 		return original.Len()
 	case *mp3Stream, *adtsStream:

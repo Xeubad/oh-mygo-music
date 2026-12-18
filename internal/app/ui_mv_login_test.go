@@ -101,7 +101,8 @@ func TestMVLoginInlineFromSettings(t *testing.T) {
 	if err := tester.Click(T("Sign In")); err != nil {
 		t.Fatal(err)
 	}
-	runPost(t, ch)
+	// 设置页的其他分区也会投递自己的请求，等到二维码回来为止。
+	until(t, ch, func() bool { return a.mvLogin.qrCode != nil })
 	tester.Frame()
 	if !ensureSignal(&a.mvLogin.open).Peek() || !a.mvLogin.inline || a.mvLogin.qrCode == nil {
 		t.Fatalf("inline login state %+v", a.mvLogin)

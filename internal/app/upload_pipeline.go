@@ -24,9 +24,11 @@ type uploadResult struct {
 	Title        string           `json:"title,omitempty"` // 重启后核对原稿，不能用后来修改的模板重算。
 	DefaultCover bool             `json:"defaultCover,omitempty"`
 	FormError    upload.FormError `json:"formError,omitempty"`
+	Problem      string           `json:"problem,omitempty"` // 只留原因代码，重启后仍能说清该去登录还是去核对。
 	started      time.Time
 	elapsed      time.Duration
 	problem      error // 运行时据此提供对应操作，不把页面错误写入恢复记录。
+	handled      bool  // 已把用户送到创作者中心处理，界面不再重复催同一件事。
 }
 
 const (
@@ -244,6 +246,7 @@ func (a *app) runUpload(ctx context.Context, u *videoUpload, r *uploadResult, at
 		default:
 			r.State, r.problem = uploadFailed, err
 		}
+		r.Problem = uploadProblemCode(r.problem)
 		if r.State == uploadFailed {
 			errors.As(r.problem, &r.FormError)
 		}
@@ -341,14 +344,7 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 		return errors.New("upload: webview unavailable")
 	}
 	defer w.Destroy()
-	if attempt.platform == "douyin" {
-		return upload.PublishDouyin(ctx, w, attempt.video, upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags, Progress: progress})
-	}
-	if attempt.platform != "bilibili" {
-		return fmt.Errorf("unknown upload platform %q", attempt.platform)
-	}
-	post := upload.BilibiliPost{Video: attempt.video, Title: fields.title, Tags: fields.tags, Description: fields.description, Progress: progress}
-	// 重启后任务只保留成片路径，B 站公开投稿仍需两种比例的封面。
+	// 重启后任务只保留成片路径：两种平台都要一帧成片当封面，B 站要两种比例，抖音不设封面会被拒绝发布。
 	if len(attempt.cover) == 0 {
 		base, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
@@ -368,9 +364,16 @@ func uploadExportedVideo(ctx context.Context, attempt uploadAttempt, progress up
 		return err
 	}
 	defer os.RemoveAll(dir)
-	post.Cover = filepath.Join(dir, "cover.jpg")
-	if err := os.WriteFile(post.Cover, attempt.cover, 0600); err != nil {
+	cover := filepath.Join(dir, "cover.jpg")
+	if err := os.WriteFile(cover, attempt.cover, 0600); err != nil {
 		return err
 	}
+	if attempt.platform == "douyin" {
+		return upload.PublishDouyin(ctx, w, attempt.video, upload.Post{Title: fields.title, Description: fields.description, Tags: fields.tags, Cover: cover, Progress: progress})
+	}
+	if attempt.platform != "bilibili" {
+		return fmt.Errorf("unknown upload platform %q", attempt.platform)
+	}
+	post := upload.BilibiliPost{Video: attempt.video, Title: fields.title, Tags: fields.tags, Description: fields.description, Cover: cover, Progress: progress}
 	return upload.PublishBilibili(ctx, w, post)
 }

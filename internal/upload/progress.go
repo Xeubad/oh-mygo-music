@@ -282,7 +282,9 @@ func waitPublished(ctx context.Context, w *mygo.Window, manageURL string, titles
 		return err
 	}
 	// 管理页可能晚几秒才收录，只重读列表，绝不重试提交。
-	for attempt := 0; ; attempt++ {
+	// 抖音在作品传完前一直显示「作品上传中」，那段时间列表里查不到；三轮就放弃
+	// 会让已经投上去的作品停在待核对（实测发布后 61 秒就报超时），所以等满预算。
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -293,7 +295,10 @@ func waitPublished(ctx context.Context, w *mygo.Window, manageURL string, titles
 			return err
 		}
 		err := waitJS(ctx, w, record, 20*time.Second)
-		if !errors.Is(err, context.DeadlineExceeded) || attempt == 2 {
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 	}

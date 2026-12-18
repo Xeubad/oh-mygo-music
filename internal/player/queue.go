@@ -349,3 +349,66 @@ func (p *Player) ReplaceRadioPending(tracks []music.Track) {
 	p.prepareTransition()
 	p.sync()
 }
+
+// Enqueue puts tracks at the end of the queue, after what plays next.
+// Without a current track it plays them instead.
+func (p *Player) EnqueueAll(tracks []music.Track) {
+	var playable []music.Track
+	for _, tr := range tracks {
+		if !tr.Unavailable {
+			playable = append(playable, tr)
+		}
+	}
+	if len(playable) == 0 {
+		return
+	}
+	if p.track == nil || p.at < 0 || p.at >= len(p.order) {
+		p.PlayQueue(playable, 0)
+		return
+	}
+	p.commitTransitions()
+	p.cancelTransitionPreparation()
+	p.dropAhead()
+	p.ensureQueueIDs()
+	base := len(p.queue)
+	added := make([]int, len(playable))
+	for i, tr := range playable {
+		tr.PlaybackID = "" // 新入队是独立位置，不继承别处的播放版本
+		p.nextQueueID++
+		p.queue = append(p.queue, tr)
+		p.queueIDs = append(p.queueIDs, p.nextQueueID)
+		added[i] = base + i
+	}
+	// 排在现有播放顺序之后，电台随后补的推荐仍在更后面。
+	p.order = slices.Insert(slices.Clone(p.order), len(p.order), added...)
+	if p.remote != nil {
+		p.remote.queueChanged = true
+	}
+	p.sync()
+	p.prepareTransition()
+}
+
+// RemovePlaced takes the queued positions (in play order) out of the queue,
+// but the one playing, which plays on.
+func (p *Player) RemovePlaced(places []int) {
+	p.ensureQueueIDs()
+	ids := make([]uint64, 0, len(places))
+	for _, k := range places {
+		if k >= 0 && k < len(p.order) && k != p.at {
+			ids = append(ids, p.queueIDs[p.order[k]])
+		}
+	}
+	// 先按位置取到队列条目，再逐个按条目删除；条目编号不随删除移动。
+	for _, id := range ids {
+		p.RemoveQueued(id)
+	}
+}
+
+// ClearUpcoming takes out of the queue every track after the one playing.
+func (p *Player) ClearUpcoming() {
+	places := make([]int, 0, len(p.order))
+	for k := p.at + 1; k < len(p.order); k++ {
+		places = append(places, k)
+	}
+	p.RemovePlaced(places)
+}

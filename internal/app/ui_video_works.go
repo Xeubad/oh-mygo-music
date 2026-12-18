@@ -79,7 +79,7 @@ func videoResultLabel(r *uploadResult) string {
 	case uploadCanceled:
 		return T("Canceled")
 	}
-	return uploadProblem(r.problem, r.Step)
+	return uploadResultText(r)
 }
 
 func (a *app) videoWorksPage() {
@@ -560,6 +560,10 @@ func (a *app) videoPublishPage() {
 					}
 				}
 				label, bg, fg := T("Review Post"), p.text, p.bg
+				// 点这个按钮会重新走投稿检查，失败后不能还写着「核对投稿」让人以为只是去看看。
+				if r != nil && r.retryable() && !tooLong {
+					label, bg, fg = T("Retry upload"), p.bg, p.text
+				}
 				if r != nil && r.canReview() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Text(videoResultLabel(r)).Style(s.FontSize(13), s.TextColor(p.accent), s.Grow(1))
@@ -583,6 +587,10 @@ func (a *app) videoPublishPage() {
 				ready := a.settings.UploadSignedIn[platform.id] && !acc.checking && acc.message == ""
 				if !ready {
 					ui.Text(T("Verify your publishing account first")).Style(s.FontSize(12), s.TextColor(p.muted))
+				}
+				// 按钮被导出或另一个平台的投稿挡住时要说明原因，否则看起来只是点不动。
+				if w.busy() {
+					ui.Text(T("Wait for the running export or upload to finish")).Style(s.FontSize(12), s.TextColor(p.muted))
 				}
 				pillButton(nil, label+" · "+T(platform.name), bg, fg).Key("confirm").Disabled(w.busy() || !ready || tooLong).OnClick(func() {
 					if strings.TrimSpace(post.Title) == "" {

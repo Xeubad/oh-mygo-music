@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 
+	"mygo-music/internal/listening"
 	"mygo-music/internal/music"
 )
 
@@ -17,6 +18,32 @@ func TestPlayEmptyQueue(t *testing.T) {
 	p.PlayQueue(nil, 0) // an empty playlist's play button
 	if p.Current() != nil {
 		t.Error("playing from an empty queue")
+	}
+}
+
+// 番茄章节的进度条采用音频实长，音频未知或普通歌曲仍使用曲目时长。
+func TestFanqieChapterDuration(t *testing.T) {
+	const estimated = 521111 * time.Millisecond
+	const measured = 502464 * time.Millisecond
+	wav := &wavStream{format: wavFormat{rate: 24000}, frames: 12059136}
+	for _, tc := range []struct {
+		name, source, show string
+		stream             stream
+		want               time.Duration
+	}{
+		{"章节实长", listening.Source, "book", wav, measured},
+		{"尚未加载", listening.Source, "book", nil, estimated},
+		{"音频时长未知", listening.Source, "book", &wavStream{frames: -1}, estimated},
+		{"音频时长由标注估算", listening.Source, "book", &mp3Stream{rate: 24000, frames: 12059136}, estimated},
+		{"普通歌曲", "music", "", wav, estimated},
+		{"其他播客", "podcast", "show", wav, estimated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Player{track: &music.Track{Source: tc.source, ShowID: tc.show, Duration: estimated.Milliseconds()}, stream: tc.stream}
+			if got := p.Duration(); got != tc.want {
+				t.Fatalf("Duration() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

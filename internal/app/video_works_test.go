@@ -184,7 +184,7 @@ func TestVideoWorkReviewWithBackgroundTasks(t *testing.T) {
 			if a.backgroundTasksOpen != open {
 				t.Fatal("task toggle did not change the panel")
 			}
-			if err := tt.Click(T("Review Post") + " · " + T(platformName("bilibili"))); err != nil || a.uploadAsk == nil {
+			if err := tt.Click(T("Retry upload") + " · " + T(platformName("bilibili"))); err != nil || a.uploadAsk == nil {
 				t.Fatalf("%.0f px, tasks open=%t: review blocked (%v)", size[0], open, err)
 			}
 			settled(tt)

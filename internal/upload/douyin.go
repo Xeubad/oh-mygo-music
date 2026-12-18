@@ -30,7 +30,9 @@ type Post struct {
 	// Description 是作品描述；标签按抖音的写法接在后面成为 #话题。
 	Description string
 	// Tags 是预设里拆好的标签，投稿时写成 #标签 拼进描述。
-	Tags     []string
+	Tags []string
+	// Cover 是封面的图片文件；抖音没有封面会拒绝发布。
+	Cover    string
 	Progress Progress
 }
 
@@ -94,12 +96,78 @@ func PublishDouyin(ctx context.Context, w *mygo.Window, video string, post Post)
 		if (tips.length === 1) tips[0].click();
 		return true;
 	})()`))
+	if err := setDouyinCover(ctx, w, post, post.Progress); err != nil {
+		return err
+	}
 	since := time.Now()
 	return submitOnce(ctx, post.Progress, func() error {
 		return clickSubmit(ctx, w, douyinButtonJS(post, true))
 	}, func() error {
 		return waitPublished(ctx, w, DouyinManageURL, douyinRecordTitles(post), since, 15*time.Minute)
 	})
+}
+
+// douyinCoverDialogJS 判断封面弹窗在不在：open 为真等它出现，为假等它关上。
+func douyinCoverDialogJS(open bool) string {
+	if open {
+		return guardedPageJS(`!!document.querySelector('.dy-creator-content-modal-content')`)
+	}
+	return guardedPageJS(`!document.querySelector('.dy-creator-content-modal-content')`)
+}
+
+// douyinCoverDoneJS 点封面弹窗里那个真的“完成”。弹窗里有两步，每步都靠它收下这张图。
+const douyinCoverDoneJS = `(() => {
+	const modal = document.querySelector('.dy-creator-content-modal-content');
+	if (!modal) return false;
+	const button = [...modal.querySelectorAll('button, .semi-button')].find(b => visible(b) && (b.innerText || '').trim() === '完成');
+	if (!button) return false;
+	button.click();
+	return true;
+})()`
+
+// douyinCoverSlotsFilledJS 核对两个槽位都不再露出“选择封面”：抖音没封面就不让发布。
+const douyinCoverSlotsFilledJS = `(() => {
+	const slots = [...document.querySelectorAll('.coverControl-CjlzqC .cover-Jg3T4p')];
+	return slots.length >= 2 && slots.every(slot => !(slot.innerText || '').includes('选择封面'));
+})()`
+
+// setDouyinCover 给竖、横两个封面槽位各传一张图：槽位打开第一步是竖封面 3:4，第二步是横封面 4:3，
+// 每步都先上传再点完成。抖音没有封面会拒绝发布，所以这里设不上就当场报错，不白等一次投稿。
+func setDouyinCover(ctx context.Context, w *mygo.Window, post Post, progress Progress) error {
+	if post.Cover == "" {
+		return nil
+	}
+	if err := progress(SettingCover); err != nil {
+		return err
+	}
+	// 依次设置竖封面和横封面：两个槽位共用同一个弹窗组件，第几步看槽位。
+	for i := 0; i < 2; i++ {
+		if _, err := w.Page().EvalContext(ctx, guardedPageJS(fmt.Sprintf(`(() => {
+			const slot = document.querySelectorAll('.coverControl-CjlzqC .cover-Jg3T4p')[%d];
+			if (slot) slot.click();
+			return !!slot;
+		})()`, i))); err != nil {
+			return err
+		}
+		if err := waitJS(ctx, w, douyinCoverDialogJS(true), 30*time.Second); err != nil {
+			return fmt.Errorf("upload: douyin cover dialog: %w", err)
+		}
+		if err := handoffFile(ctx, w, w.SetFileInputFiles, ".dy-creator-content-modal-content input[type=file]", post.Cover); err != nil {
+			return fmt.Errorf("upload: douyin cover image: %w", err)
+		}
+		// 上传后抖音要解析一次图片，完成才会把这一张记进槽位。
+		time.Sleep(4 * time.Second)
+		if _, err := w.Page().EvalContext(ctx, guardedPageJS(douyinCoverDoneJS)); err != nil {
+			return err
+		}
+		if err := waitJS(ctx, w, douyinCoverDialogJS(false), 30*time.Second); err != nil {
+			return fmt.Errorf("upload: douyin cover dialog stayed open: %w", err)
+		}
+	}
+	if err := waitJS(ctx, w, douyinCoverSlotsFilledJS, 20*time.Second); err != nil {
+		return fmt.Errorf("upload: douyin cover was not applied: %w", err)
+	}
+	return nil
 }
 
 // douyinDescriptionText 把描述和标签拼成抖音的写法：描述在前，标签是 #话题。

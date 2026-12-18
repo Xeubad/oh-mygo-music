@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/listening"
 	"mygo-music/internal/mv"
 	"mygo-music/internal/player"
 )
@@ -63,14 +64,18 @@ type settings struct {
 	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时
 	// 保持默认开启，听众明确关闭后才跨重启保留。
 	PluginAutoUpdateOff bool `json:"pluginAutoUpdateOff,omitempty"`
-	// RoamPicks 是聚合漫游每个来源选中的站点，RoamWeights 是每轮取几首，
-	// RoamClosed 是听众主动关掉的来源；三者都跨重启保留。
-	RoamPicks   map[string]string `json:"roamPicks,omitempty"`
-	RoamWeights map[string]int    `json:"roamWeights,omitempty"`
-	RoamClosed  map[string]bool   `json:"roamClosed,omitempty"`
+	// RoamPicks 是聚合漫游每个来源选中的站点，一个来源可以选多个；
+	// RoamWeights 是每条轨道每轮取几首，键见 roamLane；RoamClosed 是听众
+	// 主动关掉的来源。三者都跨重启保留。
+	RoamPicks   roamPicks       `json:"roamPicks,omitempty"`
+	RoamWeights map[string]int  `json:"roamWeights,omitempty"`
+	RoamClosed  map[string]bool `json:"roamClosed,omitempty"`
 	// RoamBatch 是聚合漫游每次刷新取几首：8 / 16 / 24 / 40，0 表示默认 8。
 	// 歌多时封面墙更满，不再是几首来回铺。
 	RoamBatch int `json:"roamBatch,omitempty"`
+	// LastRunVersion 是上次运行的版本：升级后第一次打开时，用它算出跨过
+	// 了哪些版本，弹一次更新内容。
+	LastRunVersion string `json:"lastRunVersion,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -135,7 +140,8 @@ type settings struct {
 	StageVideoDirectory string          `json:"stageVideoDirectory,omitempty"`
 	StageVideoLanguage  string          `json:"stageVideoLanguage,omitempty"`
 	// ShareServerURL is the user's own HTTPS service; its token is stored in the OS credential store.
-	ShareServerURL string `json:"shareServerUrl,omitempty"`
+	ShareServerURL string            `json:"shareServerUrl,omitempty"`
+	Listening      *listening.Config `json:"listeningWebDAV,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
 	StageStyle         string                      `json:"stageStyle,omitempty"`
@@ -220,6 +226,9 @@ type settings struct {
 	// CacheMB is how many megabytes the songs kept on disk may take; 0
 	// keeps none.
 	CacheMB int `json:"cacheMB"`
+	// Agents lets coding agents, as Claude Code, see and change what plays,
+	// over MCP (agents.go).
+	Agents bool `json:"agents"`
 	// SearchHistory keeps submitted keywords, most recent first.
 	SearchHistory []string `json:"searchHistory,omitempty"`
 	// SearchAll 让搜索一次问遍每个能搜的来源；关闭时只搜当前来源。
@@ -249,10 +258,37 @@ type settings struct {
 	WallReshuffle bool `json:"wallReshuffle,omitempty"`
 
 	path string // where they were loaded from, and are saved to
+	// WhatsNewOff 关闭升级后的「更新内容」弹窗。反向存储：旧配置没有这项时
+	// 保持默认开启，听众明确关掉后才跨重启保留。
+	WhatsNewOff bool `json:"whatsNewOff,omitempty"`
+}
+// roamPicks 是每个来源选中的站点。旧配置里一个来源只有一个站点（字符串），
+// 读它时当成只选了这一个，省掉另存一份旧字段。
+type roamPicks map[string][]string
+
+func (p *roamPicks) UnmarshalJSON(b []byte) error {
+	var multi map[string][]string
+	if err := json.Unmarshal(b, &multi); err == nil {
+		*p = multi
+		return nil
+	}
+	var single map[string]string
+	if err := json.Unmarshal(b, &single); err != nil {
+		return err
+	}
+	out := make(roamPicks, len(single))
+	for id, station := range single {
+		if station != "" {
+			out[id] = []string{station}
+		}
+	}
+	*p = out
+	return nil
 }
 
+
 func defaultSettings() settings {
-	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "dark", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease)}
+	return settings{Language: i18n.System, NotchActivity: true, Quality: "high", PlaybackSpeed: 1, PromptDownload: true, Appearance: "dark", CoverBackdrop: true, CoverBackdropStyle: defaultCoverBackdropStyle(), Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, StageIntensity: "standard", CrossfadeEnabled: true, CrossfadeDurationMs: 5000, AutoMixEnabled: true, PlaybackFadeEnabled: true, PauseFadeOutMs: 180, PlayFadeInMs: 260, MVBackground: true, MVScale: 115, MVBrightness: 100, AIManualSamples: 100, MVQuality: 1080, MV60FPS: true, MVAutoMatch: true, MVSource: string(mv.SourceNetease), Agents: true}
 }
 
 type coverBackdropStyle struct {
