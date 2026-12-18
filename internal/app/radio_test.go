@@ -238,7 +238,7 @@ func TestRoamStationRetry(t *testing.T) {
 	}
 	until(t, ch, func() bool { return a.stationsOnce })
 	settled(tt)
-	if a.roam.picks["fake"] != "mix" {
+	if len(a.roam.picks["fake"]) != 1 || a.roam.picks["fake"][0] != "mix" {
 		t.Fatal("recovered station did not join the mix")
 	}
 }

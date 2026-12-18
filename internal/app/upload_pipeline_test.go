@@ -295,3 +295,37 @@ func TestStageVideoRendererErrorDoesNotUpload(t *testing.T) {
 		t.Fatalf("after renderer error: %+v", job.task)
 	}
 }
+
+// 抖音登录失效时投稿只走得到检查账号。重启后仍要说「登录后重试」，不能变成上次中断，让人去创作中心找一份没提交过的稿件。
+func TestUploadSignInFailureSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "works.json")
+	a := newTestApp()
+	ch := posts(a)
+	a.restoreVideoWorks(path)
+	a.openStageVideoExport(stageVideoTestTrack())
+	w := a.stageVideoDraft.work
+	videoTestFile(t, w, false)
+	fakeUpload(t, func(ctx context.Context, attempt uploadAttempt, progress upload.Progress) error {
+		if err := progress(upload.Checking); err != nil {
+			return err
+		}
+		return upload.ErrSignInRequired
+	})
+	u := a.attachVideoUpload(a.newBackgroundTask(w.Track.Name, T("Stage video")), w.Track, w.Versions[0].Output, nil)
+	u.work = w
+	a.queueUpload(u, []string{"douyin"}, nil)
+	until(t, ch, func() bool { return len(a.uploadQueue) == 0 })
+	if state := u.results["douyin"].State; state != uploadFailed {
+		t.Fatalf("state = %q", state)
+	}
+
+	b := newTestApp()
+	b.restoreVideoWorks(path)
+	r := b.videoWorks[0].Results["douyin"]
+	if got, want := uploadResultText(r), uploadProblem(upload.ErrSignInRequired, upload.Checking); got != want {
+		t.Fatalf("restart turned the sign-in failure into %q, want %q", got, want)
+	}
+	if r.canReview() {
+		t.Fatal("asks to review a submission that never started")
+	}
+}

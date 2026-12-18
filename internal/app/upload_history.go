@@ -103,6 +103,10 @@ func restoreUploadResult(r *uploadResult) {
 	case r.State == uploadFailed && r.FormError != "":
 		r.problem = r.FormError
 	case r.State == uploadQueued || r.State == uploadActive || r.retryable():
+		if problem := uploadProblemError(r.Problem); problem != nil {
+			r.State, r.problem = uploadFailed, problem
+			return
+		}
 		r.State, r.problem = uploadFailed, errUploadInterrupted
 	default:
 		r.State = uploadUncertain

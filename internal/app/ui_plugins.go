@@ -437,6 +437,9 @@ func (a *app) pluginCardContent(lib *library, p palette) {
 					}
 				})
 			}
+			if enabled && isBooks(lib) {
+				a.listeningButton(lib, p)
+			}
 		}
 	}
 	a.pluginFrame(p, enabled, func() {

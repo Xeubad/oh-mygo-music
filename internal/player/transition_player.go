@@ -133,7 +133,7 @@ func (p *Player) prepareTransitionAt(index int, failed map[int]bool) {
 	pre := p.takeAhead(track, quality)
 	generation := p.gen
 	install := func(attempt context.Context, info *music.Stream, decoded stream, policy playbackPolicy, admit func(func() error) error) error {
-		if p.transitionSettings().Crossfade {
+		if p.transitionSettings().Crossfade && measuredChapterDuration(track, decoded) == 0 {
 			var failure error
 			decoded, failure = trimSilenceStream(decoded)
 			if failure != nil {

@@ -317,6 +317,29 @@ func TestWallPaletteFadesBetweenCovers(t *testing.T) {
 }
 
 // 预览卡点播放后，卡内内容重新进场一次，不把预览直接硬切成播控。
+// 按下后悬停重建会换掉按下的节点：在大卡里抖一下指针再松开，仍然要算一次
+// 点击，否则大墙上的播放和下一首得点好几下才生效。
+func TestWallCardPlayClicksWhilePointerDrifts(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	settled(tt)
+	rb, ok := tt.Find(T("Play"))
+	if !ok {
+		t.Fatal("no play button on the preview card")
+	}
+	at := rb.Center()
+	tt.Press(at, 0)
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: at.X + 2, Y: at.Y})
+	tt.Release(at)
+	tt.Frame()
+	if got := a.pl.Current().Name; got != "歌005" {
+		t.Errorf("playing %s after a drifting click on the card's play, want 歌005", got)
+	}
+}
+
 func TestWallPreviewSettlesIntoPlaying(t *testing.T) {
 	a, tt := wallApp(t, 40, 0)
 	r := wallRectInView(t, a, 5)
@@ -1956,9 +1979,9 @@ func TestWallRoamFeedSkipsDuplicateRecordings(t *testing.T) {
 		buf[i].Source = "fake"
 	}
 	a.roam = roamState{
-		picks:   map[string]string{"fake": "station"},
-		weights: map[string]int{"fake": 1},
-		buf:     map[string][]music.Track{"fake": buf},
+		picks:   map[string][]string{"fake": {"station"}},
+		weights: map[string]int{roamLane("fake", "station"): 1},
+		buf:     map[string][]music.Track{roamLane("fake", "station"): buf},
 		seen:    map[string]bool{},
 	}
 	a.pl.AttachRadio(roamRadioName(), a.radioFeed(roamRadioName()))
@@ -2059,4 +2082,70 @@ func solidBitmap(col style.Color) *ui.Bitmap {
 		}
 	}
 	return ui.NewBitmap(img)
+}
+
+// 开着「切歌时重排」点大卡里的播放，重排把卡挪到新格时卡要留在指针下面：
+// 镜头跟着卡走，不能让卡跳走。
+func TestWallCardStaysUnderPointerWhenQueueReorders(t *testing.T) {
+	a, tt := wallApp(t, 1691, 0)
+	a.pl.SetReshuffleOnSwitch(true)
+	settled(tt)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	settled(tt)
+	before := wallBigCardRect(a)
+	rb, ok := tt.Find(T("Play"))
+	if !ok {
+		t.Fatal("no play button on the preview card")
+	}
+	tt.ClickAt(rb.Center())
+	tt.Frame()
+	var worst float32
+	for range 45 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		got := wallBigCardRect(a)
+		worst = max(worst, float32(math.Abs(float64(got.X-before.X))), float32(math.Abs(float64(got.Y-before.Y))))
+	}
+	if worst > 1 {
+		t.Errorf("the card moved %.1fpx on screen after the click, want it to stay under the pointer", worst)
+	}
+}
+
+// wallBigCardRect 是展开的大卡这一帧在屏幕上的矩形，过渡中取弹簧的中间值。
+func wallBigCardRect(a *app) ui.Rect {
+	ws := &a.wallState
+	cells := ws.cellsAt(ws.expBX, ws.expBY)
+	r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], ws.pitch, ws.gap)
+	return ui.Rect{X: float32(float64(r.X) - ws.cam.x), Y: float32(float64(r.Y) - ws.cam.y), W: r.W, H: r.H}
+}
+
+// 按住一张普通卡时它有按下进度；拖成拖动后消失，松手后弹回。
+func TestWallCardPressFades(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	settled(tt)
+	ws := &a.wallState
+	r := wallRectInView(t, a, 5)
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.MoveTo(at)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	ref := ws.hover
+	if !ref.ok {
+		t.Fatal("the pointer is not over a card")
+	}
+	tt.Press(at, 0)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if v, _ := ws.pressProgress(ref, 1); v != 1 {
+		t.Errorf("the pressed card is at %v, want 1", v)
+	}
+	tt.MoveTo(ui.Point{X: at.X + 40, Y: at.Y})
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if v, moving := ws.pressProgress(ref, 0); v != 0 || moving {
+		t.Errorf("the dragged card is at %v moving %v, want it back at 0", v, moving)
+	}
+	tt.Release(ui.Point{X: at.X + 40, Y: at.Y})
 }

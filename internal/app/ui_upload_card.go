@@ -74,7 +74,7 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 			label += " · " + T("Using default cover")
 		}
 	case uploadFailed:
-		label, color = uploadProblem(r.problem, r.Step), pal.accent
+		label, color = uploadResultText(r), pal.accent
 	case uploadUncertain:
 		label, color = T("Submission unconfirmed"), pal.accent
 	case uploadCanceled:
@@ -99,6 +99,9 @@ func (a *app) uploadPlatformRow(u *videoUpload, p uploadPlatform, r *uploadResul
 				if errors.Is(r.problem, upload.ErrPendingVideos) {
 					// 本地未提交视频的提示只出现在投稿页，留给用户自行处理。
 					url = upload.BilibiliUploadURL
+					// 用户已经去过创作者中心，重开页面时不该再看到同一句催办。
+					r.handled = true
+					bump(a.exportRev)
 				}
 				a.openCreatorPage(p, url)
 			})
@@ -126,7 +129,7 @@ func (a *app) resolveUpload(u *videoUpload, id string, found bool) {
 	if task.removed || task.state == backgroundTaskRunning || r == nil || !r.canReview() || u.work != nil && u.work.Results[id] != r {
 		return
 	}
-	r.Step = ""
+	r.Step, r.Problem = "", ""
 	if found {
 		r.State, r.problem = uploadConfirmed, nil
 	} else {

@@ -124,6 +124,21 @@ func TestUploadReviewDoesNotSubmit(t *testing.T) {
 	}
 }
 
+// 打开创作者中心处理后，任务卡不该再用同一句「请先处理未提交的视频」催一遍。
+func TestUploadPendingHandledText(t *testing.T) {
+	r := &uploadResult{State: uploadFailed, problem: upload.ErrPendingVideos}
+	pending := uploadResultText(r)
+	r.handled = true
+	if got := uploadResultText(r); got == pending {
+		t.Fatal("still asking for the same pending videos")
+	}
+	// 其他失败原因不受影响，仍显示各自的处理办法。
+	other := &uploadResult{State: uploadFailed, problem: upload.FormDescription, handled: true}
+	if got, want := uploadResultText(other), uploadProblem(upload.FormDescription, ""); got != want {
+		t.Fatalf("handled changed another failure: %q", got)
+	}
+}
+
 // 旧版确认未提交后只保存失败状态和标题，后来找到稿件也应能补记回执，不能再次上传。
 func TestUploadReviewAfterMissingPost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "works.json")

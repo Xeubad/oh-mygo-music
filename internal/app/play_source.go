@@ -64,6 +64,11 @@ func (a *app) playTrackFrom(title string, tracks []music.Track, i int) {
 	if i < 0 || i >= len(tracks) || tracks[i].Unavailable {
 		return
 	}
+	if tracks[i].Resume && a.route.page != pageShow && a.resumeBook(tracks[i], func() {
+		a.pl.PlayTrack(tracks, i)
+	}) {
+		return
+	}
 	if a.insertOnPick() {
 		tr := tracks[i]
 		if tr.Source == "" {

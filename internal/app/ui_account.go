@@ -80,6 +80,7 @@ func (a *app) loadAccount(lib *library) {
 			a.sourceResult(lib, "Account", err)
 			was := lib.account
 			lib.account = acc
+			a.listeningAccount(lib, true)
 			bump(a.pageRev)
 			switch {
 			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
@@ -183,6 +184,7 @@ func (a *app) startSignIn() {
 			}
 			lib.account = acc
 			a.afterAccount(lib)
+			a.listeningAccount(lib, true)
 			// Signed in to another source from the settings: that's the one they're
 			// after. One finishing after they closed the dialog doesn't move them.
 			if current && a.library != lib {
@@ -210,6 +212,7 @@ func (a *app) signInPrompted(prompt music.SignInPrompt) {
 
 // signOut signs out of a source.
 func (a *app) signOut(lib *library) {
+	a.listeningAccount(lib, false)
 	lib.account = nil
 	a.afterAccount(lib)
 	go func() {
@@ -219,6 +222,7 @@ func (a *app) signOut(lib *library) {
 				a.actionFailed(lib, err, T("Couldn't sign out"), "Sign Out")
 				return
 			}
+			a.listeningAccount(lib, true)
 			a.sourceResult(lib, "Sign Out", nil)
 		})
 	}()

@@ -272,7 +272,26 @@ func (a *app) playStatsPage() {
 					a.remoteStatisticsContent(active, remote.data)
 				}
 			})
+			a.statsPluginHint()
 		})
+	})
+}
+
+// statsPluginHint 说明统计页只覆盖已接入的平台：有插件等更新时出现，点进插件页处理。
+// 检查更新在启动和每天各跑一次，这里只读结果，不再触发一次。
+func (a *app) statsPluginHint() {
+	ui.DynamicOn(ensureSignal(&a.installer.updateRev).Get, func(int) {
+		if len(a.settings.PluginUpdates) == 0 {
+			return
+		}
+		label := T("More platforms appear once their plugins are up to date")
+		p := a.pal
+		b := ui.ButtonBase().Key("stats-plugin-hint").Style(style.AlignSelf(style.Start), style.Padding(0, 2, 0, 2), style.Radius(6)).Label(label)
+		b.Children(func() {
+			ui.Text(label).Style(style.FontSize(12.5), style.TextColor(p.muted))
+		})
+		b.Style(style.Hover(style.Background(p.hover)))
+		b.OnClick(func() { a.open(route{page: pagePlugins}) })
 	})
 }
 

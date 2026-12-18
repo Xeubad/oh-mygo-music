@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -255,6 +256,125 @@ func TestWallVisibleOrderCurrentReplacesAllMatches(t *testing.T) {
 	order := []int{0, 1, 2}
 	if got := wallVisibleOrder(queue, order, 2); !slices.Equal(got, []int{2}) {
 		t.Errorf("wall order = %v, want [2]", got)
+	}
+}
+
+// wallpaperByPairs 是分桶之前的逐对比法，留作对照：新实现必须和它逐项一致。
+func wallPairwiseOrder(queue []music.Track, order []int, at int) []int {
+	same := func(a, b music.Track) bool {
+		if a.Source != "" && a.ID != "" && a.Source == b.Source && a.ID == b.ID {
+			return true
+		}
+		return sameRecording(a, b)
+	}
+	vis := make([]int, 0, len(order))
+	for pos, qidx := range order {
+		if qidx < 0 || qidx >= len(queue) {
+			continue
+		}
+		tr := queue[qidx]
+		dup := -1
+		for i, kept := range vis {
+			if same(queue[order[kept]], tr) {
+				dup = i
+				break
+			}
+		}
+		if pos == at && dup >= 0 {
+			vis[dup] = pos
+			kept := vis[:0]
+			for _, p := range vis {
+				if p == pos || !same(queue[order[p]], tr) {
+					kept = append(kept, p)
+				}
+			}
+			vis = kept
+			continue
+		}
+		if dup < 0 {
+			vis = append(vis, pos)
+		}
+	}
+	return vis
+}
+
+// 分桶去重和逐对比法给出同一份顺序：大小写、长 s 与开尔文符号之类的折叠、
+// 歌手写法、时长差和 Live 版本都要照旧判断。
+func TestWallVisibleOrderMatchesPairwise(t *testing.T) {
+	build := func() []music.Track {
+		base := func(id, name, artist string, dur int64) music.Track {
+			tr := song(id, name, artist)
+			tr.Duration = dur
+			return tr
+		}
+		live := base("live", "同一首（Live）", "歌手", 191000)
+		live.Source = "fake"
+		zero := base("zero", "未知时长", "歌手", 0)
+		zero.Source = "fake"
+		hall := base("hall", "同一首（Live）", "歌手", 191000)
+		hall.Source = "fake"
+		studio := base("studio", "同一首", "歌手", 180000)
+		studio.Source = "fake"
+		long := base("x", "Song", "A / B", 200000)
+		short := base("y", "song", "B, A", 203000)
+		return []music.Track{
+			base("a", "同一首", "歌手", 200000),
+			long,
+			short,
+			base("b", "另一首", "歌手", 200000),
+			base("a2", "同一首", "歌手", 204000),
+			live,
+			base("a3", "同一首", "歌手", 206000),
+			studio,
+			hall,
+			zero,
+			base("", "空身份", "歌手", 200000),
+			base("", "空身份", "歌手", 200000),
+			base("c", "ſong Bird", "歌手", 200000),
+			base("d", "Song Bird", "歌手", 200000),
+			base("e", "Keep It", "歌手", 200000),
+			base("f", "Keep It", "歌手", 200000),
+			base("g", "", "歌手", 200000),
+			base("h", "", "歌手", 200000),
+			base("i", "同一首", "", 200000),
+			base("j", "同一首", "", 200000),
+		}
+	}
+	queue := build()
+	order := make([]int, len(queue))
+	for i := range order {
+		order[i] = i
+	}
+	check := func(at int, order []int) {
+		t.Helper()
+		want := wallPairwiseOrder(queue, order, at)
+		got := wallVisibleOrder(queue, order, at)
+		if !slices.Equal(got, want) {
+			t.Fatalf("at %d order %v: wall order = %v, want %v", at, order, got, want)
+		}
+	}
+	for at := -1; at < len(order); at++ {
+		check(at, order)
+	}
+	// 播放顺序被打乱、混进无效下标时同样一致。
+	mixed := []int{17, 3, 0, 99, 5, 5, -2, 12, 1, 11, 9, 4, 7, 15, 2, 19, 6, 14, 8, 10, 13, 16, 18}
+	for at := -1; at < len(mixed); at++ {
+		check(at, mixed)
+	}
+}
+
+// 上千首的墙每切一次歌都要重算一遍可见顺序，逐对比法在这里是一百多毫秒。
+func BenchmarkWallVisibleOrderLarge(b *testing.B) {
+	queue := make([]music.Track, 1691)
+	for i := range queue {
+		queue[i] = song(fmt.Sprint(i), fmt.Sprintf("歌%04d", i), "歌手")
+	}
+	order := make([]int, len(queue))
+	for i := range order {
+		order[i] = i
+	}
+	for n := range b.N {
+		wallVisibleOrder(queue, order, n%len(order))
 	}
 }
 

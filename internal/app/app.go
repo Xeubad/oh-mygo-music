@@ -15,6 +15,7 @@ import (
 
 	"mygo-music/internal/betterlyrics"
 	"mygo-music/internal/i18n"
+	"mygo-music/internal/listening"
 	"mygo-music/internal/local"
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
@@ -184,6 +185,8 @@ func (a *app) initViewState() {
 	a.settingEditsRev = ui.NewSignal(0)
 	a.updaterRev = ui.NewSignal(0)
 	a.sleep.rev = ui.NewSignal(0)
+	a.agents.rev = ui.NewSignal(0)
+	a.agentSetups.rev = ui.NewSignal(0)
 	a.queueOpen = ui.NewSignal(false)
 	a.volumeOpen = ui.NewSignal(false)
 	a.exportRev = ui.NewSignal(0)
@@ -338,6 +341,10 @@ type app struct {
 	mvRev, webStageRev      *ui.Signal[int]
 	settingEditsRev         *ui.Signal[int]
 	updaterRev              *ui.Signal[int]
+	// releaseNotes 是随应用发布的更新日志；whatsNew 是升级后要弹的变化。
+	releaseNotes     []changelogVersion
+	releaseNotesOpen map[string]bool
+	whatsNew         whatsNewDialog
 	pal                     palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
@@ -350,13 +357,17 @@ type app struct {
 	*library
 	local   *local.Source // the built-in source, nil in tests that have none
 	plugins []*plugin.Plugin
+	books   listeningView
 	headers *headerPlugins // the plugins on, for the headers of their pictures
 	allLibs []*library     // every plugin, on or off; libs are those on
 
 	wasBehind bool // the window wasn't at the front as last built
 
 	captions  captionState    // the episode playing's captions, and the model they take
+	agents    agentState      // the coding agents connected, and what they did
 	installer pluginInstaller // installing and updating plugins
+	// agentSetups are which coding agents have MyGo Music, for the settings.
+	agentSetups agentSetups
 	community communityState  // the plugins others made, for the Plugins page
 	// links are the app's links opened before its window was made, macOS
 	// handing over the one it was started with first.
@@ -694,6 +705,7 @@ func (a *app) makeSources() {
 // them off in the settings, as by hand, it's the built-in one.
 func (a *app) enabledChanged() {
 	previous := a.libs
+	previousBooks := a.libOf(listening.Source)
 	// 来源增减后旧分组已不完整，下次显示时重新并发搜索。
 	a.cross = nil
 	a.libs = nil
@@ -720,6 +732,11 @@ func (a *app) enabledChanged() {
 			lib.forgetPages()
 			lib.started = false
 		}
+	}
+	// 同名插件热更新后，原来的虚拟机已经关闭，不能再向它提交进度。
+	if books := a.libOf(listening.Source); a.pl != nil && books != previousBooks {
+		a.books.reset()
+		a.listeningAccount(books, true)
 	}
 	if a.headers != nil {
 		var on []*plugin.Plugin
@@ -802,11 +819,18 @@ func Run() error {
 		a.settings = loadSettings()
 		a.settings.applyAppearance()
 		i18n.SetLanguage(i18n.Resolve(a.settings.Language, systemLanguages()))
+		a.releaseNotes = parseReleaseNotes(releaseNotesRead())
+		a.releaseNotesOpen = map[string]bool{}
+		if len(a.releaseNotes) > 0 {
+			a.releaseNotesOpen[a.releaseNotes[0].Version] = true
+		}
+		a.checkWhatsNew()
 		openedAtLogin := false
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()
 		}
-		a.startupTray = initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
+		// 代理拉起的实例先待在托盘里：它的请求不需要窗口，弹到前台会打断用户。
+		a.startupTray = os.Getenv(agentLaunchEnv) != "" || initialWindowHidden(openedAtLogin, a.settings.LaunchAtLoginBackground)
 		a.initViewState()
 		a.makeSources()
 		// 登录 Cookie 只从系统凭据库读入内存；失败时按未登录继续。
@@ -864,6 +888,7 @@ func Run() error {
 		}
 		a.setBetterLyricsIntegration()
 		a.setupPlayReport()
+		a.setupListening()
 		a.setupPlayStats()
 		a.volume = a.settings.Volume
 		a.mutedFrom = a.settings.MutedFrom
@@ -898,6 +923,7 @@ func Run() error {
 		a.initGlobalShortcuts()
 		a.recognitionClient = recognition.NewClient()
 		a.boot()
+		a.startAgents()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
 		if runtime.GOOS == "darwin" {
@@ -980,12 +1006,14 @@ func Run() error {
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if a.pl != nil {
+			a.finishListening()
 			a.pl.StopSystemMedia()
 		}
 		a.stopBetterLyricsIntegration()
 		if a.tray != nil {
 			a.tray.Destroy()
 		}
+		a.stopAgents()
 		a.closeSources()
 	})
 	mygo.App.OnWindowAllClosed(func() {})

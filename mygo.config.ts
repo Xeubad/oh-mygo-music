@@ -9,6 +9,8 @@ export default ({ command }: { command: string }) => ({
   version: release.version,
   out: "build",
   urlSchemes: [command === "dev" ? "mygo-music-dev" : "mygo-music"],
+  // 更新日志随应用发布，设置里的「更新日志」离线也能看全部历史。
+  resources: ["FORK_CHANGELOG.md"],
   updates: {
     publicKey: release.updatePublicKey,
     github: release.repository,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 
+	"mygo-music/internal/listening"
 	"mygo-music/internal/music"
 )
 
@@ -163,6 +164,19 @@ func TestCrossfadePlayerTrimsOnlySongEdges(t *testing.T) {
 			if sample != 0 {
 				t.Fatal("歌曲中间的一秒停顿被跳过")
 			}
+		}
+		// 番茄有实长的章节需保留静音边界，续听和拖动才能使用原音轨坐标。
+		chapter := music.Track{ID: "chapter", Source: listening.Source, ShowID: "book", Duration: 4500}
+		current.PlayQueue([]music.Track{chapter}, 0)
+		for range 12 {
+			synctest.Wait()
+			pumpTransitionPosts(posted)
+		}
+		if got := current.Position(); got != 0 {
+			t.Fatalf("章节起点 = %v, want 0", got)
+		}
+		if got := current.Duration(); got != 4*time.Second {
+			t.Fatalf("章节时长 = %v, want 4s", got)
 		}
 		current.stop()
 		time.Sleep(200 * time.Millisecond)
