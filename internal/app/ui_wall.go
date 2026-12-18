@@ -92,6 +92,8 @@ type wallState struct {
 	exits map[wallRef]time.Time
 	// hovers 是普通卡悬停提亮的进度，移开时淡回。
 	hovers map[wallRef]wallHover
+	// presses 是普通卡被按下的进度：按下时缩小，松手或拖走时弹回。
+	presses map[wallRef]wallHover
 	// followNow 是 Esc 从预览回到当前歌大卡的请求，在下一帧按实际格距执行。
 	followNow bool
 	// followAt 是回到当前播放的时刻：切歌或「下一首播放」后先等指针静置，
@@ -1529,15 +1531,17 @@ func (a *app) wallFrame(w, h float32) {
 	if len(ws.exits) > 0 {
 		ws.schedule(16 * time.Millisecond)
 	}
-	// 淡回 0 的悬停记录用完就清掉，别让地图一直涨。
-	for ref, h := range ws.hovers {
-		if h.to == 0 && now.Sub(h.start) >= 120*time.Millisecond {
-			delete(ws.hovers, ref)
+	// 淡回 0 的悬停和按下记录用完就清掉，别让地图一直涨。
+	for _, m := range []map[wallRef]wallHover{ws.hovers, ws.presses} {
+		for ref, h := range m {
+			if h.to == 0 && now.Sub(h.start) >= 120*time.Millisecond {
+				delete(m, ref)
+			}
 		}
 	}
 
 	ws.hover = wallRef{}
-	if ws.over && !ws.cam.moving() && ws.drag == nil {
+	if ws.over && !ws.cam.moving() && (ws.drag == nil || !ws.drag.dragging) {
 		ws.hover = wallRefWorld(float64(ws.pointer.X)+ws.cam.x, float64(ws.pointer.Y)+ws.cam.y, p, gap, ws)
 	}
 
@@ -1565,6 +1569,12 @@ func (a *app) wallFrame(w, h float32) {
 			radius     float32
 			alpha      float32
 			show       bool
+		}
+		// 悬停放大的卡最后画，盖住邻居。
+		var lifted []func()
+		pressed := wallRef{}
+		if d := ws.drag; d != nil && !d.dragging {
+			pressed = d.down
 		}
 		for by := by0; by <= by1; by++ {
 			for bx := bx0; bx <= bx1; bx++ {
@@ -1604,18 +1614,32 @@ func (a *app) wallFrame(w, h float32) {
 						big.show = true
 						continue
 					}
-					hvTarget := float32(0)
+					hvTarget, prTarget := float32(0), float32(0)
 					if ref == ws.hover {
 						hvTarget = 1
 					}
+					if ref == pressed {
+						prTarget = 1
+					}
 					hv, hvMoving := ws.hoverProgress(ref, hvTarget)
-					if hvMoving {
+					pr, prMoving := ws.pressProgress(ref, prTarget)
+					if hvMoving || prMoving {
 						ws.schedule(16 * time.Millisecond)
 					}
-					a.wallPoster(tile.tr, tile.pos, ref, r, target[s], tile.playing,
-						ws.focusSet && ref == ws.focus, hv, wallRadius(cell, p), ws.posterDimMul(ref))
+					draw := func() {
+						a.wallPoster(tile.tr, tile.pos, ref, r, target[s], tile.playing,
+							ws.focusSet && ref == ws.focus, hv, pr, wallRadius(cell, p), ws.posterDimMul(ref))
+					}
+					if hv > 0.01 {
+						lifted = append(lifted, draw)
+						continue
+					}
+					draw()
 				}
 			}
+		}
+		for _, draw := range lifted {
+			draw()
 		}
 		if big.show {
 			a.wallBigCard(big.tr, big.pos, big.entry, big.ref, big.r, big.final,
@@ -1640,15 +1664,15 @@ func wallEaseOut(t float32) float32 {
 	return 1 - (1-t)*(1-t)*(1-t)
 }
 
-// hoverProgress 把一张普通卡的提亮推向 target，120ms 缓出；指针中途离开
-// 时从当前值继续淡回，不会跳。返回当前进度和是否还要下一帧。
-func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) {
-	h, ok := ws.hovers[ref]
+// wallProgress 把一张卡的某个状态（悬停、按下）推向 target，120ms 缓出；
+// 中途变目标时从当前值继续，不会跳。返回当前进度和是否还要下一帧。
+func wallProgress(m *map[wallRef]wallHover, ref wallRef, target float32, now time.Time) (float32, bool) {
+	h, ok := (*m)[ref]
 	if !ok && target == 0 {
 		return 0, false
 	}
 	value := func(h wallHover) float32 {
-		return h.from + (h.to-h.from)*wallEaseOut(float32(ws.now.Sub(h.start).Seconds()/0.12))
+		return h.from + (h.to-h.from)*wallEaseOut(float32(now.Sub(h.start).Seconds()/0.12))
 	}
 	// 目标没变就沿用这一段，不每帧重开动画。
 	if ok && h.to == target {
@@ -1659,11 +1683,20 @@ func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) 
 	if ok {
 		from = value(h)
 	}
-	if ws.hovers == nil {
-		ws.hovers = map[wallRef]wallHover{}
+	if *m == nil {
+		*m = map[wallRef]wallHover{}
 	}
-	ws.hovers[ref] = wallHover{from: from, to: target, start: ws.now}
+	(*m)[ref] = wallHover{from: from, to: target, start: now}
 	return from, from != target
+}
+
+// hoverProgress 把一张普通卡的悬停提亮推向 target；pressProgress 是按下。
+func (ws *wallState) hoverProgress(ref wallRef, target float32) (float32, bool) {
+	return wallProgress(&ws.hovers, ref, target, ws.now)
+}
+
+func (ws *wallState) pressProgress(ref wallRef, target float32) (float32, bool) {
+	return wallProgress(&ws.presses, ref, target, ws.now)
 }
 
 // wallRefID 是海报位对应卡的稳定身份：墙这一帧铺的卡按格位排好，直接取。
@@ -1797,9 +1830,9 @@ func (a *app) wallPlaceholder(ref wallRef, r wallRect, radius float32) {
 
 // wallPoster 是墙上的一张普通封面：图、压暗、序号、底部歌名和歌手。
 // radius 由调用方按动画中的格子算，重排时圆角跟着连续变化；dimMul 是
-// 旧卡退出展开后遮罩的进场系数；hover 是 0..1 的悬停提亮进度；pos 是
+// 旧卡退出展开后遮罩的进场系数；hover 和 press 是 0..1 的悬停、按下进度；pos 是
 // 播放顺序里的位置，序号按它显示。
-func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCellF, playing, focused bool, hover, radius, dimMul float32) {
+func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell wallCellF, playing, focused bool, hover, press, radius, dimMul float32) {
 	short := min(cell.W, cell.H)
 	pad, titleSize, artistSize := float32(12), float32(15), float32(12)
 	titleLH, artistLH := float32(1.33), float32(1.33)
@@ -1816,8 +1849,12 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 	}
 	key := fmt.Sprintf("wall-%d-%d-%d", ref.bx, ref.by, ref.slot)
 	pal := a.wallState.pal
-	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius)).
-		Label(tr.Name)
+	card := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Radius(radius))
+	if a.wallState.animate && (hover > 0.01 || press > 0.01) {
+		// 悬停放大上浮、按下缩小；系统要求减少动态效果时只留提亮。
+		card.Style(style.Scale(1+0.06*hover-0.09*press), style.Y(-4*hover))
+	}
+	card.Label(tr.Name)
 	card.Children(func() {
 		px := wallCoverPixels(max(r.W, r.H))
 		wallCover(bitmap(a.art.watch(sized(tr.Album.ImageURL, px), false)), radius)
@@ -1869,7 +1906,7 @@ func (a *app) wallPoster(tr *music.Track, pos int, ref wallRef, r wallRect, cell
 				a.wallPlayingMark()
 			}
 		} else if hover > 0.01 {
-			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.BorderWidth(1), style.BorderColor(white.Alpha(0.35*hover))).PassThrough(true)
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(radius), style.BorderWidth(2), style.BorderColor(white.Alpha(0.85*hover))).PassThrough(true)
 		}
 	})
 }
@@ -1910,14 +1947,14 @@ func (a *app) wallPlayingMark() {
 	})
 }
 
-// wallButtonFace 是按钮底色：悬停提亮 8%，按下压暗 8%，100ms 过渡，
+// wallButtonFace 是按钮的样子：悬停提亮并放大，按下压暗并缩小，弹簧过渡，
 // 和 MyMusic 大卡按钮的反馈一致。
 func wallButtonFace(b ui.Element, base style.Color) {
 	b.Style(
 		style.Background(base),
-		style.Hover(style.Background(base.Mix(white, 0.08))),
-		style.Pressed(style.Background(base.Mix(style.RGBA(0, 0, 0, 1), 0.08))),
-		ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 100 * time.Millisecond}}),
+		style.Hover(style.Background(base.Mix(white, 0.12)), style.Scale(1.06)),
+		style.Pressed(style.Background(base.Mix(style.RGBA(0, 0, 0, 1), 0.10)), style.Scale(0.92)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
 	)
 }
 

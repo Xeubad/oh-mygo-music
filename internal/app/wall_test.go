@@ -2120,3 +2120,32 @@ func wallBigCardRect(a *app) ui.Rect {
 	r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], ws.pitch, ws.gap)
 	return ui.Rect{X: float32(float64(r.X) - ws.cam.x), Y: float32(float64(r.Y) - ws.cam.y), W: r.W, H: r.H}
 }
+
+// 按住一张普通卡时它有按下进度；拖成拖动后消失，松手后弹回。
+func TestWallCardPressFades(t *testing.T) {
+	a, tt := wallApp(t, 40, 0)
+	settled(tt)
+	ws := &a.wallState
+	r := wallRectInView(t, a, 5)
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.MoveTo(at)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	ref := ws.hover
+	if !ref.ok {
+		t.Fatal("the pointer is not over a card")
+	}
+	tt.Press(at, 0)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if v, _ := ws.pressProgress(ref, 1); v != 1 {
+		t.Errorf("the pressed card is at %v, want 1", v)
+	}
+	tt.MoveTo(ui.Point{X: at.X + 40, Y: at.Y})
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if v, moving := ws.pressProgress(ref, 0); v != 0 || moving {
+		t.Errorf("the dragged card is at %v moving %v, want it back at 0", v, moving)
+	}
+	tt.Release(ui.Point{X: at.X + 40, Y: at.Y})
+}
