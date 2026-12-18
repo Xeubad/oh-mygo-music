@@ -2083,3 +2083,40 @@ func solidBitmap(col style.Color) *ui.Bitmap {
 	}
 	return ui.NewBitmap(img)
 }
+
+// 开着「切歌时重排」点大卡里的播放，重排把卡挪到新格时卡要留在指针下面：
+// 镜头跟着卡走，不能让卡跳走。
+func TestWallCardStaysUnderPointerWhenQueueReorders(t *testing.T) {
+	a, tt := wallApp(t, 1691, 0)
+	a.pl.SetReshuffleOnSwitch(true)
+	settled(tt)
+	r := wallRectInView(t, a, 5)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	settled(tt)
+	before := wallBigCardRect(a)
+	rb, ok := tt.Find(T("Play"))
+	if !ok {
+		t.Fatal("no play button on the preview card")
+	}
+	tt.ClickAt(rb.Center())
+	tt.Frame()
+	var worst float32
+	for range 45 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		got := wallBigCardRect(a)
+		worst = max(worst, float32(math.Abs(float64(got.X-before.X))), float32(math.Abs(float64(got.Y-before.Y))))
+	}
+	if worst > 1 {
+		t.Errorf("the card moved %.1fpx on screen after the click, want it to stay under the pointer", worst)
+	}
+}
+
+// wallBigCardRect 是展开的大卡这一帧在屏幕上的矩形，过渡中取弹簧的中间值。
+func wallBigCardRect(a *app) ui.Rect {
+	ws := &a.wallState
+	cells := ws.cellsAt(ws.expBX, ws.expBY)
+	r := wallWorldF(ws.expBX, ws.expBY, cells[ws.expSlot], ws.pitch, ws.gap)
+	return ui.Rect{X: float32(float64(r.X) - ws.cam.x), Y: float32(float64(r.Y) - ws.cam.y), W: r.W, H: r.H}
+}

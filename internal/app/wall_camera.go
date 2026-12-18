@@ -29,8 +29,19 @@ type wallFling struct {
 }
 
 // wallCamera 是墙的镜头。
+// wallRide 让镜头跟着同一张卡走：队列重排把大卡挪到新格时，卡在屏幕上原地
+// 不动，只有它周围的墙滑过去。cam0 是开始时的镜头位置，from 是开始时大卡的
+// 左上角，都按格计，所以换格距时一起缩放。
+type wallRide struct {
+	cam0   wallPoint
+	from   wallPoint
+	bx, by int
+	slot   int
+}
+
 type wallCamera struct {
 	x, y   float64
+	ride   *wallRide // 跟着同一张卡走；镜头一有别的运动就清掉
 	vx, vy float64
 	target *wallPoint
 	fling  *wallFling
@@ -48,25 +59,32 @@ func (c *wallCamera) resting() wallPoint {
 }
 
 // moving 报告镜头是否还在动，界面据此决定是否继续要帧。
-func (c *wallCamera) moving() bool { return c.target != nil || c.fling != nil }
+func (c *wallCamera) moving() bool { return c.target != nil || c.fling != nil || c.ride != nil }
 
 // snapTo 直接跳到 p，不动画。
 func (c *wallCamera) snapTo(p wallPoint) {
 	c.x, c.y = p.X, p.Y
 	c.vx, c.vy = 0, 0
-	c.target, c.fling = nil, nil
+	c.target, c.fling, c.ride = nil, nil, nil
 }
 
 // animateTo 用弹簧弹到 p；中途改目标时保留当前速度，接得上。
 func (c *wallCamera) animateTo(p wallPoint) {
-	c.fling = nil
+	c.fling, c.ride = nil, nil
 	c.target = &p
+}
+
+// startRide 让镜头跟着同一张卡走，停下自己的弹簧和惯性。
+func (c *wallCamera) startRide(r *wallRide) {
+	c.target, c.fling = nil, nil
+	c.vx, c.vy = 0, 0
+	c.ride = r
 }
 
 // beginDrag 停下弹簧和惯性，返回拖动起点。
 func (c *wallCamera) beginDrag() wallPoint {
 	c.target, c.fling = nil, nil
-	c.vx, c.vy = 0, 0
+	c.target, c.fling, c.ride = nil, nil, nil
 	return c.position()
 }
 
@@ -81,7 +99,7 @@ func (c *wallCamera) flingFrom(vx, vy float64) {
 	c.target = nil
 	speed := math.Hypot(vx, vy)
 	if speed < wallFlingMinSpeed {
-		c.fling = nil
+		c.fling, c.ride = nil, nil
 		return
 	}
 	if speed > wallMaxFlingSpeed {

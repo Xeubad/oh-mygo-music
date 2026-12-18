@@ -582,7 +582,17 @@ func (a *app) wallExpand(ref wallRef, viewW, viewH float32, p, gap float32, id u
 			fromNew[ref.slot] = wallCellShift(fromOld[oldSlot], oldBX-ref.bx, oldBY-ref.by)
 		}
 		ws.startBlockAnim(ref.bx, ref.by, fromNew)
-		ws.cam.animateTo(target)
+		if sameEntry && ws.fit == nil && (oldBX != ref.bx || oldBY != ref.by || oldSlot != ref.slot) {
+			// 同一张卡被重排挪了格：镜头跟着这张卡的弹簧走，卡在屏幕上原地不动，
+			// 只有周围的墙滑过去。卡和镜头各走各的弹簧，卡会从指针下跳走。
+			ws.cam.startRide(&wallRide{
+				cam0: wallPoint{ws.cam.x / float64(ws.pitch), ws.cam.y / float64(ws.pitch)},
+				from: wallPoint{float64(oldBX*wallBlockW) + fromOld[oldSlot].X, float64(oldBY*wallBlockH) + fromOld[oldSlot].Y},
+				bx:   ref.bx, by: ref.by, slot: ref.slot,
+			})
+		} else {
+			ws.cam.animateTo(target)
+		}
 	} else {
 		ws.anims = nil
 		ws.cam.snapTo(target)
@@ -1369,6 +1379,18 @@ func (a *app) wallFrame(w, h float32) {
 	if opening {
 		first := wallReflowCells(wallTemplateOf(0, 0), wallMirrorOf(0, 0), 0)[0]
 		ws.cam.snapTo(wallCenterTarget(wallWorld(0, 0, first, p, gap), w, h))
+	}
+	// 跟着同一张卡走的镜头（见 wallExpand）：每帧按卡当帧的弹簧位置推，卡在
+	// 屏幕上不动；这块的动画撤掉后镜头就停在卡的新位置。
+	if r := ws.cam.ride; r != nil {
+		if an := ws.anims[wallBlock{r.bx, r.by}]; an != nil {
+			cells, _ := an.cells(now)
+			c := cells[r.slot]
+			ws.cam.x = (r.cam0.X + float64(r.bx*wallBlockW) + c.X - r.from.X) * float64(p)
+			ws.cam.y = (r.cam0.Y + float64(r.by*wallBlockH) + c.Y - r.from.Y) * float64(p)
+		} else {
+			ws.cam.ride = nil
+		}
 	}
 	ws.syncCells(n, ws.cam.x, ws.cam.y, w, h, p, gap)
 	// 墙上的顺序就是播放顺序：playing 是当前歌在墙上的下标。
