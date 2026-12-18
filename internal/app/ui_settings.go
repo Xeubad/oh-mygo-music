@@ -1083,6 +1083,15 @@ func (a *app) settingsSections(p palette) []settingsSection {
 					setUpdateDownloads(on.Peek())
 				})
 			})
+			row(T("Receive Preview Updates"), "", func() {
+				on := ui.NewSignal(s.receivePreviews())
+				ui.Switch(on, "").Label(T("Receive Preview Updates")).Key("update-previews").OnChange(func() {
+					previews := on.Peek()
+					s.PreviewUpdates = &previews
+					mygo.Updater.SetPrereleases(previews)
+					a.changed()
+				})
+			})
 			row(T("Update Plugins Automatically"), T("Install new versions of plugins from GitHub in the background. Updates wait for playback to stop, and ones that ask for new permissions wait for you."), func() {
 				on := ui.NewSignal(!s.PluginAutoUpdateOff)
 				ui.Switch(on, "").Label(T("Update Plugins Automatically")).Key("plugin-auto-update").OnChange(func() {

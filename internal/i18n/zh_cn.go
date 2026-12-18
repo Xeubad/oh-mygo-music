@@ -772,6 +772,7 @@ var zhCN = map[string]string{
 	"Change Repeat Mode":                 "切换循环模式",
 	"Check for Updates":                  "检查更新",
 	"Check for Updates Automatically":    "自动检查更新",
+	"Receive Preview Updates":            "接收预览版更新",
 	"Check for Updates…":                 "检查更新…",
 	"Check for a new version once a day": "每天检查一次是否有新版本",
 	"Check for a new version once a day. Last checked: %s":                                                                           "每天检查一次是否有新版本；上次检查：%s",

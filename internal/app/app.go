@@ -797,7 +797,8 @@ func Run() error {
 		cacheUsed:   -1,
 		logPath:     logPath,
 	}
-	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
+	startup := loadSettings()
+	a.useUpdater(i18n.Resolve(startup.Language, systemLanguages()), startup.receivePreviews())
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
 		a.settings.applyAppearance()

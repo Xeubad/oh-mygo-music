@@ -1,5 +1,6 @@
 {
   "version": "1.0.0-0.0.18",
+  "channel": "stable",
   "upstreamVersion": "0.1.26",
   "upstreamCommit": "8288f1caca45918f1abb5f8d2ddf406d4f6b65f6",
   "repository": "Xeubad/oh-mygo-music",

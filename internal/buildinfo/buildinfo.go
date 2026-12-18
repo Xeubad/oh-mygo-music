@@ -8,27 +8,26 @@ import (
 //go:embed release.json
 var releaseJSON []byte
 
-// Repository returns the owner/name this fork updates from, as release.json
-// records it. It must match the GitHub repository that hosts the releases:
-// a typo here only shows up as "no updates" for every listener.
-func Repository() string {
-	var release struct {
-		Repository string `json:"repository"`
-	}
+var release struct {
+	Repository      string `json:"repository"`
+	UpstreamVersion string `json:"upstreamVersion"`
+	Channel         string `json:"channel"`
+}
+
+func init() {
 	if err := json.Unmarshal(releaseJSON, &release); err != nil {
 		panic(err)
 	}
-	return release.Repository
 }
+
+// Repository is the owner/name of the GitHub repository that publishes updates.
+func Repository() string { return release.Repository }
+
+// Preview supplies the initial update preference, never overriding a listener's choice.
+func Preview() bool { return release.Channel == "preview" }
 
 // PluginVersion returns the official version whose plugin APIs this fork supports.
 func PluginVersion() string {
-	var release struct {
-		UpstreamVersion string `json:"upstreamVersion"`
-	}
-	if err := json.Unmarshal(releaseJSON, &release); err != nil {
-		panic(err)
-	}
 	if release.UpstreamVersion == "" {
 		panic("release.json is missing upstreamVersion")
 	}

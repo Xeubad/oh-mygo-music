@@ -21,11 +21,19 @@ var (
 	lastUpdateCheck    = updater.LastCheck
 )
 
+func (s settings) receivePreviews() bool {
+	if s.PreviewUpdates != nil {
+		return *s.PreviewUpdates
+	}
+	return buildinfo.Preview()
+}
+
 // useUpdater checks GitHub's releases for a new version soon after launch
 // and then once a day, and offers it in an update window of native UI, in the
 // listener's language as the app starts: the plugin takes it once. It must run
 // before App.Run.
-func (a *app) useUpdater(language string) {
+func (a *app) useUpdater(language string, previews bool) {
+	mygo.Updater.SetPrereleases(previews)
 	tag := "en"
 	if language == i18n.Chinese {
 		tag = "zh-Hans"
