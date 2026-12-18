@@ -393,12 +393,13 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 	})
 }
 
-// barButton 让底栏的按钮悬停时放大、按下时缩小；底色沿用按钮自己的。
+// barButton 让底栏的按钮悬停时轻轻放大、按下时缩小：120ms 缓出，不回弹。
+// 指针常常只是路过按钮，悬停要克制；按下才是明确的反馈。
 func barButton(b ui.Element) ui.Element {
 	return b.Style(
-		style.Hover(style.Scale(1.12)),
-		style.Pressed(style.Scale(0.88)),
-		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+		style.Hover(style.Scale(1.05)),
+		style.Pressed(style.Scale(0.93)),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Colors: true, Pose: true}),
 	)
 }
 
