@@ -26,6 +26,7 @@ env:
 jobs:
   draft-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       skip: ${{ steps.tag.outputs.skip }}
@@ -109,8 +110,9 @@ jobs:
       run:
         shell: bash
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
-      fail-fast: false
+      fail-fast: true
       # MyGo 上传时会读取并合并共享的 SHA256SUMS，串行避免互相覆盖。
       max-parallel: 1
       matrix:
