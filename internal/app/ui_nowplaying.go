@@ -560,7 +560,8 @@ func (a *app) nowPlayingView(pane int, video bool) {
 				if t >= 1 || a.npStill.Get() {
 					return mygostyle.Transform{}
 				}
-				from := a.npFromRect(w, h)
+				// h 已减去底栏，底栏封面在窗口坐标里总在 h 之下，校验要按窗口高度来。
+				from := a.npFromRect(w, h+bottom)
 				return mygostyle.Transform{OriginX: mygostyle.Frac((from.X + from.W/2) / max(1, w)), OriginY: mygostyle.Frac((from.Y + from.H/2) / max(1, h)), Scale: 1 + 0.3*(1-clamp01(t))}
 			}))
 		bloom.Children(func() {
