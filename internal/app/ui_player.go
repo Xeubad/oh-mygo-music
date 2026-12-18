@@ -245,7 +245,7 @@ func (a *app) volumeSignal() *ui.Signal[float64] {
 // without opening it.
 func (a *app) volumeButton(color style.Color) {
 	v := a.volumeSignal()
-	b := iconButtonDyn(func() *ui.SVG { return volumeIcon(v.Get()) }, 16, func() style.Color { return color }, func() string { return T("Volume") }).Key("volume-button")
+	b := barButton(iconButtonDyn(func() *ui.SVG { return volumeIcon(v.Get()) }, 16, func() style.Color { return color }, func() string { return T("Volume") })).Key("volume-button")
 	b.OnClick(func() {
 		a.volumeOpen.Set(!a.volumeOpen.Peek())
 	})
@@ -393,6 +393,15 @@ func (a *app) volumeSlider(color, track style.Color, width float32) {
 	})
 }
 
+// barButton 让底栏的按钮悬停时放大、按下时缩小；底色沿用按钮自己的。
+func barButton(b ui.Element) ui.Element {
+	return b.Style(
+		style.Hover(style.Scale(1.12)),
+		style.Pressed(style.Scale(0.88)),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true}),
+	)
+}
+
 // transport is the row of controls: shuffle, previous, play, next, repeat.
 func (a *app) transport(color, dim, on style.Color, size float32, neutral ...style.Color) {
 	pl := a.pl
@@ -412,20 +421,20 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 			if enabled {
 				shuffle = on
 			}
-			iconButton(iconShuffle, modeSize, shuffle, T("Shuffle")).Key("shuffle").Disabled(empty).OnClick(func() {
+			barButton(iconButton(iconShuffle, modeSize, shuffle, T("Shuffle"))).Key("shuffle").Disabled(empty).OnClick(func() {
 				pl.ToggleShuffle()
 			})
 		})
-		iconButton(iconPrev, skip, color, T("Previous")).Key("prev").Disabled(empty).OnClick(func() {
+		barButton(iconButton(iconPrev, skip, color, T("Previous"))).Key("prev").Disabled(empty).OnClick(func() {
 			pl.Prev()
 		})
-		playButton(a.ps.playing.Get, size, face).Key("play").Disabled(empty).Style(
+		barButton(playButton(a.ps.playing.Get, size, face)).Key("play").Disabled(empty).Style(
 			style.Width(size+20), style.Height(size+20), style.NoShrink(true),
 			style.Background(bg), style.Hover(style.Background(pillHoverColor(bg))),
 		).OnClick(func() {
 			pl.TogglePlay()
 		})
-		iconButton(iconNext, skip, color, T("Next")).Key("next").Disabled(empty).OnClick(func() {
+		barButton(iconButton(iconNext, skip, color, T("Next"))).Key("next").Disabled(empty).OnClick(func() {
 			pl.Next()
 		})
 		ui.DynamicOn(a.ps.repeat.Get, func(mode player.RepeatMode) {
@@ -436,7 +445,7 @@ func (a *app) transport(color, dim, on style.Color, size float32, neutral ...sty
 			case player.RepeatOne:
 				repeat, ricon = on, iconRepeat1
 			}
-			iconButton(ricon, modeSize, repeat, T("Repeat")).Key("repeat").Disabled(empty).OnClick(func() {
+			barButton(iconButton(ricon, modeSize, repeat, T("Repeat"))).Key("repeat").Disabled(empty).OnClick(func() {
 				pl.CycleRepeat()
 			})
 		})
@@ -556,7 +565,7 @@ func (a *app) playerBar() {
 					a.alternativeButton(tr, fb, p.accent, p.hover)
 				})
 			} else if w >= 720 {
-				a.likeButton(tr, 16, p.muted).Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
+				barButton(a.likeButton(tr, 16, p.muted)).Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
 			}
 		})
 
@@ -579,6 +588,7 @@ func (a *app) playerBar() {
 				label = T("About This Episode")
 			}
 			button := ui.ButtonBase().Key("lyrics").Label(label).Tooltip(label).Disabled(tr == nil).Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center), style.Radius(6), style.TextColor(ink), style.Hover(style.Background(p.hover)))
+			barButton(button)
 			button.Children(func() {
 				if tr != nil && tr.ShowID != "" {
 					ui.Icon(iconPodcast).Style(style.Width(16), style.Height(16))
@@ -613,7 +623,7 @@ func (a *app) playerOptions(tr *music.Track, p palette) {
 	label := T("More playback options")
 	open := ui.NewSignal(ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == "bar" || a.playbackDetailsOpen && a.playbackDetailsAnchor == "bar-options")
 	a.holdStageControls(open)
-	button := iconButton(iconMore, 16, p.muted, label).Key("playback-options").Tooltip(label).OnClick(func() { open.Set(!open.Peek()) })
+	button := barButton(iconButton(iconMore, 16, p.muted, label)).Key("playback-options").Tooltip(label).OnClick(func() { open.Set(!open.Peek()) })
 	ui.PopoverBase(button, open, func(panel ui.Element) {
 		panel.Key("player-options").Style(style.Padding(10), style.Gap(4), style.Background(p.subtle), style.Radius(12), style.BorderWidth(1), style.BorderColor(p.hairline))
 		ui.OnCleanup(func() {

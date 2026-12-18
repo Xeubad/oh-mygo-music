@@ -39,12 +39,12 @@ func (a *app) closeNowPlayingDrawer() bool {
 func (a *app) queueDrawerButton(p palette) {
 	c := ui.Current()
 	openPlaying := a.nowPlaying.Peek()
-	button := iconButtonDyn(func() *ui.SVG { return iconQueue }, 16, func() s.Color {
+	button := barButton(iconButtonDyn(func() *ui.SVG { return iconQueue }, 16, func() s.Color {
 		if a.queueOpen.Get() || a.npDrawer.Get() == paneQueue {
 			return p.accent
 		}
 		return p.muted
-	}, func() string { return T("Queue") }).Key("queue").Ref(&a.queueButton).Disabled(a.pl.Current() == nil)
+	}, func() string { return T("Queue") })).Key("queue").Ref(&a.queueButton).Disabled(a.pl.Current() == nil)
 	button.Tooltip(T("Up Next")).OnClick(func() {
 		if a.nowPlaying.Peek() {
 			if a.npPane.Peek() == paneWallGrid {
