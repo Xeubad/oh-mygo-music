@@ -4,7 +4,22 @@ name: Test
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'website/**'
+      - 'share-server/**'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/share-server.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'website/**'
+      - 'share-server/**'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/share-server.yml'
 
 permissions:
   contents: read
@@ -21,16 +36,14 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: Linux, os: ubuntu-latest }
-          - { name: macOS, os: macos-latest }
+        include: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '[{"name":"Linux","os":"ubuntu-latest"}]' || '[{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-latest"},{"name":"macOS","os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

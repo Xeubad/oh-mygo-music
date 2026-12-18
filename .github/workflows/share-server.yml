@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: share-server-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -70,6 +70,8 @@ jobs:
           context: ./share-server
           platforms: linux/amd64
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: ghcr.io/xeubad/oh-mygo-music-share-server:${{ steps.image.outputs.version }}
           provenance: mode=min
           # GHCR reads the index description when provenance adds an attestation.
