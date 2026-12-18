@@ -479,6 +479,28 @@ func (c *shareClient) revoke(ctx context.Context, id string) error {
 	return decodeShareResponse(response, nil)
 }
 
+func (c *shareClient) deleteShare(ctx context.Context, id string) error {
+	response, err := c.request(ctx, http.MethodDelete, path.Join("/api/shares", id)+"?purge=1", nil, 0, "", nil)
+	if err != nil {
+		return err
+	}
+	return decodeShareResponse(response, nil)
+}
+
+func (c *shareClient) cleanupInactive(ctx context.Context) (int, error) {
+	response, err := c.request(ctx, http.MethodPost, "/api/shares/cleanup", nil, 0, "", nil)
+	if err != nil {
+		return 0, err
+	}
+	var result struct {
+		Removed int `json:"removed"`
+	}
+	if err := decodeShareResponse(response, &result); err != nil {
+		return 0, err
+	}
+	return result.Removed, nil
+}
+
 func (c *shareClient) request(
 	ctx context.Context,
 	method, route string,
@@ -611,6 +633,6 @@ func lyricSourceEnd(lines []lyrics.Line, index int, duration time.Duration) time
 	return duration
 }
 
-func defaultShareHTTPClient() *http.Client {
+var defaultShareHTTPClient = func() *http.Client {
 	return &http.Client{Timeout: 15 * time.Minute}
 }

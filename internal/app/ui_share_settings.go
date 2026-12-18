@@ -56,6 +56,11 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 			ui.Row().Style(s.MinHeight(36), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text(T("Shares on the configured service")).Style(s.FontSize(12.5), s.TextColor(p.muted))
 				ui.Spacer()
+				if hasInactiveShares(a.shareList) {
+					ui.Button(T("Clean Up")).Key("cleanup-shares").Disabled(a.shareListLoading).OnClick(func() {
+						a.cleanupInactiveShares()
+					})
+				}
 				ui.Button(T("Refresh")).Key("refresh-shares").Disabled(a.shareListLoading).OnClick(func() {
 					a.loadShareList()
 				})
@@ -90,11 +95,14 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 							}
 						})
 					}
-					if item.Status != "revoked" && item.Status != "expired" {
-						ui.Button(T("Revoke")).Key("revoke").OnClick(func() {
+					if item.Status != "revoked" && item.Status != "expired" && item.Status != "failed" {
+						ui.Button(T("Revoke")).Key("revoke").Tooltip(T("Stop sharing")).OnClick(func() {
 							a.revokeShare(item.ID)
 						})
 					}
+					ui.Button(T("Delete")).Key("delete").Label(T("Delete")+" "+item.Title).Tooltip(T("Delete share")).OnClick(func() {
+						a.deleteShare(item.ID)
+					})
 				})
 			}
 		})
@@ -212,15 +220,105 @@ func (a *app) revokeShare(id string) {
 				a.shareListError = T("Could not revoke share") + ": " + err.Error()
 				return
 			}
+			a.clearDraftOnlineShare(id)
+			a.toast = T("Share stopped")
 			a.loadShareList()
 		})
 	}()
+}
+
+func (a *app) deleteShare(id string) {
+	if id == "" {
+		return
+	}
+	client, clientErr := a.shareClientForSettings()
+	serverURL := a.settings.ShareServerURL
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := clientErr
+		if err == nil {
+			err = client.deleteShare(ctx, id)
+		}
+		a.post(func() {
+			defer bump(a.settingsRev)
+			if a.settings.ShareServerURL != serverURL {
+				return
+			}
+			if err != nil {
+				a.shareListError = T("Could not delete share") + ": " + err.Error()
+				return
+			}
+			a.clearDraftOnlineShare(id)
+			filtered := make([]shareListItem, 0, len(a.shareList))
+			for _, item := range a.shareList {
+				if item.ID != id {
+					filtered = append(filtered, item)
+				}
+			}
+			a.shareList = filtered
+			a.toast = T("Share deleted")
+			a.loadShareList()
+		})
+	}()
+}
+
+func (a *app) cleanupInactiveShares() {
+	client, clientErr := a.shareClientForSettings()
+	serverURL := a.settings.ShareServerURL
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := clientErr
+		removed := 0
+		if err == nil {
+			removed, err = client.cleanupInactive(ctx)
+		}
+		a.post(func() {
+			defer bump(a.settingsRev)
+			if a.settings.ShareServerURL != serverURL {
+				return
+			}
+			if err != nil {
+				a.shareListError = T("Could not clean up shares") + ": " + err.Error()
+				return
+			}
+			if removed > 0 {
+				a.toast = Tf("Cleaned up %d inactive shares", removed)
+			} else {
+				a.toast = T("No inactive shares to clean")
+			}
+			a.loadShareList()
+		})
+	}()
+}
+
+func (a *app) clearDraftOnlineShare(id string) {
+	if draft := a.sharing; draft != nil && draft.onlineID == id {
+		draft.onlineURL = ""
+		draft.onlineID = ""
+		draft.onlinePublishedSnapshot = ""
+		draft.onlineRequestKey = ""
+		draft.status = ""
+		a.shareChanged(draft)
+	}
+}
+
+func hasInactiveShares(shares []shareListItem) bool {
+	for _, item := range shares {
+		if item.Status == "revoked" || item.Status == "expired" || item.Status == "failed" {
+			return true
+		}
+	}
+	return false
 }
 
 func shareStatusLabel(status string) string {
 	switch status {
 	case "awaiting_upload":
 		return T("Waiting for audio")
+	case "fetching":
+		return T("Fetching")
 	case "uploading":
 		return T("Uploading")
 	case "processing":
