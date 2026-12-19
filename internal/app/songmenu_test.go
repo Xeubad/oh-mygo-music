@@ -151,7 +151,7 @@ func TestSongMenuSharesThroughConfiguredServer(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Share Card…"); err != nil {
+	if err := tt.ChooseMenuItem("Share…"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Menu())
 	}
 	tt.Frame()

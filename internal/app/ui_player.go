@@ -521,11 +521,6 @@ func (a *app) playerBar() {
 					ui.Show(hovered, func() {
 						ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(npFromRadius), style.Align(style.Center), style.Justify(style.Center), style.Background(style.RGBA(0, 0, 0, 0.38)), style.TextColor(white)).Children(func() {
 							ui.Icon(iconDown).Style(style.Width(18), style.Height(18), style.Rotate(glyph))
-							if tr.Album.ImageURL != "" {
-								badge := ui.ButtonBase().Key("bar-save-cover").Style(style.Position(style.Absolute), style.Right(1), style.Bottom(1), style.Width(20), style.Height(20), style.Radius(6), style.Background(style.RGBA(0, 0, 0, 0.62)), style.Align(style.Center), style.Justify(style.Center)).Label(T("Save Cover")).Tooltip(T("Save Cover"))
-								badge.Children(func() { ui.Icon(iconSaveCover).Style(style.Width(13), style.Height(13), style.TextColor(white)) })
-								badge.OnClick(func() { a.saveCover(tr) })
-							}
 						})
 					})
 				})
@@ -583,6 +578,11 @@ func (a *app) playerBar() {
 		})
 
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(2)).Children(func() {
+			if tr != nil && tr.ShowID == "" && w >= 720 {
+				barButton(iconButton(iconShare, 16, p.muted, T("Share…"))).Key("bar-share").Tooltip(T("Share…")).OnClick(func() {
+					a.openShare(*tr)
+				})
+			}
 			ink := p.muted
 			if open && regularPlayingPane(pane) {
 				ink = p.accent
@@ -617,12 +617,12 @@ func (a *app) playerBar() {
 			} else {
 				a.volumeButton(p.text)
 			}
-			a.playerOptions(tr, p)
+			a.playerOptions(tr, p, w < 720)
 		})
 	})
 }
 
-func (a *app) playerOptions(tr *music.Track, p palette) {
+func (a *app) playerOptions(tr *music.Track, p palette, narrow bool) {
 	label := T("More playback options")
 	open := ui.NewSignal(ensureSignal(&a.sleep.open).Peek() && a.sleep.anchor == "bar" || a.playbackDetailsOpen && a.playbackDetailsAnchor == "bar-options")
 	a.holdStageControls(open)
@@ -643,7 +643,15 @@ func (a *app) playerOptions(tr *music.Track, p palette) {
 			a.speedButton("bar", p.muted, p.dark, false)
 			a.sleepTimerButton("bar", p.muted, p.dark, false)
 			if tr != nil {
-				a.likeButton(tr, 16, p.muted)
+				if narrow {
+					a.likeButton(tr, 16, p.muted)
+					if tr.ShowID == "" {
+						iconButton(iconShare, 16, p.muted, T("Share…")).Key("bar-options-share").Tooltip(T("Share…")).OnClick(func() {
+							open.Set(false)
+							a.openShare(*tr)
+						})
+					}
+				}
 				a.saveCoverButton("bar-options-cover", tr, 16, p.muted)
 				a.songMenu(tr, 16, p.muted)
 			}
