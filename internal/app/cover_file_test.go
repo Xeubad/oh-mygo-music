@@ -101,18 +101,20 @@ func TestBarCoverBadgeSavesWithoutOpening(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
-	info, ok := tt.Find(T("Open Now Playing"))
+	_, ok := tt.Find(T("Open Now Playing"))
 	if !ok {
 		t.Fatal("the bar has no cover to hover")
 	}
-	// 封面在播放条左侧 48px，徽标只在悬停时出现。
-	tt.MoveTo(ui.Point{X: info.X + 24, Y: info.Y + info.H/2})
+	// 保存封面已从 48px 封面悬停角标移入底栏更多选项，避免与展开播放页热区重叠。
+	if err := tt.Click(T("More playback options")); err != nil {
+		t.Fatalf("more playback options not clickable: %v", err)
+	}
 	settled(tt)
 	if _, ok := tt.Find(T("Save Cover")); !ok {
-		t.Fatal("hovering the cover shows no badge")
+		t.Fatal("more playback options shows no Save Cover button")
 	}
 	if err := tt.Click(T("Save Cover")); err != nil {
-		t.Fatalf("the cover badge is not clickable: %v", err)
+		t.Fatalf("save cover button is not clickable: %v", err)
 	}
 	if a.nowPlaying.Get() {
 		t.Error("saving the cover opened Now Playing too")

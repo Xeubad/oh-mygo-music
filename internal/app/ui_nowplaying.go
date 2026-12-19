@@ -823,7 +823,6 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 			iconButton(iconDown, 19, fg.Alpha(0.86), T("Close")).Key("close").OnClick(func() { a.nowPlaying.Set(false) })
 		}
 		ui.DynamicOn(compact, func(narrow bool) {
-			a.sourceLink(fg.Alpha(0.7), true, narrow)
 			ui.Spacer()
 			switch pane {
 			case paneStage:
@@ -833,15 +832,6 @@ func (a *app) nowPlayingTools(tr *music.Track, pane int, video bool) ui.Element 
 				a.lyricTimingButton(tr, narrow)
 			case paneMV:
 				a.mvButton(tr, video)
-			}
-			fb, stream := a.pl.Feedback(), a.pl.Stream()
-			if fb.Failure == "" && stream != nil && !(narrow && pane == paneStage) {
-				// 底栏已有平台名，小窗只在这里保留音质和详情入口。
-				outcome := a.streamQualityText(stream)
-				if !narrow {
-					outcome = a.playbackOutcomeText(tr, stream, fb)
-				}
-				a.playbackDetailsTrigger("np", tr, fb, fg.Alpha(0.8), fg.Alpha(0.08), outcome, true, true, false)
 			}
 		})
 		a.voiceButton("np", fg.Alpha(0.8), true, false)
@@ -958,9 +948,24 @@ func (a *app) playingCredits(tr *music.Track, titleSize float32) {
 		}
 	})
 	playbackTitleRow(tr.Name, titleSize, 2, white, darkPalette)
-	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
+	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
 		a.artistLinks(tr, white.Alpha(0.8), white, true).Style(mygostyle.FontSize(15), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Grow(1), mygostyle.Shrink(1))
 		a.likeButton(tr, 21, white.Alpha(0.86)).Style(mygostyle.NoShrink(true))
+		if tr.ShowID == "" {
+			iconButton(iconShare, 19, white.Alpha(0.84), T("Share…")).Key("np-share").Tooltip(T("Share…")).Style(mygostyle.NoShrink(true)).OnClick(func() {
+				a.openShare(*tr)
+			})
+		}
+		a.songMenu(tr, 19, white.Alpha(0.84)).Style(mygostyle.NoShrink(true))
+	})
+	// 来源链接与音质/播放详情从顶栏下移至此，保持顶栏简洁并完整保留所有功能。
+	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8), mygostyle.Margin(2, 0, 0, 0)).Children(func() {
+		a.sourceLink(white.Alpha(0.68), true, false)
+		fb, stream := a.pl.Feedback(), a.pl.Stream()
+		if fb.Failure == "" && stream != nil {
+			outcome := a.playbackOutcomeText(tr, stream, fb)
+			a.playbackDetailsTrigger("np", tr, fb, white.Alpha(0.75), white.Alpha(0.08), outcome, true, true, false)
+		}
 	})
 }
 

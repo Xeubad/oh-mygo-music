@@ -49,7 +49,7 @@ func TestShareQRCodeFrames(t *testing.T) {
 	if err := tester.Click(T("More")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.ChooseMenuItem(T("Share Card…")); err != nil {
+	if err := tester.ChooseMenuItem(T("Share…")); err != nil {
 		t.Fatal(err)
 	}
 	frameSharePreview(t, posted, tester)

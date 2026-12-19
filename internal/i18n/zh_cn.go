@@ -409,6 +409,7 @@ var zhCN = map[string]string{
 	"Move QR Code":                                                      "移动二维码",
 	"Drag the QR code to move it.":                                      "拖动二维码可以调整位置。",
 	"Reset QR Position":                                                 "复位二维码位置",
+	"Share…":                                                            "分享…",
 	"Share Card…":                                                       "分享卡片…",
 	"Share Card":                                                        "分享卡片",
 	"Listen Mode":                                                       "收听模式",

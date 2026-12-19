@@ -100,7 +100,7 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 			})
 		}
 		if tr.ShowID == "" {
-			m.Item(T("Share Card…")).Icon(menuIcon(iconCopyImage)).OnClick(func() {
+			m.Item(T("Share…")).Icon(menuIcon(iconShare)).OnClick(func() {
 				a.openShare(*tr)
 			})
 		}
