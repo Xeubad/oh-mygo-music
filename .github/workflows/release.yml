@@ -11,6 +11,23 @@ on:
     paths: ["internal/buildinfo/release.json"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "直接指定版本号（如 V1.0.9.21；优先于 bump）"
+        required: false
+        type: string
+        default: ""
+      bump:
+        description: "自动递增哪一段（x=major, y=minor, z=patch, q=build；none 表示不改版本号）"
+        required: false
+        type: choice
+        default: none
+        options:
+          - none
+          - build
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write # the tag, the draft release, and the uploads to it
@@ -32,6 +49,31 @@ jobs:
       skip: ${{ steps.tag.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
+      # 手动触发时若指定了 version 或 bump，先用 scripts/version 更新 release.json 并提交。
+      - uses: actions/setup-go@v7
+        if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || (inputs.bump != '' && inputs.bump != 'none'))
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Update release.json version
+        if: github.event_name == 'workflow_dispatch' && (inputs.version != '' || (inputs.bump != '' && inputs.bump != 'none'))
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            go run ./scripts/version set "$INPUT_VERSION"
+          else
+            go run ./scripts/version bump "$INPUT_BUMP"
+          fi
+          if ! git diff --quiet internal/buildinfo/release.json; then
+            new_version="$(python3 -c 'import json; print(json.load(open("internal/buildinfo/release.json"))["version"])')"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add internal/buildinfo/release.json
+            git commit -m "chore(release): 准备 ${new_version} 发行"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
       # mygo.config.ts is code, which Bun runs.
       - uses: oven-sh/setup-bun@v2
       # mygo build uploads to the release of mygo.config.ts's version, so
