@@ -1,12 +1,202 @@
 # XEU 分享服务器
 
-给 MyGo Music by XEU 用的独立分享服务。桌面端上传有权分享的曲目，接收方打开链接就能试听，不需要登录原音源。服务端使用独立 Go 模块，桌面端无需重新编译或更换接口。
+给 MyGo Music by XEU 用的独立分享服务。桌面端上传有权分享的曲目后，接收方打开链接即可在同款律动舞台页面试听，不需要登录原音源。服务端使用独立 Go 模块，桌面端无需重新编译或更换接口。
 
-## 用 Docker Compose 本机运行
+官方预构建镜像（GitHub Container Registry，支持匿名拉取）：
 
-在本目录执行，需要 Docker 和 Compose：
+```text
+ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0
+```
+
+> 服务镜像标签（如 `v0.2.0`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
+
+---
+
+## 一键脚本部署（默认 `/opt/oh-mygo-share-server`）
+
+脚本会自动创建目录、生成随机管理令牌（已存在 `.env` 时不会覆盖）、写入 `compose.yaml`、拉取 GHCR 镜像并启动健康检查：
 
 ```sh
+sudo sh share-server/scripts/install.sh
+```
+
+常用自定义参数（公网部署示例）：
+
+```sh
+sudo sh share-server/scripts/install.sh \
+  --origin https://music.example.com \
+  --port 8080 \
+  --ttl 168h
+```
+
+查看全部选项：`sh share-server/scripts/install.sh --help`
+
+---
+
+## 快速部署手册（手动步骤）
+
+前置要求：已安装 Docker 和 Docker Compose v2。
+
+### 1. 创建部署目录
+
+```sh
+mkdir -p ~/oh-mygo-share-server
+cd ~/oh-mygo-share-server
+```
+
+### 2. 创建配置文件 `.env`
+
+生成随机管理令牌（`SHARE_TOKEN`）并写入基础环境变量。**仅首次部署时生成，不要覆盖已有 `.env`：**
+
+```sh
+umask 077
+cat > .env <<EOF
+SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0
+SHARE_TOKEN=$(openssl rand -hex 32)
+SHARE_PUBLIC_ORIGIN=http://127.0.0.1:8080
+SHARE_PORT=8080
+SHARE_TTL=168h
+EOF
+```
+
+参数说明：
+
+| 变量 | 说明 | 默认值 |
+| --- | --- | --- |
+| `SHARE_IMAGE` | GHCR 镜像地址与版本标签（也可使用 `@sha256:…` 固定摘要） | 必填 |
+| `SHARE_TOKEN` | 桌面端管理令牌，拥有全部分享管理权限，请勿泄露或提交 | 必填 |
+| `SHARE_PUBLIC_ORIGIN` | 对外访问根地址（**不要附加末尾路径**）。公网部署请改为 `https://你的分享域名` | `http://127.0.0.1:8080` |
+| `SHARE_PORT` | 宿主机监听端口（仅绑定 `127.0.0.1`） | `8080` |
+| `SHARE_TTL` | 分享链接默认有效期（Go 时长格式，如 `168h` 为 7 天） | `168h` |
+
+> 可选环境变量：`SHARE_RETENTION` 用于控制已失效/已停止分享的保留时长，后台清理任务每 2 分钟自动扫描一次并清理过期媒体与临时文件。
+
+### 3. 创建 `compose.yaml`
+
+在 `~/oh-mygo-share-server` 目录新建 `compose.yaml`：
+
+```yaml
+services:
+  share-server:
+    image: ${SHARE_IMAGE:?请设置 SHARE_IMAGE 为已发布的镜像版本或摘要}
+    environment:
+      SHARE_LISTEN: 0.0.0.0:8080
+      SHARE_PUBLIC_ORIGIN: ${SHARE_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      SHARE_TOKEN: ${SHARE_TOKEN:?请先配置 SHARE_TOKEN}
+      SHARE_DATA_DIR: /var/lib/share-server
+      SHARE_TTL: ${SHARE_TTL:-168h}
+    ports:
+      - '127.0.0.1:${SHARE_PORT:-8080}:8080'
+    volumes:
+      - share-data:/var/lib/share-server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  share-data:
+```
+
+> 如果本机没有 `openssl`，也可把第 2 步的 `$(openssl rand -hex 32)` 换成任意 32 位以上随机字符串。
+
+### 4. 拉取镜像并启动
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+检查服务状态和健康检查接口：
+
+```sh
+docker compose ps
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+返回正常即表示服务已就绪。
+
+### 5. 查看管理令牌并接入桌面端
+
+查看刚生成的 `SHARE_TOKEN`：
+
+```sh
+grep '^SHARE_TOKEN=' .env
+```
+
+打开桌面端「设置 → 分享」：
+- **服务器地址**：本机测试填 `http://127.0.0.1:8080`；公网部署填你的 HTTPS 域名（如 `https://music.example.com`）。
+- **管理令牌**：填入上面的 `SHARE_TOKEN` 值。
+
+保存后，在歌曲「分享卡片」生成链接并打开验收。**回环地址 `127.0.0.1` 仅在本机可用，手机扫码无法连接。**
+
+---
+
+## 部署到公网（HTTPS 反向代理）
+
+1. 将 `.env` 中的 `SHARE_PUBLIC_ORIGIN` 改为公网源地址（例如 `https://music.example.com`，不要带路径或尾斜杠），然后重启容器：
+   ```sh
+   docker compose up -d
+   ```
+2. 将域名解析到服务器，在宿主机使用 Caddy / Nginx 等配置 HTTPS 反向代理，转发到 `127.0.0.1:8080`（若修改了 `SHARE_PORT`，请同步修改目标端口）：
+   - 转发 `/api`、`/s`、首页 `/` 及 `/_stage` 等同域静态资源。
+   - 放行最大 `200 MiB` 的音频上传请求体，以及带 `Range` 头的试听请求。
+   - 音频转码最长 5 分钟，反代读写超时需留足余量（建议 `360s`）。
+   - 避免缓存分享页与媒体响应；日志中避免记录令牌或公开分享 ID。
+3. 在桌面端填入公网 HTTPS 地址与 `SHARE_TOKEN`，使用另一台设备验证链接试听和二维码。
+
+---
+
+## 升级、运维与备份
+
+### 升级版本
+
+保持目录名（Compose 项目名）和 `share-data` 数据卷不变，备份数据后修改 `.env` 中的 `SHARE_IMAGE` 为新版本标签（如 `v0.2.1`），然后执行：
+
+```sh
+cd ~/oh-mygo-share-server
+docker compose pull
+docker compose up -d
+```
+
+### 常用命令
+
+```sh
+# 查看日志
+docker compose logs -f share-server
+
+# 重启服务
+docker compose restart
+
+# 停止并移除容器（保留 share-data 数据卷）
+docker compose down
+```
+
+> **警告**：`docker compose down -v` 会永久删除 `share-data` 数据卷中的所有分享记录与音频文件，请勿在需要保留数据时执行。
+
+### 备份提示
+
+- `.env` 含管理令牌，请妥善保管，不要提交到仓库或公开分享。
+- 分享链接为**持链接可访问**，并非私人账号授权；撤销或停止分享无法收回对方已保存的文件。
+- 建议对 `share-data` 卷设置磁盘配额并纳入定期备份，勿将数据目录直接交给静态文件服务器。
+
+---
+
+## 从源码构建或本地运行
+
+如果你在本仓库的 `share-server/` 目录开发或希望自行构建镜像：
+
+### Docker Compose 本地构建
+
+```sh
+cd share-server
 umask 077
 if [ ! -e .env ]; then
   { printf 'SHARE_TOKEN='; openssl rand -hex 32; } > .env
@@ -15,42 +205,34 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-仅首次生成 `.env`，不要覆盖已有配置。默认只映射本机 `127.0.0.1:8080`，重启后共享数据留在 Docker 命名卷 `share-data`（`docker compose down -v` 会删除该卷）。`.env` 是管理凭据，不要提交或分享。可参考 `.env.example` 修改地址、端口和过期时长；修改本机端口时同时更新 `SHARE_PUBLIC_ORIGIN`。
-
-在桌面端「设置 → 分享」填服务器地址 `http://127.0.0.1:8080`，并保存 `.env` 中的管理令牌。普通歌曲从「分享卡片」复制试听链接，本机打开即可验收。**回环地址只在运行服务的那台机器可用，手机扫码不会连到这台机器。**
-
-## 从源码运行
-
-需要 Go 与 `ffmpeg`（PATH 可发现）。在本目录运行：
-
-```sh
-set -a; . ./.env; set +a
-go run ./cmd/share-server
-```
-
-默认监听 `127.0.0.1:8080`，持久化目录为 `./data`，分享有效期 `168h`。可用 `SHARE_LISTEN`、`SHARE_DATA_DIR`、`SHARE_TTL` 覆盖。也可以用 `SHARE_TOKEN_FILE` 指向受限权限的凭据文件，在这种用法下不设置 `SHARE_TOKEN`。
-
-## 部署到公网
-
-在服务器上准备 Docker Compose v2.24.4 或更新版本，以及本目录的 `compose.yaml`、`compose.deploy.yaml` 和 `.env.example`。首次部署按上文生成 `.env` 中的管理令牌，然后添加 `SHARE_PUBLIC_ORIGIN=https://你的分享域名` 和 `SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z`。将 `vX.Y.Z` 换成 GHCR 上实际发布的版本，也可以使用 `@sha256:…` 固定镜像摘要。公网源地址不要附加路径。
+仓库同时提供 `compose.yaml` 与 `compose.deploy.yaml` 叠加文件，可直接用于切换为 GHCR 镜像：
 
 ```sh
 docker compose -f compose.yaml -f compose.deploy.yaml pull
 docker compose -f compose.yaml -f compose.deploy.yaml up -d --no-build
-curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-1. 将分享域名解析到服务器，在宿主机配置 HTTPS 反代，转发到 `127.0.0.1:8080`。若设置了 `SHARE_PORT`，同步修改反代目标端口和健康检查地址。反代转发 `/api`、`/s` 及同域资源，放行音频上传和带 `Range` 的试听请求。音频请求体上限 200 MiB，转码最长 5 分钟，反代超时还要考虑上传时间。避免缓存分享页和媒体响应，日志中避免记录令牌或公开分享 ID。
-2. 在桌面端填写公网 HTTPS 地址和管理令牌，从另一台设备验证链接试听和二维码。
-3. 升级时保持 Compose 项目名和数据卷不变，备份数据，更新 `SHARE_IMAGE`，再执行上面的拉取和启动命令。
+### 直接用 Go 运行
+
+需要 Go 与 `ffmpeg`（`PATH` 可发现）：
+
+```sh
+cd share-server
+set -a; . ./.env; set +a
+go run ./cmd/share-server
+```
+
+默认监听 `127.0.0.1:8080`，持久化目录为 `./data`，分享有效期 `168h`。可用 `SHARE_LISTEN`、`SHARE_DATA_DIR`、`SHARE_TTL` 覆盖，或用 `SHARE_TOKEN_FILE` 指向受限权限的凭据文件（此时不设置 `SHARE_TOKEN`）。
+
+---
 
 ## 发布服务镜像
 
-推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布带说明的 `linux/amd64`（x86-64）镜像，镜像标签为 `vX.Y.Z`。已发布的 `v0.1.0` 镜像仍包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。服务标签独立于桌面发行版本。
+推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z`。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
 
-当前 GHCR 软件包支持匿名拉取。若以后改为私有包，部署机需先登录 GHCR。
+当前 GHCR 软件包支持匿名拉取；若以后改为私有包，部署机需先执行 `docker login ghcr.io`。
 
-首版用于个人单实例；管理令牌拥有全部分享管理权限。分享链接是持链接可访问，不是私人账号授权；撤销无法收回对方已保存的文件。只上传自己拥有分发权的内容；建议给数据卷设磁盘配额并纳入备份，勿把数据目录直接交给静态文件服务器。
+---
 
 ## 开发与验证
 
@@ -58,8 +240,8 @@ curl -fsS http://127.0.0.1:8080/healthz
 go test ./...
 ```
 
-在本目录执行 `sh scripts/check-desktop.sh` 可复跑桌面协议验收（依赖 Docker Compose、Go、Python 3、OpenSSL 和 curl）。脚本用独立容器、临时令牌和生成的测试音频，不读取已有 `.env` 或操作用户数据卷，退出时清理测试资源。该用例覆盖整曲、片段、分享复用和逐字歌词时间。
+在 `share-server/` 目录执行 `sh scripts/check-desktop.sh` 可复跑桌面协议验收（依赖 Docker Compose、Go、Python 3、OpenSSL 和 curl）。脚本使用独立容器、临时令牌和生成的测试音频，不读取已有 `.env` 或操作用户数据卷，退出时清理测试资源。该用例覆盖整曲、片段、分享复用和逐字歌词时间。
 
-也可以从仓库根目录运行 `go test ./internal/app -run '^TestShareClientProductionContract$' -count=1`，显式设置 `MM_SHARE_ACCEPTANCE_URL`、`MM_SHARE_ACCEPTANCE_TOKEN`、`MM_SHARE_ACCEPTANCE_AUDIO` 指向独立验收服务和测试音频。
+也可从仓库根目录运行 `go test ./internal/app -run '^TestShareClientProductionContract$' -count=1`，显式设置 `MM_SHARE_ACCEPTANCE_URL`、`MM_SHARE_ACCEPTANCE_TOKEN`、`MM_SHARE_ACCEPTANCE_AUDIO` 指向独立验收服务和测试音频。
 
-服务的职责与数据流见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+服务架构与数据流见 [ARCHITECTURE.md](ARCHITECTURE.md)。
