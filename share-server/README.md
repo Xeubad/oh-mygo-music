@@ -14,22 +14,31 @@ ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0
 
 ## 一键脚本部署（默认 `/opt/oh-mygo-share-server`）
 
-脚本会自动创建目录、生成随机管理令牌（已存在 `.env` 时不会覆盖）、写入 `compose.yaml`、拉取 GHCR 镜像并启动健康检查：
+直接调用仓库内的安装脚本即可，无需 `curl` 远程安装。脚本会在 `/opt/oh-mygo-share-server` 创建目录、生成随机管理令牌（已存在 `.env` 时保留现有令牌与配置）、写入 `compose.yaml`、拉取 GHCR 镜像并启动健康检查：
 
 ```sh
-sudo sh share-server/scripts/install.sh
+git clone https://github.com/Xeubad/oh-mygo-music.git
+cd oh-mygo-music/share-server
+sudo bash scripts/install.sh
 ```
+
+- **端口冲突自动处理**：默认监听本机 `127.0.0.1:8080`。如果 8080 已被其他服务占用，脚本会自动探测并切换到下一个空闲端口（例如 `8081`），同时更新 `.env` 中的 `SHARE_PORT` 与回环 `SHARE_PUBLIC_ORIGIN`。也可手动指定端口：
+  ```sh
+  sudo bash scripts/install.sh --port 18080
+  ```
+- **重复运行/失败后重试**：保留已有 `SHARE_TOKEN`，自动处理端口冲突并重建容器。
+- `.env` 是隐藏文件，查看端口与令牌：`sudo cat /opt/oh-mygo-share-server/.env`（或 `ls -la /opt/oh-mygo-share-server`）。
 
 常用自定义参数（公网部署示例）：
 
 ```sh
-sudo sh share-server/scripts/install.sh \
+sudo bash scripts/install.sh \
   --origin https://music.example.com \
-  --port 8080 \
+  --port 18080 \
   --ttl 168h
 ```
 
-查看全部选项：`sh share-server/scripts/install.sh --help`
+查看全部选项：`bash scripts/install.sh --help`
 
 ---
 
@@ -40,8 +49,9 @@ sudo sh share-server/scripts/install.sh \
 ### 1. 创建部署目录
 
 ```sh
-mkdir -p ~/oh-mygo-share-server
-cd ~/oh-mygo-share-server
+sudo mkdir -p /opt/oh-mygo-share-server
+sudo chown "$USER:$USER" /opt/oh-mygo-share-server
+cd /opt/oh-mygo-share-server
 ```
 
 ### 2. 创建配置文件 `.env`
@@ -66,14 +76,14 @@ EOF
 | `SHARE_IMAGE` | GHCR 镜像地址与版本标签（也可使用 `@sha256:…` 固定摘要） | 必填 |
 | `SHARE_TOKEN` | 桌面端管理令牌，拥有全部分享管理权限，请勿泄露或提交 | 必填 |
 | `SHARE_PUBLIC_ORIGIN` | 对外访问根地址（**不要附加末尾路径**）。公网部署请改为 `https://你的分享域名` | `http://127.0.0.1:8080` |
-| `SHARE_PORT` | 宿主机监听端口（仅绑定 `127.0.0.1`） | `8080` |
+| `SHARE_PORT` | 宿主机监听端口（仅绑定 `127.0.0.1`）；一键脚本遇到端口占用会自动切换空闲端口 | `8080` |
 | `SHARE_TTL` | 分享链接默认有效期（Go 时长格式，如 `168h` 为 7 天） | `168h` |
 
 > 可选环境变量：`SHARE_RETENTION` 用于控制已失效/已停止分享的保留时长，后台清理任务每 2 分钟自动扫描一次并清理过期媒体与临时文件。
 
 ### 3. 创建 `compose.yaml`
 
-在 `~/oh-mygo-share-server` 目录新建 `compose.yaml`：
+在 `/opt/oh-mygo-share-server` 目录新建 `compose.yaml`：
 
 ```yaml
 services:
@@ -132,7 +142,7 @@ grep '^SHARE_TOKEN=' .env
 ```
 
 打开桌面端「设置 → 分享」：
-- **服务器地址**：本机测试填 `http://127.0.0.1:8080`；公网部署填你的 HTTPS 域名（如 `https://music.example.com`）。
+- **服务器地址**：本机测试填 `http://127.0.0.1:8080`（若一键脚本因端口占用自动切换，请以 `.env` 中的 `SHARE_PORT` 或脚本输出为准）；公网部署填你的 HTTPS 域名（如 `https://music.example.com`）。
 - **管理令牌**：填入上面的 `SHARE_TOKEN` 值。
 
 保存后，在歌曲「分享卡片」生成链接并打开验收。**回环地址 `127.0.0.1` 仅在本机可用，手机扫码无法连接。**
@@ -161,7 +171,7 @@ grep '^SHARE_TOKEN=' .env
 保持目录名（Compose 项目名）和 `share-data` 数据卷不变，备份数据后修改 `.env` 中的 `SHARE_IMAGE` 为新版本标签（如 `v0.2.1`），然后执行：
 
 ```sh
-cd ~/oh-mygo-share-server
+cd /opt/oh-mygo-share-server
 docker compose pull
 docker compose up -d
 ```
