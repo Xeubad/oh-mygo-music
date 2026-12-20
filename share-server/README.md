@@ -5,42 +5,37 @@
 官方预构建镜像（GitHub Container Registry，支持匿名拉取）：
 
 ```text
-ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1
+ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
 ```
 
-> 服务镜像标签（如 `v0.2.1`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
+> 服务镜像标签（如 `v0.2.2`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
 
 ---
 
-## 一键脚本部署（默认 `/opt/oh-mygo-share-server`）
+## 一键脚本部署（curl 直接安装，默认 `/opt/oh-mygo-share-server`）
 
-直接调用仓库内的安装脚本即可，无需 `curl` 远程安装。脚本会在 `/opt/oh-mygo-share-server` 创建目录、生成随机管理令牌（已存在 `.env` 时保留现有令牌与配置）、写入 `compose.yaml`、拉取 GHCR 镜像并启动健康检查：
+无需克隆整个仓库，直接拉取仓库中的安装脚本执行即可（也支持保存为文件后运行 `bash install.sh`）：
 
 ```sh
-git clone https://github.com/Xeubad/oh-mygo-music.git
-cd oh-mygo-music/share-server
-sudo bash scripts/install.sh
+curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --origin https://你的域名
 ```
 
+- **自动配置**：脚本会在 `/opt/oh-mygo-share-server` 创建目录、生成随机 `SHARE_TOKEN`（已有 `.env` 时保留现有令牌与配置）、自动查询最新 `share-server-vX.Y.Z` 镜像写入 `.env`（失败回退内置版本）、写入 `compose.yaml`、拉取镜像并启动健康检查。
+- **未传 `--origin`**：交互终端中会提示输入公网 HTTPS 域名（直接回车使用本机回环默认）；非交互环境使用回环默认并打印提示。
 - **端口冲突自动处理**：默认监听本机 `127.0.0.1:8080`。如果 8080 已被其他服务占用，脚本会自动探测并切换到下一个空闲端口（例如 `8081`），同时更新 `.env` 中的 `SHARE_PORT` 与回环 `SHARE_PUBLIC_ORIGIN`。也可手动指定端口：
   ```sh
-  sudo bash scripts/install.sh --port 18080
+  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --origin https://你的域名 --port 18080
   ```
-- **重复运行/失败后重试**：保留已有 `SHARE_TOKEN`，自动处理端口冲突并重建容器。
+- **重复运行**：保留已有 `SHARE_TOKEN` 与 `share-data` 数据卷，并同步更新 `compose.yaml` 配置；可指定镜像版本：
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --version v0.2.2 --origin https://你的域名
+  ```
 - **Origin 校验自动兼容**：服务端除了 `SHARE_PUBLIC_ORIGIN` 外，会自动接受同主机反代请求（`X-Forwarded-Host` / `Host`）与回环配置下的请求来源；使用公网 HTTPS 反代时仍建议传 `--origin https://你的域名`，以保证分享链接与二维码使用公网域名。
 - **固定容器名**：容器名为 `oh-mygo-share-server`（不再拼接成重复的 `oh-mygo-share-server-share-server-1`）；若从旧容器名升级，脚本会自动移除旧容器并保留 `share-data` 数据卷。
+- **宿主机自动更新器**：检测到 systemd 时自动写入 `/opt/oh-mygo-share-server/update.sh` 与 `oh-mygo-share-server-update.{path,service}` 并启用；无 systemd 时跳过更新器，`/update` 页面会提示自动更新未启用。
 - `.env` 是隐藏文件，查看端口与令牌：`sudo cat /opt/oh-mygo-share-server/.env`（或 `ls -la /opt/oh-mygo-share-server`）。
 
-常用自定义参数（公网部署示例）：
-
-```sh
-sudo bash scripts/install.sh \
-  --origin https://music.example.com \
-  --port 18080 \
-  --ttl 168h
-```
-
-查看全部选项：`bash scripts/install.sh --help`
+查看全部选项：`curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | bash -s -- --help`
 
 ---
 
@@ -63,7 +58,7 @@ cd /opt/oh-mygo-share-server
 ```sh
 umask 077
 cat > .env <<EOF
-SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1
+SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
 SHARE_TOKEN=$(openssl rand -hex 32)
 SHARE_PUBLIC_ORIGIN=http://127.0.0.1:8080
 SHARE_PORT=8080
@@ -81,12 +76,19 @@ EOF
 | `SHARE_PORT` | 宿主机监听端口（仅绑定 `127.0.0.1`）；一键脚本遇到端口占用会自动切换空闲端口 | `8080` |
 | `SHARE_TTL` | 分享链接默认有效期（Go 时长格式，如 `168h` 为 7 天） | `168h` |
 | `SHARE_ALLOWED_ORIGINS` | 额外允许的管理接口 Origin（逗号分隔，可选）；服务端已自动接受同主机反代来源，多域名场景可补充 | 空 |
+| `SHARE_VERSION` | 镜像构建时注入的当前版本，用于 `/update` 页面展示 | 镜像标签版本 |
+| `SHARE_UPDATE_DIR` | 容器内升级控制目录（compose 默认挂载 `/control`） | `/control` |
 
 > 可选环境变量：`SHARE_RETENTION` 用于控制已失效/已停止分享的保留时长，后台清理任务每 2 分钟自动扫描一次并清理过期媒体与临时文件。
 
 ### 3. 创建 `compose.yaml`
 
-在 `/opt/oh-mygo-share-server` 目录新建 `compose.yaml`：
+在 `/opt/oh-mygo-share-server` 目录新建 `compose.yaml`（先创建升级控制目录并授权给容器内 `10001` 用户）：
+
+```sh
+mkdir -p /opt/oh-mygo-share-server/control
+sudo chown 10001:10001 /opt/oh-mygo-share-server/control
+```
 
 ```yaml
 services:
@@ -100,10 +102,12 @@ services:
       SHARE_TOKEN: ${SHARE_TOKEN:?请先配置 SHARE_TOKEN}
       SHARE_DATA_DIR: /var/lib/share-server
       SHARE_TTL: ${SHARE_TTL:-168h}
+      SHARE_UPDATE_DIR: /control
     ports:
       - '127.0.0.1:${SHARE_PORT:-8080}:8080'
     volumes:
       - share-data:/var/lib/share-server
+      - ./control:/control
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -162,11 +166,46 @@ grep '^SHARE_TOKEN=' .env
    ```
    > 服务端已自动兼容同主机反代请求与默认回环配置下的请求来源；但显式设置 `SHARE_PUBLIC_ORIGIN` 可确保分享链接、二维码与首页接入地址始终使用公网域名。多域名可在 `.env` 中追加 `SHARE_ALLOWED_ORIGINS=https://www.example.com,https://example.com`。
 2. 将域名解析到服务器，在宿主机使用 Caddy / Nginx 等配置 HTTPS 反向代理，转发到 `127.0.0.1:8080`（若修改了 `SHARE_PORT`，请同步修改目标端口）：
-   - 转发 `/api`、`/s`、首页 `/` 及 `/_stage` 等同域静态资源。
+   - 转发 `/api`、`/s`、首页 `/`、`/update` 及 `/_stage` 等同域静态资源。
    - 放行最大 `200 MiB` 的音频上传请求体，以及带 `Range` 头的试听请求。
    - 音频转码最长 5 分钟，反代读写超时需留足余量（建议 `360s`）。
    - 避免缓存分享页与媒体响应；日志中避免记录令牌或公开分享 ID。
 3. 在桌面端填入公网 HTTPS 地址与 `SHARE_TOKEN`，使用另一台设备验证链接试听和二维码。
+
+---
+
+## 更新分享服务器（`/update` 页面与 API）
+
+服务提供手动触发的自动升级能力（需要按上文通过一键脚本安装宿主机 systemd 更新器）：
+
+1. 浏览器打开 `https://你的域名/update`，页面仅显示当前版本和令牌输入框。
+2. 输入 `SHARE_TOKEN` 验证通过后显示最新版本与「开始升级」按钮（已是最新版本时禁用按钮）；令牌只保存在页面内存中，不写入 Cookie/localStorage/URL。
+3. 点击升级后页面显示进度，容器重启期间会自动重试连接，恢复后显示成功 / 已自动回滚 / 失败。
+
+命令行 API（使用桌面端同一管理令牌）：
+
+```sh
+TOKEN='你的 SHARE_TOKEN'
+curl -fsS -H "Authorization: Bearer ${TOKEN}" https://你的域名/api/update/status
+curl -fsS -X POST -H "Authorization: Bearer ${TOKEN}" https://你的域名/api/update
+```
+
+升级流程：
+
+- share-server 将请求写入 `/control/request/request.json`，宿主机 systemd `PathExists` 触发 `/opt/oh-mygo-share-server/update.sh`。
+- 更新器校验目标版本 `vX.Y.Z`，记录旧 `SHARE_IMAGE`，写回 `.env` 后执行 `docker compose pull` 与 `docker compose up -d --force-recreate`，等待容器健康检查（默认约 60 秒）。
+- 拉取失败保留旧容器；新容器启动失败或健康检查超时则自动把 `.env` 回滚到旧版本并重建，结果写入 `/opt/oh-mygo-share-server/control/status.json`。
+- 升级只更新 `.env` 中的 `SHARE_IMAGE` 并重建容器，不修改 `compose.yaml`；若新版本需要新的 compose 配置，重新执行一次 curl 安装脚本即可（保留令牌与数据卷）。
+- 升级会短暂中断服务；正在进行的上传、转码、直链代下会中断并需重试，已有分享保存在 `share-data` 卷中不受影响。
+
+常用运维命令：
+
+```sh
+systemctl status oh-mygo-share-server-update.path
+journalctl -u oh-mygo-share-server-update.service -n 100 --no-pager
+# 临时禁用自动更新器
+systemctl disable --now oh-mygo-share-server-update.path
+```
 
 ---
 
@@ -246,7 +285,7 @@ go run ./cmd/share-server
 
 ## 发布服务镜像
 
-推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z`。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
+推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z` 与 `:latest`，并把版本号通过 `SHARE_VERSION` 构建参数注入镜像。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
 
 当前 GHCR 软件包支持匿名拉取；若以后改为私有包，部署机需先执行 `docker login ghcr.io`。
 

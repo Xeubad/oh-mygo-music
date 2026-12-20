@@ -27,6 +27,8 @@ type Config struct {
 	Listen         string
 	PublicOrigin   string
 	AllowedOrigins []string
+	Version        string
+	UpdateDir      string
 	Token          string
 	DataDir        string
 	TTL            time.Duration
@@ -39,9 +41,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Listen:       strings.TrimSpace(getenv("SHARE_LISTEN")),
 		PublicOrigin: strings.TrimSpace(getenv("SHARE_PUBLIC_ORIGIN")),
+		Version:      strings.TrimSpace(getenv("SHARE_VERSION")),
+		UpdateDir:    strings.TrimSpace(getenv("SHARE_UPDATE_DIR")),
 		DataDir:      strings.TrimSpace(getenv("SHARE_DATA_DIR")),
 		TTL:          defaultTTL,
 		Retention:    defaultRetention,
+	}
+	if cfg.Version == "" {
+		cfg.Version = "dev"
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = defaultListen
