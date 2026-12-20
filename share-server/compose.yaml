@@ -5,6 +5,7 @@ services:
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
       SHARE_PUBLIC_ORIGIN: ${SHARE_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      SHARE_ALLOWED_ORIGINS: ${SHARE_ALLOWED_ORIGINS:-}
       SHARE_TOKEN: ${SHARE_TOKEN:?请先在本机配置 SHARE_TOKEN}
       SHARE_DATA_DIR: /var/lib/share-server
       SHARE_TTL: ${SHARE_TTL:-168h}

@@ -17,6 +17,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -228,7 +229,8 @@ func (s *Server) authorized(r *http.Request) bool {
 }
 
 // originAllowed rejects cross-site browser requests to the admin API while
-// still accepting the desktop client, which sends its own origin.
+// still accepting the desktop client, the configured public origin, and
+// requests arriving through a same-host reverse proxy.
 func (s *Server) originAllowed(r *http.Request) bool {
 	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
 		return false
@@ -241,7 +243,125 @@ func (s *Server) originAllowed(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(normalized, s.cfg.PublicOrigin)
+	if strings.EqualFold(normalized, s.cfg.PublicOrigin) {
+		return true
+	}
+	for _, allowed := range s.cfg.AllowedOrigins {
+		if strings.EqualFold(normalized, allowed) {
+			return true
+		}
+	}
+	if requested := requestOrigin(r); requested != "" && strings.EqualFold(normalized, requested) {
+		return true
+	}
+	return originHostMatchesRequest(normalized, r)
+}
+
+func firstHeaderValue(value string) string {
+	if idx := strings.IndexByte(value, ','); idx >= 0 {
+		value = value[:idx]
+	}
+	return strings.TrimSpace(value)
+}
+
+func requestScheme(r *http.Request) string {
+	switch proto := strings.ToLower(firstHeaderValue(r.Header.Get("X-Forwarded-Proto"))); proto {
+	case "http", "https":
+		return proto
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+func requestHost(r *http.Request) string {
+	if host := firstHeaderValue(r.Header.Get("X-Forwarded-Host")); host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.Host)
+}
+
+func requestOrigin(r *http.Request) string {
+	host := requestHost(r)
+	if host == "" {
+		return ""
+	}
+	normalized, err := normalizeOrigin(requestScheme(r) + "://" + host)
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+// originHostMatchesRequest accepts the same host behind a TLS-terminating proxy
+// even when the proxy does not forward X-Forwarded-Proto.
+func originHostMatchesRequest(normalized string, r *http.Request) bool {
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	candidates := []string{
+		firstHeaderValue(r.Header.Get("X-Forwarded-Host")),
+		strings.TrimSpace(r.Host),
+	}
+	for _, candidate := range candidates {
+		if sameOriginHost(parsed, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOriginHost(origin *url.URL, candidate string) bool {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return false
+	}
+	scheme := strings.ToLower(origin.Scheme)
+	defaultPort := ""
+	switch scheme {
+	case "https":
+		defaultPort = "443"
+	case "http":
+		defaultPort = "80"
+	}
+	originPort := origin.Port()
+	if originPort == "" {
+		originPort = defaultPort
+	}
+	candidateHost, candidatePort := candidate, ""
+	if host, port, err := net.SplitHostPort(candidate); err == nil {
+		candidateHost, candidatePort = host, port
+	} else {
+		candidateHost = strings.Trim(candidate, "[]")
+	}
+	if candidatePort == "" {
+		candidatePort = defaultPort
+	}
+	return strings.EqualFold(origin.Hostname(), candidateHost) && candidatePort == originPort
+}
+
+func originIsLoopback(origin string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return hostIsLoopback(parsed.Hostname())
+}
+
+// publicOriginFor prefers the request's own public origin behind a reverse
+// proxy so HTTPS domain changes or default loopback SHARE_PUBLIC_ORIGIN do
+// not emit loopback or stale-domain share links.
+func (s *Server) publicOriginFor(r *http.Request) string {
+	requested := requestOrigin(r)
+	if requested != "" && !originIsLoopback(requested) {
+		return requested
+	}
+	if originIsLoopback(s.cfg.PublicOrigin) && requested != "" {
+		return requested
+	}
+	return s.cfg.PublicOrigin
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +398,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, s.shareResult(share))
+	writeJSON(w, status, s.shareResult(r, share))
 }
 
 func (s *Server) handleReuse(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +411,7 @@ func (s *Server) handleReuse(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.shareResult(share))
+	writeJSON(w, http.StatusOK, s.shareResult(r, share))
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -300,14 +420,14 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.shareResult(share))
+	writeJSON(w, http.StatusOK, s.shareResult(r, share))
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	shares := s.store.List()
 	items := make([]shareListItem, 0, len(shares))
 	for _, share := range shares {
-		items = append(items, s.listItem(share))
+		items = append(items, s.listItem(r, share))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Shares []shareListItem `json:"shares"`
@@ -424,7 +544,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "share_gone")
 		return
 	case statusReady:
-		writeJSON(w, http.StatusOK, s.shareResult(share))
+		writeJSON(w, http.StatusOK, s.shareResult(r, share))
 		return
 	case statusFetching, statusProcessing:
 		writeError(w, http.StatusConflict, "upload_in_progress")
@@ -508,7 +628,7 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.shareResult(published))
+	writeJSON(w, http.StatusOK, s.shareResult(r, published))
 }
 
 func (s *Server) handlePublicJSON(w http.ResponseWriter, r *http.Request) {
@@ -597,7 +717,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	page := homePage{
 		Nonce:        nonce,
-		PublicOrigin: s.cfg.PublicOrigin,
+		PublicOrigin: s.publicOriginFor(r),
 		TTLLabel:     formatTTL(s.cfg.TTL),
 		Style:        template.CSS(homePageCSS),
 		Script:       template.JS(homePageJS),
@@ -647,7 +767,7 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 		PublicShare: pub,
 		Nonce:       nonce,
 		HasCover:    share.HasCover,
-		PageURL:     s.publicURL(share.ID),
+		PageURL:     s.publicURLFor(r, share.ID),
 		ShareJSON:   pub,
 		Style:       template.CSS(sharePageCSS),
 		Script:      template.JS(sharePageJS),
@@ -799,16 +919,16 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Server) shareResult(share Share) shareResult {
+func (s *Server) shareResult(r *http.Request, share Share) shareResult {
 	result := shareResult{ID: share.ID, Status: share.Status, Error: share.Error}
 	if share.Status == statusReady {
-		result.URL = s.publicURL(share.ID)
+		result.URL = s.publicURLFor(r, share.ID)
 		result.Expires = formatTime(share.ExpiresAt)
 	}
 	return result
 }
 
-func (s *Server) listItem(share Share) shareListItem {
+func (s *Server) listItem(r *http.Request, share Share) shareListItem {
 	item := shareListItem{
 		ID:       share.ID,
 		Title:    share.Metadata.Title,
@@ -819,7 +939,7 @@ func (s *Server) listItem(share Share) shareListItem {
 		Error:    share.Error,
 	}
 	if share.Status == statusReady {
-		item.URL = s.publicURL(share.ID)
+		item.URL = s.publicURLFor(r, share.ID)
 		item.Expires = formatTime(share.ExpiresAt)
 	}
 	if share.LastOpenedAt != nil {
@@ -828,8 +948,8 @@ func (s *Server) listItem(share Share) shareListItem {
 	return item
 }
 
-func (s *Server) publicURL(id string) string {
-	return strings.TrimRight(s.cfg.PublicOrigin, "/") + "/s/" + id
+func (s *Server) publicURLFor(r *http.Request, id string) string {
+	return strings.TrimRight(s.publicOriginFor(r), "/") + "/s/" + id
 }
 
 func formatTime(value time.Time) string {

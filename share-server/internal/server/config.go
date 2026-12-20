@@ -24,13 +24,14 @@ const (
 
 // Config is the runtime configuration for the share service.
 type Config struct {
-	Listen       string
-	PublicOrigin string
-	Token        string
-	DataDir      string
-	TTL          time.Duration
-	Retention    time.Duration
-	FFmpegPath   string
+	Listen         string
+	PublicOrigin   string
+	AllowedOrigins []string
+	Token          string
+	DataDir        string
+	TTL            time.Duration
+	Retention      time.Duration
+	FFmpegPath     string
 }
 
 // LoadConfig reads the service configuration from getenv.
@@ -56,6 +57,19 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("SHARE_PUBLIC_ORIGIN: %w", err)
 	}
 	cfg.PublicOrigin = origin
+	if raw := strings.TrimSpace(getenv("SHARE_ALLOWED_ORIGINS")); raw != "" {
+		for _, item := range strings.Split(raw, ",") {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			allowed, err := normalizeOrigin(item)
+			if err != nil {
+				return Config{}, fmt.Errorf("SHARE_ALLOWED_ORIGINS: %w", err)
+			}
+			cfg.AllowedOrigins = append(cfg.AllowedOrigins, allowed)
+		}
+	}
 	if cfg.Token, err = loadToken(getenv); err != nil {
 		return Config{}, err
 	}
@@ -108,6 +122,13 @@ func normalizeOrigin(raw string) (string, error) {
 	parsed.Scheme = scheme
 	parsed.Path = ""
 	parsed.RawPath = ""
+	if port := parsed.Port(); port != "" && ((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) {
+		host := parsed.Hostname()
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		parsed.Host = host
+	}
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
