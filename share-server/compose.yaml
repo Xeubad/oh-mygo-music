@@ -1,5 +1,6 @@
 services:
   share-server:
+    container_name: oh-mygo-share-server
     build: .
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
