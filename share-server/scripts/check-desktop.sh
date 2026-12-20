@@ -5,6 +5,7 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 root=$(dirname "$here")
 cd "$here"
 umask 077
+mkdir -p "$here/control"
 scratch=$(mktemp -d "$here/.acceptance-XXXXXX")
 project="mygo-share-check-$(basename "$scratch" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
 port=${SHARE_CHECK_PORT:-18767}

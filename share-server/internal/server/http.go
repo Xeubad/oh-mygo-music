@@ -60,6 +60,12 @@ type Server struct {
 	wg         sync.WaitGroup
 	fetchMu    sync.Mutex
 	fetches    map[string]context.CancelFunc
+
+	versionResolver func(context.Context) (string, error)
+	updateMu        sync.Mutex
+	latestChecked   time.Time
+	latestVersion   string
+	latestErr       error
 }
 
 func New(cfg Config, opts Options) (*Server, error) {
@@ -88,6 +94,7 @@ func New(cfg Config, opts Options) (*Server, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
+	versionClient := &http.Client{Timeout: 8 * time.Second}
 	server := &Server{
 		cfg:        cfg,
 		store:      store,
@@ -98,6 +105,9 @@ func New(cfg Config, opts Options) (*Server, error) {
 		baseCtx:    baseCtx,
 		baseCancel: baseCancel,
 		fetches:    make(map[string]context.CancelFunc),
+		versionResolver: func(ctx context.Context) (string, error) {
+			return fetchLatestShareVersion(ctx, versionClient)
+		},
 	}
 	server.routes()
 	return server, nil
@@ -179,6 +189,10 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /{$}", s.handleHome)
 	mux.HandleFunc("HEAD /{$}", s.handleHome)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /update", s.handleUpdatePage)
+	mux.HandleFunc("HEAD /update", s.handleUpdatePage)
+	mux.Handle("GET /api/update/status", s.admin(http.HandlerFunc(s.handleUpdateStatus)))
+	mux.Handle("POST /api/update", s.admin(http.HandlerFunc(s.handleUpdateStart)))
 	mux.Handle("POST /api/shares", s.admin(http.HandlerFunc(s.handleCreate)))
 	mux.Handle("GET /api/shares", s.admin(http.HandlerFunc(s.handleList)))
 	mux.Handle("POST /api/shares/reuse", s.admin(http.HandlerFunc(s.handleReuse)))

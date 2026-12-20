@@ -72,7 +72,11 @@ jobs:
           push: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          tags: ghcr.io/xeubad/oh-mygo-music-share-server:${{ steps.image.outputs.version }}
+          tags: |
+            ghcr.io/xeubad/oh-mygo-music-share-server:${{ steps.image.outputs.version }}
+            ghcr.io/xeubad/oh-mygo-music-share-server:latest
+          build-args: |
+            SHARE_VERSION=${{ steps.image.outputs.version }}
           provenance: mode=min
           # GHCR reads the index description when provenance adds an attestation.
           annotations: |
