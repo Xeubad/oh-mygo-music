@@ -2,6 +2,8 @@
 set -eu
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/oh-mygo-share-server}"
+CONTAINER_NAME="oh-mygo-share-server"
+PROJECT_NAME="$(printf '%s' "$(basename "$INSTALL_DIR")" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
 SHARE_IMAGE="${SHARE_IMAGE-}"
 SHARE_PUBLIC_ORIGIN="${SHARE_PUBLIC_ORIGIN-}"
 SHARE_PORT="${SHARE_PORT-}"
@@ -215,9 +217,8 @@ PY
 
 is_own_container_port() {
   port="$1"
-  proj="$(printf '%s' "$(basename "$INSTALL_DIR")" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
-  [ -n "$proj" ] || return 1
-  docker ps --filter "publish=${port}" --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null | grep -Fx "$proj" >/dev/null 2>&1
+  [ -n "$PROJECT_NAME" ] || return 1
+  docker ps --filter "publish=${port}" --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null | grep -Fx "$PROJECT_NAME" >/dev/null 2>&1
 }
 
 find_free_port() {
@@ -314,6 +315,7 @@ fi
 cat > compose.yaml <<'EOF'
 services:
   share-server:
+    container_name: oh-mygo-share-server
     image: ${SHARE_IMAGE:?请设置 SHARE_IMAGE 为已发布的镜像版本或摘要}
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
@@ -345,6 +347,14 @@ echo "已写入 Compose 文件: $INSTALL_DIR/compose.yaml"
 echo "正在拉取镜像并启动服务..."
 
 docker compose pull
+
+OLD_CONTAINER="${PROJECT_NAME}-share-server-1"
+if [ -n "$PROJECT_NAME" ] && [ "$OLD_CONTAINER" != "$CONTAINER_NAME" ]; then
+  if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fx "$OLD_CONTAINER" >/dev/null 2>&1; then
+    echo "检测到旧容器名 ${OLD_CONTAINER}，正在移除并迁移为 ${CONTAINER_NAME}..."
+    docker rm -f "$OLD_CONTAINER" >/dev/null 2>&1 || true
+  fi
+fi
 
 if ! docker compose up -d; then
   echo "错误: 容器启动失败。请检查端口占用情况或查看日志：" >&2
@@ -383,6 +393,7 @@ fi
 echo ""
 echo "部署完成！"
 echo "  部署目录: $INSTALL_DIR"
+echo "  容器名称: $CONTAINER_NAME"
 echo "  配置文件: $INSTALL_DIR/.env（隐藏文件，查看请用 ls -la）"
 echo "  本机监听: http://127.0.0.1:${CUR_PORT}"
 echo "  服务地址: $CUR_ORIGIN"

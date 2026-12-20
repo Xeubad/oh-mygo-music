@@ -27,6 +27,7 @@ sudo bash scripts/install.sh
   sudo bash scripts/install.sh --port 18080
   ```
 - **重复运行/失败后重试**：保留已有 `SHARE_TOKEN`，自动处理端口冲突并重建容器。
+- **固定容器名**：容器名为 `oh-mygo-share-server`（不再拼接成重复的 `oh-mygo-share-server-share-server-1`）；若从旧容器名升级，脚本会自动移除旧容器并保留 `share-data` 数据卷。
 - `.env` 是隐藏文件，查看端口与令牌：`sudo cat /opt/oh-mygo-share-server/.env`（或 `ls -la /opt/oh-mygo-share-server`）。
 
 常用自定义参数（公网部署示例）：
@@ -88,6 +89,7 @@ EOF
 ```yaml
 services:
   share-server:
+    container_name: oh-mygo-share-server
     image: ${SHARE_IMAGE:?请设置 SHARE_IMAGE 为已发布的镜像版本或摘要}
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
@@ -181,6 +183,8 @@ docker compose up -d
 ```sh
 # 查看日志
 docker compose logs -f share-server
+# 或直接按容器名查看
+docker logs -f oh-mygo-share-server
 
 # 重启服务
 docker compose restart
