@@ -375,6 +375,98 @@ func TestAdminRequiresTokenAndOrigin(t *testing.T) {
 	}
 }
 
+// 反代 HTTPS 域名与默认回环 SHARE_PUBLIC_ORIGIN 不一致时，管理接口不能误报 origin_not_allowed，
+// 且分享链接与首页接入地址应跟随请求的公网来源。
+func TestAdminOriginAllowsReverseProxyHost(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	handler := server.Handler()
+	body := jsonBody(t, testMetadata())
+
+	createReq := httptest.NewRequest("POST", "https://music.example.com/api/shares", bytes.NewReader(body))
+	createReq.Host = "music.example.com"
+	createReq.Header.Set("Authorization", "Bearer "+testToken)
+	createReq.Header.Set("Origin", "https://music.example.com")
+	createReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	createReq.Header.Set("X-Forwarded-Proto", "https")
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("Idempotency-Key", "idem-origin-0001")
+	createRec := httptest.NewRecorder()
+	handler.ServeHTTP(createRec, createReq)
+	created := decode[shareResult](t, createRec, http.StatusCreated)
+
+	published := decode[shareResult](t, uploadAudio(t, handler, created.ID, "audio/mpeg", http.StatusOK), http.StatusOK)
+	if published.Status != statusReady {
+		t.Fatalf("status = %q, want ready", published.Status)
+	}
+
+	listReq := httptest.NewRequest("GET", "https://music.example.com/api/shares", nil)
+	listReq.Host = "music.example.com"
+	listReq.Header.Set("Authorization", "Bearer "+testToken)
+	listReq.Header.Set("Origin", "https://music.example.com")
+	listReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	listReq.Header.Set("X-Forwarded-Proto", "https")
+	listRec := httptest.NewRecorder()
+	handler.ServeHTTP(listRec, listReq)
+	list := decode[struct {
+		Shares []shareListItem `json:"shares"`
+	}](t, listRec, http.StatusOK)
+	if len(list.Shares) != 1 {
+		t.Fatalf("list = %+v, want 1 share", list.Shares)
+	}
+	if want := "https://music.example.com/s/" + created.ID; list.Shares[0].URL != want {
+		t.Errorf("share URL = %q, want %q", list.Shares[0].URL, want)
+	}
+
+	homeReq := httptest.NewRequest("GET", "https://music.example.com/", nil)
+	homeReq.Host = "music.example.com"
+	homeReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	homeReq.Header.Set("X-Forwarded-Proto", "https")
+	homeRec := httptest.NewRecorder()
+	handler.ServeHTTP(homeRec, homeReq)
+	if homeRec.Code != http.StatusOK || !strings.Contains(homeRec.Body.String(), "https://music.example.com") {
+		t.Errorf("home page did not use reverse proxy origin (status %d)", homeRec.Code)
+	}
+
+	badReq := httptest.NewRequest("GET", "https://music.example.com/api/shares", nil)
+	badReq.Host = "music.example.com"
+	badReq.Header.Set("Authorization", "Bearer "+testToken)
+	badReq.Header.Set("Origin", "https://evil.example")
+	badReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	badReq.Header.Set("X-Forwarded-Proto", "https")
+	badRec := httptest.NewRecorder()
+	handler.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusForbidden {
+		t.Errorf("foreign origin = %d, want 403", badRec.Code)
+	}
+
+	server.cfg.PublicOrigin = "https://old.example.com"
+	changedReq := httptest.NewRequest("GET", "https://music.example.com/api/shares", nil)
+	changedReq.Host = "music.example.com"
+	changedReq.Header.Set("Authorization", "Bearer "+testToken)
+	changedReq.Header.Set("Origin", "https://music.example.com")
+	changedReq.Header.Set("X-Forwarded-Host", "music.example.com")
+	changedReq.Header.Set("X-Forwarded-Proto", "https")
+	changedRec := httptest.NewRecorder()
+	handler.ServeHTTP(changedRec, changedReq)
+	changed := decode[struct {
+		Shares []shareListItem `json:"shares"`
+	}](t, changedRec, http.StatusOK)
+	if len(changed.Shares) != 1 || changed.Shares[0].URL != "https://music.example.com/s/"+created.ID {
+		t.Errorf("changed domain public origin = %+v, want reverse proxy host", changed.Shares)
+	}
+
+	server.cfg.AllowedOrigins = []string{"https://www.example.com"}
+	allowedReq := httptest.NewRequest("GET", "https://music.example.com/api/shares", nil)
+	allowedReq.Host = "music.example.com"
+	allowedReq.Header.Set("Authorization", "Bearer "+testToken)
+	allowedReq.Header.Set("Origin", "https://www.example.com")
+	allowedRec := httptest.NewRecorder()
+	handler.ServeHTTP(allowedRec, allowedReq)
+	if allowedRec.Code != http.StatusOK {
+		t.Errorf("explicit allowed origin = %d, want 200", allowedRec.Code)
+	}
+}
+
 func TestCreateRejectsBadRequests(t *testing.T) {
 	server, _, _ := newTestServer(t)
 	handler := server.Handler()

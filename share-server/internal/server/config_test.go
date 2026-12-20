@@ -107,6 +107,29 @@ func TestLoadConfigOriginRules(t *testing.T) {
 	}
 }
 
+func TestLoadConfigAllowedOrigins(t *testing.T) {
+	env := map[string]string{
+		"SHARE_TOKEN":           "token-123",
+		"SHARE_DATA_DIR":        t.TempDir(),
+		"SHARE_PUBLIC_ORIGIN":   "https://share.example.com:443/",
+		"SHARE_ALLOWED_ORIGINS": "https://www.example.com, http://127.0.0.1:9000/",
+	}
+	cfg, err := loadFrom(t, env)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.PublicOrigin != "https://share.example.com" {
+		t.Errorf("PublicOrigin = %q, want default port stripped", cfg.PublicOrigin)
+	}
+	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://www.example.com" || cfg.AllowedOrigins[1] != "http://127.0.0.1:9000" {
+		t.Errorf("AllowedOrigins = %v", cfg.AllowedOrigins)
+	}
+	env["SHARE_ALLOWED_ORIGINS"] = "https://ok.example.com, http://bad.example.com"
+	if _, err := loadFrom(t, env); err == nil {
+		t.Error("expected invalid SHARE_ALLOWED_ORIGINS to be rejected")
+	}
+}
+
 func TestLoadConfigTTL(t *testing.T) {
 	base := map[string]string{"SHARE_TOKEN": "token-123", "SHARE_DATA_DIR": t.TempDir()}
 	env := map[string]string{"SHARE_TTL": "90m"}

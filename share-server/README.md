@@ -5,10 +5,10 @@
 官方预构建镜像（GitHub Container Registry，支持匿名拉取）：
 
 ```text
-ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0
+ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1
 ```
 
-> 服务镜像标签（如 `v0.2.0`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
+> 服务镜像标签（如 `v0.2.1`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
 
 ---
 
@@ -27,6 +27,7 @@ sudo bash scripts/install.sh
   sudo bash scripts/install.sh --port 18080
   ```
 - **重复运行/失败后重试**：保留已有 `SHARE_TOKEN`，自动处理端口冲突并重建容器。
+- **Origin 校验自动兼容**：服务端除了 `SHARE_PUBLIC_ORIGIN` 外，会自动接受同主机反代请求（`X-Forwarded-Host` / `Host`）与回环配置下的请求来源；使用公网 HTTPS 反代时仍建议传 `--origin https://你的域名`，以保证分享链接与二维码使用公网域名。
 - **固定容器名**：容器名为 `oh-mygo-share-server`（不再拼接成重复的 `oh-mygo-share-server-share-server-1`）；若从旧容器名升级，脚本会自动移除旧容器并保留 `share-data` 数据卷。
 - `.env` 是隐藏文件，查看端口与令牌：`sudo cat /opt/oh-mygo-share-server/.env`（或 `ls -la /opt/oh-mygo-share-server`）。
 
@@ -62,7 +63,7 @@ cd /opt/oh-mygo-share-server
 ```sh
 umask 077
 cat > .env <<EOF
-SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0
+SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1
 SHARE_TOKEN=$(openssl rand -hex 32)
 SHARE_PUBLIC_ORIGIN=http://127.0.0.1:8080
 SHARE_PORT=8080
@@ -79,6 +80,7 @@ EOF
 | `SHARE_PUBLIC_ORIGIN` | 对外访问根地址（**不要附加末尾路径**）。公网部署请改为 `https://你的分享域名` | `http://127.0.0.1:8080` |
 | `SHARE_PORT` | 宿主机监听端口（仅绑定 `127.0.0.1`）；一键脚本遇到端口占用会自动切换空闲端口 | `8080` |
 | `SHARE_TTL` | 分享链接默认有效期（Go 时长格式，如 `168h` 为 7 天） | `168h` |
+| `SHARE_ALLOWED_ORIGINS` | 额外允许的管理接口 Origin（逗号分隔，可选）；服务端已自动接受同主机反代来源，多域名场景可补充 | 空 |
 
 > 可选环境变量：`SHARE_RETENTION` 用于控制已失效/已停止分享的保留时长，后台清理任务每 2 分钟自动扫描一次并清理过期媒体与临时文件。
 
@@ -94,6 +96,7 @@ services:
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
       SHARE_PUBLIC_ORIGIN: ${SHARE_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      SHARE_ALLOWED_ORIGINS: ${SHARE_ALLOWED_ORIGINS:-}
       SHARE_TOKEN: ${SHARE_TOKEN:?请先配置 SHARE_TOKEN}
       SHARE_DATA_DIR: /var/lib/share-server
       SHARE_TTL: ${SHARE_TTL:-168h}
@@ -153,10 +156,11 @@ grep '^SHARE_TOKEN=' .env
 
 ## 部署到公网（HTTPS 反向代理）
 
-1. 将 `.env` 中的 `SHARE_PUBLIC_ORIGIN` 改为公网源地址（例如 `https://music.example.com`，不要带路径或尾斜杠），然后重启容器：
+1. 将 `.env` 中的 `SHARE_PUBLIC_ORIGIN` 改为公网源地址（例如 `https://music.example.com`，不要带路径或尾斜杠），然后重建容器（`restart` 不会重载环境变量）：
    ```sh
-   docker compose up -d
+   docker compose up -d --force-recreate
    ```
+   > 服务端已自动兼容同主机反代请求与默认回环配置下的请求来源；但显式设置 `SHARE_PUBLIC_ORIGIN` 可确保分享链接、二维码与首页接入地址始终使用公网域名。多域名可在 `.env` 中追加 `SHARE_ALLOWED_ORIGINS=https://www.example.com,https://example.com`。
 2. 将域名解析到服务器，在宿主机使用 Caddy / Nginx 等配置 HTTPS 反向代理，转发到 `127.0.0.1:8080`（若修改了 `SHARE_PORT`，请同步修改目标端口）：
    - 转发 `/api`、`/s`、首页 `/` 及 `/_stage` 等同域静态资源。
    - 放行最大 `200 MiB` 的音频上传请求体，以及带 `Range` 头的试听请求。
@@ -170,7 +174,7 @@ grep '^SHARE_TOKEN=' .env
 
 ### 升级版本
 
-保持目录名（Compose 项目名）和 `share-data` 数据卷不变，备份数据后修改 `.env` 中的 `SHARE_IMAGE` 为新版本标签（如 `v0.2.1`），然后执行：
+保持目录名（Compose 项目名）和 `share-data` 数据卷不变，备份数据后修改 `.env` 中的 `SHARE_IMAGE` 为新版本标签（如 `vX.Y.Z`），然后执行：
 
 ```sh
 cd /opt/oh-mygo-share-server

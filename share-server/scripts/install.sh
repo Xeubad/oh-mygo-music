@@ -18,7 +18,7 @@ if [ -n "$SHARE_PUBLIC_ORIGIN" ]; then ORIGIN_SET=1; fi
 if [ -n "$SHARE_PORT" ]; then PORT_SET=1; fi
 if [ -n "$SHARE_TTL" ]; then TTL_SET=1; fi
 
-if [ -z "$SHARE_IMAGE" ]; then SHARE_IMAGE="ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0"; fi
+if [ -z "$SHARE_IMAGE" ]; then SHARE_IMAGE="ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1"; fi
 if [ -z "$SHARE_PORT" ]; then SHARE_PORT="8080"; fi
 if [ -z "$SHARE_TTL" ]; then SHARE_TTL="168h"; fi
 
@@ -28,13 +28,13 @@ usage() {
 
 选项:
   --dir <路径>       部署目录（默认: /opt/oh-mygo-share-server）
-  --image <镜像>     容器镜像（默认: ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.0）
+  --image <镜像>     容器镜像（默认: ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.1）
   --origin <地址>    对外访问源地址，不带路径（默认: http://127.0.0.1:8080）
   --port <端口>      宿主机监听端口，仅绑定 127.0.0.1（默认: 8080；被占用时自动选择空闲端口）
   --ttl <时长>       分享有效期（默认: 168h）
   -h, --help         显示帮助
 
-环境变量同样支持: INSTALL_DIR, SHARE_IMAGE, SHARE_PUBLIC_ORIGIN, SHARE_PORT, SHARE_TTL, SHARE_TOKEN
+环境变量同样支持: INSTALL_DIR, SHARE_IMAGE, SHARE_PUBLIC_ORIGIN, SHARE_PORT, SHARE_TTL, SHARE_TOKEN, SHARE_ALLOWED_ORIGINS
 EOF
 }
 
@@ -294,6 +294,12 @@ validate_port "$CUR_PORT"
 CUR_ORIGIN="$(env_get SHARE_PUBLIC_ORIGIN)"
 CUR_ORIGIN="${CUR_ORIGIN:-http://127.0.0.1:${CUR_PORT}}"
 
+case "$CUR_ORIGIN" in
+  http://127.0.0.1:*|http://localhost:*)
+    echo "提示: 当前 SHARE_PUBLIC_ORIGIN=${CUR_ORIGIN} 为本机地址；如通过公网 HTTPS 域名反代访问，请使用 --origin https://你的域名 更新配置。" >&2
+    ;;
+esac
+
 if port_in_use "$CUR_PORT"; then
   if is_own_container_port "$CUR_PORT"; then
     echo "端口 ${CUR_PORT} 正由当前分享服务器容器占用，将在更新时复用该端口。"
@@ -320,6 +326,7 @@ services:
     environment:
       SHARE_LISTEN: 0.0.0.0:8080
       SHARE_PUBLIC_ORIGIN: ${SHARE_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      SHARE_ALLOWED_ORIGINS: ${SHARE_ALLOWED_ORIGINS:-}
       SHARE_TOKEN: ${SHARE_TOKEN:?请先配置 SHARE_TOKEN}
       SHARE_DATA_DIR: /var/lib/share-server
       SHARE_TTL: ${SHARE_TTL:-168h}
