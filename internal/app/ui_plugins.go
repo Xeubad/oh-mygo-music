@@ -785,7 +785,7 @@ func pluginIcon(lib *library) string {
 	if plug == nil {
 		return ""
 	}
-	if icon := plug.Icon(); icon != "" || sourceMarks[lib.id] != nil {
+	if icon := plug.Icon(); icon != "" || sourceMarkFor(lib) != nil {
 		return icon
 	}
 	if o := plug.Origin(); o != nil {
@@ -802,7 +802,7 @@ func (a *app) pluginTile(lib *library) {
 
 func (a *app) pluginBadge(lib *library, icon string, size float32) {
 	fallback := func() {
-		if mark := sourceMarks[lib.id]; mark != nil {
+		if mark := sourceMarkFor(lib); mark != nil {
 			ui.Image(mark).Style(style.Width(size), style.Height(size), style.Radius(size/4), style.NoShrink(true))
 			return
 		}
