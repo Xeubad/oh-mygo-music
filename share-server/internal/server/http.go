@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -198,6 +199,8 @@ func (s *Server) routes() {
 	mux.Handle("POST /api/shares/reuse", s.admin(http.HandlerFunc(s.handleReuse)))
 	mux.Handle("POST /api/shares/cleanup", s.admin(http.HandlerFunc(s.handleCleanup)))
 	mux.Handle("GET /api/shares/{id}", s.admin(http.HandlerFunc(s.handleGet)))
+	mux.Handle("GET /api/shares/{id}/edit", s.admin(http.HandlerFunc(s.handleEdit)))
+	mux.Handle("PUT /api/shares/{id}/edit", s.admin(http.HandlerFunc(s.handleEdit)))
 	mux.Handle("DELETE /api/shares/{id}", s.admin(http.HandlerFunc(s.handleDelete)))
 	mux.Handle("POST /api/shares/{id}/revoke", s.admin(http.HandlerFunc(s.handleRevoke)))
 	mux.Handle("POST /api/shares/{id}/delete", s.admin(http.HandlerFunc(s.handlePurge)))
@@ -435,6 +438,80 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.shareResult(r, share))
+}
+
+type editResult struct {
+	ID       string   `json:"id"`
+	URL      string   `json:"url"`
+	Revision string   `json:"revision"`
+	Metadata Metadata `json:"metadata"`
+	HasCover bool     `json:"hasCover"`
+}
+
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	share, found := s.store.Get(id)
+	if !found {
+		s.writeStoreError(w, ErrNotFound)
+		return
+	}
+	if err := share.editable(); err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	if r.Method == http.MethodPut {
+		// Bound concurrent JSON buffers and full PNG decodes just like transcodes.
+		select {
+		case s.uploads <- struct{}{}:
+			defer func() { <-s.uploads }()
+		case <-r.Context().Done():
+			return
+		}
+		var body struct {
+			Revision string          `json:"revision"`
+			Metadata json.RawMessage `json:"metadata"`
+			Cover    *string         `json:"cover"`
+		}
+		limit := maxMetadataBytes + base64.StdEncoding.EncodedLen(maxCoverBytes) + 1024
+		if !decodeJSON(w, r, int64(limit), &body) {
+			return
+		}
+		if len(body.Metadata) > maxMetadataBytes || (body.Cover != nil && len(*body.Cover) > base64.StdEncoding.EncodedLen(maxCoverBytes)) {
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
+			return
+		}
+		if body.Revision == "" {
+			writeError(w, http.StatusBadRequest, "missing_revision")
+			return
+		}
+		var metadata Metadata
+		if err := json.Unmarshal(body.Metadata, &metadata); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_metadata")
+			return
+		}
+		var cover []byte
+		var err error
+		if body.Cover != nil {
+			cover, err = base64.StdEncoding.DecodeString(*body.Cover)
+			if len(cover) > maxCoverBytes {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
+				return
+			}
+			if err != nil || !validEditCover(cover) {
+				writeError(w, http.StatusUnprocessableEntity, "invalid_cover")
+				return
+			}
+		}
+		share, err = s.store.Edit(id, body.Revision, metadata, cover)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, editResult{
+		ID: share.ID, URL: s.publicURLFor(r, share.ID), Revision: share.RequestKey,
+		Metadata: sanitizeMetadata(share.Metadata), HasCover: share.HasCover,
+	})
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -700,13 +777,7 @@ func (s *Server) handlePublicAudio(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicCover(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	share, ok := s.store.Published(id)
-	if !ok || !share.HasCover {
-		writeError(w, http.StatusNotFound, "not_found")
-		return
-	}
-	file, err := os.Open(s.store.CoverPath(id))
+	file, err := s.store.openPublishedCover(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found")
 		return
@@ -716,11 +787,8 @@ func (s *Server) handlePublicCover(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	var modtime time.Time
-	if share.ReadyAt != nil {
-		modtime = *share.ReadyAt
-	}
-	http.ServeContent(w, r, "cover.png", modtime, file)
+	// Covers can change after publication, including twice in the same second.
+	http.ServeContent(w, r, "cover.png", time.Time{}, file)
 }
 
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -842,33 +910,35 @@ func setPageHeaders(w http.ResponseWriter, nonce string) {
 		nonce, nonce))
 }
 
-func (s *Server) decodeMetadata(w http.ResponseWriter, r *http.Request) (Metadata, bool) {
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
-		return Metadata{}, false
+		return false
 	}
-	if r.ContentLength > maxMetadataBytes {
+	if r.ContentLength > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
-		return Metadata{}, false
+		return false
 	}
-	body := http.MaxBytesReader(w, r.Body, maxMetadataBytes)
-	decoder := json.NewDecoder(body)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	err = decoder.Decode(dst)
+	if err == nil {
+		err = decoder.Decode(&struct{}{})
+		if err == io.EOF {
+			return true
+		}
+	}
+	if isBodyTooLarge(err) {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
+	} else {
+		writeError(w, http.StatusBadRequest, "invalid_json")
+	}
+	return false
+}
+
+func (s *Server) decodeMetadata(w http.ResponseWriter, r *http.Request) (Metadata, bool) {
 	var metadata Metadata
-	if err := decoder.Decode(&metadata); err != nil {
-		if isBodyTooLarge(err) {
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
-		} else {
-			writeError(w, http.StatusBadRequest, "invalid_json")
-		}
-		return Metadata{}, false
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		if isBodyTooLarge(err) {
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
-		} else {
-			writeError(w, http.StatusBadRequest, "invalid_json")
-		}
+	if !decodeJSON(w, r, maxMetadataBytes, &metadata) {
 		return Metadata{}, false
 	}
 	if err := metadata.Validate(); err != nil {
@@ -911,6 +981,12 @@ func (s *Server) writeBodyError(w http.ResponseWriter, err error) {
 
 func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrInvalidMetadata):
+		writeError(w, http.StatusBadRequest, "invalid_metadata")
+	case errors.Is(err, ErrRevisionConflict):
+		writeError(w, http.StatusConflict, "revision_conflict")
+	case errors.Is(err, ErrNotReady):
+		writeError(w, http.StatusConflict, "not_ready")
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, ErrShareGone):
@@ -937,6 +1013,7 @@ func (s *Server) shareResult(r *http.Request, share Share) shareResult {
 	result := shareResult{ID: share.ID, Status: share.Status, Error: share.Error}
 	if share.Status == statusReady {
 		result.URL = s.publicURLFor(r, share.ID)
+		result.Revision = share.RequestKey
 		result.Expires = formatTime(share.ExpiresAt)
 	}
 	return result
@@ -1010,7 +1087,21 @@ func validCoverImage(path string) bool {
 		return false
 	}
 	defer file.Close()
-	config, err := png.DecodeConfig(file)
+	return validCoverDimensions(file)
+}
+
+func validEditCover(data []byte) bool {
+	if !validCoverDimensions(bytes.NewReader(data)) {
+		return false
+	}
+	// A valid header alone does not guarantee a complete, decodable PNG.
+	r := bytes.NewReader(data)
+	_, err := png.Decode(r)
+	return err == nil && r.Len() == 0
+}
+
+func validCoverDimensions(r io.Reader) bool {
+	config, err := png.DecodeConfig(r)
 	if err != nil {
 		return false
 	}
@@ -1053,11 +1144,12 @@ func newNonce() (string, error) {
 
 // Response shapes mirror the desktop client.
 type shareResult struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	URL     string `json:"url,omitempty"`
-	Expires string `json:"expiresAt,omitempty"`
-	Error   string `json:"error,omitempty"`
+	ID       string `json:"id"`
+	Revision string `json:"revision,omitempty"`
+	Status   string `json:"status"`
+	URL      string `json:"url,omitempty"`
+	Expires  string `json:"expiresAt,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 type shareListItem struct {

@@ -36,6 +36,8 @@ var (
 	ErrInvalidMetadata     = errors.New("invalid metadata")
 	ErrIdempotencyConflict = errors.New("idempotency key reused with different content")
 	ErrTooManyShares       = errors.New("too many shares")
+	ErrRevisionConflict    = errors.New("share revision has changed")
+	ErrNotReady            = errors.New("share is not ready")
 	ErrNotFound            = errors.New("share not found")
 	ErrShareGone           = errors.New("share is no longer available")
 	ErrUploadInProgress    = errors.New("share upload is already in progress")
@@ -77,6 +79,13 @@ type Metadata struct {
 	StageBg         string          `json:"stageBg,omitempty"`
 	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
 	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
+
+	StageWaveStyle           string  `json:"stageWaveStyle,omitempty"`
+	StageDisableNoLyricsWave bool    `json:"stageDisableNoLyricsWave,omitempty"`
+	StageFontScale           float64 `json:"stageFontScale,omitempty"`
+	StageIntensity           string  `json:"stageIntensity,omitempty"`
+	StageLanguage            string  `json:"stageLanguage,omitempty"`
+	StageBeatMode            string  `json:"stageBeatMode,omitempty"`
 }
 
 type LyricLine struct {
@@ -152,6 +161,29 @@ func (m Metadata) Validate() error {
 	}
 	if utf8.RuneCountInString(m.StageStyle) > maxStageStyleRunes {
 		return metadataError("stageStyle is too long")
+	}
+	switch m.StageWaveStyle {
+	case "", "aurora", "halo", "prism":
+	default:
+		return metadataError("stageWaveStyle is unsupported")
+	}
+	if m.StageFontScale != 0 && (m.StageFontScale < 0.5 || m.StageFontScale > 2) {
+		return metadataError("stageFontScale is out of range")
+	}
+	switch m.StageIntensity {
+	case "", "gentle", "standard", "lively":
+	default:
+		return metadataError("stageIntensity is unsupported")
+	}
+	switch m.StageLanguage {
+	case "", "original", "translation":
+	default:
+		return metadataError("stageLanguage is unsupported")
+	}
+	switch m.StageBeatMode {
+	case "", "on", "cached":
+	default:
+		return metadataError("stageBeatMode is unsupported")
 	}
 	switch m.StageAppearance {
 	case "", "dark", "light":
@@ -253,21 +285,21 @@ func requestKey(m Metadata) string {
 		Likes  int    `json:"likes"`
 	}
 	type canonical struct {
-		Title               string    `json:"title"`
-		Artists             string    `json:"artists"`
-		SourceID            string    `json:"sourceId"`
-		AccountID           string    `json:"accountId"`
-		TrackID             string    `json:"trackId"`
-		PlaybackID          string    `json:"playbackId"`
-		Quality             string    `json:"quality"`
-		Template            string    `json:"template"`
-		CardSquare          bool      `json:"cardSquare"`
-		DefaultView         string    `json:"defaultView"`
-		Mode                string    `json:"mode"`
-		DurationMs          int64     `json:"durationMs"`
-		Lyrics              []line    `json:"lyrics"`
-		SelectedLineIndexes []int     `json:"selectedLineIndexes"`
-		HotComments         []comment `json:"hotComments,omitempty"`
+		Title               string          `json:"title"`
+		Artists             string          `json:"artists"`
+		SourceID            string          `json:"sourceId"`
+		AccountID           string          `json:"accountId"`
+		TrackID             string          `json:"trackId"`
+		PlaybackID          string          `json:"playbackId"`
+		Quality             string          `json:"quality"`
+		Template            string          `json:"template"`
+		CardSquare          bool            `json:"cardSquare"`
+		DefaultView         string          `json:"defaultView"`
+		Mode                string          `json:"mode"`
+		DurationMs          int64           `json:"durationMs"`
+		Lyrics              []line          `json:"lyrics"`
+		SelectedLineIndexes []int           `json:"selectedLineIndexes"`
+		HotComments         []comment       `json:"hotComments,omitempty"`
 		ClipStartMs         int64           `json:"clipStartMs"`
 		ClipEndMs           int64           `json:"clipEndMs"`
 		SourceURL           string          `json:"sourceUrl"`
@@ -278,6 +310,13 @@ func requestKey(m Metadata) string {
 		StageBg             string          `json:"stageBg,omitempty"`
 		StageTuning         json.RawMessage `json:"stageTuning,omitempty"`
 		StageBgTuning       json.RawMessage `json:"stageBgTuning,omitempty"`
+
+		StageWaveStyle           string  `json:"stageWaveStyle,omitempty"`
+		StageDisableNoLyricsWave bool    `json:"stageDisableNoLyricsWave,omitempty"`
+		StageFontScale           float64 `json:"stageFontScale,omitempty"`
+		StageIntensity           string  `json:"stageIntensity,omitempty"`
+		StageLanguage            string  `json:"stageLanguage,omitempty"`
+		StageBeatMode            string  `json:"stageBeatMode,omitempty"`
 	}
 
 	sanitized := sanitizeMetadata(m)
@@ -290,6 +329,9 @@ func requestKey(m Metadata) string {
 		StageStyle: sanitized.StageStyle, StageAppearance: sanitized.StageAppearance,
 		StageTheme: sanitized.StageTheme, StageBg: sanitized.StageBg,
 		StageTuning: sanitized.StageTuning, StageBgTuning: sanitized.StageBgTuning,
+		StageWaveStyle: sanitized.StageWaveStyle, StageDisableNoLyricsWave: sanitized.StageDisableNoLyricsWave,
+		StageFontScale: sanitized.StageFontScale, StageIntensity: sanitized.StageIntensity,
+		StageLanguage: sanitized.StageLanguage, StageBeatMode: sanitized.StageBeatMode,
 	}
 	if snapshot.Mode != "clip" {
 		snapshot.ClipStartMs, snapshot.ClipEndMs = 0, 0
@@ -339,6 +381,13 @@ type PublicShare struct {
 	StageBg         string          `json:"stageBg,omitempty"`
 	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
 	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
+
+	StageWaveStyle           string  `json:"stageWaveStyle,omitempty"`
+	StageDisableNoLyricsWave bool    `json:"stageDisableNoLyricsWave,omitempty"`
+	StageFontScale           float64 `json:"stageFontScale,omitempty"`
+	StageIntensity           string  `json:"stageIntensity,omitempty"`
+	StageLanguage            string  `json:"stageLanguage,omitempty"`
+	StageBeatMode            string  `json:"stageBeatMode,omitempty"`
 }
 
 type PublicLyric struct {
@@ -380,6 +429,9 @@ func publicShareFor(share Share) PublicShare {
 		StageBg:         sanitizeStageBg(m.StageBg),
 		StageTuning:     compactJSONObject(m.StageTuning),
 		StageBgTuning:   compactJSONObject(m.StageBgTuning),
+		StageWaveStyle:  m.StageWaveStyle, StageDisableNoLyricsWave: m.StageDisableNoLyricsWave,
+		StageFontScale: m.StageFontScale, StageIntensity: m.StageIntensity,
+		StageLanguage: m.StageLanguage, StageBeatMode: m.StageBeatMode,
 	}
 }
 
