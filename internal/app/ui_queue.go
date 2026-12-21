@@ -9,7 +9,7 @@ import (
 )
 
 type queueViewState struct {
-	list      *ui.ListElement[int, uint64]
+	scroll    *ui.ScrollState
 	current   uint64
 	following bool
 }
@@ -164,7 +164,13 @@ func (a *app) queueDrawerContents(state *queueViewState, ink s.Color, wall bool)
 			pillButton(iconWall, T("Cover Wall"), ink.Alpha(0.08), ink).Key("open-cover-wall").Label(label).OnClick(a.openQueueWall)
 		}
 	})
-	a.queueRows(state, ink)
+	// MyGo 的虚拟列表自己用 OnScroll 移动行；在外层监听，避免替换列表的处理器。
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY != 0 {
+			state.following = false
+		}
+		return false
+	}).Children(func() { a.queueRows(state, ink) })
 }
 
 func (a *app) queuePlaybackStatus() string {
@@ -295,37 +301,19 @@ func (a *app) queueRows(state *queueViewState, ink s.Color) {
 	})
 	list.Key("queue").
 		Style(s.Grow(1), s.MinHeight(0), s.Padding(4, 0, 12, 0), s.Gap(2))
-	if state.current == 0 {
+	// 手动浏览时跨重建保留首行和行内偏移；重新定位或跟随切歌时丢弃旧锚点。
+	if state.current == 0 || state.following && current != state.current {
 		state.following = true
+		state.scroll = ui.NewScrollState()
+	}
+	// 一次切歌可能在排版前重建多次，最终挂载的列表也要收到定位请求。
+	if state.following {
 		list.ScrollTo(max(at, 0), s.Start)
-	} else {
-		first, last := 0, -1
-		if state.list != nil {
-			first, last = state.list.Visible()
-		}
-		previous := at
-		if current != state.current {
-			previous = -1
-			for row, index := range order {
-				if pl.QueueEntryID(index) == state.current {
-					previous = row
-					break
-				}
-			}
-		}
-		if previous >= 0 && (previous < first || previous >= last) {
-			// 用户已离开当前项时停止跟随，不能因自然切歌抢回浏览位置。
-			state.following = false
-		}
-		if current != state.current && state.following && at >= 0 {
-			list.Reveal(at, 0, 1)
-		}
 	}
 	state.current = current
-	// 用户滚动或按下列表后停止跟随。
-	list.OnScroll(func(ui.ScrollEvent) bool {
-		state.following = false
-		return false
-	}).OnPointer(func(ui.PointerEvent) { state.following = false })
-	state.list = list
+	list.TrackScroll(state.scroll).ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown {
+			state.following = false
+		}
+	})
 }

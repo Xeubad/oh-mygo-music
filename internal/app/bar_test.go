@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -78,5 +80,19 @@ func TestPlayButtonStaysLightWhenHoveredOnNowPlaying(t *testing.T) {
 	cr, cg, cb, _ := tt.Image().At(int(r.X+r.W/2), int(r.Y+5)).RGBA()
 	if cr>>8 < 200 || cg>>8 < 200 || cb>>8 < 200 {
 		t.Errorf("the play button went dark under the pointer: #%02x%02x%02x", cr>>8, cg>>8, cb>>8)
+	}
+}
+
+// The blank part of the bar must not activate a track underneath it.
+func TestPlayerBarBlankBlocksClick(t *testing.T) {
+	a := newTestApp()
+	clicks := 0
+	tt := ui.NewTester(func() {
+		ui.Button("Underlying track").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight)).OnClick(func() { clicks++ })
+		a.playerBar()
+	}, 1200, 800)
+	tt.ClickAt(ui.Point{X: 4, Y: 780})
+	if clicks != 0 {
+		t.Fatal("player bar clicked the track beneath it")
 	}
 }

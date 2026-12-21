@@ -489,6 +489,8 @@ func (a *app) playerBar() {
 		fill = white
 	}
 	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, pad), style.Gap(gap), style.Align(style.Center), style.Background(fill))
+	// The bar covers the list, including the gaps between its controls.
+	bar.OnPointer(func(ui.PointerEvent) {})
 	if open && pane == paneStage {
 		stageControlFade(bar)
 	}
