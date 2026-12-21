@@ -204,42 +204,40 @@ func (a *app) tryingStage(song stageSong) bool {
 
 func (a *app) stageLookFor(tr *music.Track) stageLook {
 	song := a.stageSong(tr)
-	if a.tryingStage(song) {
-		return a.stageTrial.look
-	}
 	return a.storedStageLook(song, a.songStagePalette(song))
 }
 
-func (a *app) storedStageLook(song stageSong, entry songStagePalette) stageLook {
-	look := stageLook{Style: a.stageStyleSetting(), Background: a.stageBackgroundSetting(), Intensity: a.settings.StageIntensity, Language: a.settings.StageLanguage, FontScale: 1, Tunings: entry.Tunings}
-	if a.settings.StageRandom && !entry.Locked {
+func (a *app) storedStageLook(song stageSong, _ songStagePalette) stageLook {
+	look := stageLook{
+		Style:      a.stageStyleSetting(),
+		Background: a.stageBackgroundSetting(),
+		Intensity:  a.settings.StageIntensity,
+		Language:   a.settings.StageLanguage,
+		FontScale:  a.stageFontScaleSetting(),
+		Tunings:    a.settings.StageTunings,
+	}
+	if a.settings.StageRandom {
 		pick := a.assignedStageLook(song)
-		if pick.Background != "" {
-			return pick
+		if pick.Style != "" {
+			look.Style = pick.Style
 		}
-		look.Style, look.Background = pick.Style, randomStageBackground(song)
-		return look
-	}
-	// 旧版只有锁而没有样式或背景的歌曲继续用全局默认。
-	random := a.settings.StageRandom && (entry.Style != "" || entry.Background != "")
-	if entry.Locked && entry.Style != "" && stageStylePick(entry.Style) {
-		look.Style = entry.Style
-	} else if random {
-		look.Style = randomStageStyle(song)
-	}
-	if entry.Locked && stageBackgroundPick(entry.Background) {
-		look.Background = entry.Background
-	} else if random {
-		look.Background = randomStageBackground(song)
-	}
-	if entry.Intensity != "" {
-		look.Intensity = entry.Intensity
-	}
-	if entry.Language != nil {
-		look.Language = *entry.Language
-	}
-	if entry.FontScale > 0 {
-		look.FontScale = entry.FontScale
+		if pick.Background != "" {
+			look.Background = pick.Background
+		} else {
+			look.Background = randomStageBackground(song)
+		}
+		if pick.Intensity != "" {
+			look.Intensity = pick.Intensity
+		}
+		if pick.Language != "" {
+			look.Language = pick.Language
+		}
+		if pick.FontScale > 0 {
+			look.FontScale = pick.FontScale
+		}
+		if len(pick.Tunings) > 0 {
+			look.Tunings = pick.Tunings
+		}
 	}
 	return look
 }
@@ -257,7 +255,6 @@ func (a *app) beginStageTrial(tr *music.Track) {
 		song := a.stageSong(tr)
 		entry := a.songStagePalette(song)
 		look := a.storedStageLook(song, entry)
-		// 调整时只替换对应的 JSON，其他样式及旧版全局参数保持原样。
 		look.Tunings = maps.Clone(look.Tunings)
 		a.stageTrial = &stageTrialState{song: song, title: tr.Name, original: look.Style, look: look, palette: entry}
 	}
@@ -265,43 +262,42 @@ func (a *app) beginStageTrial(tr *music.Track) {
 	bump(a.stageTrialRev)
 }
 
-func (a *app) changeStageTrial() {
-	a.stageTrial.changed, a.stageTrial.reset = true, false
-	bump(a.stageTrialRev)
-}
-
-func (a *app) saveStageTrial(trial *stageTrialState) {
-	trial.applied = true
-	if trial.address != nil {
-		a.settings.StageBackgroundURL = *trial.address
+func (a *app) applyGlobalStageLook(look stageLook) {
+	a.settings.StageStyle = stageStyleChoice(look.Style).id
+	a.settings.StageBackground = look.Background
+	a.settings.StageIntensity = look.Intensity
+	a.settings.StageLanguage = look.Language
+	if look.FontScale > 0 {
+		a.settings.StageFontScale = look.FontScale
 	}
-	look, entry := trial.look, trial.palette
-	if !trial.reset {
-		entry.Style, entry.Background, entry.Locked = look.Style, look.Background, true
-		entry.Intensity, entry.Language, entry.FontScale = look.Intensity, &look.Language, look.FontScale
-		entry.Tunings = look.Tunings
-		if entry.Version == 0 {
-			entry.Version = 3
+	if look.Tunings != nil {
+		if a.settings.StageTunings == nil {
+			a.settings.StageTunings = make(map[string]json.RawMessage)
 		}
+		maps.Copy(a.settings.StageTunings, look.Tunings)
 	}
-	if err := a.storeStagePalette(trial.song, entry); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
+	a.settings.StageRandom = false
 }
 
-func (a *app) applyStageTrial() {
-	if tr := a.pl.Current(); tr == nil || !a.tryingStage(a.stageSong(tr)) {
+func (a *app) changeStageTrial() {
+	if a.stageTrial == nil {
 		return
 	}
-	trial := a.stageTrial
-	a.stagePanelOpen.Set(false)
-	a.beginStageTrial(nil)
-	a.saveStageTrial(trial)
+	if a.stageTrial.address != nil {
+		a.settings.StageBackgroundURL = *a.stageTrial.address
+	}
+	a.applyGlobalStageLook(a.stageTrial.look)
+	a.stageTrial.changed, a.stageTrial.reset, a.stageTrial.applied = true, false, true
+	a.saveStageDisplay()
+	bump(a.stageTrialRev)
 }
 
 // 保存整套搭配时只复制当前样式和背景的有效参数，不带走别的样式。
 func (a *app) stageLookSnapshot() stageLook {
-	look := a.stageTrial.look
+	look := a.stageLookFor(a.pl.Current())
+	if a.stageTrial != nil {
+		look = a.stageTrial.look
+	}
 	look.Name = T(stageStyleChoice(look.Style).label) + " · " + stageBackgroundLabel(look.Background)
 	params := make(map[string]json.RawMessage)
 	for _, target := range []string{look.Style, "bg:" + look.Background} {

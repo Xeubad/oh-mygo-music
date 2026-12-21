@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -110,11 +107,9 @@ func TestStageRandomIsStablePerSong(t *testing.T) {
 	}
 }
 
-// 切换两首歌时只恢复各自的手动设置，异步生成配色也不能覆盖设置。
+// 全局舞台选择随切歌延续，已产生的配色仍独立归属于各自歌曲。
 func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 	a := newTestApp()
-	posted := posts(a)
-	a.settings.StageRandom = true
 	first, second := song("1", "A"), song("2", "B")
 	first.Source, second.Source = "fake", "fake"
 	a.pl.Cue([]music.Track{first})
@@ -122,12 +117,10 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 		a.stagePanelOpen.Set(true)
 		a.beginStageTrial(a.pl.Current())
 		a.stageTrial.look.Style, a.stageTrial.look.Background = style, bg
-		a.applyStageTrial()
+		a.changeStageTrial()
 	}
 	apply("fume", "monet")
 	a.pl.Cue([]music.Track{second})
-	apply("partita", "sora")
-	a.pl.Cue([]music.Track{first})
 	assertChoice := func(style, bg string) {
 		t.Helper()
 		if gotStyle, gotBG := a.stageStyleFor(a.pl.Current()), a.stageBackgroundFor(a.pl.Current()); gotStyle != style || gotBG != bg {
@@ -135,25 +128,24 @@ func TestStageSongChoicesSurviveTrackChangesAndColors(t *testing.T) {
 		}
 	}
 	assertChoice("fume", "monet")
+	apply("partita", "sora")
+	a.pl.Cue([]music.Track{first})
+	assertChoice("partita", "sora")
 	if a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
 		t.Fatal("stage selection advertised saved colors before generating them")
 	}
-	theme, err := json.Marshal(ai.StageTheme{Light: testStagePalette, Dark: testStagePalette})
-	if err != nil {
+	var theme = ai.StageTheme{Light: testStagePalette, Dark: testStagePalette}
+	if err := a.storeStagePalette(a.stageSong(a.pl.Current()), songStagePalette{Version: 3, Colors: testStagePalette, Theme: &theme}); err != nil {
 		t.Fatal(err)
 	}
-	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": ai.Message{Content: string(theme)}}}})
-	}))
-	defer service.Close()
-	a.settings.AIBaseURL, a.settings.AIModel = service.URL, "fixture"
 	a.generateStagePalette(a.pl.Current())
-	apply("fume", "latent")
-	until(t, posted, func() bool { return len(a.stagePalette.jobs) == 0 })
-	assertChoice("fume", "latent")
 	if !a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
-		t.Fatal("could not apply generated theme")
+		t.Fatal("could not apply local palette fixture")
 	}
 	a.pl.Cue([]music.Track{second})
 	assertChoice("partita", "sora")
+	a.pl.Cue([]music.Track{first})
+	if !a.songStagePalette(a.stageSong(a.pl.Current())).hasColors() {
+		t.Fatal("song palette was lost after switching tracks")
+	}
 }

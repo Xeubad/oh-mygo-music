@@ -35,11 +35,22 @@ func (a *app) view() {
 
 func (a *app) mainView() {
 	c := ui.Current()
-	ui.Watch(func() bool {
-		return a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.ps.track.Get() != nil && a.ps.track.Get().ShowID == "" && !c.WindowHidden().Get()
-	}, func(visible, _ bool) {
-		if !visible && a.stageWeb.open {
+	type stageVis struct{ visible, hidden bool }
+	ui.Watch(func() stageVis {
+		a.ps.lyricsRev.Get()
+		a.settingsRev.Get()
+		tr := a.ps.track.Get()
+		hidden := c.WindowHidden().Get() || tr == nil || tr.ShowID != ""
+		wave := !hidden && a.stageWaveFallbackActive(tr)
+		return stageVis{a.nowPlaying.Get() && a.npPane.Get() == paneStage && !hidden && !wave, hidden}
+	}, func(st, _ stageVis) {
+		switch {
+		case st.visible:
+			a.resumeWebStage()
+		case st.hidden && a.stageWeb.open:
 			a.leaveWebStage()
+		case a.stageWeb.open:
+			a.suspendWebStage()
 		}
 	})
 	a.pal = paletteFor(c.Theme())
@@ -618,8 +629,17 @@ func (a *app) pageTop() {
 		height, _ := a.insets()
 		return height
 	}
+	left := func() float32 {
+		a.pageRev.Get()
+		if a.route.page == pageVideoEditor || a.route.page == pageVideoPublish {
+			if inset := c.TitleBar().Get().Left; inset > 0 {
+				return max(18, inset+12)
+			}
+		}
+		return 18
+	}
 	right := func() float32 { return max(20, c.TitleBar().Get().Right+8) }
-	ui.Row().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top), s.Padding(0, 0, 0, 18), s.PaddingEnd(right), s.Gap(4), s.Align(s.Center), s.Background(p.bg)).DragWindow().Children(func() {
+	ui.Row().Key("top-edge").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top), s.PaddingLeft(left), s.PaddingEnd(right), s.Gap(4), s.Align(s.Center), s.Background(p.bg)).DragWindow().Children(func() {
 		ui.DynamicOn(a.pageRev.Get, func(int) {
 			for _, action := range []struct {
 				icon     *ui.SVG

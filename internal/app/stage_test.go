@@ -60,17 +60,10 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.stageLookFor(a.pl.Current()).Intensity != "lively" {
-		t.Fatal("trial intensity was not visible")
+		t.Fatal("global intensity was not applied")
 	}
-	if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
-		t.Fatal("trial persisted before applying")
-	}
-	if err := tester.Click("Apply to this song"); err != nil {
-		t.Fatal(err)
-	}
-	entry := a.songStagePalette(a.stageSong(a.pl.Current()))
-	if entry.Style != "fume" || entry.Intensity != "lively" || !entry.Locked || !a.settings.StageSparks {
-		t.Fatalf("lost choices: %+v", entry)
+	if a.settings.StageStyle != "fume" || a.settings.StageIntensity != "lively" || !a.settings.StageSparks {
+		t.Fatalf("lost choices: style=%q intensity=%q sparks=%v", a.settings.StageStyle, a.settings.StageIntensity, a.settings.StageSparks)
 	}
 	data, err := os.ReadFile(a.settings.path)
 	if err != nil {
@@ -80,7 +73,7 @@ func TestStageChoicesSurviveRestart(t *testing.T) {
 	if err := json.Unmarshal(data, &restarted.settings); err != nil {
 		t.Fatal(err)
 	}
-	if got := restarted.settings.SongStagePalettes[a.stageSong(a.pl.Current()).key]; got.Style != "fume" || got.Intensity != "lively" || !restarted.settings.StageSparks {
+	if restarted.settings.StageStyle != "fume" || restarted.settings.StageIntensity != "lively" || !restarted.settings.StageSparks {
 		t.Fatal("settings did not survive restart")
 	}
 	if lines, _ := a.pl.Lyrics(); lines[1].At != 10*time.Second || lines[1].Words[0].Start != 10*time.Second {
@@ -175,9 +168,10 @@ func TestStageStylePanel(t *testing.T) {
 	if a.stagePanelOpen.Get() || !a.nowPlaying.Get() {
 		t.Fatal("Escape did not close just the style panel")
 	}
-	if a.stageStyleFor(a.pl.Current()) != original || a.stageBackgroundFor(a.pl.Current()) == "common" {
-		t.Fatal("Escape did not discard the trial")
+	if a.stageStyleFor(a.pl.Current()) != stageStyleID(last.id) {
+		t.Fatal("Escape reverted the immediately applied global style")
 	}
+	_ = original
 }
 
 // 分组标题可折叠：收起后这一组的卡片不再出现，只影响这一组，重开面板仍保持。
@@ -311,7 +305,7 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
-	song := a.stageSong(a.pl.Current())
+	_ = a.stageSong(a.pl.Current())
 	for _, sample := range []struct {
 		card, group, initial, changed, id string
 	}{
@@ -323,22 +317,16 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := os.Stat(a.settings.path); sample.id == "fume" && !os.IsNotExist(err) {
-			t.Fatalf("trial wrote preferences before applying: %v", err)
-		}
-		if a.settings.SongStagePalettes[song.key].Tunings[sample.id] != nil {
-			t.Fatal("trial edited the saved parameters in place")
-		}
-		if err := tt.Click("Apply to this song"); err != nil {
-			t.Fatal(err)
-		}
 		data, err := os.ReadFile(a.settings.path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.settings.SongStagePalettes = nil
-		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.SongStagePalettes[song.key].Tunings[sample.id] == nil {
+		a.settings.StageTunings = nil
+		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.StageTunings[sample.id] == nil {
 			t.Fatalf("lost %s tuning on reload: %v", sample.id, err)
+		}
+		if err := tt.Click("Close"); err != nil {
+			t.Fatal(err)
 		}
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
@@ -356,17 +344,10 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 		CameraTrackingMode string
 	}
 	var partita struct{ ShowGuideLines *bool }
-	tunings := a.settings.SongStagePalettes[song.key].Tunings
+	tunings := a.settings.StageTunings
 	if json.Unmarshal(tunings["fume"], &fume) != nil || fume.CameraSpeed != 1.2 || fume.CameraTrackingMode != "stepped" ||
 		json.Unmarshal(tunings["partita"], &partita) != nil || partita.ShowGuideLines == nil || *partita.ShowGuideLines {
 		t.Fatalf("saved values differed from the renderer settings: %s", tunings)
-	}
-	var other struct {
-		CameraSpeed        float64
-		CameraTrackingMode string
-	}
-	if json.Unmarshal(a.settings.StageTunings["fume"], &other) != nil || other.CameraSpeed != 1.2 || other.CameraTrackingMode != "" || a.settings.StageTunings["partita"] != nil {
-		t.Fatalf("trial changed global parameters: %s", a.settings.StageTunings)
 	}
 }
 

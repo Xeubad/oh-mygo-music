@@ -94,7 +94,10 @@ func (a *app) shareDialog() {
 									})
 									row.OnClick(func() {
 										a.stopSharePreview(draft)
-										draft.clipStart, draft.clipEnd, draft.clipHead = 0, 0, 0
+										// 发布后的摘句只用于卡片；重新剪辑需要显式操作。
+										if draft.onlineURL == "" {
+											draft.clipStart, draft.clipEnd, draft.clipHead = 0, 0, 0
+										}
 										if c.Modifiers()&ui.Shift != 0 && draft.hasSelectionAnchor {
 											for selected := min(draft.selectionAnchor, index); selected <= max(draft.selectionAnchor, index); selected++ {
 												draft.selected[selected] = true
@@ -103,7 +106,9 @@ func (a *app) shareDialog() {
 											draft.selected[index] = !draft.selected[index]
 											draft.selectionAnchor, draft.hasSelectionAnchor = index, true
 										}
-										draft.onlineRevision++
+										if draft.onlineURL == "" {
+											draft.onlineRevision++
+										}
 										a.requestShareRender()
 									})
 								}
@@ -124,7 +129,7 @@ func (a *app) shareDialog() {
 						default:
 							ui.Text(T("Preparing preview…")).Style(style.TextColor(palette.muted))
 						}
-						if draft.coverError != nil {
+						if draft.coverError != nil && !draft.coverLoading {
 							ui.Text(T("Cover unavailable; using a plain background")).Style(style.FontSize(11), style.TextColor(palette.muted))
 							ui.Button(T("Retry Cover")).OnClick(func() {
 								a.loadShareCover(draft)
@@ -136,6 +141,8 @@ func (a *app) shareDialog() {
 						}
 						if draft.cardOnline && a.onlineLinkMatchesDraft(draft) {
 							ui.Text(T("QR code uses the online listening link")).Style(style.FontSize(11), style.TextColor(palette.muted))
+						} else if draft.cardOnline && draft.usesPublishedAudio() {
+							ui.Text(T("Preview only. Update the link to publish changes.")).Style(style.FontSize(11), style.TextColor(palette.muted))
 						} else if draft.cardOnline && draft.onlineURL != "" {
 							ui.Text(T("Online link is for a previous snapshot")).Style(style.FontSize(11), style.TextColor(palette.muted))
 						}
@@ -175,9 +182,15 @@ func (a *app) shareDialog() {
 							a.shareAction(T("Copy Listen Link"), iconCopy, linkDisabled, false).OnClick(func() {
 								a.copyOnlineShareLink(draft)
 							})
-							a.shareAction(T("Create Listen Link"), iconLink, linkDisabled || draft.rendering, true).OnClick(func() {
-								a.publishOnlineShare(draft)
-							})
+							if draft.usesPublishedAudio() && !draft.editUnsupported {
+								a.shareAction(T("Update Original Link"), iconLink, linkDisabled || a.onlineLinkMatchesDraft(draft), true).OnClick(func() { a.updateShareLink(draft) })
+							} else {
+								label := T("Create Listen Link")
+								if draft.onlineURL != "" {
+									label = T("Create New Link")
+								}
+								a.shareAction(label, iconLink, linkDisabled || draft.rendering, true).OnClick(func() { a.createNewOnlineShare(draft) })
+							}
 						})
 					})
 				})
@@ -417,6 +430,7 @@ func (a *app) shareControls(draft *shareDraft) {
 		ui.Row().Style(style.Gap(4)).Children(func() {
 			a.shareAudioControls(draft, disabled)
 			a.shareLinkControls(draft, disabled)
+			a.shareStageEditor(draft, disabled)
 		})
 		ui.Box().Style(style.Height(1), style.Margin(0, 8, 0, 8), style.Background(a.pal.hairline))
 		ui.Row().Style(style.Gap(4)).Children(func() { a.shareCardControls(draft, presentation, disabled) })
@@ -437,6 +451,15 @@ func (a *app) shareAudioControls(draft *shareDraft, disabled bool) {
 			draft.onlineRevision++
 			a.requestShareRender()
 		})
+		if draft.onlineURL != "" && draft.onlineMode == "clip" {
+			menu.Item(T("Re-cut from selected lyrics")).Disabled(!clipAvailable).OnClick(func() {
+				a.stopSharePreview(draft)
+				draft.clipStart, draft.clipEnd, _ = shareClipRange(draft.lines, draft.selected, draft.track.Length(), draft.timingReliable)
+				draft.clipHead = draft.clipStart
+				draft.onlineRevision++
+				a.requestShareRender()
+			})
+		}
 		menu.Item(T("Selected Clip")).Radio(draft.onlineMode == "clip").
 			Disabled(!clipAvailable || draft.onlinePublishing).OnClick(func() {
 			draft.onlineMode = "clip"
@@ -491,13 +514,11 @@ func (a *app) shareCardControls(draft *shareDraft, presentation *sharePresentati
 		menu.Item(T("Portrait (3:4)")).Radio(!presentation.square).OnClick(func() {
 			presentation.square = false
 			a.settings.CardSquare = false
-			draft.onlineRevision++
 			a.saveLyricChoices()
 		})
 		menu.Item(T("Square (1:1)")).Radio(presentation.square).OnClick(func() {
 			presentation.square = true
 			a.settings.CardSquare = true
-			draft.onlineRevision++
 			a.saveLyricChoices()
 		})
 	})
@@ -506,6 +527,7 @@ func (a *app) shareCardControls(draft *shareDraft, presentation *sharePresentati
 	toggleTranslation := func() {
 		presentation.hideTranslation = !presentation.hideTranslation
 		a.settings.HideCardTranslation = presentation.hideTranslation
+		draft.lyricsChanged = true
 		draft.onlineRevision++
 		a.saveLyricChoices()
 	}
@@ -538,6 +560,7 @@ func (a *app) shareCardControls(draft *shareDraft, presentation *sharePresentati
 		menu.Separator()
 		a.lyricScriptItems(menu, &draft.track, func() {
 			presentation.lyrics = a.lyricOptions(&draft.track, presentation.hideTranslation)
+			draft.lyricsChanged = true
 			draft.onlineRevision++
 			a.requestShareRender()
 		})

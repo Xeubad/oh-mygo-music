@@ -90,12 +90,19 @@ type shareMetadata struct {
 	AudioType    string            `json:"audioType,omitempty"`
 	AudioHeaders map[string]string `json:"audioHeaders,omitempty"`
 	// 舞台外观随作品一起上传，分享页才能复现听众调好的样子。
-	StageStyle      string          `json:"stageStyle,omitempty"`
-	StageAppearance string          `json:"stageAppearance,omitempty"`
-	StageTheme      json.RawMessage `json:"stageTheme,omitempty"`
-	StageBg         string          `json:"stageBg,omitempty"`
-	StageTuning     json.RawMessage `json:"stageTuning,omitempty"`
-	StageBgTuning   json.RawMessage `json:"stageBgTuning,omitempty"`
+	StageStyle               string          `json:"stageStyle,omitempty"`
+	StageAppearance          string          `json:"stageAppearance,omitempty"`
+	StageTheme               json.RawMessage `json:"stageTheme,omitempty"`
+	StageBg                  string          `json:"stageBg,omitempty"`
+	StageTuning              json.RawMessage `json:"stageTuning,omitempty"`
+	StageBgTuning            json.RawMessage `json:"stageBgTuning,omitempty"`
+	StageWaveStyle           string          `json:"stageWaveStyle,omitempty"`
+	StageDisableNoLyricsWave bool            `json:"stageDisableNoLyricsWave,omitempty"`
+	StageFontScale           float32         `json:"stageFontScale,omitempty"`
+	StageIntensity           string          `json:"stageIntensity,omitempty"`
+	StageLanguage            string          `json:"stageLanguage,omitempty"`
+	StageBeatMode            string          `json:"stageBeatMode,omitempty"`
+	DefaultView              string          `json:"defaultView,omitempty"`
 }
 
 type shareLyricLine struct {
@@ -186,11 +193,12 @@ func shareRemoteAudioFromStream(track music.Track, stream *music.Stream) *shareR
 }
 
 type shareResult struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	URL     string `json:"url,omitempty"`
-	Expires string `json:"expiresAt,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	URL      string `json:"url,omitempty"`
+	Expires  string `json:"expiresAt,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 type shareListItem struct {
@@ -267,10 +275,7 @@ func (a *app) shareClientForSettings() (*shareClient, error) {
 		return nil, errors.New("set a valid share service address in Settings first")
 	}
 
-	token := ""
-	if a.shareTokenTempKey == key {
-		token = a.shareTokenTemp
-	}
+	token := a.shareTokenTemp[key]
 	if token == "" {
 		var err error
 		token, err = loadShareServiceToken(a.settings.ShareServerURL)
@@ -634,5 +639,7 @@ func lyricSourceEnd(lines []lyrics.Line, index int, duration time.Duration) time
 }
 
 var defaultShareHTTPClient = func() *http.Client {
-	return &http.Client{Timeout: 15 * time.Minute}
+	return &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }

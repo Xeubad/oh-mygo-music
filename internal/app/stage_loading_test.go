@@ -43,16 +43,15 @@ func TestWebStageRetryLyrics(t *testing.T) {
 
 	web := &a.stageWeb
 	web.open, web.ready, web.view = true, true, &mygo.WebView{}
-	web.out = make(chan stageWebUpdate, 1)
+	web.outNotify = make(chan struct{}, 1)
 	scene := func() map[string]any {
 		ui.NewTester(func() { a.updateWebStage(a.pl.Current(), nil) }, 880, 580).Frame()
-		select {
-		case update := <-web.out:
-			return update.scene
-		default:
+		update, ok := a.popStageWebUpdate()
+		if !ok {
 			t.Fatal("web stage missed the change in lyric availability")
 			return nil
 		}
+		return update.scene
 	}
 	if scene()["retryLyrics"] == nil {
 		t.Fatal("web stage received no retry action")

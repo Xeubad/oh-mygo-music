@@ -12,7 +12,7 @@ import (
 	"mygo-music/internal/music"
 )
 
-// 试用切换立即生效，Escape 放弃草稿，明确应用才保存本曲配置。
+// 点击样式后立即作为全局设置生效并保留，关闭面板或按 Escape 不会回退。
 func TestStageTrialApplyAndDiscard(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
@@ -21,35 +21,22 @@ func TestStageTrialApplyAndDiscard(t *testing.T) {
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(time.Second)
-	original := a.stageStyleFor(a.pl.Current())
 	if err := tt.Click("Stage Style"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("Hanabi"); err != nil {
 		t.Fatal(err)
 	}
-	if a.stageStyleFor(a.pl.Current()) != "hanabi" {
-		t.Fatal("trial did not reach stage")
+	if a.stageStyleFor(a.pl.Current()) != "hanabi" || a.settings.StageStyle != "hanabi" {
+		t.Fatalf("clicking style did not apply globally: style=%q setting=%q", a.stageStyleFor(a.pl.Current()), a.settings.StageStyle)
 	}
 	if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
-		t.Fatal("trial persisted before apply")
+		t.Fatal("global click-to-apply should not lock per-song override")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.stageStyleFor(a.pl.Current()) != original {
-		t.Fatal("Escape did not restore original")
-	}
-	if err := tt.Click("Stage Style"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Hanabi"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("Apply to this song"); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.songStagePalette(a.stageSong(a.pl.Current())); !got.Locked || got.Style != "hanabi" {
-		t.Fatalf("apply lost choice: %+v", got)
+	if a.stageStyleFor(a.pl.Current()) != "hanabi" {
+		t.Fatal("closing panel reverted the global style")
 	}
 }
 
@@ -75,7 +62,7 @@ func TestStageTrialOpensVideoEditor(t *testing.T) {
 	}
 }
 
-// 切歌后旧草稿不能影响新歌或写入新歌设置。
+// 切歌后全局舞台设置保持一致，不再产生单曲锁定覆盖。
 func TestStageTrialDoesNotCrossSongs(t *testing.T) {
 	a := newTestApp()
 	first, second := song("1", "A"), song("2", "B")
@@ -84,13 +71,13 @@ func TestStageTrialDoesNotCrossSongs(t *testing.T) {
 	a.stagePanelOpen.Set(true)
 	a.beginStageTrial(a.pl.Current())
 	a.stageTrial.look.Style = "hanabi"
+	a.changeStageTrial()
 	a.pl.Cue([]music.Track{second})
-	if a.stageStyleFor(a.pl.Current()) == "hanabi" {
-		t.Fatal("old trial leaked to next song")
+	if a.stageStyleFor(a.pl.Current()) != "hanabi" {
+		t.Fatal("global style did not follow next song")
 	}
-	a.applyStageTrial()
 	if a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
-		t.Fatal("old trial saved to next song")
+		t.Fatal("unexpected per-song lock")
 	}
 }
 
@@ -164,18 +151,18 @@ func TestStageTrialExpandThenDiscard(t *testing.T) {
 	if got := a.stageStyleFor(a.pl.Current()); got == original || !a.stagePreviewExpanded() {
 		t.Fatalf("no expanded trial, got %q", got)
 	}
-	if _, visible := tt.Find("Apply to this song"); visible {
+	if _, visible := tt.Find("Adjust"); visible {
 		t.Fatal("editing panel still mounted during expanded preview")
 	}
 	tt.Key(0, ui.KeyEscape)
 	settled(tt)
 	if a.stagePreviewExpanded() || !a.stagePanelOpen.Peek() || a.stageStyleFor(a.pl.Current()) == original {
-		t.Fatal("returning to panel lost the trial")
+		t.Fatal("returning to panel lost the applied style")
 	}
 	tt.Key(0, ui.KeyEscape)
 	settled(tt)
-	if a.stagePanelOpen.Peek() || a.stageStyleFor(a.pl.Current()) != original {
-		t.Fatal("closing the panel saved an unconfirmed trial")
+	if a.stagePanelOpen.Peek() || a.stageStyleFor(a.pl.Current()) == original {
+		t.Fatal("closing the panel reverted the applied global style")
 	}
 }
 
@@ -247,7 +234,7 @@ func TestStageTrialFilterAndSavedLook(t *testing.T) {
 	}
 }
 
-// 保存的强度、语言和字号按歌曲恢复，旧版歌曲沿用全局配置。
+// 强度、语言和字号直接作为全局设置应用，切歌后保持一致。
 func TestStageTrialAdjustmentsPerSong(t *testing.T) {
 	a := newTestApp()
 	first, second := song("1", "A"), song("2", "B")
@@ -257,14 +244,10 @@ func TestStageTrialAdjustmentsPerSong(t *testing.T) {
 	a.stagePanelOpen.Set(true)
 	a.beginStageTrial(a.pl.Current())
 	a.stageTrial.look.Intensity, a.stageTrial.look.Language, a.stageTrial.look.FontScale = "gentle", "original", 1.18
-	a.applyStageTrial()
+	a.changeStageTrial()
 	a.pl.Cue([]music.Track{second})
-	if a.stageLookFor(a.pl.Current()).Intensity != "standard" || a.stageLookFor(a.pl.Current()).Language != "" || a.stageLookFor(a.pl.Current()).FontScale != 1 {
-		t.Fatal("adjustments leaked to next song")
-	}
-	a.pl.Cue([]music.Track{first})
-	if a.stageLookFor(a.pl.Current()).Intensity != "gentle" || a.stageLookFor(a.pl.Current()).Language != "original" || a.stageLookFor(a.pl.Current()).FontScale != 1.18 {
-		t.Fatal("song adjustments were lost")
+	if got := a.stageLookFor(a.pl.Current()); got.Intensity != "gentle" || got.Language != "original" || got.FontScale != 1.18 {
+		t.Fatalf("global adjustments did not apply to next song: %+v", got)
 	}
 }
 
@@ -309,7 +292,7 @@ func TestStageTrialKeepsChangesWhileReadingQueueAndComments(t *testing.T) {
 	if _, found := tt.Find("Close Queue"); !found || a.npPane.Peek() != paneStage {
 		t.Fatal("queue replaced the stage")
 	}
-	if _, found := tt.Find("Apply to this song"); found {
+	if _, found := tt.Find("Adjust"); found {
 		t.Fatal("queue and stage settings overlapped")
 	}
 	if err := tt.Click("Comments"); err != nil {
@@ -324,11 +307,8 @@ func TestStageTrialKeepsChangesWhileReadingQueueAndComments(t *testing.T) {
 	if _, found := tt.Find("Large"); !found || a.npDrawer.Peek() != 0 {
 		t.Fatal("Escape did not return to adjustments")
 	}
-	if err := tt.Click("Apply to this song"); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.songStagePalette(a.stageSong(a.pl.Current())); got.Style != "hanabi" || got.FontScale != 1.18 {
-		t.Fatalf("lost settings after closing comments: %+v", got)
+	if a.settings.StageStyle != "hanabi" || a.settings.StageFontScale != 1.18 {
+		t.Fatalf("lost global settings after closing comments: style=%q fontScale=%v", a.settings.StageStyle, a.settings.StageFontScale)
 	}
 }
 
@@ -336,7 +316,7 @@ func TestStageTrialKeepsChangesWhileReadingQueueAndComments(t *testing.T) {
 func TestStageTrialApplyPreviousAndLeave(t *testing.T) {
 	a, _ := stagePreviewSong()
 	first := a.pl.Current()
-	key := a.stageSong(first)
+	_ = a.stageSong(first)
 	tt := ui.NewTester(a.view, 880, 580)
 	tt.MoveTo(ui.Point{X: 400, Y: 150})
 	settled(tt)
@@ -349,36 +329,26 @@ func TestStageTrialApplyPreviousAndLeave(t *testing.T) {
 	second.Source = "fake"
 	a.pl.Cue([]music.Track{second})
 	tt.Frame()
-	if a.stageStyleFor(a.pl.Current()) == "hanabi" || a.settings.SongStagePalettes[key.key].Locked {
-		t.Fatal("changing tracks applied the trial")
-	}
-	if err := tt.Click(Tf("Save previous trial for %s", first.Name)); err != nil {
-		t.Fatal(err)
-	}
-	if a.settings.SongStagePalettes[key.key].Style != "hanabi" || a.songStagePalette(a.stageSong(a.pl.Current())).Locked {
-		t.Fatal("saving the previous trial changed the wrong track")
-	}
-	if err := tt.Click("Hanabi"); err != nil {
-		t.Fatal(err)
+	if a.stageStyleFor(a.pl.Current()) != "hanabi" || a.settings.StageStyle != "hanabi" {
+		t.Fatal("global style did not apply immediately across tracks")
 	}
 	a.npPane.Set(paneLyrics)
 	tt.Frame()
-	if a.stagePanelOpen.Peek() || a.stageTrial != nil || a.stageStyleFor(a.pl.Current()) == "hanabi" {
-		t.Fatal("trial survived leaving the stage")
+	if a.stagePanelOpen.Peek() || a.stageTrial != nil || a.stageStyleFor(a.pl.Current()) != "hanabi" {
+		t.Fatal("global style was lost after leaving the stage")
 	}
 }
 
-// 暂停时点击右栏也要向渲染器发出新画面，关闭后旧的细调消息不能修改全局值。
+// 暂停时点击右栏也要立即更新全局配置并向渲染器发出新画面。
 func TestStageTrialRefreshesPausedRenderer(t *testing.T) {
 	a, _ := stagePreviewSong()
-	a.stageWeb.out = make(chan stageWebUpdate, 32)
+	a.stageWeb.outNotify = make(chan struct{}, 1)
 	a.stagePanelOpen.Set(true)
 	tt := ui.NewTester(func() {
 		a.stagePanel()
 		ui.Dynamic(func() { a.updateWebStage(a.pl.Current(), nil) })
 	}, 1180, 780)
 	tt.Frame()
-	rev := a.settingsRev.Peek()
 	for _, label := range []string{"Hanabi", "Background", "Common", "Adjust", "Large", "Original Lyrics", "Gentle"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -388,21 +358,20 @@ func TestStageTrialRefreshesPausedRenderer(t *testing.T) {
 	a.saveStageTuning("bg:common", json.RawMessage(patch))
 	tt.Frame()
 	got := a.stageWeb.last
-	if a.settingsRev.Peek() != rev || got.style != "hanabi" || got.bg != "common" || got.language != "original" || got.intensity != "gentle" || got.fontScale != 1.18 || got.bgTuning != patch {
-		t.Fatalf("paused trial missed local updates: %+v", got)
+	if got.style != "hanabi" || got.bg != "common" || got.language != "original" || got.intensity != "gentle" || got.fontScale != 1.18 || got.bgTuning != patch {
+		t.Fatalf("paused renderer missed global updates: %+v", got)
 	}
 	tt.Key(0, ui.KeyEscape)
-	a.saveStageTuning("bg:common", json.RawMessage(patch))
 	tt.Frame()
-	if a.stageWeb.last.style == "hanabi" || a.stageWeb.last.fontScale != 1 || a.settings.StageTunings["bg:common"] != nil {
-		t.Fatal("discarded trial stayed rendered or wrote a late tuning")
+	if a.stageWeb.last.style != "hanabi" || a.stageWeb.last.fontScale != 1.18 || string(a.settings.StageTunings["bg:common"]) != patch {
+		t.Fatal("closing panel reverted global updates")
 	}
 }
 
-// 网页地址须经校验并在应用后才交给播放页面，试用导出单独保留所选地址。
+// 网页地址须经 HTTPS 校验，通过后立即写入全局并交给播放页面。
 func TestStageTrialWebAddressRequiresApply(t *testing.T) {
 	a, _ := stagePreviewSong()
-	a.stageWeb.out = make(chan stageWebUpdate, 8)
+	a.stageWeb.outNotify = make(chan struct{}, 1)
 	a.stagePanelOpen.Set(true)
 	tt := ui.NewTester(func() {
 		a.stagePanel()
@@ -410,19 +379,13 @@ func TestStageTrialWebAddressRequiresApply(t *testing.T) {
 	}, 1180, 780)
 	tt.Frame()
 	a.setStageBackgroundURL("http://example.test")
-	if a.stageTrial.address != nil {
+	if a.settings.StageBackgroundURL != "" {
 		t.Fatal("accepted a non-HTTPS address")
 	}
 	const address = "https://example.test/preview"
 	a.setStageBackgroundURL(address)
 	tt.Frame()
-	if a.settings.StageBackgroundURL != "" || a.stageWeb.last.url != "" || a.stageVideoDraftFor(*a.pl.Current(), true).snapshot.url != address {
-		t.Fatal("preview exposed the webpage address or lost the draft address")
-	}
-	if err := tt.Click("Apply to this song"); err != nil {
-		t.Fatal(err)
-	}
 	if a.stageWeb.last.url != address || a.stageWeb.last.bg != "url" || a.settings.StageBackgroundURL != address {
-		t.Fatal("applying did not activate the saved address")
+		t.Fatal("valid HTTPS address did not apply immediately")
 	}
 }

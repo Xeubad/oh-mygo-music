@@ -453,6 +453,7 @@ type app struct {
 	stageTrialRev  *ui.Signal[int]
 	stagePreview   stagePreviewMotion
 	stageControls  stageControlState
+	stageWave      stageWaveState
 	// 律动效果面板里收起的组；关掉再打开仍保留，不写进设置。
 	stageCollapsed map[string]bool
 
@@ -596,10 +597,16 @@ type app struct {
 	aiPrefOpen          bool
 	aiWebKeyDraft       *ui.Signal[string]
 	aiWebStatus         string
-	shareTokenTemp      string
-	shareTokenTempKey   string
+	shareAddressDraft   *string
+	shareAddressStatus  string
+	shareTokenKey       string
+	shareTokenEpoch     uint64
+	shareTokenTemp      map[string]string
 	shareSettingsStatus string
 	shareTokenSaving    bool
+	shareTokenSaved     bool
+	shareTesting        bool
+	shareTestStatus     string
 	shareList           []shareListItem
 	shareListLoading    bool
 	shareListError      string

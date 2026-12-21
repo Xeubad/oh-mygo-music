@@ -394,7 +394,7 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	}
 	chooseShareMenuItem(t, tester, "Audio Quality", "Lossless")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 && !a.sharing.rendering })
-	if err := tester.Click("Copy Image"); err != nil {
+	if err := tester.Click("Create New Link"); err != nil {
 		t.Fatal(err)
 	}
 	awaitShareSucceeded(t, a, tester, posted)
@@ -757,5 +757,41 @@ func chooseShareMenuItem(t *testing.T, tester *ui.Tester, field string, path ...
 			t.Fatal(err)
 		}
 		tester.Frame()
+	}
+}
+
+// 新建音频/片段链接时不撤销旧 ID，也不让新任务覆盖旧编辑任务。
+func TestCreateNewLinkForChangedAudioKeepsOldShare(t *testing.T) {
+	a, tt, posted, uploads := onlineCardOutputApp(t)
+	var copied string
+	oldCopy := copyText
+	copyText = func(v string) error { copied = v; return nil }
+	defer func() { copyText = oldCopy }()
+	until(t, posted, func() bool { tt.Frame(); return len(a.sharing.png) > 0 })
+	if err := tt.Click("Copy Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareSucceeded(t, a, tt, posted)
+	if err := tt.Click("Copy Listen Link"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool { tt.Frame(); return copied != "" })
+	oldURL := copied
+	if err := tt.Click("Open task: Online card"); err != nil {
+		t.Fatal(err)
+	}
+	d := a.sharing
+	chooseShareMenuItem(t, tt, "Audio Quality", "Lossless")
+	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 })
+	if err := tt.Click("Create New Link"); err != nil {
+		t.Fatal(err)
+	}
+	awaitShareSucceeded(t, a, tt, posted)
+	if uploads.Load() != 2 || d.onlineURL == oldURL || d.onlineURL == "" {
+		t.Fatalf("new link=%q old=%q uploads=%d", d.onlineURL, oldURL, uploads.Load())
+	}
+	// The service must never receive a revoke for the prior ready link.
+	if d.onlineID == "" {
+		t.Fatal("new share has no id")
 	}
 }

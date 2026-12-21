@@ -10,7 +10,7 @@ import (
 func (a *app) stageLoading() {
 	s := &a.stageWeb
 	a.webStageRev.Get() // 网页首帧和失败回调都能独立撤掉遮罩。
-	if !a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.pl.Current() == nil || !s.open || s.presented || s.failed {
+	if !a.nowPlaying.Get() || a.npPane.Get() != paneStage || a.pl.Current() == nil || a.stageWaveFallbackActive(a.pl.Current()) || !s.open || s.presented || s.failed {
 		return
 	}
 	ink := a.stagePalette.ink
@@ -25,6 +25,7 @@ func (a *app) stageLoading() {
 		if !a.stageControls.fullScreen {
 			ui.Box().Key("stage-loading-drag").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(topBar())).DragWindow()
 		}
+		a.nowPlayingTools(tr, paneStage, false)
 		ui.Column().Key("stage-loading-content").Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(14), style.Padding(32)).Children(func() {
 			if art := a.npArt; art != nil && !art.failed && art.bmp != nil {
 				ui.Image(art.bmp).Fit(ui.Cover).Key("stage-loading-cover").Style(style.Width(88), style.Height(88), style.Radius(18)).

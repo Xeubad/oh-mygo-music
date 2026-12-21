@@ -237,6 +237,51 @@ func (a *app) editVideoWork(w *videoWork, portrait bool) {
 	a.open(route{page: pageVideoEditor, id: w.id()})
 }
 
+func (a *app) deleteVideoWork(w *videoWork, removeFiles bool) bool {
+	if w == nil {
+		return false
+	}
+	if w.busy() {
+		a.toast = T("Cannot delete while a task is in progress")
+		return false
+	}
+	a.videoWorks = slices.DeleteFunc(a.videoWorks, func(item *videoWork) bool { return item == w })
+	if a.stageVideoDraft.work == w {
+		a.stageVideoDraft = stageVideoDraft{}
+	}
+	if a.videoWorkPath != "" {
+		for _, path := range []string{a.videoCoverPath(w, false), a.videoCoverPath(w, true), a.videoAlbumPath(w)} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("video works: remove cover %s: %v", path, err)
+			}
+		}
+	}
+	if removeFiles {
+		for _, v := range w.Versions {
+			if v.Output != "" && filepath.IsAbs(v.Output) && strings.EqualFold(filepath.Ext(v.Output), ".mp4") {
+				if err := os.Remove(v.Output); err != nil && !errors.Is(err, os.ErrNotExist) {
+					log.Printf("video works: remove file %s: %v", v.Output, err)
+				}
+			}
+		}
+	}
+	a.backgroundTasks = slices.DeleteFunc(a.backgroundTasks, func(task *backgroundTask) bool {
+		if task == nil || task.state == backgroundTaskRunning {
+			return false
+		}
+		for _, v := range w.Versions {
+			if v.task == task {
+				return true
+			}
+		}
+		return false
+	})
+	a.saveVideoWorks()
+	bump(a.tasksRev)
+	a.toast = T("Video project deleted")
+	return true
+}
+
 func (a *app) saveVideoEditorDraft(d *stageVideoDraft) {
 	w, i := d.work, videoVersionIndex(d.portrait)
 	v := &w.Versions[i]
