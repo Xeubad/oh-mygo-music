@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -25,9 +27,46 @@ var stageArchiveETag = func() string {
 	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }()
 
-var openStageAssets = sync.OnceValues(func() (fs.FS, error) {
-	return zip.NewReader(bytes.NewReader(stageArchive), int64(len(stageArchive)))
+var openStageAssets = sync.OnceValues(func() (map[string]*zip.File, error) {
+	reader, err := zip.NewReader(bytes.NewReader(stageArchive), int64(len(stageArchive)))
+	if err != nil {
+		return nil, err
+	}
+	assets := make(map[string]*zip.File, len(reader.File))
+	for _, f := range reader.File {
+		assets[f.Name] = f
+	}
+	return assets, nil
 })
+
+// ZIP and gzip both contain raw DEFLATE. Wrap the already compressed Folia
+// chunks instead of inflating and recompressing megabytes for each listener.
+func stageGzip(f *zip.File) (io.Reader, error) {
+	raw, err := f.OpenRaw()
+	if err != nil {
+		return nil, err
+	}
+	header := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255}
+	var trailer [8]byte
+	binary.LittleEndian.PutUint32(trailer[:4], f.CRC32)
+	binary.LittleEndian.PutUint32(trailer[4:], uint32(f.UncompressedSize64))
+	return io.MultiReader(bytes.NewReader(header), raw, bytes.NewReader(trailer[:])), nil
+}
+
+func acceptsStageGzip(encodings string) bool {
+	for _, encoding := range strings.Split(encodings, ",") {
+		name, options, ok := strings.Cut(encoding, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		if !ok {
+			return true
+		}
+		q, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(options), "q="), 64)
+		return err == nil && q > 0 && q <= 1
+	}
+	return false
+}
 
 func (s *Server) handleStageAsset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -39,6 +78,10 @@ func (s *Server) handleStageAsset(w http.ResponseWriter, r *http.Request) {
 		name += "index.html"
 	}
 	name = path.Clean(name)
+	// The Nebbia chunk fetches ./nebbia-strokes.json relative to mygo/index.html.
+	if name == "mygo/nebbia-strokes.json" {
+		name = "nebbia-strokes.json"
+	}
 	if !fs.ValidPath(name) || name == "." {
 		http.NotFound(w, r)
 		return
@@ -48,15 +91,27 @@ func (s *Server) handleStageAsset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "stage_assets_unavailable")
 		return
 	}
-	file, err := assets.Open(name)
-	if err != nil {
+	file := assets[name]
+	if file == nil || file.FileInfo().IsDir() {
 		http.NotFound(w, r)
 		return
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
+	var body io.Reader
+	w.Header().Set("Vary", "Accept-Encoding")
+	if file.Method == zip.Deflate && file.CompressedSize64+18 < file.UncompressedSize64 && acceptsStageGzip(r.Header.Get("Accept-Encoding")) {
+		body, err = stageGzip(file)
+		w.Header().Set("Content-Encoding", "gzip")
+	} else {
+		var plain io.ReadCloser
+		plain, err = file.Open()
+		if err == nil {
+			defer plain.Close()
+			body = plain
+		}
+	}
+	if err != nil {
+		w.Header().Del("Content-Encoding")
+		writeError(w, http.StatusInternalServerError, "stage_assets_unavailable")
 		return
 	}
 
@@ -66,19 +121,22 @@ func (s *Server) handleStageAsset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "fonts/") || name == "nebbia-strokes.json" {
+	// The entry point and mod filenames are stable across releases, but name
+	// hashed chunks. Revalidate them so upgrades don't reference removed files.
+	if strings.HasPrefix(name, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "public, no-cache")
 	}
-	w.Header().Set("ETag", stageArchiveETag)
-	if match := r.Header.Get("If-None-Match"); match != "" && match == stageArchiveETag {
+	etag := `W/` + stageArchiveETag
+	w.Header().Set("ETag", etag)
+	if match := r.Header.Get("If-None-Match"); match == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, file)
+		_, _ = io.Copy(w, body)
 	}
 }
 
