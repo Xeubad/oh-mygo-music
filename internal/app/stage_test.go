@@ -294,7 +294,7 @@ func TestStagePreviewHoverAndReduceMotion(t *testing.T) {
 	}
 }
 
-// 快捷调整曾在试用时直接改写全局参数，应用后重开应只在本曲生效并保留其他调节项。
+// 关闭调整面板不退出舞台，重新打开仍保留已保存的全局细调。
 func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
@@ -325,8 +325,11 @@ func TestStageQuickTuningSurvivesReopen(t *testing.T) {
 		if err := json.Unmarshal(data, &a.settings); err != nil || a.settings.StageTunings[sample.id] == nil {
 			t.Fatalf("lost %s tuning on reload: %v", sample.id, err)
 		}
-		if err := tt.Click("Close"); err != nil {
+		if err := tt.Click("Close Stage Adjustments"); err != nil {
 			t.Fatal(err)
+		}
+		if a.stagePanelOpen.Peek() || !a.nowPlaying.Peek() {
+			t.Fatal("closing adjustments should leave Now Playing open")
 		}
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)

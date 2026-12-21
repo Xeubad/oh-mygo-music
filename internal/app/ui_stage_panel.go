@@ -112,7 +112,7 @@ func (a *app) stagePanel() {
 							a.openStageVideoExport(*tr)
 						}
 					})
-					iconButton(iconX, 16, p.muted, T("Close")).Tooltip(T("Close")).OnClick(func() { a.stagePanelOpen.Set(false) })
+					iconButton(iconX, 16, p.muted, T("Close Stage Adjustments")).Tooltip(T("Close Stage Adjustments")).OnClick(func() { a.stagePanelOpen.Set(false) })
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string {
