@@ -153,6 +153,7 @@ type settings struct {
 	StageLooks         []stageLook                 `json:"stageLooks,omitempty"`
 	StageAssignments   map[string]string           `json:"stageAssignments,omitempty"`
 	StageIntensity     string                      `json:"stageIntensity,omitempty"`
+	StageFontScale     float32                     `json:"stageFontScale,omitempty"`
 	SongStagePalettes  map[string]songStagePalette `json:"songStagePalettes,omitempty"`
 	// 保留旧版开关键名，已手动指定的歌曲始终优先于自动分配。
 	StageRandom bool `json:"stageRandom,omitempty"`
@@ -161,6 +162,9 @@ type settings struct {
 	// PlayerStyle is how Now Playing shows the song playing
 	// (playerStyles): empty for its cover, or a retro player's id.
 	PlayerStyle string `json:"playerStyle,omitempty"`
+	// StageDisableNoLyricsWave 关掉时纯音乐/无歌词曲目保持原样，不自动切换为声波律动。
+	StageDisableNoLyricsWave bool   `json:"stageDisableNoLyricsWave,omitempty"`
+	StageWaveStyle           string `json:"stageWaveStyle,omitempty"`
 	// StageSparks throws sparks off each word on the stage as it is sung,
 	// whatever its style.
 	StageSparks bool `json:"stageSparks,omitempty"`

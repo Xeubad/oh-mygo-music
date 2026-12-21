@@ -24,6 +24,7 @@ func TestStageVideoExportNow(t *testing.T) {
 	a.stagePanelOpen.Set(true)
 	a.beginStageTrial(a.pl.Current())
 	a.stageTrial.look = stageLook{Style: "cadenza", Background: "common", Intensity: "gentle", Language: language, FontScale: .84}
+	a.changeStageTrial()
 
 	previousFind := findStageVideoFFmpeg
 	findStageVideoFFmpeg = func(string) (string, bool) { return "ffmpeg", true }
@@ -75,6 +76,7 @@ func TestStageVideoTrialSnapshotSurvivesTrackChangeAndRetry(t *testing.T) {
 	a.stagePanelOpen.Set(true)
 	a.beginStageTrial(a.pl.Current())
 	a.stageTrial.look = stageLook{Style: "fume", Background: "common", Language: "original", Intensity: "standard", FontScale: 1.18}
+	a.changeStageTrial()
 	a.saveStageTuning("fume", json.RawMessage(`{"cameraSpeed":1.2}`))
 	a.saveStageTuning("bg:common", json.RawMessage(`{"opacity":0.5}`))
 	d := a.stageVideoDraftFor(*a.pl.Current(), false)

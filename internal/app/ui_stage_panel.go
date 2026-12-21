@@ -60,7 +60,6 @@ func (a *app) stagePreviewExpanded() bool {
 
 func (a *app) stagePanel() {
 	c, p := ui.Current(), a.pal
-	previous := ui.NewSignal[*stageTrialState](nil)
 	ui.Watch(func() stageSong {
 		if !a.stagePanelOpen.Get() || !a.nowPlaying.Get() || a.npPane.Get() != paneStage {
 			return stageSong{}
@@ -73,17 +72,11 @@ func (a *app) stagePanel() {
 				a.beginStageTrial(nil)
 				bump(a.webStageRev)
 			}
-			previous.Set(nil)
 			a.stagePanelOpen.Set(false)
 			return
 		}
 		if a.tryingStage(song) {
 			return
-		}
-		// 上一首只保留一次显式保存的机会，不能自动写入下一首。
-		previous.Set(nil)
-		if old := a.stageTrial; old != nil && old.changed && old.song.key != "" {
-			previous.Set(old)
 		}
 		a.beginStageTrial(a.pl.Current())
 	})
@@ -113,25 +106,19 @@ func (a *app) stagePanel() {
 						a.stageOption(label, func() bool { return tab.Get() == i }).OnClick(func() { tab.Set(i) })
 					}
 					ui.Spacer()
+					iconButton(iconStar, 15, p.text, T("Save look")).Tooltip(T("Save look")).OnClick(func() { saving.Set(true) })
 					iconButton(iconVideo, 16, p.text, T("Create Video")).Tooltip(T("Create Video")).OnClick(func() {
 						if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
 							a.openStageVideoExport(*tr)
 						}
 					})
-					iconButton(iconX, 16, p.muted, T("Discard trial")).Tooltip(T("Discard trial")).OnClick(func() { a.stagePanelOpen.Set(false) })
+					iconButton(iconX, 16, p.muted, T("Close")).Tooltip(T("Close")).OnClick(func() { a.stagePanelOpen.Set(false) })
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string {
 						a.stageTrialRev.Get()
-						tr := a.stageTrial
-						if tr == nil {
-							return ""
-						}
-						name := T(stageStyleChoice(tr.look.Style).label)
-						if tr.look.Style != tr.original {
-							return Tf("Trying %s · was %s", name, T(stageStyleChoice(tr.original).label))
-						}
-						return name
+						a.webStageRev.Get()
+						return T(stageStyleChoice(a.stageStyleFor(a.pl.Current())).label)
 					}).Style(s.FontSize(12), s.TextColor(p.muted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 					iconButton(iconShuffle, 15, p.text, T("Try another style")).Tooltip(T("Try another style")).OnClick(a.nextStageTrial)
 					ui.Button(T("Expand preview")).Style(s.FontSize(12)).OnClick(func() {
@@ -178,18 +165,6 @@ func (a *app) stagePanel() {
 					case 2:
 						a.stageTrialAdjustments()
 					}
-				})
-				ui.DynamicOn(previous.Get, func(old *stageTrialState) {
-					if old != nil {
-						ui.Button(Tf("Save previous trial for %s", old.title)).Style(s.FontSize(12), s.SingleLine(true)).OnClick(func() {
-							a.saveStageTrial(old)
-							previous.Set(nil)
-						})
-					}
-				})
-				ui.Row().Style(s.Gap(8)).Children(func() {
-					pillButton(nil, T("Save look"), p.sidebar, p.text).Style(s.Grow(1), s.Basis(100), s.PaddingX(6), s.Justify(s.Center)).OnClick(func() { saving.Set(true) })
-					pillButton(nil, T("Apply to this song"), p.accent, p.onAccent).Style(s.Grow(1), s.Basis(142), s.PaddingX(6), s.Justify(s.Center)).OnClick(a.applyStageTrial)
 				})
 			})
 		}
@@ -258,7 +233,7 @@ func (a *app) stageBackgroundOptions() {
 				button.OnClick(func() { a.stageTrial.look.Background = item.id; a.changeStageTrial() })
 			}
 		})
-		ui.Text(T("The webpage loads only after applying. Its address is shared by all songs.")).Style(s.FontSize(12), s.TextColor(p.muted))
+		ui.Text(T("Its address is shared by all songs.")).Style(s.FontSize(12), s.TextColor(p.muted))
 		ui.Button(T("Use HTTPS address from clipboard")).OnClick(func() { a.setStageBackgroundURL(c.Clipboard().Text()) })
 	})
 }
@@ -304,23 +279,41 @@ func (a *app) stageTrialAdjustments() {
 				} else if a.stageWeb.ready {
 					ui.Button(T("Style settings")).OnClick(func() { a.stageWeb.settingsOpen = !a.stageWeb.settingsOpen; bump(a.webStageRev) })
 				}
-				ui.Button(T("Restore song look")).OnClick(func() { a.beginStageTrial(a.pl.Current()); bump(a.webStageRev) })
 			})
-			if a.stageTrial.palette.Locked {
-				ui.Button(T("Reset this song's stage")).OnClick(a.resetStageChoice)
-			}
 		})
-		ui.Text(T("Global settings · saved immediately")).Style(s.FontSize(12), s.TextColor(p.muted), s.MarginTop(4))
 		a.stageControlMenu(ui.Button(T("Beat effects")), a.stageBeatMenu)
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			switchSetting(&a.settings.StageRandom, T("Assign by song"), func() {
-				if !a.stageTrial.changed {
-					a.beginStageTrial(a.pl.Current())
-				}
 				a.saveStageDisplay()
+				a.beginStageTrial(a.pl.Current())
 			})
 			ui.Show(func() bool { a.webStageRev.Get(); return !a.stageWeb.ready }, func() {
 				switchSetting(&a.settings.StageSparks, T("Sparks"), a.saveStageDisplay)
+			})
+		})
+		ui.Text(T("Instrumental Wave")).Style(s.FontSize(12), s.TextColor(p.muted), s.MarginTop(6))
+		autoWave := !a.settings.StageDisableNoLyricsWave
+		switchSetting(&autoWave, T("Auto wave when no lyrics"), func() {
+			a.settings.StageDisableNoLyricsWave = !autoWave
+			a.saveStageDisplay()
+			bump(a.settingsRev)
+			bump(a.stageTrialRev)
+		})
+		ui.Show(func() bool { a.settingsRev.Get(); return !a.settings.StageDisableNoLyricsWave }, func() {
+			ui.Row().Style(s.Gap(5)).Children(func() {
+				for _, option := range stageWaveStyles {
+					opt := option
+					a.stageOption(T(opt.label), func() bool {
+						a.stageTrialRev.Get()
+						a.settingsRev.Get()
+						return a.stageWaveStyleSetting() == opt.id
+					}).Style(s.Grow(1)).OnClick(func() {
+						a.settings.StageWaveStyle = opt.id
+						a.saveStageDisplay()
+						bump(a.settingsRev)
+						bump(a.stageTrialRev)
+					})
+				}
 			})
 		})
 	})

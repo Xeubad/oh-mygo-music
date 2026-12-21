@@ -219,11 +219,12 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
 		}
-		for _, label := range []string{"Filter", "Scenes", style, "Apply to this song"} {
+		for _, label := range []string{"Filter", "Scenes", style} {
 			if err := tt.Click(label); err != nil {
 				t.Fatal(err)
 			}
 		}
+		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 		if _, ok := tt.Find(lines[2].Text); !ok {
 			t.Fatalf("%s missed active line", style)
@@ -254,10 +255,6 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	}
 	next := song("new", "Another recording")
 	next.Source = "fake"
-	// 两首歌都有自己的浮名纸面，切歌前先给第二首选好，否则它会正常恢复流光。
-	if err := a.storeStagePalette(a.stageSong(&next), songStagePalette{Version: 3, Locked: true, Style: "fume"}); err != nil {
-		t.Fatal(err)
-	}
 	a.pl.Cue([]music.Track{next})
 	a.pl.SetLyrics(nil)
 	tt.Frame()

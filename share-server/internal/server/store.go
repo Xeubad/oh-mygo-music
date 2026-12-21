@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,9 @@ type Share struct {
 	HasAudio       bool       `json:"hasAudio,omitempty"`
 	HasCover       bool       `json:"hasCover,omitempty"`
 	CoverHash      string     `json:"coverHash,omitempty"`
+	AlternateCover bool       `json:"alternateCover,omitempty"`
+	// Preserve the original POST's identity when editing changes the reuse key.
+	OriginalRequestKey string `json:"originalRequestKey,omitempty"`
 }
 
 // Store owns the share index and the media directory. Every mutation is
@@ -164,8 +168,10 @@ func (s *Store) reconcileLocked(now time.Time) bool {
 				changed = true
 			}
 		}
+		// A crash on either side of the index swap can leave an unused cover.
+		_ = os.Remove(s.coverPath(share.ID, !share.AlternateCover))
 		if share.HasCover {
-			if _, err := os.Stat(s.coverPath(share.ID)); err != nil {
+			if _, err := os.Stat(s.coverPath(share.ID, share.AlternateCover)); err != nil {
 				share.HasCover = false
 				share.CoverHash = ""
 				changed = true
@@ -313,7 +319,11 @@ func (s *Store) CreateWithStatus(metadata Metadata, idempotencyKey, requestKey, 
 		if share.IdempotencyKey != idempotencyKey {
 			continue
 		}
-		if share.RequestKey != requestKey {
+		original := share.OriginalRequestKey
+		if original == "" {
+			original = share.RequestKey
+		}
+		if original != requestKey {
 			return Share{}, false, ErrIdempotencyConflict
 		}
 		return s.effectiveLocked(share, now), false, nil
@@ -400,6 +410,90 @@ func (s *Store) Published(id string) (Share, bool) {
 		return Share{}, false
 	}
 	return share, true
+}
+
+func (share Share) editable() error {
+	switch share.Status {
+	case statusRevoked, statusExpired:
+		return ErrShareGone
+	case statusReady:
+		return nil
+	default:
+		return ErrNotReady
+	}
+}
+
+// Edit compares and replaces a published snapshot under the same lock as revocation.
+// RequestKey tracks content, not listener visits or the upload timestamp.
+func (s *Store) Edit(id, revision string, metadata Metadata, cover []byte) (Share, error) {
+	if err := metadata.Validate(); err != nil {
+		return Share{}, err
+	}
+	if metadata.AudioURL != "" || metadata.AudioType != "" || len(metadata.AudioHeaders) != 0 {
+		return Share{}, metadataError("audio hints are create-only")
+	}
+	metadata = sanitizeMetadata(metadata)
+	var coverHash string
+	if cover != nil {
+		coverHash = fmt.Sprintf("%x", sha256.Sum256(cover))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, err := s.mutableLocked(id)
+	if err != nil {
+		return Share{}, err
+	}
+	now := s.now()
+	if err := s.effectiveLocked(share, now).editable(); err != nil {
+		return Share{}, err
+	}
+	if revision != share.RequestKey {
+		return Share{}, ErrRevisionConflict
+	}
+	old := share.Metadata
+	if metadata.SourceID != old.SourceID || metadata.AccountID != old.AccountID ||
+		metadata.TrackID != old.TrackID || metadata.PlaybackID != old.PlaybackID ||
+		metadata.SourceURL != old.SourceURL || metadata.Quality != old.Quality ||
+		metadata.Mode != old.Mode || metadata.DurationMs != old.DurationMs ||
+		metadata.ClipStartMs != old.ClipStartMs || metadata.ClipEndMs != old.ClipEndMs {
+		return Share{}, metadataError("audio identity and bounds cannot change")
+	}
+	// Editors may echo the previous hash, omit it, or send a digest for
+	// the replacement. Never accept a new digest without matching bytes.
+	if metadata.CoverHash != "" && !strings.EqualFold(metadata.CoverHash, old.CoverHash) && !strings.EqualFold(metadata.CoverHash, coverHash) {
+		return Share{}, ErrCoverMismatch
+	}
+	previous := *share
+	metadata.CoverHash = old.CoverHash
+	if cover != nil {
+		// Write only the inactive slot. The atomic index replacement commits
+		// the new metadata and switches the visible cover together.
+		next := s.coverPath(id, !share.AlternateCover)
+		if err := os.WriteFile(next, cover, 0o600); err != nil {
+			_ = os.Remove(next)
+			return Share{}, err
+		}
+		share.AlternateCover = !share.AlternateCover
+		share.HasCover = true
+		share.CoverHash, metadata.CoverHash = coverHash, coverHash
+	}
+	share.Metadata = metadata
+	if share.OriginalRequestKey == "" {
+		share.OriginalRequestKey = share.RequestKey
+	}
+	share.RequestKey = requestKey(metadata)
+	share.UpdatedAt = now
+	if err := s.saveLocked(); err != nil {
+		*share = previous
+		if cover != nil {
+			_ = os.Remove(s.coverPath(id, !share.AlternateCover))
+		}
+		return Share{}, err
+	}
+	if cover != nil && previous.HasCover {
+		_ = os.Remove(s.coverPath(id, previous.AlternateCover))
+	}
+	return *share, nil
 }
 
 func (s *Store) List() []Share {
@@ -621,7 +715,7 @@ func (s *Store) SetCover(id, sourcePath, hash string) error {
 	if err := os.MkdirAll(s.shareDir(id), 0o700); err != nil {
 		return err
 	}
-	destination := s.coverPath(id)
+	destination := s.coverPath(id, share.AlternateCover)
 	if err := os.Rename(sourcePath, destination); err != nil {
 		return fmt.Errorf("store cover: %w", err)
 	}
@@ -812,7 +906,19 @@ func (s *Store) CoverPath(id string) string {
 	if !validID(id) {
 		return ""
 	}
-	return s.coverPath(id)
+	share, _ := s.Get(id)
+	return s.coverPath(id, share.AlternateCover)
+}
+
+// Open under the edit lock so a cover cannot be retired between lookup and open.
+func (s *Store) openPublishedCover(id string) (*os.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, err := s.mutableLocked(id)
+	if err != nil || !share.HasCover || s.effectiveLocked(share, s.now()).Status != statusReady {
+		return nil, ErrNotFound
+	}
+	return os.Open(s.coverPath(id, share.AlternateCover))
 }
 
 func (s *Store) mutableLocked(id string) (*Share, error) {
@@ -853,7 +959,12 @@ func (s *Store) effectiveLocked(share *Share, now time.Time) Share {
 
 func (s *Store) shareDir(id string) string  { return filepath.Join(s.sharesDir, id) }
 func (s *Store) audioPath(id string) string { return filepath.Join(s.sharesDir, id, "audio.mp3") }
-func (s *Store) coverPath(id string) string { return filepath.Join(s.sharesDir, id, "cover.png") }
+func (s *Store) coverPath(id string, alternate bool) string {
+	if alternate {
+		return filepath.Join(s.sharesDir, id, "cover-edit.png")
+	}
+	return filepath.Join(s.sharesDir, id, "cover.png")
+}
 
 func (s *Store) saveLocked() error {
 	shares := make([]Share, 0, len(s.shares))

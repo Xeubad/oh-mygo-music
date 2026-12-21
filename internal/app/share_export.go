@@ -21,10 +21,20 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 	if task == nil || task.removed || task.state != backgroundTaskSucceeded || draft.exporting || a.quitting {
 		return
 	}
+	if draft.editRevision != "" {
+		a.deliverExistingLink(draft, output)
+		return
+	}
+	client, err := a.shareClientForSettings()
+	if err != nil || client.baseURL != draft.publishedOrigin || draft.metadata == nil {
+		draft.status = T("Open this link from its original share server.")
+		a.shareChanged(draft)
+		return
+	}
 	draft.exporting = true
 	defer a.shareChanged(draft)
 	task.status = T("Checking existing shares…")
-	client, metadata, cover, generation := draft.shareClient, *draft.metadata, draft.shareCover, task.generation
+	metadata, cover, generation := *draft.metadata, draft.shareCover, task.generation
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -87,13 +97,28 @@ const (
 )
 
 func (a *app) prepareOnlineCardOutput(draft *shareDraft, output shareOutput) bool {
+	if draft.editRevision != "" {
+		switch output {
+		case shareOutputCopyLink:
+			a.deliverExistingLink(draft, output)
+		case shareOutputCopyImage:
+			a.copyPreparedShareImage(draft)
+		case shareOutputSaveImage:
+			a.savePreparedShareImage(draft)
+		}
+		return true
+	}
 	if !draft.cardOnline && output != shareOutputCopyLink {
 		return false
+	}
+	if draft.usesPublishedAudio() && (draft.editRevision != "" || draft.backgroundTask == nil || !a.onlineLinkMatchesDraft(draft)) {
+		a.deliverExistingLink(draft, output)
+		return true
 	}
 	// 当前草稿已有成功发布的结果时，复制或保存直接交给该任务完成：
 	// 既会重新校验服务端有效性，也不会为一次点击重新发布并多出一条后台任务。
 	if a.onlineLinkMatchesDraft(draft) && draft.backgroundTask != nil &&
-		draft.backgroundTask.state == backgroundTaskSucceeded && draft.metadata != nil && draft.shareClient != nil {
+		draft.backgroundTask.state == backgroundTaskSucceeded && draft.metadata != nil {
 		if output == shareOutputCopyLink || len(draft.png) > 0 && draft.pngURL == a.shareCardURL(draft) {
 			a.deliverBackgroundShare(draft, output)
 			return true

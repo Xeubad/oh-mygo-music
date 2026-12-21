@@ -143,6 +143,10 @@ func (a *app) stageView(tr *music.Track, accent mygostyle.Color, tick *ui.Signal
 					stageSkeleton(npShimmer(), f, w)
 					return
 				}
+				if a.stageWaveFallbackActive(tr) {
+					a.waveStage(tr, accent, w, h)
+					return
+				}
 				a.emptyLyricsView(tr, a.stagePalette.ink.primary)
 			})
 		})

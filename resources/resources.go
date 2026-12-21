@@ -17,6 +17,21 @@ var AppleMusicIcon []byte
 //go:embed fanqie-novel.png
 var FanqieNovelIcon []byte
 
+// 网易云音乐
+//
+//go:embed netease-music.png
+var NetEaseMusicIcon []byte
+
+// 汽水音乐
+//
+//go:embed qishui-music.png
+var QishuiMusicIcon []byte
+
+// 哔哩哔哩
+//
+//go:embed bilibili.png
+var BilibiliIcon []byte
+
 //go:embed SourceHanSerifCN-SemiBold.otf
 var TitleFont []byte
 

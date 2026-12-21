@@ -102,7 +102,7 @@ var sharePageTemplate = template.Must(template.New("share").Parse(`<!doctype htm
       <iframe
         class="stage-iframe"
         id="stage-iframe"
-        src="/_stage/mygo/index.html#share"
+        data-src="/_stage/mygo/index.html#share"
         title="桌面律动舞台"
         sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
@@ -120,7 +120,15 @@ var sharePageTemplate = template.Must(template.New("share").Parse(`<!doctype htm
         <canvas id="fallback-canvas" aria-hidden="true"></canvas>
       </div>
       <div class="sr-only" id="fallback-sr" aria-live="polite"></div>
-      <p class="fallback-note" role="status">简版歌词舞台</p>
+    </div>
+    <div class="wave-stage" id="wave-stage" hidden>
+      <canvas id="wave-canvas" aria-hidden="true"></canvas>
+      {{if .HasCover}}<img src="/s/{{.ID}}/cover" alt="">{{end}}
+      <div class="wave-caption"><strong>{{.Title}}</strong><span>{{.Artists}}</span></div>
+    </div>
+    <div class="fallback-note" id="stage-notice" role="status" hidden>
+      <span>舞台加载失败，已切换到简化模式</span>
+      <button type="button" id="stage-retry">重试</button>
     </div>
   </main>
 
@@ -196,12 +204,22 @@ var sharePageTemplate = template.Must(template.New("share").Parse(`<!doctype htm
     <div class="panel-head">
       <h2>舞台设置</h2>
       <div class="head-actions">
-        <button type="button" class="head-btn muted" id="settings-reset">恢复默认</button>
+        <button type="button" class="head-btn muted" id="settings-reset">恢复分享者设置</button>
         <button type="button" class="head-btn done" id="settings-done">完成</button>
       </div>
     </div>
     <div class="panel-body">
+      <p class="stage-hint" id="stage-hint" role="status"></p>
       <div class="preferences">
+        <label>
+          无歌词声波
+          <select id="pref-wave" aria-label="无歌词声波">
+            <option value="aurora">极光声浪</option>
+            <option value="halo">星环脉冲</option>
+            <option value="prism">霓虹镜柱</option>
+            <option value="off">关闭</option>
+          </select>
+        </label>
         <label>
           歌词语言
           <select id="pref-language" aria-label="歌词语言">
@@ -251,13 +269,10 @@ var sharePageTemplate = template.Must(template.New("share").Parse(`<!doctype htm
           间奏热评
           <span class="toggle-track" aria-hidden="true"></span>
         </button>
-        <button type="button" class="toggle" id="toggle-sparks" aria-pressed="false" hidden>
-          火花特效
-          <span class="toggle-track" aria-hidden="true"></span>
-        </button>
+        <button type="button" class="head-btn tune-btn" id="stage-tune" hidden>样式与背景细调 ›</button>
       </div>
 
-      <fieldset class="gallery-section">
+      <fieldset class="gallery-section" id="style-section">
         <div class="gallery-header">
           <legend>歌词样式</legend>
           <input type="search" class="style-search" id="style-search" placeholder="搜索样式…" aria-label="搜索歌词样式">

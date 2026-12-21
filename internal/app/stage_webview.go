@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,8 @@ import (
 
 const stageOrigin = "mygostage://localhost"
 
+var stageWebIdleTimeout = 30 * time.Second
+
 type stageWebCover struct {
 	path string
 	data []byte
@@ -39,7 +42,10 @@ type stageWebHost struct {
 	session                      *mygo.Session
 	view                         *mygo.WebView
 	cancel                       context.CancelFunc
-	out                          chan stageWebUpdate
+	outMu                        sync.Mutex
+	pending                      *stageWebUpdate
+	outNotify                    chan struct{}
+	idleTimer                    *time.Timer
 	open, opening, ready, failed bool
 	presented                    bool
 	settingsOpen                 bool
@@ -230,7 +236,7 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 	}
 	switch action {
 	case "presented":
-		if s.presented || string(value) != strconv.Quote(s.last.style) {
+		if s.presented {
 			return
 		}
 		s.presented = true
@@ -287,18 +293,18 @@ func (a *app) stageWebAction(action string, epoch uint64, value json.RawMessage)
 }
 
 func (a *app) saveStageTuning(target string, value json.RawMessage) {
-	if !a.tryingStage(a.stageSong(a.pl.Current())) {
-		return
+	if a.settings.StageTunings == nil {
+		a.settings.StageTunings = make(map[string]json.RawMessage)
 	}
-	look := &a.stageTrial.look
-	if target != look.Style && target != "bg:"+look.Background {
-		return
+	a.settings.StageTunings[target] = value
+	if a.stageTrial != nil {
+		if a.stageTrial.look.Tunings == nil {
+			a.stageTrial.look.Tunings = make(map[string]json.RawMessage)
+		}
+		a.stageTrial.look.Tunings[target] = value
 	}
-	if look.Tunings == nil {
-		look.Tunings = make(map[string]json.RawMessage)
-	}
-	look.Tunings[target] = value
-	a.changeStageTrial()
+	a.saveStageDisplay()
+	bump(a.stageTrialRev)
 }
 
 func (a *app) webStageFailure() {
@@ -308,11 +314,78 @@ func (a *app) webStageFailure() {
 	a.toast = T("Full lyric stage unavailable. Using native lyrics.")
 }
 
+func (a *app) enqueueStageWebUpdate(update stageWebUpdate) {
+	s := &a.stageWeb
+	s.outMu.Lock()
+	if s.pending == nil {
+		cp := update
+		s.pending = &cp
+	} else {
+		s.pending.clock = update.clock
+		if update.scene != nil {
+			if s.pending.scene == nil {
+				s.pending.scene = update.scene
+			} else {
+				for k, v := range update.scene {
+					s.pending.scene[k] = v
+				}
+			}
+		}
+	}
+	notify := s.outNotify
+	s.outMu.Unlock()
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (a *app) popStageWebUpdate() (stageWebUpdate, bool) {
+	s := &a.stageWeb
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	if s.pending == nil {
+		return stageWebUpdate{}, false
+	}
+	update := *s.pending
+	s.pending = nil
+	return update, true
+}
+
+func (a *app) suspendWebStage() {
+	s := &a.stageWeb
+	if !s.open || s.idleTimer != nil {
+		return
+	}
+	s.idleTimer = time.AfterFunc(stageWebIdleTimeout, func() {
+		a.post(func() {
+			s.idleTimer = nil
+			if !a.nowPlaying.Peek() || a.npPane.Peek() != paneStage {
+				a.leaveWebStage()
+			}
+		})
+	})
+}
+
+func (a *app) resumeWebStage() {
+	s := &a.stageWeb
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+}
+
 func (a *app) leaveWebStage() {
 	s := &a.stageWeb
 	s.open, s.opening, s.ready, s.presented = false, false, false, false
 	s.settingsOpen = false
 	s.ink = stageInk{}
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
 	if s.deadline != nil {
 		s.deadline.Stop()
 		s.deadline = nil
@@ -325,11 +398,15 @@ func (a *app) leaveWebStage() {
 		s.view.Destroy()
 		s.view = nil
 	}
+	s.outMu.Lock()
+	s.pending = nil
+	s.outNotify = nil
+	s.outMu.Unlock()
 	s.cover.Store(nil)
 	s.instance++
 	s.beats.audio.Store(nil)
 	s.last = stageWebKey{}
-	s.lines, s.track, s.out = nil, nil, nil
+	s.lines, s.track = nil, nil
 	s.epoch++
 }
 
@@ -382,26 +459,38 @@ func (a *app) connectWebStage(page *mygo.Page) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel, s.out = cancel, make(chan stageWebUpdate, 3)
-	s.deadline = time.AfterFunc(20*time.Second, func() {
+	notify := make(chan struct{}, 1)
+	s.outMu.Lock()
+	s.pending = nil
+	s.outNotify = notify
+	s.outMu.Unlock()
+	s.cancel = cancel
+	s.deadline = time.AfterFunc(8*time.Second, func() {
 		a.post(func() {
 			if s.view == view && !s.presented {
 				a.webStageFailure()
 			}
 		})
 	})
-	go func(out <-chan stageWebUpdate) {
+	go func(notify <-chan struct{}) {
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case update := <-out:
+			case <-notify:
+				update, ok := a.popStageWebUpdate()
+				if !ok {
+					continue
+				}
 				scene, serr := json.Marshal(update.scene)
 				clock, cerr := json.Marshal(update.clock)
 				if serr != nil || cerr != nil {
 					continue
 				}
-				if _, err := page.EvalContext(ctx, "window.ohStage.update("+string(scene)+","+string(clock)+")"); err != nil && ctx.Err() == nil {
+				evalCtx, evalCancel := context.WithTimeout(ctx, 5*time.Second)
+				_, err := page.EvalContext(evalCtx, "window.ohStage.update("+string(scene)+","+string(clock)+")")
+				evalCancel()
+				if err != nil && ctx.Err() == nil {
 					a.post(func() {
 						if s.view == view {
 							a.webStageFailure()
@@ -411,10 +500,13 @@ func (a *app) connectWebStage(page *mygo.Page) {
 				}
 			}
 		}
-	}(s.out)
+	}(notify)
 }
 
 func (a *app) webStageVisible() bool {
+	if a.stageWaveFallbackActive(a.pl.Current()) {
+		return false
+	}
 	return a.stageWeb.open && a.stageWeb.ready && a.npPane.Get() == paneStage
 }
 
@@ -448,12 +540,18 @@ func webLines(source []lyrics.Line) []stageWebLine {
 func stageCSSColor(c mygostyle.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
 func (a *app) mountWebStage(tr *music.Track, w float32) bool {
+	if a.stageWaveFallbackActive(tr) {
+		return false
+	}
 	c := ui.Current()
 	s := &a.stageWeb
 	if a.win == nil || s.failed || c.WindowHidden().Peek() || !a.nowPlaying.Peek() {
 		return false
 	}
 	if !s.open {
+		if !a.npStill.Peek() && a.npT.Peek() < 1 {
+			return false
+		}
 		s.open, s.opening = true, true
 		a.win.Update(func() {
 			if s.open && s.opening {
@@ -532,10 +630,6 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 	if key.bg == "" {
 		key.bg = "latent"
 	}
-	// 试用网页背景不加载外部地址，确认用于本曲后再交给渲染器。
-	if key.bg == "url" && a.tryingStage(song) && (a.stageTrial.address != nil || a.storedStageLook(song, a.stageTrial.palette).Background != "url") {
-		key.url = ""
-	}
 	key.fontScale = look.FontScale
 	key.bgTuning = string(a.stageTuning(look, "bg:"+key.bg))
 	key.settingsOpen = s.settingsOpen
@@ -604,16 +698,10 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 			update.scene["lines"] = webLines(lines)
 		}
 	}
-	select {
-	case s.out <- update:
-		s.force = false
-		s.playbackID = playbackID
-		s.last, s.pos, s.rate, s.playing, s.lastTick, s.lines, s.count, s.track, s.song = key, pos, rate, playing, now, first, len(lines), tr, song
-	default:
-		// 合并拥塞期间的时钟，下一次发送完整快照，暂停时也要补上最后一帧。
-		s.force = true
-		return 32 * time.Millisecond
-	}
+	a.enqueueStageWebUpdate(update)
+	s.force = false
+	s.playbackID = playbackID
+	s.last, s.pos, s.rate, s.playing, s.lastTick, s.lines, s.count, s.track, s.song = key, pos, rate, playing, now, first, len(lines), tr, song
 	return next
 }
 
@@ -621,28 +709,28 @@ var stageBackgrounds = []struct{ id, label string }{
 	{"latent", N("Latent")}, {"common", N("Common")}, {"monet", N("Monet")}, {"nomand", N("Nomand")}, {"sora", N("Sora")}, {"url", N("Embedded webpage")},
 }
 
-func (a *app) stageBackgroundURL(song stageSong) string {
-	if a.tryingStage(song) && a.stageTrial.address != nil {
-		return *a.stageTrial.address
-	}
+func (a *app) stageBackgroundURL(stageSong) string {
 	return a.settings.StageBackgroundURL
 }
 
 func (a *app) setStageBackgroundURL(raw string) {
-	if !a.tryingStage(a.stageSong(a.pl.Current())) {
-		return
-	}
 	address := strings.TrimSpace(raw)
 	if address == "" && a.stageWeb.settingsOpen {
-		a.stageTrial.look.Background = "latent"
+		a.settings.StageBackground = "latent"
 	} else {
 		u, err := url.Parse(address)
 		if err != nil || len(address) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 			a.toast = T("Use a valid HTTPS webpage address")
 			return
 		}
-		a.stageTrial.look.Background = "url"
+		a.settings.StageBackground = "url"
+		a.settings.StageRandom = false
 	}
-	a.stageTrial.address = &address
-	a.changeStageTrial()
+	a.settings.StageBackgroundURL = address
+	if a.stageTrial != nil {
+		a.stageTrial.look.Background = a.settings.StageBackground
+		a.stageTrial.address = &address
+	}
+	a.saveStageDisplay()
+	bump(a.stageTrialRev)
 }

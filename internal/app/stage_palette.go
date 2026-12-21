@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"math"
 	"net/http"
 	"strings"
@@ -382,21 +381,16 @@ func (a *app) stageBackgroundSetting() string {
 	return a.settings.StageBackground
 }
 
+func (a *app) stageFontScaleSetting() float32 {
+	if a.settings.StageFontScale <= 0 {
+		return 1
+	}
+	return a.settings.StageFontScale
+}
+
 // stageBeatsFor 只按全局设置，节拍不参与随机。
 func (a *app) stageBeatsFor(*music.Track) string {
 	return a.settings.StageBeatMode
-}
-
-func (a *app) resetStageChoice() {
-	trial := a.stageTrial
-	entry := &trial.palette
-	entry.Style, entry.Background, entry.Locked = "", "", false
-	entry.Intensity, entry.Language, entry.FontScale, entry.Tunings = "", nil, 0, nil
-	trial.address = nil
-	trial.look = a.storedStageLook(trial.song, *entry)
-	trial.look.Tunings = maps.Clone(trial.look.Tunings)
-	trial.changed, trial.reset = true, true
-	bump(a.stageTrialRev)
 }
 
 func (e songStagePalette) hasColors() bool {
@@ -414,16 +408,20 @@ func (e songStagePalette) hasColors() bool {
 // shareStageLook 一次分享要带的舞台外观：样式、明暗、配色与两份参数。
 // 取值口径与舞台窗口保持一致，否则分享和桌面看到的不是同一份数据。
 type shareStageLook struct {
-	Style      string
-	Appearance string
-	Bg         string
-	Theme      json.RawMessage
-	Tuning     json.RawMessage
-	BgTuning   json.RawMessage
+	Style                         string
+	Appearance                    string
+	Bg                            string
+	Theme                         json.RawMessage
+	Tuning                        json.RawMessage
+	BgTuning                      json.RawMessage
+	WaveStyle                     string
+	DisableNoLyricsWave           bool
+	FontScale                     float32
+	Intensity, Language, BeatMode string
 }
 
 func (a *app) shareStageFor(tr *music.Track) shareStageLook {
-	current := a.stageLookFor(tr)
+	current := a.sharePlayerLook(tr)
 	style := current.Style
 	// 桌面内部用 classic 表示经典流光，分享契约用空 ID 表示同一样式。
 	if style == "classic" {
@@ -438,17 +436,18 @@ func (a *app) shareStageFor(tr *music.Track) shareStageLook {
 	if entry.Cover || !entry.hasColors() {
 		entry = songStagePalette{}
 	}
-	look := shareStageLook{Style: style, Bg: bg, Appearance: "dark", Theme: a.shareStageTheme(tr, entry)}
+	look := shareStageLook{
+		Style: style, Bg: bg, Appearance: "dark", Theme: a.shareStageTheme(tr, entry),
+		Intensity: current.Intensity, Language: current.Language, FontScale: current.FontScale,
+		WaveStyle: a.stageWaveStyleSetting(), DisableNoLyricsWave: a.settings.StageDisableNoLyricsWave,
+		BeatMode: a.stageBeatsFor(tr),
+	}
 	if !a.pal.dark {
 		look.Appearance = "light"
 	}
 	// 参数按样式分开存；只带当前样式和当前背景两份，其余样式在分享页用默认值。
-	if raw := a.stageTuning(current, style); len(raw) > 0 {
-		look.Tuning = raw
-	}
-	if raw := a.stageTuning(current, "bg:"+bg); len(raw) > 0 {
-		look.BgTuning = raw
-	}
+	look.Tuning = a.stageTuning(current, stageStyleID(style))
+	look.BgTuning = a.stageTuning(current, "bg:"+bg)
 	return look
 }
 

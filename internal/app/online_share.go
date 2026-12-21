@@ -29,8 +29,27 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	}
 	a.stopSharePreview(draft)
 	client, err := a.shareClientForSettings()
-	if draft.backgroundTask != nil && !draft.backgroundTask.removed && draft.shareClient != nil {
-		client, err = draft.shareClient, nil
+	if draft.onlineURL != "" && draft.activeOrigin == "" {
+		draft.activeOrigin = a.settings.ShareServerURL
+	}
+	if draft.publishedOrigin == "" && draft.editRevision == "" {
+		draft.activeOrigin = a.settings.ShareServerURL
+	}
+	if draft.onlineURL != "" {
+		if err != nil {
+			draft.status = T("Could not connect to share service")
+			return
+		}
+		if draft.publishedOrigin != "" && draft.publishedOrigin != client.baseURL {
+			draft.status = T("Open this link from its original share server.")
+			a.shareChanged(draft)
+			return
+		}
+		if !draft.usesPublishedAudio() {
+			draft.status = T("Create a new link for changed audio or clip settings; the existing link will remain active.")
+			a.shareChanged(draft)
+			return
+		}
 	}
 	if err != nil {
 		draft.onlineError = err
@@ -39,7 +58,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	}
 	// 草稿在上次发布后被编辑过时，旧快照已不能代表本次发布，必须重新生成。
 	if !a.onlineLinkMatchesDraft(draft) {
-		draft.metadata, draft.cardSnapshot, draft.shareCover = nil, nil, nil
+		draft.metadata, draft.shareCover = nil, nil
 	}
 	metadata, err := a.onlineShareMetadata(draft)
 	if err != nil {
@@ -79,7 +98,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	idempotencyKey := draft.onlineRequestKey
 	previousID := ""
 	if draft.onlineURL != "" || idempotencyKey == "" || draft.onlineRequestSnapshot != requestSnapshot {
-		if draft.onlineURL == "" && draft.onlineID != "" && draft.onlineRequestSnapshot != requestSnapshot {
+		if draft.onlineURL == "" && draft.onlineID != "" && draft.onlinePublishedSnapshot == "" && draft.onlineRequestSnapshot != requestSnapshot {
 			previousID = draft.onlineID
 		}
 		idempotencyKey, err = newShareIdempotencyKey()
@@ -113,16 +132,9 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	task.progress = shareIndeterminateProgress()
 	task.generation++
 	task.retry = nil
-	draft.shareClient = client
+	draft.publishedOrigin = client.baseURL
 	draft.metadata = &metadata
 	draft.shareCover = cover
-	if draft.cardSnapshot == nil {
-		presentation := a.sharePresentation(draft)
-		card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(),
-			Template: presentation.template, Square: presentation.square,
-			Cover: draft.cover, Lines: a.shareFragment(draft), QR: draft.qrPlacement()}
-		draft.cardSnapshot = &card
-	}
 	generation := task.generation
 	task.cancel = func() {
 		cancel()
@@ -252,11 +264,13 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 				}
 			})
 			fallbackUploaded := false
-			for result.URL == "" && result.Status != "failed" && result.Status != "revoked" {
+			// 快速代下或回退上传不用空等 750ms；前 750ms 多查两次，之后保持原频率。
+			pollDelays := [...]time.Duration{100, 250, 400, 750}
+			for poll := 0; result.URL == "" && result.Status != "failed" && result.Status != "revoked"; poll++ {
 				select {
 				case <-ctx.Done():
 					err = ctx.Err()
-				case <-time.After(750 * time.Millisecond):
+				case <-time.After(pollDelays[min(poll, len(pollDelays)-1)] * time.Millisecond):
 				}
 				if err != nil {
 					break
@@ -456,6 +470,12 @@ func (a *app) finishOnlineShare(draft *shareDraft, result *shareResult, err erro
 		}
 		draft.onlineURL = result.URL
 		draft.onlineID = result.ID
+		draft.editRevision = result.Revision
+		draft.publishedOrigin = draft.activeOrigin
+		draft.coverChanged, draft.editUnsupported, draft.lyricsChanged = false, false, false
+		if m := draft.metadata; m != nil && m.Mode == "clip" {
+			draft.clipStart, draft.clipEnd = time.Duration(m.ClipStartMs)*time.Millisecond, time.Duration(m.ClipEndMs)*time.Millisecond
+		}
 		draft.onlinePublishedSnapshot = snapshot
 		draft.onlinePublishedRevision = draft.onlineRevision
 		draft.onlineRequestKey = ""
@@ -508,9 +528,11 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		Lyrics:              []shareLyricLine{},
 	}
 	// 舞台外观跟着作品走：听众在桌面调好的样式、配色和参数，分享页照同一份复现。
-	stage := a.shareStageFor(&draft.track)
-	metadata.StageStyle, metadata.StageAppearance, metadata.StageBg = stage.Style, stage.Appearance, stage.Bg
-	metadata.StageTheme, metadata.StageTuning, metadata.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
+	if draft.stage != nil {
+		metadata.setStage(*draft.stage)
+	} else {
+		metadata.setStage(a.shareStageFor(&draft.track))
+	}
 	// 只附带本曲已加载且用户启用的真实热评，不能把上一首的评论写入分享快照。
 	if a.settings.HotComments && a.comments.track == draft.track.Source+"\x00"+draft.track.ID {
 		for _, comment := range a.comments.topComments() {
@@ -557,6 +579,13 @@ func (a *app) onlineShareMetadata(draft *shareDraft) (shareMetadata, error) {
 		metadata.ClipStartMs, metadata.ClipEndMs = start.Milliseconds(), end.Milliseconds()
 	}
 	return metadata, nil
+}
+
+func (m *shareMetadata) setStage(stage shareStageLook) {
+	m.StageStyle, m.StageAppearance, m.StageBg = stage.Style, stage.Appearance, stage.Bg
+	m.StageTheme, m.StageTuning, m.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
+	m.StageWaveStyle, m.StageDisableNoLyricsWave = stage.WaveStyle, stage.DisableNoLyricsWave
+	m.StageFontScale, m.StageIntensity, m.StageLanguage, m.StageBeatMode = stage.FontScale, stage.Intensity, stage.Language, stage.BeatMode
 }
 
 func shareRequestSnapshot(metadata shareMetadata, cover []byte) (string, error) {
@@ -618,7 +647,33 @@ func encodeShareCover(cover image.Image) ([]byte, error) {
 	return data.Bytes(), nil
 }
 
+func (a *app) createNewOnlineShare(draft *shareDraft) {
+	if draft == nil || draft.onlinePublishing || draft.exporting || a.quitting {
+		return
+	}
+	a.stopSharePreview(draft)
+	// 旧 ID 不撤销：它可能已经发给听众；只将当前编辑草稿解绑并建立新任务。
+	draft.onlineURL, draft.onlineID, draft.editRevision = "", "", ""
+	draft.publishedOrigin, draft.activeOrigin = "", a.settings.ShareServerURL
+	draft.onlineRequestKey, draft.onlineRequestSnapshot = "", ""
+	draft.onlinePublishedSnapshot = ""
+	draft.onlinePublishedRevision = 0
+	draft.metadata, draft.shareCover = nil, nil
+	draft.coverChanged, draft.editUnsupported = false, false
+	draft.onlineError, draft.status = nil, ""
+	draft.backgroundTask = nil
+	draft.onlineRevision++
+	a.publishOnlineShare(draft)
+}
+
 func (a *app) copyOnlineShareLink(draft *shareDraft) {
+	if draft.editRevision != "" {
+		a.deliverExistingLink(draft, shareOutputCopyLink)
+		return
+	}
+	if !draft.cardOnline {
+		return
+	}
 	if a.prepareOnlineCardOutput(draft, shareOutputCopyLink) {
 		return
 	}

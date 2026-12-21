@@ -85,6 +85,9 @@ func videoResultLabel(r *uploadResult) string {
 func (a *app) videoWorksPage() {
 	p := a.pal
 	filter, expanded := ui.NewSignal(0), ui.NewSignal(uint64(0))
+	deleting := ui.NewSignal[*videoWork](nil)
+	deleteFiles := ui.NewSignal(false)
+	dialogOpen := ui.NewSignal(false)
 	a.scrollPage(func() {
 		ui.Row().Style(s.Align(s.Center), s.Margin(0, 0, 18, 0)).Children(func() {
 			pageTitle(T("Video Projects")).Style(s.Grow(1))
@@ -156,6 +159,19 @@ func (a *app) videoWorksPage() {
 								a.reviewVideoWorkUpload(w, target)
 							}
 						})
+						delLabel := T("Delete Project")
+						if w.busy() {
+							delLabel = T("Cannot delete while a task is in progress")
+						}
+						iconButton(iconTrash, 15, p.muted, T("Delete Project")).Key("delete").Tooltip(delLabel).Disabled(w.busy()).OnClick(func() {
+							if w.busy() {
+								a.toast = T("Cannot delete while a task is in progress")
+								return
+							}
+							deleteFiles.Set(false)
+							deleting.Set(w)
+							dialogOpen.Set(true)
+						})
 					})
 					if open == w.ID {
 						for i, v := range w.Versions {
@@ -175,6 +191,43 @@ func (a *app) videoWorksPage() {
 			if count == 0 {
 				a.empty(T("No video projects yet"))
 			}
+		})
+	})
+	ui.DialogBase(dialogOpen, func(backdrop, panel ui.Element) {
+		ui.Dynamic(func() {
+			target := deleting.Get()
+			if target == nil {
+				return
+			}
+			backdrop.Style(s.Background(s.RGBA(0, 0, 0, .4)))
+			panel.Style(s.Width(380), s.Padding(20), s.Gap(14), s.Radius(14), s.Background(p.bg), s.TextColor(p.text))
+			ui.Text(T("Delete Video Project")).Style(s.FontSize(17), s.FontWeight(700))
+			ui.Text(Tf("Remove %s from Video Projects?", target.Track.Name)).Style(s.FontSize(13), s.TextColor(p.muted))
+			hasExported := false
+			for _, v := range target.Versions {
+				if v.fileReady() {
+					hasExported = true
+					break
+				}
+			}
+			if hasExported {
+				remove := deleteFiles.Peek()
+				switchSetting(&remove, T("Also delete exported video files"), func() { deleteFiles.Set(remove) })
+			}
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button(T("Cancel")).OnClick(func() {
+					dialogOpen.Set(false)
+					deleting.Set(nil)
+				})
+				ui.Button(T("Delete")).OnClick(func() {
+					id := target.ID
+					if a.deleteVideoWork(target, deleteFiles.Peek()) && expanded.Peek() == id {
+						expanded.Set(0)
+					}
+					dialogOpen.Set(false)
+					deleting.Set(nil)
+				})
+			})
 		})
 	})
 }

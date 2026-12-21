@@ -56,7 +56,13 @@ type shareDraft struct {
 	backgroundTask          *backgroundTask
 	metadata                *shareMetadata
 	shareClient             *shareClient
-	cardSnapshot            *sharecard.Card
+	stage                   *shareStageLook
+	coverChanged            bool
+	lyricsChanged           bool
+	editRevision            string
+	publishedOrigin         string
+	activeOrigin            string
+	editUnsupported         bool
 	presentation            *sharePresentation
 	shareCover              []byte
 	clipStart, clipEnd      time.Duration
@@ -125,7 +131,7 @@ func (a *app) openShare(track music.Track) {
 			task.open = func() { a.openBackgroundShare(old) }
 		} else {
 			// 任务已被清除后不能再把它当作可复制的发布结果。
-			old.backgroundTask, old.metadata, old.shareClient, old.shareCover = nil, nil, nil, nil
+			old.backgroundTask, old.shareClient = nil, nil
 		}
 		a.sharing = old
 		a.requestShareRender()
@@ -264,7 +270,7 @@ func (a *app) loadShareCover(draft *shareDraft) {
 		a.art.load(key, load)
 		a.post(func() {
 			a.art.letGo(key, load)
-			if a.sharing != draft || !ensureSignal(&draft.open).Get() {
+			if a.sharing != draft {
 				return
 			}
 			draft.coverLoading, draft.coverError, draft.cover = false, load.err, load.img
@@ -307,10 +313,6 @@ func (a *app) requestShareRenderFor(draft *shareDraft) {
 	card := sharecard.Card{Title: draft.track.Name, Artist: draft.track.ArtistNames(), URL: cardURL,
 		Template: presentation.template, Square: presentation.square, Cover: draft.cover, Lines: a.shareFragment(draft),
 		QR: draft.qrPlacement()}
-	if draft.cardSnapshot != nil {
-		card = *draft.cardSnapshot
-		card.URL = cardURL
-	}
 	go func() {
 		data, err := sharecard.Render(card)
 		// 二维码矩形要与这张 PNG 一起生效，预览拖动区域才能对准图片。
@@ -361,7 +363,10 @@ func (a *app) openBackgroundShare(draft *shareDraft) {
 			editor.qr = &qr
 		}
 		// 任务、交付所需快照与客户端保留给复制/保存动作；编辑后重新发布时会重建。
-		editor.cardSnapshot = nil
+		if draft.stage != nil {
+			stage := *draft.stage
+			editor.stage = &stage
+		}
 		editor.rendering, editor.exporting = false, false
 		draft = &editor
 	}
@@ -374,9 +379,9 @@ func (a *app) shareCardURL(draft *shareDraft) string {
 	if !draft.cardOnline {
 		return draft.track.URL
 	}
-	if a.onlineLinkMatchesDraft(draft) {
+	if draft.usesPublishedAudio() && draft.onlineURL != "" {
 		return draft.onlineURL
 	}
-	// 在线卡片尚未发布时不回退到原曲，避免预览和最终导出含义不一致。
+	// 音频/片段变更后不显示旧二维码，避免新卡片指向旧媒体。
 	return ""
 }

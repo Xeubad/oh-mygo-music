@@ -27,6 +27,9 @@ func (a *app) playingToolsHeight() float32 {
 }
 
 func (a *app) stageControlsReady() bool {
+	if a.stageWaveFallbackActive(a.pl.Current()) {
+		return true
+	}
 	return !a.stageWeb.open || a.stageWeb.failed || a.stageWeb.presented
 }
 

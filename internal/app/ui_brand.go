@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,6 +25,9 @@ func init() {
 	for id, data := range map[string][]byte{
 		"apple-music":  resources.AppleMusicIcon,
 		"fanqie-novel": resources.FanqieNovelIcon,
+		"netease":      resources.NetEaseMusicIcon,
+		"qishui":       resources.QishuiMusicIcon,
+		"bilibili":     resources.BilibiliIcon,
 	} {
 		mark, err := ui.DecodeBitmap(data)
 		if err != nil {
@@ -32,6 +36,26 @@ func init() {
 		}
 		sourceMarks[id] = mark
 	}
+}
+
+func sourceMarkFor(lib *library) *ui.Bitmap {
+	if lib == nil {
+		return nil
+	}
+	if mark := sourceMarks[lib.id]; mark != nil {
+		return mark
+	}
+	id := strings.ToLower(strings.TrimSpace(lib.id))
+	name := strings.ToLower(strings.TrimSpace(lib.name()))
+	switch {
+	case strings.Contains(id, "netease") || strings.Contains(name, "netease") || strings.Contains(name, string([]rune{0x7f51, 0x6613, 0x4e91})):
+		return sourceMarks["netease"]
+	case strings.Contains(id, "qishui") || strings.Contains(id, "soda") || strings.Contains(name, "qishui") || strings.Contains(name, "soda") || strings.Contains(name, string([]rune{0x6c7d, 0x6c34})):
+		return sourceMarks["qishui"]
+	case strings.Contains(id, "bilibili") || strings.Contains(id, "bili") || strings.Contains(name, "bilibili") || strings.Contains(name, string([]rune{0x54d4, 0x54e9, 0x54d4, 0x54e9})) || strings.Contains(name, string([]rune{0x42, 0x7ad9})):
+		return sourceMarks["bilibili"]
+	}
+	return nil
 }
 
 var brandMark = func() *ui.Bitmap {
