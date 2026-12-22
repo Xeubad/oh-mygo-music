@@ -106,13 +106,16 @@ func (a *app) stagePanel() {
 						a.stageOption(label, func() bool { return tab.Get() == i }).OnClick(func() { tab.Set(i) })
 					}
 					ui.Spacer()
+					iconButton(iconX, 16, p.muted, T("Close Stage Adjustments")).Tooltip(T("Close Stage Adjustments")).OnClick(func() { a.stagePanelOpen.Set(false) })
+				})
+				// Keep the close control inside the header even with wider platform fonts.
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					iconButton(iconStar, 15, p.text, T("Save look")).Tooltip(T("Save look")).OnClick(func() { saving.Set(true) })
 					iconButton(iconVideo, 16, p.text, T("Create Video")).Tooltip(T("Create Video")).OnClick(func() {
 						if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
 							a.openStageVideoExport(*tr)
 						}
 					})
-					iconButton(iconX, 16, p.muted, T("Close")).Tooltip(T("Close")).OnClick(func() { a.stagePanelOpen.Set(false) })
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string {
