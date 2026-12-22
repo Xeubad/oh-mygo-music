@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -615,40 +616,43 @@ func sleepSecondsIn(answer string) int {
 	return n
 }
 
-// 代理读本机听歌统计：只汇总所选周期内的播放，并给出最常听的歌。
+// 凌晨运行时“一小时前”属于昨天，代理的今日统计应从本地午夜开始计入播放。
 func TestAgentGetsStats(t *testing.T) {
-	a, ch := agentTestApp(t)
-	file := filepath.Join(t.TempDir(), "play-stats.jsonl")
-	old := playStatsFile
-	playStatsFile = func() string { return file }
-	t.Cleanup(func() { playStatsFile = old })
-	now := time.Now()
-	for _, ev := range []playStatsEvent{
-		{At: now.Add(-time.Hour), Source: "fake", TrackID: "1", Title: "One", Heard: 180000},
-		{At: now.Add(-48 * time.Hour), Source: "fake", TrackID: "2", Title: "Two", Heard: 300000},
-		{At: now.AddDate(0, -2, 0), Source: "fake", TrackID: "3", Title: "Three", Heard: 420000},
-	} {
-		if err := appendPlayStats(ev); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		a, ch := agentTestApp(t)
+		file := filepath.Join(t.TempDir(), "play-stats.jsonl")
+		old := playStatsFile
+		playStatsFile = func() string { return file }
+		t.Cleanup(func() { playStatsFile = old })
+		now := time.Now()
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		for _, ev := range []playStatsEvent{
+			{At: midnight, Source: "fake", TrackID: "1", Title: "One", Heard: 180000},
+			{At: midnight.Add(-time.Second), Source: "fake", TrackID: "2", Title: "Two", Heard: 300000},
+			{At: now.AddDate(0, -2, 0), Source: "fake", TrackID: "3", Title: "Three", Heard: 420000},
+		} {
+			if err := appendPlayStats(ev); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	out, isErr := agentTool(t, a, ch, "get_stats", `{"period":"today"}`)
-	if isErr {
-		t.Fatal(out)
-	}
-	if !strings.Contains(out, `"plays":1`) || !strings.Contains(out, `"topSongs":[{"name":"One"`) {
-		t.Errorf("today is %s", out)
-	}
-	all, isErr := agentTool(t, a, ch, "get_stats", `{"period":"all","limit":2}`)
-	if isErr {
-		t.Fatal(all)
-	}
-	if !strings.Contains(all, `"plays":3`) || !strings.Contains(all, `"period":"all"`) {
-		t.Errorf("all is %s", all)
-	}
-	if out, isErr := agentTool(t, a, ch, "get_stats", `{"period":"fortnight"}`); !isErr {
-		t.Errorf("a period that doesn't exist answered %s", out)
-	}
+		out, isErr := agentTool(t, a, ch, "get_stats", `{"period":"today"}`)
+		if isErr {
+			t.Fatal(out)
+		}
+		if !strings.Contains(out, `"plays":1`) || !strings.Contains(out, `"topSongs":[{"name":"One"`) {
+			t.Errorf("today is %s", out)
+		}
+		all, isErr := agentTool(t, a, ch, "get_stats", `{"period":"all","limit":2}`)
+		if isErr {
+			t.Fatal(all)
+		}
+		if !strings.Contains(all, `"plays":3`) || !strings.Contains(all, `"period":"all"`) {
+			t.Errorf("all is %s", all)
+		}
+		if out, isErr := agentTool(t, a, ch, "get_stats", `{"period":"fortnight"}`); !isErr {
+			t.Errorf("a period that doesn't exist answered %s", out)
+		}
+	})
 }
 
 // 代理看得到首页推荐和聚合漫游，并能在漫游里留歌。
