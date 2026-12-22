@@ -12,6 +12,12 @@ ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
 
 ---
 
+## 更新已发布的试听链接
+
+请先升级分享服务，再用新版桌面端打开已有分享。修改歌词摘录、封面、模板或律动样式后，选择更新原链接即可保留网址、音频和到期时间。更换音质或裁剪范围时需要创建新链接，旧链接仍然有效。若其他设备已经更新了同一条分享，请重新打开后再编辑，以免覆盖对方的修改。
+
+分享页默认使用发布时的律动设置。听众的调整只在当前浏览器中对这条链接生效，可以随时恢复。无歌词曲目支持跟随音频播放的声波律动。
+
 ## 一键脚本部署（curl 直接安装，默认 `/opt/oh-mygo-share-server`）
 
 无需克隆整个仓库，直接拉取仓库中的安装脚本执行即可（也支持保存为文件后运行 `bash install.sh`）：
@@ -285,7 +291,7 @@ go run ./cmd/share-server
 
 ## 发布服务镜像
 
-推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z` 与 `:latest`，并把版本号通过 `SHARE_VERSION` 构建参数注入镜像。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
+推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试、网页播放器测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z` 与 `:latest`，并把版本号通过 `SHARE_VERSION` 构建参数注入镜像。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
 
 当前 GHCR 软件包支持匿名拉取；若以后改为私有包，部署机需先执行 `docker login ghcr.io`。
 
@@ -293,8 +299,11 @@ go run ./cmd/share-server
 
 ## 开发与验证
 
+在 `share-server/` 目录运行 Go 测试和网页播放器测试（需要 Node.js 22 或更新版本）。
+
 ```sh
-go test ./...
+GOWORK=off go test ./...
+node --test internal/server/share.test.mjs
 ```
 
 在 `share-server/` 目录执行 `sh scripts/check-desktop.sh` 可复跑桌面协议验收（依赖 Docker Compose、Go、Python 3、OpenSSL 和 curl）。脚本使用独立容器、临时令牌和生成的测试音频，不读取已有 `.env` 或操作用户数据卷，退出时清理测试资源。该用例覆盖整曲、片段、分享复用和逐字歌词时间。
