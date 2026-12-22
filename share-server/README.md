@@ -5,10 +5,10 @@
 官方预构建镜像（GitHub Container Registry，支持匿名拉取）：
 
 ```text
-ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
+ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.3
 ```
 
-> 服务镜像标签（如 `v0.2.2`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
+> 服务镜像标签（如 `v0.2.3`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
 
 ---
 
@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-ser
   ```
 - **重复运行**：保留已有 `SHARE_TOKEN` 与 `share-data` 数据卷，并同步更新 `compose.yaml` 配置；可指定镜像版本：
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --version v0.2.2 --origin https://你的域名
+  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --version v0.2.3 --origin https://你的域名
   ```
 - **Origin 校验自动兼容**：服务端除了 `SHARE_PUBLIC_ORIGIN` 外，会自动接受同主机反代请求（`X-Forwarded-Host` / `Host`）与回环配置下的请求来源；使用公网 HTTPS 反代时仍建议传 `--origin https://你的域名`，以保证分享链接与二维码使用公网域名。
 - **固定容器名**：容器名为 `oh-mygo-share-server`（不再拼接成重复的 `oh-mygo-share-server-share-server-1`）；若从旧容器名升级，脚本会自动移除旧容器并保留 `share-data` 数据卷。
@@ -64,7 +64,7 @@ cd /opt/oh-mygo-share-server
 ```sh
 umask 077
 cat > .env <<EOF
-SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
+SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.3
 SHARE_TOKEN=$(openssl rand -hex 32)
 SHARE_PUBLIC_ORIGIN=http://127.0.0.1:8080
 SHARE_PORT=8080

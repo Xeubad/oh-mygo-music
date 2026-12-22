@@ -4,7 +4,7 @@ set -eu
 INSTALL_DIR="${INSTALL_DIR:-/opt/oh-mygo-share-server}"
 CONTAINER_NAME="oh-mygo-share-server"
 IMAGE_REPO="ghcr.io/xeubad/oh-mygo-music-share-server"
-DEFAULT_SHARE_VERSION="v0.2.2"
+DEFAULT_SHARE_VERSION="v0.2.3"
 UPDATE_SCRIPT_URL="${SHARE_UPDATE_SCRIPT_URL:-https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/update.sh}"
 SHARE_TAGS_URL="https://api.github.com/repos/Xeubad/oh-mygo-music/git/matching-refs/tags/share-server-v"
 PROJECT_NAME="$(printf '%s' "$(basename "$INSTALL_DIR")" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
@@ -35,7 +35,7 @@ usage() {
 选项:
   --dir <路径>       部署目录（默认: /opt/oh-mygo-share-server）
   --image <镜像>     容器镜像（默认自动解析最新版本，如 ${IMAGE_REPO}:${DEFAULT_SHARE_VERSION}）
-  --version <版本>   指定镜像版本标签，如 v0.2.2
+  --version <版本>   指定镜像版本标签，如 v0.2.3
   --origin <地址>    对外访问源地址，不带路径（默认本机回环；交互终端会提示输入公网 HTTPS 域名）
   --port <端口>      宿主机监听端口，仅绑定 127.0.0.1（默认: 8080；被占用时自动选择空闲端口）
   --ttl <时长>       分享有效期（默认: 168h）
