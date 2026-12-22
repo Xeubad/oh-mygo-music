@@ -160,7 +160,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, platform: "windows/amd64,windows/arm64" }
-          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
+          - { name: macOS, os: macos-15-intel, platform: "darwin/arm64,darwin/amd64" }
     steps:
       - uses: actions/checkout@v7
         with:
