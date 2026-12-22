@@ -5,12 +5,18 @@
 官方预构建镜像（GitHub Container Registry，支持匿名拉取）：
 
 ```text
-ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
+ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.3
 ```
 
-> 服务镜像标签（如 `v0.2.2`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
+> 服务镜像标签（如 `v0.2.3`）独立于桌面端发行版本号；查看最新版本可前往 [GitHub Packages](https://github.com/Xeubad/oh-mygo-music/pkgs/container/oh-mygo-music-share-server)。
 
 ---
+
+## 更新已发布的试听链接
+
+请先升级分享服务，再用新版桌面端打开已有分享。修改歌词摘录、封面、模板或律动样式后，选择更新原链接即可保留网址、音频和到期时间。更换音质或裁剪范围时需要创建新链接，旧链接仍然有效。若其他设备已经更新了同一条分享，请重新打开后再编辑，以免覆盖对方的修改。
+
+分享页默认使用发布时的律动设置。听众的调整只在当前浏览器中对这条链接生效，可以随时恢复。无歌词曲目支持跟随音频播放的声波律动。
 
 ## 一键脚本部署（curl 直接安装，默认 `/opt/oh-mygo-share-server`）
 
@@ -28,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-ser
   ```
 - **重复运行**：保留已有 `SHARE_TOKEN` 与 `share-data` 数据卷，并同步更新 `compose.yaml` 配置；可指定镜像版本：
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --version v0.2.2 --origin https://你的域名
+  curl -fsSL https://raw.githubusercontent.com/Xeubad/oh-mygo-music/main/share-server/scripts/install.sh | sudo bash -s -- --version v0.2.3 --origin https://你的域名
   ```
 - **Origin 校验自动兼容**：服务端除了 `SHARE_PUBLIC_ORIGIN` 外，会自动接受同主机反代请求（`X-Forwarded-Host` / `Host`）与回环配置下的请求来源；使用公网 HTTPS 反代时仍建议传 `--origin https://你的域名`，以保证分享链接与二维码使用公网域名。
 - **固定容器名**：容器名为 `oh-mygo-share-server`（不再拼接成重复的 `oh-mygo-share-server-share-server-1`）；若从旧容器名升级，脚本会自动移除旧容器并保留 `share-data` 数据卷。
@@ -58,7 +64,7 @@ cd /opt/oh-mygo-share-server
 ```sh
 umask 077
 cat > .env <<EOF
-SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.2
+SHARE_IMAGE=ghcr.io/xeubad/oh-mygo-music-share-server:v0.2.3
 SHARE_TOKEN=$(openssl rand -hex 32)
 SHARE_PUBLIC_ORIGIN=http://127.0.0.1:8080
 SHARE_PORT=8080
@@ -285,7 +291,7 @@ go run ./cmd/share-server
 
 ## 发布服务镜像
 
-推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z` 与 `:latest`，并把版本号通过 `SHARE_VERSION` 构建参数注入镜像。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
+推送指向待发布提交的 `share-server-vX.Y.Z` 标签，`Share Server Image` 工作流会先跑服务端测试、网页播放器测试和桌面协议验收，再发布 `linux/amd64`（x86-64）镜像至 `ghcr.io/xeubad/oh-mygo-music-share-server:vX.Y.Z` 与 `:latest`，并把版本号通过 `SHARE_VERSION` 构建参数注入镜像。已发布的 `v0.1.0` 镜像包含 `amd64` 和 `arm64`。PR 和手动运行只做验证。
 
 当前 GHCR 软件包支持匿名拉取；若以后改为私有包，部署机需先执行 `docker login ghcr.io`。
 
@@ -293,8 +299,11 @@ go run ./cmd/share-server
 
 ## 开发与验证
 
+在 `share-server/` 目录运行 Go 测试和网页播放器测试（需要 Node.js 22 或更新版本）。
+
 ```sh
-go test ./...
+GOWORK=off go test ./...
+node --test internal/server/share.test.mjs
 ```
 
 在 `share-server/` 目录执行 `sh scripts/check-desktop.sh` 可复跑桌面协议验收（依赖 Docker Compose、Go、Python 3、OpenSSL 和 curl）。脚本使用独立容器、临时令牌和生成的测试音频，不读取已有 `.env` 或操作用户数据卷，退出时清理测试资源。该用例覆盖整曲、片段、分享复用和逐字歌词时间。
