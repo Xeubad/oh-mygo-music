@@ -16,10 +16,9 @@ import (
 	"mygo-music/internal/plugin"
 )
 
-// 音源列表、添加入口、社区和详情都复用主窗口历史，详情只记录目标插件。
+// 音源列表、统一添加页和详情都复用主窗口历史，详情只记录目标插件。
 const (
 	communityTab = "community"
-	addSourceTab = "add-source"
 	sourcePrefix = "source:"
 )
 
@@ -34,9 +33,10 @@ const communityFresh = time.Hour
 // search found, or all of them, a page at a time.
 type communityState struct {
 	rev      *ui.Signal[int]
-	query    string    // what's written in the search field
-	searched string    // what the list is of: "" for all
-	at       time.Time // when its first page came, zero until it has
+	query    string            // what's written in the search field
+	querySig *ui.Signal[string] // kept in sync with quick-filter chips without remounting the field
+	searched string            // what the list is of: "" for all
+	at       time.Time         // when its first page came, zero until it has
 	list     []plugin.Listing
 	pages    int // how many pages of it came
 	paged    paged
@@ -132,7 +132,7 @@ func (a *app) pluginsPage() {
 						}
 					}
 				}
-				adding := a.route.id == communityTab || a.route.id == addSourceTab
+				adding := a.route.id == communityTab
 				title := T("Sources and Plugins")
 				if adding {
 					title = T("Add Source")
@@ -145,7 +145,7 @@ func (a *app) pluginsPage() {
 					if adding {
 						ui.Button(T("Installed")).OnClick(a.openPlugins)
 					} else if detail == nil {
-						pillButton(iconPlus, T("Add Source"), p.text, p.bg).OnClick(func() { a.open(route{page: pagePlugins, id: addSourceTab}) })
+						pillButton(iconPlus, T("Add Source"), p.text, p.bg).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
 					}
 				})
 				switch {
@@ -157,40 +157,11 @@ func (a *app) pluginsPage() {
 					}
 				case a.route.id == communityTab:
 					a.communityPlugins(p)
-				case a.route.id == addSourceTab:
-					a.sourcePicker(p)
 				default:
 					a.installedPlugins(p)
 				}
 			})
 		})
-	})
-}
-
-func (a *app) sourcePicker(p palette) {
-	settingsHeading(func(_ string, draw func()) { draw() }, T("Local Files"), iconFolder)
-	settingsRowView(p, T("Music Folders"), T("Add the folders where your music lives"), func() {
-		ui.Button(T("Add Folder…")).Disabled(a.local == nil).OnClick(a.addMusicFolder)
-	})
-	ui.Row().Style(style.Margin(12, 0, 4, 0), style.Align(style.Center)).Children(func() {
-		ui.Text(T("Online Platforms")).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(p.text))
-		ui.Spacer()
-		ui.Button(T("Community")).OnClick(func() { a.open(route{page: pagePlugins, id: communityTab}) })
-	})
-	for _, platform := range []struct{ name, query string }{
-		{"NetEase Cloud Music", "netease"}, {"QQ Music", "qq"}, {"Bilibili", "bilibili"}, {"Soda Music", "soda"},
-	} {
-		settingsRowView(p, T(platform.name), "", func() {
-			ui.Button(T("Find Plugins")).Label(Tf("Find %s plugins", T(platform.name))).OnClick(func() {
-				a.community.query = platform.query
-				a.searchCommunity(platform.query)
-				a.open(route{page: pagePlugins, id: communityTab})
-			})
-		})
-	}
-	ui.Row().Style(style.Gap(8), style.MarginTop(4), style.Align(style.Center)).Children(func() {
-		ui.Text(T("Other Ways to Add")).Style(style.FontSize(12), style.TextColor(p.muted))
-		a.installMenu(p)
 	})
 }
 
@@ -200,17 +171,60 @@ func (a *app) openPluginDetails(lib *library) {
 	a.open(route{page: pagePlugins, id: sourcePrefix + lib.id})
 }
 
-// communityPlugins is the plugins on GitHub, or those a search found, as cards
-// with a button to install each, more loading as the page nears its end.
+// communityPlugins 是统一的「添加音源」页：本地目录、手动导入（GitHub/文件夹/ZIP）
+// 与社区插件搜索/快捷筛选集中在一处，不再拆分两套添加入口。
 func (a *app) communityPlugins(p palette) {
 	d := &a.community
-	ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Margin(0, 0, 18, 0)).Children(func() {
+	ui.Row().Style(style.Wrap(true), style.Gap(8), style.Align(style.Center), style.Padding(12, 14), style.Radius(12), style.Background(p.hover), style.BorderWidth(0.5), style.BorderColor(p.hairline), style.Margin(0, 0, 16, 0)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.MinWidth(180)).Children(func() {
+			ui.Icon(iconFolder).Style(style.Width(15), style.Height(15), style.TextColor(p.muted), style.NoShrink(true))
+			ui.Text(T("Local Files")).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(p.text), style.NoShrink(true))
+			ui.Text(T("Add the folders where your music lives")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+		})
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Button(T("Add Folder…")).Disabled(a.local == nil).OnClick(a.addMusicFolder)
+			a.installMenu(p)
+		})
+	})
+	ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Wrap(true), style.Margin(0, 0, 12, 0)).Children(func() {
 		ui.Text(T("Plugins made by others bring music from more places. Install only those you trust.")).
 			Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		a.communitySearch(p)
 	})
-	// 加载和翻页只替换结果，避免中断正在输入的关键词。
-	ui.DynamicOn(ensureSignal(&d.rev).Get, func(int) { a.communityResults(p) })
+	ui.DynamicOn(ensureSignal(&d.rev).Get, func(int) {
+		ui.Row().Style(style.Wrap(true), style.Gap(6), style.Align(style.Center), style.Margin(0, 0, 16, 0)).Children(func() {
+			for _, platform := range []struct{ name, query string }{
+				{"All", ""},
+				{"NetEase Cloud Music", "netease"},
+				{"QQ Music", "qq"},
+				{"Bilibili", "bilibili"},
+				{"Soda Music", "soda"},
+			} {
+				active := strings.EqualFold(d.searched, platform.query)
+				btn := ui.ButtonBase().Key("platform-"+platform.query).Label(T(platform.name)).
+					Style(style.Height(28), style.Padding(0, 10), style.Radius(14), style.Align(style.Center), style.Background(p.hover), style.Hover(style.Background(p.press)))
+				textColor := p.muted
+				if active {
+					btn.Style(style.Background(p.accent.Alpha(0.14)), style.BorderWidth(1), style.BorderColor(p.accent.Alpha(0.35)))
+					textColor = p.accent
+				}
+				btn.Children(func() {
+					ui.Text(T(platform.name)).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(textColor))
+				})
+				btn.OnClick(func() {
+					if strings.EqualFold(d.searched, platform.query) {
+						return
+					}
+					d.query = platform.query
+					if d.querySig != nil {
+						d.querySig.Set(platform.query)
+					}
+					a.searchCommunity(platform.query)
+				})
+			}
+		})
+		a.communityResults(p)
+	})
 }
 
 func (a *app) communityResults(p palette) {
@@ -260,7 +274,10 @@ func (a *app) communitySearch(p palette) {
 		style.FocusWithin(style.Background(p.bg), style.BorderColor(p.accent), style.Shadow(style.BoxShadow{Spread: 3, Color: p.accent.Alpha(0.2)})))
 
 	field.Children(func() {
-		query := ui.NewSignal(d.query)
+		if d.querySig == nil {
+			d.querySig = ui.NewSignal(d.query)
+		}
+		query := d.querySig
 		in := ui.TextInputBase(query)
 		in.Key("search-plugins").Ref(&d.box)
 		in.OnSubmit(func() {
@@ -319,8 +336,6 @@ func (a *app) installedSourceRows(p palette) {
 	ui.Row().Style(style.Wrap(true), style.Gap(12), style.MarginBottom(4), style.Align(style.Center)).Children(func() {
 		filter := a.pluginFilter
 		segmented(&filter, func(i int) { a.pluginFilter = i; bump(a.pageRev) }, Tf("All %d", counts[0]), Tf("Needs Attention %d", counts[1]), Tf("Updates %d", counts[2])).Key("source-filter")
-		ui.Box().Style(style.Grow(1))
-		a.installMenu(p)
 	})
 	ui.Column().Key("installed").Children(func() {
 		for group, title := range []string{T("My Sources"), T("Other Plugins"), T("Disabled")} {
@@ -384,9 +399,17 @@ func (a *app) sourceRow(lib *library, p palette) {
 			if version := a.settings.PluginUpdates[lib.id]; version != "" {
 				ui.Text(Tf("New version %s", version)).Style(style.FontSize(12), style.TextColor(p.muted))
 			}
-			if enabled && lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
-				ui.Button(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() { a.loadAccount(lib) })
-			} else if !enabled {
+			if enabled && lib.id == local.ID && a.local != nil {
+				ui.Button(T("Add Folder…")).Key("row-add-folder").OnClick(a.addMusicFolder)
+			} else if enabled {
+				if g, ok := lib.src.(guarded); ok && len(g.Permissions().Process) > 0 && !g.Granted() {
+					ui.PrimaryButton(T("Allow Programs")).Key("row-grant").OnClick(func() { a.grantPrograms(lib, g, true) })
+				} else if lib.accountFailed && !lib.needsSignIn && !lib.needsSetup {
+					ui.Button(T("Retry")).Key("retry-account").Disabled(lib.accountBusy).OnClick(func() { a.loadAccount(lib) })
+				} else if !lib.needsSetup && lib.account == nil && lib.can("signIn") && (lib.needsSignIn || lib.signedOut()) {
+					ui.PrimaryButton(T("Sign In")).Key("row-sign-in").OnClick(func() { a.promptSignIn(lib) })
+				}
+			} else {
 				ui.Button(T("Enable")).Label(Tf("Enable %s", lib.name())).OnClick(func() { a.setPluginEnabled(lib, true) })
 			}
 			label := T("Manage")
@@ -424,12 +447,7 @@ func (a *app) pluginCardContent(lib *library, p palette) {
 	var body func()
 	if capabilities || asks || enabled && len(info.Settings) > 0 {
 		body = func() {
-			if capabilities {
-				a.sourceCapabilities(lib, info, p)
-			}
-			if asks {
-				a.pluginPermissions(lib, g, p)
-			}
+			// 先放配置项，再放权限和默认折叠的能力，缩短单插件配置路径。
 			if enabled && len(info.Settings) > 0 {
 				ui.Box().Key("settings").Style(style.Columns(style.Repeat(a.settingColumns(), style.Fr(1))), style.GapX(24), style.GapY(14)).Children(func() {
 					for _, st := range info.Settings {
@@ -439,6 +457,12 @@ func (a *app) pluginCardContent(lib *library, p palette) {
 			}
 			if enabled && isBooks(lib) {
 				a.listeningButton(lib, p)
+			}
+			if asks {
+				a.pluginPermissions(lib, g, p)
+			}
+			if capabilities {
+				a.sourceCapabilities(lib, info, p)
 			}
 		}
 	}

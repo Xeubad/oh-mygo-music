@@ -409,3 +409,25 @@ func TestTrackTitleVersion(t *testing.T) {
 		}
 	}
 }
+
+// 歌单内搜索栏聚焦时按空格只用于分词输入，不能误触全局播放或暂停。
+func TestPlaylistSearchSpaceDoesNotTogglePlayback(t *testing.T) {
+	a := editTestApp()
+	tracks := []music.Track{song("1", "晴天", "周杰伦")}
+	a.playlists["10"].Tracks = tracks
+	a.pl.Cue(tracks)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("Search Songs")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if !a.localSearch.box.Focused() {
+		t.Fatal("playlist search input did not receive focus")
+	}
+	tt.Key(0, ui.KeySpace)
+	settled(tt)
+	if a.pl.Playing() || a.pl.Loading() {
+		t.Fatalf("Space inside playlist search toggled playback: playing=%v loading=%v", a.pl.Playing(), a.pl.Loading())
+	}
+}

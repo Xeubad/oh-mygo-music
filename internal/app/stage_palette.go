@@ -247,7 +247,7 @@ func (a *app) generateStagePalette(tr *music.Track) {
 		excerpt = stageExcerpt(lines)
 		a.stagePalette.excerptFor = stageSong{} // 歌词授权只对这次生成有效。
 	}
-	cfg := a.aiConfig(false)
+	cfg := a.aiConfigSnapshot(false)
 	if a.stagePalette.jobs == nil {
 		a.stagePalette.jobs = make(map[stageSong]*stagePaletteJob)
 	}
@@ -256,6 +256,7 @@ func (a *app) generateStagePalette(tr *music.Track) {
 	a.stagePalette.jobs[song] = job
 	a.toast = T("Generating Colors…")
 	go func() {
+		cfg = resolveAIKey(cfg)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		theme, err := ai.GenerateStagePalette(ctx, newAIClient(cfg), title, artist, excerpt)

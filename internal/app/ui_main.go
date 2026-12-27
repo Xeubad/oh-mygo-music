@@ -85,11 +85,8 @@ func (a *app) mainView() {
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	a.updateStageControls(root)
 	// 输入框与弹窗优先处理空格，关闭后再恢复全局播放快捷键。
-	canToggle := func() bool {
-		return !a.searchBox.Focused() && !a.settingsSearchBox.Focused() && !a.community.box.Focused() && !ensureSignal(&a.commandPalette.open).Peek() && !a.stagePanelOpen.Peek() && (a.sharing == nil || !ensureSignal(&a.sharing.open).Peek()) && !ensureSignal(&a.sleep.open).Peek() && !ensureSignal(&a.recognition.open).Peek() && a.playbackSwitch == nil && a.alternatives == nil && !a.resourceCommentsOpen.Peek()
-	}
 	root.OnKey(func(ev ui.KeyEvent) bool {
-		if ev.Mods == 0 && ev.Key == ui.KeySpace && canToggle() {
+		if ev.Mods == 0 && ev.Key == ui.KeySpace && !a.textInputFocused() && !a.commandPaletteOpen(false) && !a.modalOpen(false) {
 			a.toggleSpacePlayback()
 			return true
 		}
@@ -174,7 +171,6 @@ func (a *app) mainView() {
 		a.uploadAskDialog()
 	})
 	a.shareDialog()
-	a.whatsNewDialogView()
 	a.downloadPromptDialog()
 	a.recognitionDialog()
 	ui.Show(ensureSignal(&a.playlistPick.open), a.playlistPickView)
@@ -193,6 +189,53 @@ func (a *app) mainView() {
 	a.syncWindows()
 }
 
+func (a *app) textInputFocused() bool {
+	return a.searchBox.Focused() || a.settingsSearchBox.Focused() || a.community.box.Focused() || a.localSearch.box.Focused() || ensureSignal(&a.localSearch.focused).Get()
+}
+
+func (a *app) commandPaletteOpen(track bool) bool {
+	if track {
+		return ensureSignal(&a.commandPalette.open).Get()
+	}
+	return a.commandPalette.open != nil && a.commandPalette.open.Peek()
+}
+
+// modalOpen 统一判断是否有模态弹窗或面板占据输入，避免 root.OnKey 与 shortcuts 守卫分裂。
+func (a *app) modalOpen(track bool) bool {
+	open := func(p **ui.Signal[bool]) bool {
+		if track {
+			return ensureSignal(p).Get()
+		}
+		return *p != nil && (*p).Peek()
+	}
+	var sharingOpen bool
+	if a.sharing != nil {
+		sharingOpen = open(&a.sharing.open)
+	}
+	return open(&a.stagePanelOpen) ||
+		sharingOpen ||
+		open(&a.downloadPrompt.open) ||
+		open(&a.recognition.open) ||
+		open(&a.sleep.open) ||
+		a.playbackSwitch != nil ||
+		a.alternatives != nil ||
+		open(&a.resourceCommentsOpen) ||
+		open(&a.diagnosisOpen) ||
+		open(&a.playlistPick.open) ||
+		open(&a.signIn.open) ||
+		open(&a.books.open) ||
+		open(&a.installer.open) ||
+		open(&a.naming.open) ||
+		open(&a.deleting.open) ||
+		open(&a.aiSuggestion.open) ||
+		open(&a.aiRefine.open) ||
+		open(&a.mvDialog.open) ||
+		open(&a.mvLogin.open) ||
+		open(&a.roam.config) ||
+		a.stageVideoDownload != nil ||
+		a.uploadAsk != nil
+}
+
 func (a *app) shortcuts() {
 	a.pageRev.Get()
 	a.settingsRev.Get()
@@ -201,7 +244,8 @@ func (a *app) shortcuts() {
 	}
 	a.candidatesRev.Get()
 	a.shareRev.Get()
-	if ensureSignal(&a.commandPalette.open).Get() {
+	a.exportRev.Get()
+	if a.commandPaletteOpen(true) {
 		ui.Shortcut(ui.Cmd, ui.KeyK, a.closeCommandPalette)
 		ui.Shortcut(0, ui.KeyEscape, a.closeCommandPalette)
 		return
@@ -210,13 +254,13 @@ func (a *app) shortcuts() {
 	if a.nowPlaying.Get() && a.npPane.Get() == paneStage && a.pl.Current() != nil {
 		ui.Shortcut(0, ui.KeyF11, a.toggleStageFullScreen)
 	}
-	if a.stagePanelOpen.Get() || (a.sharing != nil && ensureSignal(&a.sharing.open).Get()) || ensureSignal(&a.downloadPrompt.open).Get() || ensureSignal(&a.recognition.open).Get() || a.playbackSwitch != nil || a.alternatives != nil || a.resourceCommentsOpen.Get() {
+	if a.modalOpen(true) {
 		return
 	}
 	// The side buttons of a mouse, the keys of keyboards that have them
 	// and swipes between pages, and the keys of Music.
 	ui.Show(func() bool {
-		return !a.searchBox.Focused() && !a.settingsSearchBox.Focused() && !a.community.box.Focused() && !ensureSignal(&a.sleep.open).Get()
+		return !a.textInputFocused()
 	}, func() {
 		ui.Shortcut(0, ui.KeySpace, a.toggleSpacePlayback)
 	})

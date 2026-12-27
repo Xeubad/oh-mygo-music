@@ -11,9 +11,9 @@ Start with the music you love. Make room for more.
 
 [简体中文](README.md) · **English**
 
-[Download](https://github.com/zxbdzh/oh-mygo-music/releases/latest) · [Features](#current-experience) · [Quick start](#quick-start) · [Release notes](https://github.com/zxbdzh/oh-mygo-music/releases) · [Report an issue](https://github.com/zxbdzh/oh-mygo-music/issues)
+[Download](https://github.com/Xeubad/oh-mygo-music/releases/latest) · [Features](#current-experience) · [Quick start](#quick-start) · [Release notes](https://github.com/Xeubad/oh-mygo-music/releases) · [Report an issue](https://github.com/Xeubad/oh-mygo-music/issues)
 
-[![Release](https://img.shields.io/github/v/release/zxbdzh/oh-mygo-music?style=flat-square&color=ef4452&label=release)](https://github.com/zxbdzh/oh-mygo-music/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Xeubad/oh-mygo-music?style=flat-square&color=ef4452&label=release)](https://github.com/Xeubad/oh-mygo-music/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-242428?style=flat-square)](#download)
 [![Go](https://img.shields.io/badge/Go-native%20UI-242428?style=flat-square&logo=go&logoColor=white)](https://github.com/egoist/mygo)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-242428?style=flat-square)](LICENSE)
@@ -28,7 +28,7 @@ Start with the music you love. Make room for more.
 
 ## Current experience
 
-These are some of the experiences available today. See the [release notes](https://github.com/zxbdzh/oh-mygo-music/releases) and [changelog in Chinese](FORK_CHANGELOG.md) for more, and share your ideas in [Issues](https://github.com/zxbdzh/oh-mygo-music/issues).
+These are some of the experiences available today. See the [release notes](https://github.com/Xeubad/oh-mygo-music/releases) and [changelog in Chinese](FORK_CHANGELOG.md) for more, and share your ideas in [Issues](https://github.com/Xeubad/oh-mygo-music/issues).
 
 - **Give your music the stage.** Synchronized lyrics, lyric stages, a cover wall, and cover, vinyl, and cassette player styles.
 - **Keep listening while you work.** Windows and macOS global shortcuts for playback, track changes, volume, mute, liking a song, and showing or hiding the window. Record your own bindings and see shortcut conflicts.
@@ -39,7 +39,7 @@ These are some of the experiences available today. See the [release notes](https
 
 ## Download
 
-**[Get the latest release on GitHub →](https://github.com/zxbdzh/oh-mygo-music/releases/latest)**
+**[Get the latest release on GitHub →](https://github.com/Xeubad/oh-mygo-music/releases/latest)**
 
 Current releases include **macOS DMGs for Apple Silicon and Intel**, alongside **Windows x64 and ARM64** installers. macOS packages are not notarized by Apple, so the first launch may require confirmation in System Settings. Check the latest release page for available platforms, architectures, and versions.
 
@@ -93,7 +93,7 @@ From immersive lyrics to a retro player, give a familiar song a different atmosp
 
 Open **Plugins in the sidebar** and click **+** to install a plugin from GitHub, a local folder, or a ZIP file. Plugins can provide accounts, search, playlists, lyrics, podcasts, stations, and more. Available features depend on each plugin.
 
-The [original project's plugin directory](https://mygo-music.egoist.dev/plugins) is a place to start and is maintained by the original project. Check plugin requirements before installing; see this project's [latest release notes](https://github.com/zxbdzh/oh-mygo-music/releases/latest) for compatibility information.
+The [original project's plugin directory](https://mygo-music.egoist.dev/plugins) is a place to start and is maintained by the original project. Check plugin requirements before installing; see this project's [latest release notes](https://github.com/Xeubad/oh-mygo-music/releases/latest) for compatibility information.
 
 Building a plugin? Start with the [demo plugin](examples/demo-plugin). The [plugin development reference](PLUGIN_DEVELOPMENT.md) covers APIs, setting controls, translations, permissions, and publishing.
 
@@ -110,7 +110,7 @@ MP3, FLAC, Ogg Vorbis, WAV, and supported ALAC, FLAC, or AAC audio in `.m4a` / `
 See [go.mod](go.mod) for the required Go version.
 
 ```bash
-git clone https://github.com/zxbdzh/oh-mygo-music.git
+git clone https://github.com/Xeubad/oh-mygo-music.git
 cd oh-mygo-music
 go tool mygo dev       # Run in development
 go tool mygo build     # Build app packages
@@ -123,7 +123,7 @@ See [development instructions](DEVELOPMENT.md) for more on builds and maintainin
 
 ## Make it better together
 
-[Report bugs or suggest features](https://github.com/zxbdzh/oh-mygo-music/issues), or contribute through a [Pull Request](https://github.com/zxbdzh/oh-mygo-music/pulls). When reporting a problem, include the app version, operating system and architecture, and steps to reproduce it.
+[Report bugs or suggest features](https://github.com/Xeubad/oh-mygo-music/issues), or contribute through a [Pull Request](https://github.com/Xeubad/oh-mygo-music/pulls). When reporting a problem, include the app version, operating system and architecture, and steps to reproduce it.
 
 If it makes your daily listening a little better, consider giving it a **Star** and sharing it with another music lover.
 

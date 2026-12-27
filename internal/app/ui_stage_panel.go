@@ -10,33 +10,80 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var stagePreviews = sync.OnceValue(func() map[string]*ui.Bitmap {
-	previews := make(map[string]*ui.Bitmap, len(stageStyles))
-	for _, style := range stageStyles {
-		id := style.id
-		if id == "" {
-			id = "classic"
-		}
-		// 模组样式的 ID 带冒号（mod:<目录>:<名字>），文件名里换成短横线。
-		file, err := stagePreviewFiles.Open("stagepreviews/" + strings.ReplaceAll(id, ":", "-") + ".jpg")
-		if err != nil {
-			continue
-		}
-		img, err := jpeg.Decode(file)
-		file.Close()
-		if err == nil {
-			previews[style.id] = ui.NewBitmap(img)
-		}
+var (
+	stagePreviewMu      sync.Mutex
+	stagePreviewBitmaps = map[string]*ui.Bitmap{}
+	stagePreviewMissing = map[string]bool{}
+	stagePreviewLoading = map[string]bool{}
+)
+
+func decodeStagePreview(styleID string) *ui.Bitmap {
+	id := styleID
+	if id == "" {
+		id = "classic"
 	}
-	return previews
-})
+	// 模组样式的 ID 带冒号（mod:<目录>:<名字>），文件名里换成短横线。
+	file, err := stagePreviewFiles.Open("stagepreviews/" + strings.ReplaceAll(id, ":", "-") + ".jpg")
+	if err != nil {
+		return nil
+	}
+	img, err := jpeg.Decode(file)
+	file.Close()
+	if err != nil {
+		return nil
+	}
+	return ui.NewBitmap(img)
+}
+
+// stagePreview 按需解码单张缩略图：运行窗口下在后台异步解码避免主线程一次解 55 张 JPEG 卡顿，
+// 无头测试时同步解码单张保证首帧截图稳定。
+func (a *app) stagePreviewBitmap(styleID string) *ui.Bitmap {
+	stagePreviewMu.Lock()
+	if bmp, ok := stagePreviewBitmaps[styleID]; ok {
+		stagePreviewMu.Unlock()
+		return bmp
+	}
+	if stagePreviewMissing[styleID] {
+		stagePreviewMu.Unlock()
+		return nil
+	}
+	if a.win == nil && a.postFn == nil {
+		stagePreviewMu.Unlock()
+		bmp := decodeStagePreview(styleID)
+		stagePreviewMu.Lock()
+		if bmp != nil {
+			stagePreviewBitmaps[styleID] = bmp
+		} else {
+			stagePreviewMissing[styleID] = true
+		}
+		stagePreviewMu.Unlock()
+		return bmp
+	}
+	if stagePreviewLoading[styleID] {
+		stagePreviewMu.Unlock()
+		return nil
+	}
+	stagePreviewLoading[styleID] = true
+	stagePreviewMu.Unlock()
+	go func() {
+		bmp := decodeStagePreview(styleID)
+		stagePreviewMu.Lock()
+		delete(stagePreviewLoading, styleID)
+		if bmp != nil {
+			stagePreviewBitmaps[styleID] = bmp
+		} else {
+			stagePreviewMissing[styleID] = true
+		}
+		stagePreviewMu.Unlock()
+		a.post(func() { bump(a.stagePreviewRev) })
+	}()
+	return nil
+}
 
 func (a *app) saveStageDisplay() {
 	a.stagePalette.picks = nil
 	bump(a.webStageRev)
-	if err := a.settings.save(); err != nil {
-		a.toast = T("Could not save display preferences")
-	}
+	a.scheduleSettingsSave()
 }
 
 const stageTwoColumnWidth = 584
@@ -106,16 +153,13 @@ func (a *app) stagePanel() {
 						a.stageOption(label, func() bool { return tab.Get() == i }).OnClick(func() { tab.Set(i) })
 					}
 					ui.Spacer()
-					iconButton(iconX, 16, p.muted, T("Close Stage Adjustments")).Tooltip(T("Close Stage Adjustments")).OnClick(func() { a.stagePanelOpen.Set(false) })
-				})
-				// Keep the close control inside the header even with wider platform fonts.
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					iconButton(iconStar, 15, p.text, T("Save look")).Tooltip(T("Save look")).OnClick(func() { saving.Set(true) })
 					iconButton(iconVideo, 16, p.text, T("Create Video")).Tooltip(T("Create Video")).OnClick(func() {
 						if tr := a.pl.Current(); tr != nil && tr.ShowID == "" {
 							a.openStageVideoExport(*tr)
 						}
 					})
+					iconButton(iconX, 16, p.muted, T("Close")).Tooltip(T("Close")).OnClick(func() { a.stagePanelOpen.Set(false) })
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string {
@@ -334,9 +378,11 @@ func (a *app) stageSavedLooks(query string, catalog *ui.Signal[int]) {
 			ui.Row().Key(i).Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 				ui.ButtonBase().Label(look.Name).Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(6), s.Gap(8), s.Radius(6), s.Hover(s.Background(p.hover))).OnClick(func() { a.tryStageLook(look) }).Children(func() {
 					style := stageStyleChoice(look.Style)
-					if bmp := stagePreviews()[style.id]; bmp != nil {
-						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(60), s.Height(34), s.Radius(4))
-					}
+					ui.DynamicOn(ensureSignal(&a.stagePreviewRev).Get, func(int) {
+						if bmp := a.stagePreviewBitmap(style.id); bmp != nil {
+							ui.Image(bmp).Fit(ui.Cover).Style(s.Width(60), s.Height(34), s.Radius(4))
+						}
+					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						ui.Text(look.Name).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true))
 						ui.Text(T(style.label)+" · "+stageBackgroundLabel(look.Background)).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true))
@@ -413,7 +459,6 @@ func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *u
 	if wide {
 		cols = 2
 	}
-	previews := stagePreviews()
 	hovered, focused := ui.NewSignal(""), ui.NewSignal("")
 	previewFrame := watchStagePreview(&a.stagePreview, keyboard, hovered, focused)
 	ui.ScrollView().Key(key).TrackScroll(scroll).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(8), s.Padding(1, 5, 1, 1)).Children(func() {
@@ -486,28 +531,30 @@ func (a *app) stageStyleGrid(key string, wide bool, selected string, keyboard *u
 								})
 								card.Style(s.Background(p.sidebar), s.Hover(s.Background(p.hover)), s.FocusVisible(s.Background(p.hover)), s.BorderWidth(2), s.BorderColor(s.Transparent), s.Checked(s.BorderColor(p.accent)))
 								card.Children(func() {
-									if bmp := previews[style.id]; bmp != nil {
-										preview := ui.Box().Key("preview").Style(s.Width(104), s.Height(56), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(5)).PassThrough(true)
-										if filter != nil {
-											preview.Style(s.Width(s.Fill), s.Height(72))
-										}
-										preview.Children(func() {
-											ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-											ui.DynamicOn(func() stagePreviewMotion {
-												frame := previewFrame.Get()
-												if frame.candidate != id {
-													return stagePreviewMotion{}
-												}
-												return frame
-											}, func(frame stagePreviewMotion) {
-												if frame.strip != nil {
-													ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, dst ui.Rect) {
-														p.Clip(dst, 5, func() { p.ImageRegion(frame.strip, frame.src, dst, ui.ImageOptions{}) })
-													})
-												}
-											})
-										})
+									preview := ui.Box().Key("preview").Style(s.Width(104), s.Height(56), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(5), s.Background(p.hover)).PassThrough(true)
+									if filter != nil {
+										preview.Style(s.Width(s.Fill), s.Height(72))
 									}
+									preview.Children(func() {
+										ui.DynamicOn(ensureSignal(&a.stagePreviewRev).Get, func(int) {
+											if bmp := a.stagePreviewBitmap(style.id); bmp != nil {
+												ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+											}
+										})
+										ui.DynamicOn(func() stagePreviewMotion {
+											frame := previewFrame.Get()
+											if frame.candidate != id {
+												return stagePreviewMotion{}
+											}
+											return frame
+										}, func(frame stagePreviewMotion) {
+											if frame.strip != nil {
+												ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, dst ui.Rect) {
+													p.Clip(dst, 5, func() { p.ImageRegion(frame.strip, frame.src, dst, ui.ImageOptions{}) })
+												})
+											}
+										})
+									})
 									label := ui.Text(T(style.label)).Style(s.Grow(1), s.MinWidth(0), s.FontSize(14), s.FontWeight(600), s.TextColor(p.text), s.SingleLine(true))
 									if filter != nil {
 										label.Style(s.FontSize(12), s.Margin(0, 24, 0, 3))

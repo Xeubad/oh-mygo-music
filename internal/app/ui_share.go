@@ -106,9 +106,7 @@ func (a *app) shareDialog() {
 											draft.selected[index] = !draft.selected[index]
 											draft.selectionAnchor, draft.hasSelectionAnchor = index, true
 										}
-										if draft.onlineURL == "" {
-											draft.onlineRevision++
-										}
+										draft.onlineRevision++
 										a.requestShareRender()
 									})
 								}
@@ -500,9 +498,13 @@ func (a *app) shareCardControls(draft *shareDraft, presentation *sharePresentati
 		for _, template := range cardTemplates {
 			menu.Item(T(template.label)).Radio(presentation.template == template.id).OnClick(func() {
 				presentation.template = template.id
-				a.settings.CardTemplate = template.id
 				draft.onlineRevision++
-				a.saveLyricChoices()
+				if draft.editRevision == "" {
+					a.settings.CardTemplate = template.id
+					a.saveLyricChoices()
+				} else {
+					a.requestShareRender()
+				}
 			})
 		}
 	})
@@ -513,23 +515,37 @@ func (a *app) shareCardControls(draft *shareDraft, presentation *sharePresentati
 	a.shareMenu(T("Card Size"), size, disabled, func(menu *ui.Menu) {
 		menu.Item(T("Portrait (3:4)")).Radio(!presentation.square).OnClick(func() {
 			presentation.square = false
-			a.settings.CardSquare = false
-			a.saveLyricChoices()
+			draft.onlineRevision++
+			if draft.editRevision == "" {
+				a.settings.CardSquare = false
+				a.saveLyricChoices()
+			} else {
+				a.requestShareRender()
+			}
 		})
 		menu.Item(T("Square (1:1)")).Radio(presentation.square).OnClick(func() {
 			presentation.square = true
-			a.settings.CardSquare = true
-			a.saveLyricChoices()
+			draft.onlineRevision++
+			if draft.editRevision == "" {
+				a.settings.CardSquare = true
+				a.saveLyricChoices()
+			} else {
+				a.requestShareRender()
+			}
 		})
 	})
 	// 开关也控制未选中的歌词列表，因此按整首歌判断是否有译文。
 	available := hasTranslation(draft.lines)
 	toggleTranslation := func() {
 		presentation.hideTranslation = !presentation.hideTranslation
-		a.settings.HideCardTranslation = presentation.hideTranslation
 		draft.lyricsChanged = true
 		draft.onlineRevision++
-		a.saveLyricChoices()
+		if draft.editRevision == "" {
+			a.settings.HideCardTranslation = presentation.hideTranslation
+			a.saveLyricChoices()
+		} else {
+			a.requestShareRender()
+		}
 	}
 	showTranslation := available && !presentation.hideTranslation
 	translationLabel := T("Off")

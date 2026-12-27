@@ -182,6 +182,7 @@ func (a *app) initViewState() {
 	a.stagePanelOpen, a.stageTrialRev = ui.NewSignal(false), ui.NewSignal(0)
 	a.settingsRev, a.previewRev = ui.NewSignal(0), ui.NewSignal(0)
 	a.mvRev, a.webStageRev = ui.NewSignal(0), ui.NewSignal(0)
+	a.stagePreviewRev = ui.NewSignal(0)
 	a.settingEditsRev = ui.NewSignal(0)
 	a.updaterRev = ui.NewSignal(0)
 	a.sleep.rev = ui.NewSignal(0)
@@ -339,12 +340,13 @@ type app struct {
 	ps                      playerState
 	settingsRev, previewRev *ui.Signal[int]
 	mvRev, webStageRev      *ui.Signal[int]
+	stagePreviewRev         *ui.Signal[int]
 	settingEditsRev         *ui.Signal[int]
 	updaterRev              *ui.Signal[int]
-	// releaseNotes 是随应用发布的更新日志；whatsNew 是升级后要弹的变化。
-	releaseNotes     []changelogVersion
-	releaseNotesOpen map[string]bool
-	whatsNew         whatsNewDialog
+	// releaseNotes 是随应用发布的更新日志，进入设置页时按需读取。
+	releaseNotes       []changelogVersion
+	releaseNotesLoaded bool
+	releaseNotesOpen   map[string]bool
 	pal                     palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
@@ -584,8 +586,10 @@ type app struct {
 	sig                   playerSig
 	quitting              bool
 
-	settings        settings
-	cacheUsed       int64 // the bytes the song cache takes, -1 until measured
+	settings          settings
+	settingsSaveTimer *time.Timer
+	uploadSettingsTab int
+	cacheUsed         int64 // the bytes the song cache takes, -1 until measured
 	updates         bool  // the update plugin is used (useUpdater)
 	shareTokenDraft string
 	aiKeyDraft      *ui.Signal[string]
@@ -755,7 +759,7 @@ func (a *app) enabledChanged() {
 		a.headers.set(on)
 	}
 	// 停用的插件不能再当 MV 源，和它的歌曲一起消失。
-	mvPluginSources = a.mvSources()
+	setMVPluginSources(a.mvSources())
 	// 插件增删或升级后，侧栏和设置页需要改用新的来源实例。
 	bump(a.pageRev)
 }
@@ -826,12 +830,6 @@ func Run() error {
 		a.settings = loadSettings()
 		a.settings.applyAppearance()
 		i18n.SetLanguage(i18n.Resolve(a.settings.Language, systemLanguages()))
-		a.releaseNotes = parseReleaseNotes(releaseNotesRead())
-		a.releaseNotesOpen = map[string]bool{}
-		if len(a.releaseNotes) > 0 {
-			a.releaseNotesOpen[a.releaseNotes[0].Version] = true
-		}
-		a.checkWhatsNew()
 		openedAtLogin := false
 		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 			openedAtLogin = mygo.App.WasOpenedAtLogin()
@@ -930,7 +928,7 @@ func Run() error {
 		a.initGlobalShortcuts()
 		a.recognitionClient = recognition.NewClient()
 		a.boot()
-		a.startAgents()
+		a.syncAgentsListener()
 		// The notch player is macOS's, over its menu bar: elsewhere it would
 		// hang at the top of the screen as a black box.
 		if runtime.GOOS == "darwin" {
@@ -1006,7 +1004,7 @@ func Run() error {
 		}
 		a.settings.Volume = a.volume
 		a.settings.MutedFrom = a.mutedFrom
-		a.settings.save()
+		a.flushSettingsSave()
 		a.saveSession()
 	})
 	// Windows leaves an icon in the notification area after its app until

@@ -19,10 +19,14 @@ import (
 // agentSetups is how each agent stands with MyGo Music, read as the page opens.
 // Main thread.
 type agentSetups struct {
-	byID    map[string]agentSetup
-	reading bool
-	rev     *ui.Signal[int]
+	byID      map[string]agentSetup
+	reading   bool
+	loaded    bool
+	checkedAt time.Time
+	rev       *ui.Signal[int]
 }
+
+const agentSetupRefreshTTL = 30 * time.Second
 
 // refreshAgentSetups reads anew which agents have MyGo Music.
 func (a *app) refreshAgentSetups() {
@@ -32,10 +36,13 @@ func (a *app) refreshAgentSetups() {
 	}
 	st.reading = true
 	exe, _ := agentCommand()
+	homeFn := configHome
 	go func() {
-		got := readAgentSetups(exe)
+		got := readAgentSetupsWith(exe, homeFn)
 		a.post(func() {
 			st.reading = false
+			st.loaded = true
+			st.checkedAt = time.Now()
 			for id, s := range st.byID {
 				if s.working {
 					got[id] = s
@@ -100,10 +107,22 @@ func (a *app) agentSettings(p palette, row settingsRow, block settingsBlock) {
 	if a.agentSetups.byID == nil {
 		a.agentSetups.byID = map[string]agentSetup{}
 	}
-	a.refreshAgentSetups()
+	// 只在真正查看编程智能体页且缓存过期时扫描外部配置文件，避免设置搜索打字触发反复读盘。
+	if s.Agents && a.settingsPage == "agents" && a.settingsQuery == "" && (!a.agentSetups.loaded || time.Since(a.agentSetups.checkedAt) > agentSetupRefreshTTL) {
+		a.refreshAgentSetups()
+	}
 	row(T("Let Coding Agents Play Music"), T("Agents such as Claude Code, Codex and Cursor can see what's playing, play and queue songs, like them and make playlists, through MCP on this computer"), func() {
-		switchSetting(&s.Agents, "", func() { a.changed() }).Label(T("Let Coding Agents Play Music")).Key("agents")
+		switchSetting(&s.Agents, "", func() {
+			a.changed()
+			a.syncAgentsListener()
+			if s.Agents {
+				a.refreshAgentSetups()
+			}
+		}).Label(T("Let Coding Agents Play Music")).Key("agents")
 	})
+	if !s.Agents && a.settingsQuery == "" {
+		return
+	}
 	block(T("Connected")+" "+T("Agents"), func() { a.agentsConnected(p) })
 	for _, ag := range agentApps {
 		block(ag.name, func() { a.agentRow(p, ag) })
@@ -129,7 +148,8 @@ func (a *app) agentsConnected(p palette) {
 				if len(names) > 0 {
 					text = Tf("Connected: %s", strings.Join(names, T(", ")))
 				}
-				ui.Text(text).Key("agents-status").Style(style.FontSize(13), style.FontWeight(500), style.LineHeight(1.4), style.Shrink(1), style.MinWidth(0))
+				ui.Text(text).Key("agents-status").Style(style.FontSize(13), style.FontWeight(500), style.LineHeight(1.4), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+				ui.Button(T("Refresh")).Key("refresh-agents").OnClick(func() { a.refreshAgentSetups() })
 			})
 			if len(a.agents.activity) == 0 {
 				ui.Text(T("Try asking an agent to “play something calm while I refactor”, “tell me about this song” or “make a playlist of 90s Britpop”.")).Style(

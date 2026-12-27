@@ -45,10 +45,10 @@ func listings(list ...plugin.Listing) func(string, int) (*plugin.CommunityPage, 
 	return func(string, int) (*plugin.CommunityPage, error) { return &plugin.CommunityPage{Listings: list}, nil }
 }
 
-// 从音源管理的添加页进入社区。
+// 从音源管理直接进入统一的添加页（即社区与手动导入合一页）。
 func openCommunity(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	for _, label := range []string{"Plugins", "Add Source", "Community"} {
+	for _, label := range []string{"Plugins", "Add Source"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -87,9 +87,6 @@ func TestCommunityInstallsAPlugin(t *testing.T) {
 		t.Error("asked GitHub before the Community tab showed")
 	}
 	clickShortcut(t, tt, "Add Source")
-	if err := tt.Click("Community"); err != nil {
-		t.Fatal(err)
-	}
 	runPost(t, ch)
 	tt.Frame()
 	if _, ok := tt.Find("Install gh"); ok {

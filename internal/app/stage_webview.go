@@ -29,7 +29,7 @@ import (
 
 const stageOrigin = "mygostage://localhost"
 
-var stageWebIdleTimeout = 30 * time.Second
+var stageWebIdleTimeout = 15 * time.Second
 
 type stageWebCover struct {
 	path string
@@ -356,7 +356,21 @@ func (a *app) popStageWebUpdate() (stageWebUpdate, bool) {
 
 func (a *app) suspendWebStage() {
 	s := &a.stageWeb
-	if !s.open || s.idleTimer != nil {
+	if !s.open {
+		return
+	}
+	// 离开律动页即通知前端暂停播放渲染循环，避免隐藏期间继续空转 GPU。
+	if s.ready && s.playing {
+		s.playing = false
+		a.enqueueStageWebUpdate(stageWebUpdate{clock: stageWebClock{
+			Media:   a.pl.Position().Seconds(),
+			Epoch:   s.epoch,
+			Pos:     s.pos.Seconds(),
+			Rate:    s.rate,
+			Playing: false,
+		}})
+	}
+	if s.idleTimer != nil {
 		return
 	}
 	s.idleTimer = time.AfterFunc(stageWebIdleTimeout, func() {
@@ -430,9 +444,10 @@ func (a *app) newStageView() (*mygo.WebView, error) {
 	if a.stageWeb.session == nil {
 		a.stageWeb.session = mygo.NewSession("folia-stage")
 	}
+	// 主舞台始终开启后台节流，不受 Windows 投稿窗口 ThrottlingOff 策略拖累。
 	return a.win.NewWebView(mygo.WebViewOptions{
 		URL: "about:blank", BackgroundColor: "#10141d",
-		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: webViewThrottling(), Session: a.stageWeb.session},
+		Page: mygo.PageOptions{Untrusted: true, BackgroundThrottling: mygo.ThrottlingOn, Session: a.stageWeb.session},
 	})
 }
 
@@ -640,19 +655,30 @@ func (a *app) updateWebStage(tr *music.Track, art *artwork) time.Duration {
 	pos, rate, playing := a.lyricPosition(), a.pl.Speed(), a.pl.Playing()
 	now := time.Now()
 	changed := newSong || s.force || key != s.last || first != s.lines || len(lines) != s.count
+	levels, hasLevels := a.pl.StageLevelsAt(a.pl.Position())
+	progress, _, mixing := a.pl.Mixing()
+	monetMix := mixing && style == "monet"
 	next := time.Duration(0)
 	if playing {
-		next = 100 * time.Millisecond // 播放时每秒十次把时钟推给网页
+		if hasLevels || monetMix {
+			next = 100 * time.Millisecond // 有实时频段或切歌过渡时保持 10Hz 同步
+		} else {
+			next = 250 * time.Millisecond // 纯时钟外推场景降频至 4Hz，减少跨进程 Eval IPC
+		}
 	}
-	if !changed && s.playing == playing && s.rate == rate && (pos == s.pos || playing && now.Sub(s.lastTick) < 75*time.Millisecond && math.Abs(float64(pos-s.pos)) < float64(160*time.Millisecond)) {
+	minStep := 75 * time.Millisecond
+	if next > 100*time.Millisecond {
+		minStep = 200 * time.Millisecond
+	}
+	if !changed && s.playing == playing && s.rate == rate && (pos == s.pos || playing && now.Sub(s.lastTick) < minStep && math.Abs(float64(pos-s.pos)) < float64(160*time.Millisecond)) {
 		return next
 	}
 	update := stageWebUpdate{clock: stageWebClock{Epoch: s.epoch, Pos: pos.Seconds(), Rate: rate, Playing: playing}}
 	update.clock.Media = a.pl.Position().Seconds()
-	if progress, _, ok := a.pl.Mixing(); ok && style == "monet" {
+	if monetMix {
 		update.clock.Mix = &progress
 	}
-	if levels, ok := a.pl.StageLevelsAt(a.pl.Position()); ok {
+	if hasLevels {
 		update.clock.Levels = levels[:]
 	}
 	if changed {

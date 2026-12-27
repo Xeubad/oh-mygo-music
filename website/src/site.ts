@@ -1,7 +1,7 @@
 import type { Lang } from './i18n'
 import type { Plugin } from './plugins'
 
-export const repo = 'https://github.com/zxbdzh/oh-mygo-music'
+export const repo = 'https://github.com/Xeubad/oh-mygo-music'
 
 export type Asset = { name: string; size: number; browser_download_url: string }
 export type Release = { tag_name: string; published_at: string; assets: Asset[] }

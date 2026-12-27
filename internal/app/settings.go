@@ -73,9 +73,6 @@ type settings struct {
 	// RoamBatch 是聚合漫游每次刷新取几首：8 / 16 / 24 / 40，0 表示默认 8。
 	// 歌多时封面墙更满，不再是几首来回铺。
 	RoamBatch int `json:"roamBatch,omitempty"`
-	// LastRunVersion 是上次运行的版本：升级后第一次打开时，用它算出跨过
-	// 了哪些版本，弹一次更新内容。
-	LastRunVersion string `json:"lastRunVersion,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -262,9 +259,6 @@ type settings struct {
 	WallReshuffle bool `json:"wallReshuffle,omitempty"`
 
 	path string // where they were loaded from, and are saved to
-	// WhatsNewOff 关闭升级后的「更新内容」弹窗。反向存储：旧配置没有这项时
-	// 保持默认开启，听众明确关掉后才跨重启保留。
-	WhatsNewOff bool `json:"whatsNewOff,omitempty"`
 }
 // roamPicks 是每个来源选中的站点。旧配置里一个来源只有一个站点（字符串），
 // 读它时当成只选了这一个，省掉另存一份旧字段。
@@ -449,6 +443,43 @@ func (s settings) save() error {
 		return err
 	}
 	return atomicWrite(path, b)
+}
+
+const settingsSaveDebounce = 400 * time.Millisecond
+
+// scheduleSettingsSave 合并高频输入和舞台调参产生的写盘请求，避免每按键一次 fsync。
+func (a *app) scheduleSettingsSave() {
+	if a.settings.path == "" {
+		return
+	}
+	if a.win == nil && a.postFn == nil {
+		if err := a.settings.save(); err != nil {
+			a.toast = T("Could not save display preferences")
+		}
+		return
+	}
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+	}
+	a.settingsSaveTimer = time.AfterFunc(settingsSaveDebounce, func() {
+		a.post(func() {
+			a.settingsSaveTimer = nil
+			if err := a.settings.save(); err != nil {
+				a.toast = T("Could not save display preferences")
+			}
+		})
+	})
+}
+
+// flushSettingsSave 立即把防抖等待中的设置落盘，用于失焦和退出前兜底。
+func (a *app) flushSettingsSave() {
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+		a.settingsSaveTimer = nil
+	}
+	if err := a.settings.save(); err != nil {
+		a.toast = T("Could not save display preferences")
+	}
 }
 
 func atomicWrite(path string, b []byte) error {

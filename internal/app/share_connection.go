@@ -49,6 +49,73 @@ func (a *app) saveShareAddress() {
 	a.changed()
 }
 
+// saveAndVerifyShareService 合并「保存地址 + 安全存令牌 + 测试连接」为一步操作。
+func (a *app) saveAndVerifyShareService() {
+	if a.shareTokenSaving || a.shareTesting {
+		return
+	}
+	normalized, err := normalizeShareServerURL(a.shareAddress())
+	if err != nil {
+		a.shareAddressStatus = T("Enter a valid HTTPS share address")
+		a.shareTestStatus = a.shareAddressStatus
+		bump(a.settingEditsRev)
+		return
+	}
+	if a.settings.ShareServerURL != normalized {
+		a.shareList, a.shareListError = nil, ""
+	}
+	a.settings.ShareServerURL = normalized
+	a.shareAddressDraft = nil
+	a.shareAddressStatus = T("Share address saved")
+	a.changed()
+
+	token := strings.TrimSpace(a.shareTokenDraft)
+	if token == "" {
+		a.testShareConnection()
+		return
+	}
+	key := shareTokenKey(normalized)
+	a.shareTokenEpoch++
+	epoch := a.shareTokenEpoch
+	a.shareTokenSaving = true
+	a.shareTesting = true
+	a.shareSettingsStatus = T("Saving token…")
+	a.shareTestStatus = T("Testing…")
+	bump(a.settingsRev)
+	go func() {
+		saveErr := saveShareServiceToken(normalized, token)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		status := probeShareConnection(ctx, normalized, token)
+		a.post(func() {
+			defer bump(a.settingsRev)
+			a.shareTokenSaving = false
+			a.shareTesting = false
+			if a.shareTokenEpoch != epoch || key != shareTokenKey(a.shareAddress()) {
+				return
+			}
+			switch {
+			case saveErr == nil:
+				delete(a.shareTokenTemp, key)
+				a.shareTokenSaved = true
+				a.shareTokenDraft = ""
+				a.shareSettingsStatus = T("Token saved securely")
+			case errors.Is(saveErr, errors.ErrUnsupported):
+				if a.shareTokenTemp == nil {
+					a.shareTokenTemp = make(map[string]string)
+				}
+				a.shareTokenTemp[key] = token
+				a.shareTokenSaved = true
+				a.shareTokenDraft = ""
+				a.shareSettingsStatus = T("Credential store unavailable; token is kept for this session only")
+			default:
+				a.shareSettingsStatus = T("Could not save token")
+			}
+			a.shareTestStatus = status
+		})
+	}()
+}
+
 // Probe only once on entering the token row or finishing an address edit, not on each keystroke.
 func (a *app) checkShareToken() {
 	key := shareTokenKey(a.shareAddress())

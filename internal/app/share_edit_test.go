@@ -77,7 +77,7 @@ func TestShareEditExistingLink(t *testing.T) {
 	}
 	tt := ui.NewTester(func() { a.settingsView(); a.shareDialog() }, 1200, 850)
 	tt.Frame()
-	if err := tt.Click("AI and Online Sharing"); err != nil {
+	if err := tt.Click("Online Sharing"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
@@ -112,5 +112,48 @@ func TestShareEditExistingLink(t *testing.T) {
 	until(t, posted, func() bool { tt.Frame(); return !d.onlinePublishing })
 	if requests.Load() != 3 || d.editRevision != "second" || !a.onlineLinkMatchesDraft(d) {
 		t.Fatalf("unexpected edit result: %d requests, %q, %v", requests.Load(), d.status, d.onlineError)
+	}
+	if a.settings.CardTemplate != "" || a.settings.CardSquare {
+		t.Fatalf("editing an existing link polluted global card defaults: template=%q square=%v", a.settings.CardTemplate, a.settings.CardSquare)
+	}
+}
+
+// 编辑已发布分享时，勾选歌词和切换卡片尺寸都会标记为未同步，使「更新原链接」可点，且不污染全局设置。
+func TestShareEditLyricsAndSizeEnableUpdate(t *testing.T) {
+	a := newTestApp()
+	posted := posts(a)
+	const origin = "https://share.example"
+	a.settings.ShareServerURL = origin
+	d := &shareDraft{
+		open: ui.NewSignal(true), track: song("edit", "Night"),
+		onlineID: "existing", onlineURL: origin + "/s/existing", editRevision: "rev1", publishedOrigin: origin,
+		onlineMode: "full", onlineQuality: "high", cardOnline: true,
+		selected: map[int]bool{0: true},
+		lines:    []lyrics.Line{{Text: "First"}, {Text: "Second"}},
+		metadata: &shareMetadata{Mode: "full", Quality: "high", Template: "minimal"},
+	}
+	a.sharing = d
+	tt := ui.NewTester(func() { a.pal = paletteFor(ui.Current().Theme()); a.shareDialog() }, 1200, 850)
+	a.requestShareRender()
+	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 })
+	if !a.onlineLinkMatchesDraft(d) {
+		t.Fatal("freshly loaded published draft should match published revision")
+	}
+	if err := tt.Click("Select lyric 2"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 })
+	if a.onlineLinkMatchesDraft(d) {
+		t.Fatal("toggling lyric selection did not mark published draft dirty")
+	}
+	d.onlinePublishedRevision = d.onlineRevision
+	tt.Frame()
+	chooseShareMenuItem(t, tt, "Card Size", "Square (1:1)")
+	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 })
+	if a.onlineLinkMatchesDraft(d) {
+		t.Fatal("changing card size did not mark published draft dirty")
+	}
+	if a.settings.CardSquare {
+		t.Fatal("editing an existing share polluted global CardSquare setting")
 	}
 }

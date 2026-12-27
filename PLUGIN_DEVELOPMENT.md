@@ -2,9 +2,9 @@
 
 [返回项目首页 / Back to MyGo Music by XEU](README.md)
 
-本页保留原 README 的插件开发参考。接口对应当前源码；安装插件时，请同时核对[最新发行说明](https://github.com/zxbdzh/oh-mygo-music/releases/latest)中的兼容要求。
+本页保留原 README 的插件开发参考。接口对应当前源码；安装插件时，请同时核对[最新发行说明](https://github.com/Xeubad/oh-mygo-music/releases/latest)中的兼容要求。
 
-The reference below is preserved from the original README. It describes the current source; check the [latest release notes](https://github.com/zxbdzh/oh-mygo-music/releases/latest) for compatibility with an installed release.
+The reference below is preserved from the original README. It describes the current source; check the [latest release notes](https://github.com/Xeubad/oh-mygo-music/releases/latest) for compatibility with an installed release.
 
 ## Plugins
 

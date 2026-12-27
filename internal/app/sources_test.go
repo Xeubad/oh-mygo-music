@@ -1397,6 +1397,10 @@ func TestInstallPluginFromGitHub(t *testing.T) {
 	ch := posts(a)
 	tt := pluginsView(a, 1000)
 	tt.Frame()
+	if err := tt.Click("Add Source"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("Install a Plugin"); err != nil {
 		t.Fatal(err)
 	}
@@ -1489,6 +1493,10 @@ func TestInstallPluginFromDisk(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	tt := pluginsView(a, 1000)
+	tt.Frame()
+	if err := tt.Click("Add Source"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 
 	choose := func(item string) {

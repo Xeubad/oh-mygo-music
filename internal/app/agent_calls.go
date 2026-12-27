@@ -263,7 +263,7 @@ func (a *app) remember(tracks []music.Track) {
 	}
 	// 只留最近的记录，避免长期运行后无上限增长。
 	for k := range a.agents.tracks {
-		if len(a.agents.tracks) <= 5000 {
+		if len(a.agents.tracks) <= 500 {
 			break
 		}
 		delete(a.agents.tracks, k)

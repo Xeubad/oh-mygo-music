@@ -98,11 +98,10 @@ type shareMetadata struct {
 	StageBgTuning            json.RawMessage `json:"stageBgTuning,omitempty"`
 	StageWaveStyle           string          `json:"stageWaveStyle,omitempty"`
 	StageDisableNoLyricsWave bool            `json:"stageDisableNoLyricsWave,omitempty"`
-	StageFontScale           float32         `json:"stageFontScale,omitempty"`
+	StageFontScale           float64         `json:"stageFontScale,omitempty"`
 	StageIntensity           string          `json:"stageIntensity,omitempty"`
 	StageLanguage            string          `json:"stageLanguage,omitempty"`
 	StageBeatMode            string          `json:"stageBeatMode,omitempty"`
-	DefaultView              string          `json:"defaultView,omitempty"`
 }
 
 type shareLyricLine struct {

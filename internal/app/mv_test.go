@@ -1031,10 +1031,10 @@ func (s staticMVSource) PageURL(string) string { return "" }
 
 // 装了插件后同名内置源让位：插件自己处理加密，不需要 API 服务。
 func TestMVSourceForPrefersPlugin(t *testing.T) {
-	old := mvPluginSources
-	defer func() { mvPluginSources = old }()
+	old := getMVPluginSources()
+	defer setMVPluginSources(old)
 	fake := staticMVSource{id: mv.SourceNetease}
-	mvPluginSources = []mv.Source{fake}
+	setMVPluginSources([]mv.Source{fake})
 	if got := mvSourceFor(mv.SourceNetease, "", mv.QualityOptions{}); got != fake {
 		t.Fatalf("source %T, want the plugin", got)
 	}
@@ -1042,6 +1042,25 @@ func TestMVSourceForPrefersPlugin(t *testing.T) {
 	if _, ok := mvSourceFor(mv.SourceBilibili, "", mv.QualityOptions{}).(*mv.Bilibili); !ok {
 		t.Fatal("bilibili source replaced")
 	}
+}
+
+// 并发更新与读取 MV 插件源快照时不应触发数据竞争。
+func TestMVPluginSourcesConcurrentAccess(t *testing.T) {
+	old := getMVPluginSources()
+	defer setMVPluginSources(old)
+	fake := staticMVSource{id: mv.SourceNetease}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			setMVPluginSources([]mv.Source{fake})
+			setMVPluginSources(nil)
+		}
+	}()
+	for range 200 {
+		_ = mvSourceFor(mv.SourceNetease, "", mv.QualityOptions{})
+	}
+	<-done
 }
 
 // 只提供 MV 能力的插件不进侧边栏，但仍留在 Plugins 页并作为 MV 源。

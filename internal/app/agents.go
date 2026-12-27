@@ -65,10 +65,23 @@ func (a *app) agentServer() *mcp.Server {
 	return &srv
 }
 
+// syncAgentsListener 让本地 MCP 套接字监听与设置开关保持一致：关闭时不常驻监听。
+func (a *app) syncAgentsListener() {
+	if a.settings.Agents {
+		if a.agents.ln == nil {
+			a.startAgents()
+		}
+		return
+	}
+	a.stopAgents()
+}
+
 // startAgents listens for agents' bridges, on a socket only the listener can
-// reach. Off in the settings, it still listens, for an agent to hear why it
-// can't do anything.
+// reach.
 func (a *app) startAgents() {
+	if a.agents.ln != nil {
+		return
+	}
 	path := agentSocket()
 	// Left over from a run that crashed: only one instance runs.
 	os.Remove(path)
@@ -94,11 +107,12 @@ func (a *app) startAgents() {
 	}()
 }
 
-// stopAgents stops listening, as the app quits.
+// stopAgents stops listening, as the app quits or when coding agents are disabled.
 func (a *app) stopAgents() {
 	if a.agents.ln != nil {
 		a.agents.ln.Close()
 		a.agents.ln = nil
+		os.Remove(agentSocket())
 	}
 }
 

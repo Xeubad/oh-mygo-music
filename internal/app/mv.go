@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -43,9 +44,21 @@ type mvState struct {
 	controls bool
 }
 
-// mvPluginSources 是插件提供的 MV 源，启动时登记。
+// mvPluginSources 是插件提供的 MV 源，启动与插件启停时发布不可变快照。
 // 与内置源同 ID 时优先：插件自己处理加密与登录，装了插件就不必再跑 API 服务。
-var mvPluginSources []mv.Source
+var mvPluginSources atomic.Pointer[[]mv.Source]
+
+func setMVPluginSources(sources []mv.Source) {
+	cp := slices.Clone(sources)
+	mvPluginSources.Store(&cp)
+}
+
+func getMVPluginSources() []mv.Source {
+	if p := mvPluginSources.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
 
 // mvSources 收集已启用、且声明了 MV 能力的插件；停用的插件不能再当源。
 func (a *app) mvSources() []mv.Source {
@@ -66,7 +79,7 @@ func (a *app) mvSources() []mv.Source {
 // 网易云源只接受它自己的登录态（首版为空），不把 B 站 Cookie 送过去。
 func mvSourceFor(id mv.SourceID, cookie string, quality mv.QualityOptions) mv.Source {
 	// 插件优先：同名的内置源只是没装插件时的兜底。
-	for _, source := range mvPluginSources {
+	for _, source := range getMVPluginSources() {
 		if source.ID() == id {
 			return source
 		}

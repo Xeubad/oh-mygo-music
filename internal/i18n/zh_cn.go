@@ -2,8 +2,6 @@ package i18n
 
 // zhCN is the app's text in Simplified Chinese, by its English.
 var zhCN = map[string]string{
-	"Close Stage Adjustments": "关闭律动调整",
-	"Share…": "分享…",
 	"Follow Player": "跟随播放器",
 	"Record shelf": "唱片架", "Coverflow": "Coverflow", "Album grid": "网格",
 	"By title": "按标题", "By year": "按年份", "Previous record": "上一张", "Next record": "下一张",
@@ -2045,4 +2043,15 @@ var zhCN = map[string]string{
 	"WebDAV request failed (HTTP %d)":                                                  "WebDAV 请求失败 (HTTP %d)",
 	"Could not read the voice":                                                         "无法识别音色",
 	"Could not read the audiobook progress: check the Tomato plugin version and login": "未能读取听书进度，请确认番茄插件版本和登录身份",
+	"Import Plugin…":              "导入插件…",
+	"Lyrics Stage":                "歌曲律动",
+	"Post Templates":              "投稿模板",
+	"Remove Key":                  "移除密钥",
+	"Saved key removed":           "已移除保存的密钥",
+	"Save and Verify":             "保存并验证",
+	"Delete Models":               "删除模型",
+	"Download Models (133 MB)":    "下载模型 (133 MB)",
+	"Beat analysis models removed": "已删除节拍分析模型",
+	"Show a native GPU waveform visualizer automatically for instrumental tracks without lyrics.": "纯音乐或无歌词曲目自动切换为原生 GPU 声波律动。",
+	"Local beat analysis models (133 MB) power beat-driven stage visualizers.":                     "本地节拍分析模型（133 MB）用于驱动跟拍类律动效果。",
 }
