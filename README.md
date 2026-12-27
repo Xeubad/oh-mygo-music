@@ -11,9 +11,9 @@
 
 **简体中文** · [English](README.en.md)
 
-[下载最新版本](https://github.com/zxbdzh/oh-mygo-music/releases/latest) · [当前体验](#当前体验) · [快速开始](#快速开始) · [更新记录](FORK_CHANGELOG.md) · [反馈问题](https://github.com/zxbdzh/oh-mygo-music/issues)
+[下载最新版本](https://github.com/Xeubad/oh-mygo-music/releases/latest) · [当前体验](#当前体验) · [快速开始](#快速开始) · [更新记录](FORK_CHANGELOG.md) · [反馈问题](https://github.com/Xeubad/oh-mygo-music/issues)
 
-[![Release](https://img.shields.io/github/v/release/zxbdzh/oh-mygo-music?style=flat-square&color=ef4452&label=release)](https://github.com/zxbdzh/oh-mygo-music/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Xeubad/oh-mygo-music?style=flat-square&color=ef4452&label=release)](https://github.com/Xeubad/oh-mygo-music/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-242428?style=flat-square)](#下载)
 [![Go](https://img.shields.io/badge/Go-native%20UI-242428?style=flat-square&logo=go&logoColor=white)](https://github.com/egoist/mygo)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-242428?style=flat-square)](LICENSE)
@@ -28,7 +28,7 @@
 
 ## 当前体验
 
-这里展示当前版本的一部分体验，更多变化见[更新记录](FORK_CHANGELOG.md)和[发行说明](https://github.com/zxbdzh/oh-mygo-music/releases)。欢迎在 [Issues](https://github.com/zxbdzh/oh-mygo-music/issues) 分享你的使用感受与新想法。
+这里展示当前版本的一部分体验，更多变化见[更新记录](FORK_CHANGELOG.md)和[发行说明](https://github.com/Xeubad/oh-mygo-music/releases)。欢迎在 [Issues](https://github.com/Xeubad/oh-mygo-music/issues) 分享你的使用感受与新想法。
 
 - **把听歌变成一种享受。** 同步歌词、歌词舞台、封面墙，以及封面、黑胶与磁带三种播放器样式。
 - **做其他事，也能随手控歌。** Windows 与 macOS 全局快捷键支持播放／暂停、前后切歌、音量、静音、收藏和窗口显隐，可录制、自定义，并提示冲突。
@@ -39,7 +39,7 @@
 
 ## 下载
 
-**[前往 GitHub Releases 下载最新版本 →](https://github.com/zxbdzh/oh-mygo-music/releases/latest)**
+**[前往 GitHub Releases 下载最新版本 →](https://github.com/Xeubad/oh-mygo-music/releases/latest)**
 
 目前提供 **macOS Apple 芯片与 Intel `.dmg`**，以及 **Windows x64 与 ARM64** 安装包。macOS 包未经 Apple 公证，首次打开可能需要在系统设置中确认。平台、架构和版本以最新发行页为准。
 
@@ -108,7 +108,7 @@ codex mcp add mygo-music -- "/Applications/MyGo Music.app/Contents/MacOS/MyGo Mu
 
 打开侧边栏「插件」，点击 **+**，可以从 GitHub 仓库、本地目录或 ZIP 安装插件。插件可以提供账号、搜索、歌单、歌词、播客、电台等能力，具体以插件实现为准。
 
-可从[原项目的插件目录](https://mygo-music.egoist.dev/plugins)找起，该目录由原项目维护。安装前请核对插件要求，具体兼容性以当前版本的[发行说明](https://github.com/zxbdzh/oh-mygo-music/releases/latest)为准。
+可从[原项目的插件目录](https://mygo-music.egoist.dev/plugins)找起，该目录由原项目维护。安装前请核对插件要求，具体兼容性以当前版本的[发行说明](https://github.com/Xeubad/oh-mygo-music/releases/latest)为准。
 
 想开发插件？从[示例插件](examples/demo-plugin)开始，完整的接口、设置控件、国际化、权限和发布说明见[插件开发文档](PLUGIN_DEVELOPMENT.md)。
 
@@ -127,7 +127,7 @@ MP3、FLAC、Ogg Vorbis、WAV，以及 `.m4a` / `.aac` 中受支持的 ALAC、FL
 项目的 Go 版本要求见 [go.mod](go.mod)。
 
 ```bash
-git clone https://github.com/zxbdzh/oh-mygo-music.git
+git clone https://github.com/Xeubad/oh-mygo-music.git
 cd oh-mygo-music
 go tool mygo dev       # 开发运行
 go tool mygo build     # 构建发行包
@@ -140,7 +140,7 @@ go test ./internal/... # 运行测试
 
 ## 一起把它做得更好
 
-欢迎提交[问题反馈与功能建议](https://github.com/zxbdzh/oh-mygo-music/issues)，或通过 [Pull Request](https://github.com/zxbdzh/oh-mygo-music/pulls) 参与改进。反馈问题时请附上版本、系统与架构，以及复现步骤。
+欢迎提交[问题反馈与功能建议](https://github.com/Xeubad/oh-mygo-music/issues)，或通过 [Pull Request](https://github.com/Xeubad/oh-mygo-music/pulls) 参与改进。反馈问题时请附上版本、系统与架构，以及复现步骤。
 
 如果它让你的日常听歌更舒服，欢迎点个 **Star**，也分享给同样喜欢音乐的朋友。
 

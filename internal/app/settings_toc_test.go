@@ -41,7 +41,7 @@ func TestSettingsHomeNavigation(t *testing.T) {
 			t.Fatalf("back opened %+v, want %+v", a.route, page)
 		}
 	}
-	clickShortcut(t, tt, T("AI and Online Sharing"))
+	clickShortcut(t, tt, T("AI Playlist Suggestions"))
 	checkHome()
 	a.openPluginDetails(other)
 	checkHome()

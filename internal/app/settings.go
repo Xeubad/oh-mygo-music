@@ -453,6 +453,43 @@ func (s settings) save() error {
 	return atomicWrite(path, b)
 }
 
+const settingsSaveDebounce = 400 * time.Millisecond
+
+// scheduleSettingsSave 合并高频输入和舞台调参产生的写盘请求，避免每按键一次 fsync。
+func (a *app) scheduleSettingsSave() {
+	if a.settings.path == "" {
+		return
+	}
+	if a.win == nil && a.postFn == nil {
+		if err := a.settings.save(); err != nil {
+			a.toast = T("Could not save display preferences")
+		}
+		return
+	}
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+	}
+	a.settingsSaveTimer = time.AfterFunc(settingsSaveDebounce, func() {
+		a.post(func() {
+			a.settingsSaveTimer = nil
+			if err := a.settings.save(); err != nil {
+				a.toast = T("Could not save display preferences")
+			}
+		})
+	})
+}
+
+// flushSettingsSave 立即把防抖等待中的设置落盘，用于失焦和退出前兜底。
+func (a *app) flushSettingsSave() {
+	if a.settingsSaveTimer != nil {
+		a.settingsSaveTimer.Stop()
+		a.settingsSaveTimer = nil
+	}
+	if err := a.settings.save(); err != nil {
+		a.toast = T("Could not save display preferences")
+	}
+}
+
 func atomicWrite(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

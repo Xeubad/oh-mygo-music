@@ -34,6 +34,7 @@ go 1.27.3
 use (
 	.
 	./$dest
+	./share-server
 )
 EOF
 

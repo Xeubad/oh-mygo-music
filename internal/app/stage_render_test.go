@@ -255,6 +255,10 @@ func TestFoliaStageSeekAndTrackChange(t *testing.T) {
 	}
 	next := song("new", "Another recording")
 	next.Source = "fake"
+	// 两首歌都有自己的浮名纸面，切歌前先给第二首选好，否则它会正常恢复流光。
+	if err := a.storeStagePalette(a.stageSong(&next), songStagePalette{Version: 3, Locked: true, Style: "fume"}); err != nil {
+		t.Fatal(err)
+	}
 	a.pl.Cue([]music.Track{next})
 	a.pl.SetLyrics(nil)
 	tt.Frame()

@@ -48,6 +48,67 @@ func (a *app) saveShareAddress() {
 	a.changed()
 }
 
+// saveAndVerifyShareService 合并「保存地址 + 安全存令牌 + 测试连接」为一步操作。
+func (a *app) saveAndVerifyShareService() {
+	if a.shareTokenSaving || a.shareTesting {
+		return
+	}
+	normalized, err := normalizeShareServerURL(a.shareAddress())
+	if err != nil {
+		a.shareAddressStatus = T("Enter a valid HTTPS share address")
+		a.shareTestStatus = a.shareAddressStatus
+		bump(a.settingEditsRev)
+		return
+	}
+	if a.settings.ShareServerURL != normalized {
+		a.shareList, a.shareListError = nil, ""
+	}
+	a.settings.ShareServerURL = normalized
+	a.shareAddressDraft = nil
+	a.shareAddressStatus = T("Share address saved")
+	a.changed()
+
+	token := strings.TrimSpace(a.shareTokenDraft)
+	if token == "" {
+		a.testShareConnection()
+		return
+	}
+	key := shareTokenKey(normalized)
+	a.shareTokenEpoch++
+	epoch := a.shareTokenEpoch
+	a.shareTokenSaving = true
+	a.shareTesting = true
+	a.shareSettingsStatus = T("Saving token…")
+	a.shareTestStatus = T("Testing…")
+	bump(a.settingsRev)
+	go func() {
+		saveErr := a.shareTokens.save(normalized, token)
+		status := probeShareConnection(context.Background(), normalized, token, a.shareTokens.load)
+		a.post(func() {
+			defer bump(a.settingsRev)
+			a.shareTokenSaving = false
+			a.shareTesting = false
+			if a.shareTokenEpoch != epoch || key != shareTokenKey(a.shareAddress()) {
+				return
+			}
+			if saveErr == nil || errors.Is(saveErr, errors.ErrUnsupported) {
+				if a.shareTokenRemoved == key {
+					a.shareTokenRemoved = ""
+				}
+				a.shareTokenDraft = ""
+				a.shareSettingsStatus = T("Token saved securely")
+				if saveErr != nil {
+					a.shareSettingsStatus = T("Credential store unavailable; token is kept for this session only")
+				}
+			} else {
+				a.shareSettingsStatus = T("Could not save token")
+			}
+			a.shareTestStatus = status
+		})
+	}()
+}
+
+
 func missingShareToken(err error) bool {
 	return errors.Is(err, mygo.ErrSecretNotFound) || errors.Is(err, os.ErrNotExist)
 }

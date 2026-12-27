@@ -116,7 +116,7 @@ func (a *app) videoWorksPage() {
 						ui.Box().Style(s.Width(112), s.Height(64), s.Radius(9), s.Overflow(s.Clip), s.Background(p.sidebar)).Children(func() {
 							if w.Track.Album.ImageURL != "" {
 								a.coverFill(w.Track.Album.ImageURL, 240, 9)
-							} else if bmp := stagePreviews()[stageStyleChoice(w.Versions[0].Style).id]; bmp != nil {
+							} else if bmp := a.stagePreviewBitmap(stageStyleChoice(w.Versions[0].Style).id); bmp != nil {
 								ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 							}
 						})
@@ -300,7 +300,7 @@ func (a *app) videoCanvas(w *videoWork, portrait bool, width, height float32, co
 				preview.canvas(a, width, portrait)
 			} else if cover != nil {
 				ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-			} else if bmp := stagePreviews()[stageStyleChoice(v.Style).id]; bmp != nil {
+			} else if bmp := a.stagePreviewBitmap(stageStyleChoice(v.Style).id); bmp != nil {
 				if portrait {
 					ui.Image(bmp).Fit(ui.Cover).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), s.Opacity(.28))
 				}

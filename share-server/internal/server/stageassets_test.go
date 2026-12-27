@@ -54,3 +54,21 @@ func TestStageAssetNegotiation(t *testing.T) {
 		t.Fatalf("decoded stage module differs: %v", err)
 	}
 }
+
+// Preview thumbnails must carry their own content ETag rather than reusing stage.zip's ETag.
+func TestStagePreviewETagIndependentFromArchive(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	defer s.Close()
+	res := do(s.Handler(), "GET", "/_stage-previews/classic.jpg", nil, nil)
+	if res.Code != http.StatusOK || res.Body.Len() == 0 {
+		t.Fatalf("preview returned %d (%d bytes)", res.Code, res.Body.Len())
+	}
+	etag := res.Header().Get("ETag")
+	if etag == "" || etag == stageArchiveETag {
+		t.Fatalf("preview ETag %q must be non-empty and independent of stage.zip ETag %q", etag, stageArchiveETag)
+	}
+	cached := do(s.Handler(), "GET", "/_stage-previews/classic.jpg", nil, map[string]string{"If-None-Match": etag})
+	if cached.Code != http.StatusNotModified {
+		t.Fatalf("conditional request returned %d, want 304", cached.Code)
+	}
+}

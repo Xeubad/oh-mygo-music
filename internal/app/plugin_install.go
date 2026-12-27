@@ -611,10 +611,10 @@ func more(had, wants []string) bool {
 	return false
 }
 
-// installMenu is the + by the Plugins page's heading: the ways to install one.
+// installMenu 在统一的「添加音源」页提供手动导入方式（GitHub 仓库、文件夹、ZIP 与插件目录）。
 func (a *app) installMenu(p palette) {
 	in := &a.installer
-	add := iconButton(iconPlus, 16, p.muted, T("Install a Plugin")).Key("install-plugin")
+	add := ui.Button(T("Import Plugin…")).Key("install-plugin").Label(T("Install a Plugin"))
 	add.Menu(func(m *ui.Menu) {
 		m.Item(T("From GitHub…")).Disabled(in.busy).OnClick(func() {
 			a.askForRepo()

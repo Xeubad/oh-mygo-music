@@ -789,9 +789,10 @@ func TestCreateNewLinkForChangedAudioKeepsOldShare(t *testing.T) {
 	if err := tt.Click("Open task: Online card"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	d := a.sharing
 	chooseShareMenuItem(t, tt, "Audio Quality", "Lossless")
-	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 })
+	until(t, posted, func() bool { tt.Frame(); return len(d.png) > 0 && !d.rendering })
 	if err := tt.Click("Create New Link"); err != nil {
 		t.Fatal(err)
 	}

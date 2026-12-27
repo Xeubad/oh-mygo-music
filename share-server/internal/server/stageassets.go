@@ -145,6 +145,26 @@ func (s *Server) handleStageAction(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+var stagePreviewETags = sync.OnceValue(func() map[string]string {
+	entries, err := stagePreviewAssets.ReadDir("stagepreviews")
+	if err != nil {
+		return nil
+	}
+	etags := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := stagePreviewAssets.ReadFile("stagepreviews/" + entry.Name())
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		etags[entry.Name()] = `"` + hex.EncodeToString(sum[:8]) + `"`
+	}
+	return etags
+})
+
 func (s *Server) handleStagePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -165,10 +185,12 @@ func (s *Server) handleStagePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	w.Header().Set("ETag", stageArchiveETag)
-	if match := r.Header.Get("If-None-Match"); match != "" && match == stageArchiveETag {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	if etag := stagePreviewETags()[name]; etag != "" {
+		w.Header().Set("ETag", etag)
+		if match := r.Header.Get("If-None-Match"); match != "" && match == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {

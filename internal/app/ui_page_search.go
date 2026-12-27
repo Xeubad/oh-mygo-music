@@ -18,6 +18,7 @@ import (
 type localSearchState struct {
 	key     string
 	open    *ui.Signal[bool]
+	focused *ui.Signal[bool]
 	query   string
 	results *ui.Signal[int] // 只重建搜索结果，输入法组合和光标留在原控件上
 	box     ui.Element
@@ -45,7 +46,11 @@ func (a *app) localSearchKey() string {
 func (a *app) localSearchFor() *localSearchState {
 	s := &a.localSearch
 	if key := a.localSearchKey(); s.key != key {
-		*s = localSearchState{key: key, results: ui.NewSignal(0)}
+		focused := s.focused
+		if focused != nil {
+			focused.Set(false)
+		}
+		*s = localSearchState{key: key, focused: focused, results: ui.NewSignal(0)}
 	}
 	return s
 }
@@ -63,6 +68,7 @@ func (a *app) toggleLocalSearch() {
 func (a *app) closeLocalSearch() {
 	s := &a.localSearch
 	ensureSignal(&s.open).Set(false)
+	ensureSignal(&s.focused).Set(false)
 	s.query = ""
 }
 
@@ -126,7 +132,9 @@ func (a *app) pageSearchRow(loading bool, placeholder string) {
 			in := ui.TextInput(query).OnChange(change)
 			in.
 				Placeholder(placeholder).Key("page-search").Ref(&s.box).Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.PaddingEnd(28), style.FontSize(13)).
-				Label(placeholder).AutoFocus()
+				Label(placeholder).AutoFocus().OnFocus(func(on bool) {
+				ensureSignal(&s.focused).Set(on)
+			})
 			ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(8.5)).IgnoreInput(true)
 			clear := func() {
 				if query.Peek() == "" {

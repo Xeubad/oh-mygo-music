@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -602,7 +603,8 @@ func (m *shareMetadata) setStage(stage shareStageLook) {
 	m.StageStyle, m.StageAppearance, m.StageBg = stage.Style, stage.Appearance, stage.Bg
 	m.StageTheme, m.StageTuning, m.StageBgTuning = stage.Theme, stage.Tuning, stage.BgTuning
 	m.StageWaveStyle, m.StageDisableNoLyricsWave = stage.WaveStyle, stage.DisableNoLyricsWave
-	m.StageFontScale, m.StageIntensity, m.StageLanguage, m.StageBeatMode = stage.FontScale, stage.Intensity, stage.Language, stage.BeatMode
+	m.StageFontScale = math.Round(float64(stage.FontScale)*100) / 100
+	m.StageIntensity, m.StageLanguage, m.StageBeatMode = stage.Intensity, stage.Language, stage.BeatMode
 }
 
 func shareRequestSnapshot(metadata shareMetadata, cover []byte) (string, error) {

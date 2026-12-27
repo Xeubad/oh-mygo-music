@@ -246,11 +246,46 @@ func (a *app) saveStageEvents(epoch uint64, value json.RawMessage) {
 	go atomicWrite(name, value)
 }
 
+// stageModelsPresent 快速核对模型文件存在且字节数一致，启动阶段免去全盘读取 133MB 做 SHA-256。
+// 完整 SHA-256 校验在下载安装阶段严格执行。
+func stageModelsPresent(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, m := range stageModels {
+		info, err := os.Stat(filepath.Join(dir, m.name))
+		if err != nil || info.IsDir() || info.Size() != m.size {
+			return false
+		}
+	}
+	return true
+}
+
+// removeStageModels 删除本地 133MB 节拍分析模型以释放磁盘空间。
+func (a *app) removeStageModels() {
+	s := &a.stageWeb.beats
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	if s.dir != "" {
+		for _, m := range stageModels {
+			_ = os.Remove(filepath.Join(s.dir, m.name))
+		}
+	}
+	s.ready.Store(false)
+	if a.settings.StageBeatMode == "on" {
+		a.settings.StageBeatMode = ""
+		a.saveStageDisplay()
+	}
+	a.toast = T("Beat analysis models removed")
+}
+
 func (a *app) initStageModels() {
 	if p, err := mygo.App.Path(mygo.PathUserData); err == nil {
 		a.stageWeb.beats.dir = filepath.Join(p, "stage-analysis")
-		if a.settings.StageBeatMode == "on" {
-			a.prepareStageModels(false)
+		if stageModelsPresent(a.stageWeb.beats.dir) {
+			a.stageWeb.beats.ready.Store(true)
 		}
 	}
 }

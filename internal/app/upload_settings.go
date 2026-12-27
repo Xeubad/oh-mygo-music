@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,7 +38,7 @@ var uploadSignedInFunc = checkUploadSignedIn
 // checkUploadSignedIn 用一个隐藏窗口读一次平台登录态；不显示、不抢焦点。
 // MYGO_UPLOAD_HEADFUL 打开时窗口可见，方便排查登录态判断为什么不对。
 func checkUploadSignedIn(platform string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Hidden: !uploadHeadful(), Width: 1180, Height: 900, UseContentSize: true,
@@ -174,13 +175,20 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 	settingsHeading(block, T("Upload Accounts"), iconSettings)
 	for _, platform := range uploadPlatforms {
 		acc := a.uploadAccount(platform.id)
+		signedIn := a.settings.UploadSignedIn[platform.id]
 		row(Tf("%s publishing account", T(platform.name)), a.uploadAccountStatus(platform.id, acc), func() {
 			ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+				if !signedIn {
+					ui.PrimaryButton(T("Open Sign-in Page")).Key("upload-signin-" + platform.id).OnClick(func() {
+						a.openUploadSignIn(platform)
+					})
+				} else {
+					ui.Button(T("Open Sign-in Page")).Key("upload-signin-" + platform.id).OnClick(func() {
+						a.openUploadSignIn(platform)
+					})
+				}
 				ui.Button(T("Check")).Key("upload-check-" + platform.id).Disabled(acc.checking).OnClick(func() {
 					a.checkUploadAccount(platform.id)
-				})
-				ui.Button(T("Open Sign-in Page")).Key("upload-signin-" + platform.id).OnClick(func() {
-					a.openUploadSignIn(platform)
 				})
 				ui.Button(T("Creator Center")).Key("upload-creator-" + platform.id).OnClick(func() {
 					a.openCreatorPage(platform, platform.manageURL)
@@ -192,7 +200,29 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 	row(T("Show upload window"), T("Watch the platform page during submission. It closes when the attempt ends."), func() {
 		switchSetting(&a.settings.UploadShowWindow, "", a.changed).Label(T("Show upload window")).Key("upload-visible")
 	})
-	for _, platform := range uploadPlatforms {
+	searching := strings.TrimSpace(a.settingsQuery) != ""
+	if !searching {
+		labels := make([]string, len(uploadPlatforms))
+		for i, platform := range uploadPlatforms {
+			labels[i] = T(platform.name)
+		}
+		tab := a.uploadSettingsTab
+		if tab < 0 || tab >= len(uploadPlatforms) {
+			tab = 0
+		}
+		block(T("Post Templates")+" "+strings.Join(labels, " "), func() {
+			ui.Row().Style(s.Padding(10, 16, 4, 16), s.Align(s.Center), s.Gap(10)).Children(func() {
+				segmented(&tab, func(i int) {
+					a.uploadSettingsTab = i
+					bump(a.settingsRev)
+				}, labels...).Key("upload-platform-tab")
+			})
+		})
+	}
+	for idx, platform := range uploadPlatforms {
+		if !searching && idx != a.uploadSettingsTab {
+			continue
+		}
 		title := Tf("%s Post", T(platform.name))
 		settingsHeading(block, title, iconSparkles)
 		block(title+" "+T("Title")+" "+T("Description")+" "+T("Tags"), func() {
@@ -211,18 +241,16 @@ func (a *app) uploadSettings(p palette, row settingsRow, block settingsBlock) {
 						ui.Text(field.label).Style(s.Width(76), s.FontSize(13), s.Margin(6, 0, 0, 0))
 						key := "upload-" + field.key + "-" + platform.id
 						value := ui.NewSignal(*field.value)
-						// 输入过程中保留焦点和光标，预览独立刷新，避免每个字都重建设置页。
+						// 防抖落盘并保留焦点，避免每个按键都触发一次 fsync 写盘。
 						save := func() {
 							*field.value = value.Peek()
-							if err := a.settings.save(); err != nil {
-								a.toast = T("Could not save display preferences")
-							}
+							a.scheduleSettingsSave()
 							bump(a.exportRev)
 						}
 						if field.key == "desc" {
-							ui.TextArea(value).Placeholder(field.hint).Key(key).Label(field.label).Style(s.FontSize(13), s.MinWidth(0), s.Grow(1), s.Height(74)).OnChange(save)
+							ui.TextArea(value).Placeholder(field.hint).Key(key).Label(field.label).Style(s.FontSize(13), s.MinWidth(0), s.Grow(1), s.Height(74)).OnChange(save).OnFocusLeave(a.flushSettingsSave)
 						} else {
-							ui.TextInput(value).Placeholder(field.hint).Key(key).Label(field.label).Style(s.FontSize(13), s.MinWidth(0), s.Grow(1)).OnChange(save)
+							ui.TextInput(value).Placeholder(field.hint).Key(key).Label(field.label).Style(s.FontSize(13), s.MinWidth(0), s.Grow(1)).OnChange(save).OnFocusLeave(a.flushSettingsSave)
 						}
 					})
 				}

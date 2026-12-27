@@ -22,8 +22,9 @@ import (
 const aiSecretKey = "ai-api-key"
 
 var (
-	getAISecret = func(key string) ([]byte, error) { return mygo.Secrets.Get(key) }
-	setAISecret = func(key string, value []byte) error { return mygo.Secrets.Set(key, value) }
+	getAISecret    = func(key string) ([]byte, error) { return mygo.Secrets.Get(key) }
+	setAISecret    = func(key string, value []byte) error { return mygo.Secrets.Set(key, value) }
+	deleteAISecret = func(key string) error { return mygo.Secrets.Delete(key) }
 	newAIClient = ai.NewClient
 	// newWebProvider 让无头测试换成桩搜索，不需要真实 API Key。
 	newWebProvider = websearch.For
@@ -94,9 +95,10 @@ type aiRefineState struct {
 }
 
 // aiSearchQueryFor reports the query the app would search with, and whether
-// web search is part of this suggestion at all.
+// web search is part of this suggestion at all. 仅读配置名，不在主线程访问系统钥匙串。
 func (a *app) aiSearchQueryFor(song ai.Song, learned bool) (string, bool) {
-	if learned || a.aiWebProvider() == nil {
+	name := a.settings.AIWebProvider
+	if learned || name == "" || name == "off" || name == "native" {
 		return "", false
 	}
 	return aiSearchQuery(song), true
@@ -120,8 +122,9 @@ func (a *app) openAISuggestion(tr *music.Track) {
 		return
 	}
 	prefs, learned := a.aiPreferenceTexts(lib, tr.ID)
-	// 已有这首歌的调整记录，模型直接复用曲目信息和调整原因。
-	cfg := a.aiConfig(a.settings.AIWebProvider == "native" && !learned)
+	// 已有这首歌的调整记录，模型直接复用曲目信息和调整原因；钥匙串读取放到后台协程执行。
+	cfg := a.aiConfigSnapshot(a.settings.AIWebProvider == "native" && !learned)
+	webProviderName := a.settings.AIWebProvider
 	song := ai.Song{Name: tr.Name, Artists: tr.ArtistNames(), Album: tr.Album.Name}
 	query, web := a.aiSearchQueryFor(song, learned)
 	stage := aiBarThinking
@@ -138,11 +141,12 @@ func (a *app) openAISuggestion(tr *music.Track) {
 	bump(a.aiRev)
 	go func() {
 		defer cancel()
+		cfg = resolveAIKey(cfg)
 		var results []websearch.Result
 		if web {
 			// 已有记录时不重复联网查同一首歌。
 			webCtx, cancelWeb := context.WithTimeout(ctx, 20*time.Second)
-			results = a.aiWebContext(webCtx, song)
+			results = aiWebContextFor(webCtx, webProviderName, song)
 			cancelWeb()
 		}
 		if len(results) > 5 {
@@ -298,26 +302,33 @@ func (a *app) dropAISuggestion() {
 	a.redraw()
 }
 
-func (a *app) aiConfig(web bool) ai.Config {
-	key := ""
-	if b, err := getAISecret(aiSecretKey); err == nil {
-		key = string(b)
-	}
+// aiConfigSnapshot 仅读取内存配置，不触碰系统凭据库，适合在主线程构造请求快照。
+func (a *app) aiConfigSnapshot(web bool) ai.Config {
 	tool := "web_search"
 	if strings.Contains(strings.ToLower(a.settings.AIBaseURL), "api.deepseek.com") {
 		tool = "deepseek_web_search"
 	}
 	return ai.Config{
-		BaseURL: a.settings.AIBaseURL, APIKey: key, Model: a.settings.AIModel,
+		BaseURL: a.settings.AIBaseURL, Model: a.settings.AIModel,
 		// 仅 native 模式由服务商在服务端联网；其他模式不带工具字段。
 		WebSearch: web && a.settings.AIWebProvider == "native", WebSearchTool: tool,
 	}
 }
 
-// aiWebProvider returns the configured search provider, or nil when the
-// listener picked none or a native one.
-func (a *app) aiWebProvider() websearch.Provider {
-	name := a.settings.AIWebProvider
+// resolveAIKey 在后台协程中补全系统凭据库里的 API Key，避免阻塞 UI 线程。
+func resolveAIKey(cfg ai.Config) ai.Config {
+	if b, err := getAISecret(aiSecretKey); err == nil {
+		cfg.APIKey = string(b)
+	}
+	return cfg
+}
+
+func (a *app) aiConfig(web bool) ai.Config {
+	return resolveAIKey(a.aiConfigSnapshot(web))
+}
+
+// aiWebProviderFor 在后台协程按名称构造联网搜索客户端并读取密钥。
+func aiWebProviderFor(name string) websearch.Provider {
 	if name == "" || name == "off" || name == "native" {
 		return nil
 	}
@@ -328,9 +339,10 @@ func (a *app) aiWebProvider() websearch.Provider {
 	return newWebProvider(name, key)
 }
 
-// aiWebContext searches the web for the song's identity before the
-// suggestion, so the model can correct a mismatched name or a lost artist.
-// 查询只含歌曲信息，不含用户的歌单名；失败返回 nil 按无联网继续。
+func (a *app) aiWebProvider() websearch.Provider {
+	return aiWebProviderFor(a.settings.AIWebProvider)
+}
+
 // aiSearchQuery 只含歌曲信息，不含用户的歌单名；界面也用它展示实际搜了什么。
 func aiSearchQuery(song ai.Song) string {
 	query := song.Name
@@ -343,8 +355,8 @@ func aiSearchQuery(song ai.Song) string {
 	return query
 }
 
-func (a *app) aiWebContext(ctx context.Context, song ai.Song) []websearch.Result {
-	p := a.aiWebProvider()
+func aiWebContextFor(ctx context.Context, providerName string, song ai.Song) []websearch.Result {
+	p := aiWebProviderFor(providerName)
 	if p == nil {
 		return nil
 	}
@@ -353,6 +365,10 @@ func (a *app) aiWebContext(ctx context.Context, song ai.Song) []websearch.Result
 		return nil
 	}
 	return results
+}
+
+func (a *app) aiWebContext(ctx context.Context, song ai.Song) []websearch.Result {
+	return aiWebContextFor(ctx, a.settings.AIWebProvider, song)
 }
 
 // toWebResults caps the search hits at five and trims each snippet, so the
@@ -376,24 +392,29 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			in := draftInput(&s.AIBaseURL)
 			in.Key("ai-base-url").Label(T("Base URL")).Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.FontSize(13))
 			in.OnChange(func() {
-				a.settings.save()
+				a.scheduleSettingsSave()
 				bump(a.settingEditsRev)
-			})
+			}).OnFocusLeave(a.flushSettingsSave)
 		})
 		row(T("Model"), "", func() {
 			in := draftInput(&s.AIModel)
 			in.Key("ai-model").Label(T("Model")).Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.FontSize(13))
 			in.OnChange(func() {
-				a.settings.save()
+				a.scheduleSettingsSave()
 				bump(a.settingEditsRev)
-			})
+			}).OnFocusLeave(a.flushSettingsSave)
 		})
 		row(T("API Key"), T("Stored in the operating system credential store, not settings.json."), func() {
 			ui.Column().Style(style.Width(320), style.MaxWidth(style.Percent(60)), style.Gap(6)).Children(func() {
 				draft := ensureSignal(&a.aiKeyDraft)
 				ui.TextInput(draft).Password(true).Key("ai-key").Label(T("API Key")).Style(style.FontSize(13))
-				ui.Button(T("Save Key")).Key("ai-save-key").Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
-					a.saveAIKey()
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Button(T("Save Key")).Key("ai-save-key").Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).OnClick(func() {
+						a.saveAIKey()
+					})
+					ui.Button(T("Remove Key")).Key("ai-remove-key").OnClick(func() {
+						a.removeAIKey()
+					})
 				})
 				if a.aiStatus != "" {
 					ui.Text(a.aiStatus).Style(style.FontSize(11.5), style.TextColor(p.muted))
@@ -415,6 +436,10 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 		row(T("Enable AI Suggestions"), T("Let a chat completion service choose one of your own playlists for a song."), func() {
 			switchSetting(&s.AIEnabled, "", a.changed).Label(T("Enable AI Suggestions")).Key("ai-enabled")
 		})
+		// 未开启 AI 歌单建议时收起次级配置，减少设置页干扰；搜索时仍可命中。
+		if !s.AIEnabled && strings.TrimSpace(a.settingsQuery) == "" {
+			return
+		}
 		// 联网方式：off 关闭；native 让服务商在服务端联网；tavily /
 		// anysearch 由应用先搜一次再拼进提示词。
 		row(T("Web Search"), T("How the suggestion may look the song up: the service's own search, or an app-side search API. Searching sends the song's name, artists and album only."), func() {
@@ -474,7 +499,9 @@ func (a *app) aiSettings(p palette, s *settings, row settingsRow, block settings
 			a.intSettingSlider("ai-auto-samples", T("Sample Songs After Like"), &s.AIAutoSamples, 0, 100, 10)
 		})
 	})
-	a.aiPreferencesSettings(p, block)
+	if s.AIEnabled || strings.TrimSpace(a.settingsQuery) != "" {
+		a.aiPreferencesSettings(p, block)
+	}
 }
 
 // aiPreferencesSettings shows what the AI has learned, one row per preference,
@@ -597,6 +624,16 @@ func (a *app) saveAIKey() {
 	bump(a.settingsRev)
 }
 
+func (a *app) removeAIKey() {
+	if err := deleteAISecret(aiSecretKey); err != nil && !missingShareToken(err) {
+		a.aiStatus = T("Could not remove token")
+		bump(a.settingsRev)
+		return
+	}
+	a.aiStatus = T("Saved key removed")
+	bump(a.settingsRev)
+}
+
 // saveAIWebKey stores the app-side search provider's key under its own
 // secret name, so the AI service key and the search key never mix.
 func (a *app) saveAIWebKey() {
@@ -619,8 +656,9 @@ func (a *app) testAIConnection() {
 	a.aiTesting = true
 	a.aiStatus = T("Testing…")
 	bump(a.settingsRev)
-	cfg := a.aiConfig(false)
+	cfg := a.aiConfigSnapshot(false)
 	go func() {
+		cfg = resolveAIKey(cfg)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, err := newAIClient(cfg).Complete(ctx, []ai.Message{{Role: "user", Content: "Reply with OK."}})
@@ -672,7 +710,8 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 	}
 	a.aiAsked[tr.ID] = true
 	prefs, learned := a.aiPreferenceTexts(lib, tr.ID)
-	cfg := a.aiConfig(a.settings.AIWebProvider == "native" && !learned)
+	cfg := a.aiConfigSnapshot(a.settings.AIWebProvider == "native" && !learned)
+	webProviderName := a.settings.AIWebProvider
 	song := ai.Song{Name: tr.Name, Artists: tr.ArtistNames(), Album: tr.Album.Name}
 	query, web := a.aiSearchQueryFor(song, learned)
 	stage := aiBarThinking
@@ -697,6 +736,7 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 	a.redraw()
 	go func() {
 		defer cancel()
+		cfg = resolveAIKey(cfg)
 		candidates := a.aiCandidates(lib, &tr, aiSampleCount(a.settings.AIAutoSamples))
 		if len(candidates) == 0 {
 			a.post(func() {
@@ -710,7 +750,7 @@ func (a *app) autoSuggestPlaylist(lib *library, tr music.Track) {
 		var results []websearch.Result
 		if web {
 			webCtx, cancelWeb := context.WithTimeout(ctx, 20*time.Second)
-			results = a.aiWebContext(webCtx, song)
+			results = aiWebContextFor(webCtx, webProviderName, song)
 			cancelWeb()
 		}
 		if len(results) > 5 {
@@ -1146,11 +1186,12 @@ func (a *app) refineSuggestion() {
 	d.history = append(d.history, ai.Message{Role: "user", Content: text})
 	draft.Set("")
 	bump(a.aiRev)
-	cfg := a.aiConfig(false)
+	cfg := a.aiConfigSnapshot(false)
 	prefs := d.prefs
 	history := slices.Clone(d.history)
 	track, candidates := d.track, d.candidates
 	go func() {
+		cfg = resolveAIKey(cfg)
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 		pick, err := ai.Refine(ctx, newAIClient(cfg), ai.RefineInput{

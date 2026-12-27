@@ -789,6 +789,69 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				}).Label(T("Top Comments in Quiet Parts")).Key("hot-comments")
 			})
 		}
+		settingsHeading(block, T("Lyrics Stage"), iconSparkles)
+		row(T("Auto wave when no lyrics"), T("Show a native GPU waveform visualizer automatically for instrumental tracks without lyrics."), func() {
+			on := ui.NewSignal(!s.StageDisableNoLyricsWave)
+			ui.Switch(on, "").Label(T("Auto wave when no lyrics")).Key("stage-auto-wave").OnChange(func() {
+				s.StageDisableNoLyricsWave = !on.Peek()
+				a.saveStageDisplay()
+				bump(a.settingsRev)
+			})
+		})
+		if !s.StageDisableNoLyricsWave {
+			row(T("Instrumental Wave"), "", func() {
+				labels := make([]string, len(stageWaveStyles))
+				at := 0
+				for i, opt := range stageWaveStyles {
+					labels[i] = opt.label
+					if opt.id == a.stageWaveStyleSetting() {
+						at = i
+					}
+				}
+				choice("stage-wave-style", T("Instrumental Wave"), labels, at, func(i int) {
+					s.StageWaveStyle = stageWaveStyles[i].id
+					a.saveStageDisplay()
+					bump(a.settingsRev)
+				})
+			})
+		}
+		row(T("Beat effects"), T("Local beat analysis models (133 MB) power beat-driven stage visualizers."), func() {
+			ui.Row().Style(mygostyle.Gap(8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				modes := []struct{ id, label string }{{"", N("Off")}, {"cached", N("Cached analysis only")}, {"on", N("Analyze available audio")}}
+				labels := make([]string, len(modes))
+				at := 0
+				for i, opt := range modes {
+					labels[i] = opt.label
+					if opt.id == s.StageBeatMode {
+						at = i
+					}
+				}
+				choice("stage-beat-mode", T("Beat effects"), labels, at, func(i int) {
+					if modes[i].id == "on" && !a.stageWeb.beats.ready.Load() {
+						a.prepareStageModels(true)
+						return
+					}
+					s.StageBeatMode = modes[i].id
+					a.saveStageDisplay()
+					bump(a.settingsRev)
+				})
+				if a.stageWeb.beats.ready.Load() {
+					ui.Button(T("Delete Models")).Key("stage-delete-models").OnClick(func() {
+						a.removeStageModels()
+						bump(a.settingsRev)
+					})
+				} else {
+					label := T("Download Models (133 MB)")
+					if a.stageWeb.beats.cancel != nil {
+						label = T("Downloading…")
+					}
+					ui.Button(label).Key("stage-download-models").Disabled(a.stageWeb.beats.cancel != nil).OnClick(func() {
+						a.prepareStageModels(true)
+						bump(a.settingsRev)
+					})
+				}
+			})
+		})
 		settingsHeading(block, T("Experiments"), iconFlask)
 		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
 			switchSetting(&s.Smoke, "", func() {
@@ -985,9 +1048,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		a.agentSettings(p, row, block)
 	})
 	add("plugins", T("Sources and Plugins"), iconPlug, 1, sources)
-	add("ai", T("AI and Online Sharing"), iconSparkles, 1, func(row settingsRow, block settingsBlock) {
+	add("ai", T("AI Playlist Suggestions"), iconSparkles, 1, func(row settingsRow, block settingsBlock) {
 		a.aiSettings(p, s, row, block)
-		settingsHeading(block, T("Online Sharing"), iconLink)
+	})
+	add("share", T("Online Sharing"), iconLink, 1, func(row settingsRow, block settingsBlock) {
 		a.onlineShareSettings(p, row, block)
 	})
 	add("upload", T("Video Publishing"), iconVideo, 1, func(row settingsRow, block settingsBlock) {
@@ -1121,7 +1185,7 @@ func (a *app) settingsSections(p palette) []settingsSection {
 				bump(a.settingsRev)
 			})
 		})
-		row(productName, mygo.App.Version(), func() { ui.Link(T("Website"), "https://github.com/zxbdzh/oh-mygo-music") })
+		row(productName, mygo.App.Version(), func() { ui.Link(T("Website"), "https://github.com/Xeubad/oh-mygo-music") })
 	})
 	add("changelog", T("Release Notes"), iconRefresh, 2, func(_ settingsRow, block settingsBlock) { a.releaseNotesPage(block) })
 	return sections

@@ -190,7 +190,7 @@ func (e shareEdition) draft(origin string) *shareDraft {
 	if m.Artists != "" {
 		tr.Artists = []music.Artist{{Name: m.Artists}}
 	}
-	stage := shareStageLook{Style: m.StageStyle, Appearance: m.StageAppearance, Bg: m.StageBg, Theme: m.StageTheme, Tuning: m.StageTuning, BgTuning: m.StageBgTuning, WaveStyle: m.StageWaveStyle, DisableNoLyricsWave: m.StageDisableNoLyricsWave, FontScale: m.StageFontScale, Language: m.StageLanguage, Intensity: m.StageIntensity, BeatMode: m.StageBeatMode}
+	stage := shareStageLook{Style: m.StageStyle, Appearance: m.StageAppearance, Bg: m.StageBg, Theme: m.StageTheme, Tuning: m.StageTuning, BgTuning: m.StageBgTuning, WaveStyle: m.StageWaveStyle, DisableNoLyricsWave: m.StageDisableNoLyricsWave, FontScale: float32(m.StageFontScale), Language: m.StageLanguage, Intensity: m.StageIntensity, BeatMode: m.StageBeatMode}
 	if stage.Bg == "url" || stage.Bg == "" {
 		stage.Bg, stage.BgTuning = "latent", nil
 	}

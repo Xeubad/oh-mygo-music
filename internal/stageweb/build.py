@@ -150,6 +150,9 @@ def main():
     archive(dist, dest)
     if not args.reference:
         shutil.copyfile(dest, HERE / "stage.zip")
+        share_stage = HERE.parents[1] / "share-server" / "internal" / "server" / "stage.zip"
+        if share_stage.parent.is_dir():
+            shutil.copyfile(dest, share_stage)
     print(f"{dest.stat().st_size:,} bytes, {COMMIT}")
 
 

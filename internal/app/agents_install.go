@@ -179,7 +179,11 @@ var configHome = os.UserHomeDir
 
 // readAgentSetups reads which agents have MyGo Music, off the main thread.
 func readAgentSetups(exe string) map[string]agentSetup {
-	home, err := configHome()
+	return readAgentSetupsWith(exe, configHome)
+}
+
+func readAgentSetupsWith(exe string, homeFn func() (string, error)) map[string]agentSetup {
+	home, err := homeFn()
 	out := map[string]agentSetup{}
 	for _, ag := range agentApps {
 		s := agentSetup{known: true}
@@ -265,11 +269,11 @@ var shellPath = sync.OnceValue(func() string {
 })
 
 // findCLI finds a command where the user's shell would, and well-known places
-// tools install to, and the environment to run it in.
+// tools install to, and the environment to run it in. 先扫描当前 PATH 与常见固定路径，
+// 仅未命中时才回退启动交互式登录 Shell，避免每次添加代理都阻塞等待 .zshrc。
 func findCLI(name string) (string, []string) {
 	home, _ := os.UserHomeDir()
-	dirs := filepath.SplitList(os.Getenv("PATH"))
-	dirs = append(dirs, filepath.SplitList(shellPath())...)
+	baseDirs := filepath.SplitList(os.Getenv("PATH"))
 	// Where installers and version managers put commands: a version
 	// manager's own folders join PATH as the shell prompts, which a shell
 	// run for a command never does, but its shims are there.
@@ -277,28 +281,34 @@ func findCLI(name string) (string, []string) {
 		".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin", ".cargo/bin", "bin",
 		".local/share/mise/shims", ".asdf/shims", "Library/pnpm", ".local/share/pnpm", ".yarn/bin",
 	} {
-		dirs = append(dirs, filepath.Join(home, d))
+		baseDirs = append(baseDirs, filepath.Join(home, d))
 	}
 	if nvm, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")); len(nvm) > 0 {
 		slices.Reverse(nvm) // the latest first, as versions sort
-		dirs = append(dirs, nvm...)
+		baseDirs = append(baseDirs, nvm...)
 	}
-	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+	baseDirs = append(baseDirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
 	names := []string{name}
 	if runtime.GOOS == "windows" {
 		names = []string{name + ".exe", name + ".cmd", name + ".bat"}
 	}
-	var found string
-	for _, d := range dirs {
-		for _, n := range names {
-			p := filepath.Join(d, n)
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() && (runtime.GOOS == "windows" || fi.Mode()&0o111 != 0) {
-				found = p
-				break
+	lookup := func(dirs []string) string {
+		for _, d := range dirs {
+			for _, n := range names {
+				p := filepath.Join(d, n)
+				if fi, err := os.Stat(p); err == nil && !fi.IsDir() && (runtime.GOOS == "windows" || fi.Mode()&0o111 != 0) {
+					return p
+				}
 			}
 		}
-		if found != "" {
-			break
+		return ""
+	}
+	dirs := baseDirs
+	found := lookup(dirs)
+	if found == "" {
+		if extra := filepath.SplitList(shellPath()); len(extra) > 0 {
+			dirs = append(append([]string(nil), extra...), baseDirs...)
+			found = lookup(extra)
 		}
 	}
 	if found == "" {

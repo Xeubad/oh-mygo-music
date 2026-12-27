@@ -58,7 +58,6 @@ type Metadata struct {
 	Quality             string       `json:"quality"`
 	Template            string       `json:"template"`
 	CardSquare          bool         `json:"cardSquare"`
-	DefaultView         string       `json:"defaultView,omitempty"`
 	Mode                string       `json:"mode"`
 	DurationMs          int64        `json:"durationMs"`
 	Lyrics              []LyricLine  `json:"lyrics"`
@@ -130,7 +129,7 @@ func (m Metadata) Validate() error {
 		}
 	}
 	for name, value := range map[string]string{
-		"quality": m.Quality, "template": m.Template, "defaultView": m.DefaultView,
+		"quality": m.Quality, "template": m.Template,
 	} {
 		if utf8.RuneCountInString(value) > maxTemplateRunes {
 			return metadataError(name + " is too long")
@@ -294,7 +293,6 @@ func requestKey(m Metadata) string {
 		Quality             string          `json:"quality"`
 		Template            string          `json:"template"`
 		CardSquare          bool            `json:"cardSquare"`
-		DefaultView         string          `json:"defaultView"`
 		Mode                string          `json:"mode"`
 		DurationMs          int64           `json:"durationMs"`
 		Lyrics              []line          `json:"lyrics"`
@@ -323,7 +321,7 @@ func requestKey(m Metadata) string {
 	snapshot := canonical{
 		Title: sanitized.Title, Artists: sanitized.Artists, SourceID: sanitized.SourceID, AccountID: sanitized.AccountID,
 		TrackID: sanitized.TrackID, PlaybackID: sanitized.PlaybackID, Quality: sanitized.Quality, Template: sanitized.Template,
-		CardSquare: sanitized.CardSquare, DefaultView: sanitized.DefaultView, Mode: sanitized.Mode,
+		CardSquare: sanitized.CardSquare, Mode: sanitized.Mode,
 		DurationMs: sanitized.DurationMs, ClipStartMs: sanitized.ClipStartMs, ClipEndMs: sanitized.ClipEndMs,
 		SourceURL: sanitized.SourceURL, CoverHash: sanitized.CoverHash,
 		StageStyle: sanitized.StageStyle, StageAppearance: sanitized.StageAppearance,
@@ -368,7 +366,6 @@ type PublicShare struct {
 	Artists         string          `json:"artists"`
 	Template        string          `json:"template,omitempty"`
 	CardSquare      bool            `json:"cardSquare"`
-	DefaultView     string          `json:"defaultView,omitempty"`
 	Mode            string          `json:"mode"`
 	DurationMs      int64           `json:"durationMs"`
 	HasCover        bool            `json:"hasCover"`
@@ -419,7 +416,7 @@ func publicShareFor(share Share) PublicShare {
 	}
 	return PublicShare{
 		ID: share.ID, Title: m.Title, Artists: m.Artists, Template: m.Template,
-		CardSquare: m.CardSquare, DefaultView: m.DefaultView, Mode: m.Mode,
+		CardSquare: m.CardSquare, Mode: m.Mode,
 		DurationMs: duration, HasCover: share.HasCover,
 		Lyrics: projectLyrics(m, duration), HotComments: comments,
 		ExpiresAt:       share.ExpiresAt.UTC().Format(time.RFC3339),

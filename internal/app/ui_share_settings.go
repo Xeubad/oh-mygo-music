@@ -54,7 +54,9 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 				a.settingEditsRev.Get()
 				return a.shareSettingsStatus
 			}).Style(s.FontSize(11.5), s.TextColor(p.muted), s.LineHeight(1.4))
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Children(func() {
+				ui.PrimaryButton(T("Save and Verify")).Key("save-verify-share").
+					Disabled(a.shareTokenSaving || a.shareTesting).OnClick(a.saveAndVerifyShareService)
 				ui.Button(T("Test Share Connection")).Key("test-share-connection").
 					Disabled(a.shareTokenSaving || a.shareTesting).OnClick(a.testShareConnection)
 				ui.Text(func() string {
