@@ -140,15 +140,11 @@ func TestSongMenuOffersSavingTheCover(t *testing.T) {
 	tr := song("1", "First", "Artist")
 	tr.Album.ImageURL = "test-cover"
 	giveCover(a, tr.Album.ImageURL, coverImage(s.RGB(20, 40, 60), s.RGB(200, 210, 220)))
-	a.pl.Cue([]music.Track{tr})
-	a.nowPlaying.Set(true)
-	a.npPane.Set(paneQueue)
-	tt := ui.NewTester(a.view, 1180, 780)
+	tt := ui.NewTester(func() {
+		ui.Button(tr.Name).ContextMenu(a.songItems(&tr, ""))
+	}, 600, 400)
 	settled(tt)
-	if err := tt.Click(T("More playback options")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click(T("More")); err != nil {
+	if err := tt.RightClick(tr.Name); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

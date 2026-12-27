@@ -240,6 +240,7 @@ func TestOnlineCardRunsInBackgroundUntilExplicitCopy(t *testing.T) {
 	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
 	}
+	until(t, posted, func() bool { return a.sharing.backgroundTask != nil })
 	wait(t, started, "audio request")
 	draft := a.sharing
 	tester.Frame()
@@ -297,6 +298,7 @@ func TestOnlineCardLookupLeavesUnderlyingActionsAvailable(t *testing.T) {
 	if err := tester.Click("Copy Listen Link"); err != nil {
 		t.Fatal(err)
 	}
+	until(t, posted, func() bool { return a.sharing.backgroundTask != nil })
 	wait(t, started, "reuse lookup")
 	tester.Frame()
 	tester.Key(0, ui.KeySpace)
@@ -360,26 +362,30 @@ func TestCopyListenLinkAndSaveCardReusePublishedShare(t *testing.T) {
 	}
 }
 
-// 原曲目标不触发上传，选句变化后的在线导出必须重新发布当前快照。
+// Configuring a server must still allow a local card without asking for its token.
 func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	a, tester, posted, uploads := onlineCardOutputApp(t)
+	get := getShareServiceSecret
+	var reads atomic.Int32
+	getShareServiceSecret = func(key string) ([]byte, error) {
+		reads.Add(1)
+		return get(key)
+	}
 	copied := make(chan []byte, 3)
 	previous := copyImage
 	copyImage = func(data []byte) error { copied <- data; return nil }
 	defer func() { copyImage = previous }()
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
-	// 配好分享服务后卡片固定走在线听歌链接，不能再切回来源页面。
-	if err := tester.Click("Card Link"); err != nil {
+	chooseShareMenuItem(t, tester, "Card Link", "Original Song Page")
+	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 && !a.sharing.rendering })
+	if err := tester.Click("Copy Image"); err != nil {
 		t.Fatal(err)
 	}
-	tester.Frame()
-	_ = tester.Click("Original Song Page")
-	tester.Frame()
-	if !a.sharing.cardOnline {
-		t.Fatal("a configured share service switched the card to the original song page")
+	until(t, posted, func() bool { tester.Frame(); return a.sharing.status == "Image copied" })
+	assertCardListeningQR(t, wait(t, copied, "local card"), "https://catalog.example/song/old")
+	if a.sharing.cardOnline || reads.Load() != 0 || uploads.Load() != 0 {
+		t.Fatal("copying a local card accessed the share service or its token")
 	}
-	tester.CloseMenu()
-	tester.Frame()
 	chooseShareMenuItem(t, tester, "Card Link", "Online Listening Link")
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })
 	if err := tester.Click("Copy Image"); err != nil {
@@ -401,6 +407,9 @@ func TestCardLinkTargetAndChangedSelectionKeepCorrectQRCode(t *testing.T) {
 	clickTaskMenu(t, tester, "Online card", T("Copy Image"))
 	until(t, posted, func() bool { tester.Frame(); return a.sharing.status == "Image copied" })
 	assertCardListeningQR(t, wait(t, copied, "updated card"), "https://share.example/s/listening-2")
+	if reads.Load() != 1 {
+		t.Fatalf("publishing and copying repeatedly read the saved token %d times", reads.Load())
+	}
 	if uploads.Load() != 2 {
 		t.Fatalf("updated snapshot uploads = %d, want two", uploads.Load())
 	}

@@ -25,8 +25,8 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 		a.deliverExistingLink(draft, output)
 		return
 	}
-	client, err := a.shareClientForSettings()
-	if err != nil || client.baseURL != draft.publishedOrigin || draft.metadata == nil {
+	serverURL := a.settings.ShareServerURL
+	if origin, err := normalizeShareServerURL(serverURL); err != nil || origin != draft.publishedOrigin || draft.metadata == nil {
 		draft.status = T("Open this link from its original share server.")
 		a.shareChanged(draft)
 		return
@@ -36,9 +36,13 @@ func (a *app) deliverBackgroundShare(draft *shareDraft, output shareOutput) {
 	task.status = T("Checking existing shares…")
 	metadata, cover, generation := *draft.metadata, draft.shareCover, task.generation
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		result, err := client.reuse(ctx, metadata, cover)
+		var result *shareResult
+		if err == nil {
+			result, err = client.reuse(ctx, metadata, cover)
+		}
 		a.post(func() {
 			draft.exporting = false
 			defer a.shareChanged(draft)

@@ -89,7 +89,7 @@ func TestSongMenuCopies(t *testing.T) {
 		{"Copy Title and Artists", "宝船 - DOUDOU, 小明"},
 		{"Copy Link", "https://example.com/song/1859"},
 	} {
-		if err := tt.Click("More"); err != nil {
+		if err := tt.Click(T("Track Actions")); err != nil {
 			t.Fatal(err)
 		}
 		if err := tt.ChooseMenuItem(c.item); err != nil {

@@ -83,6 +83,80 @@ func TestPlayButtonStaysLightWhenHoveredOnNowPlaying(t *testing.T) {
 	}
 }
 
+// Each playback surface opens the current track's share card through More alone.
+func TestPlayerBarSharesFromMore(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		width       float32
+		playingPage bool
+	}{
+		{name: "main", width: 1200},
+		{name: "compact", width: 700},
+		{name: "now playing", width: 1200, playingPage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp()
+			a.pl.Cue([]music.Track{song("1", "Current track", "Artist")})
+			a.pl.SetLyrics(nil)
+			a.nowPlaying.Set(tc.playingPage)
+			tt := ui.NewTester(a.view, tc.width, 800)
+			settled(tt)
+			if _, ok := tt.Find(T("Share…")); ok {
+				t.Fatal("standalone share button duplicates the playback menu")
+			}
+			if err := tt.Click(T("More playback options")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "main" {
+				if err := tt.Click(T("Track Actions")); err != nil {
+					t.Fatal(err)
+				}
+				if menu := tt.Menu(); len(menu) == 0 || hasMenuItem(menu, T("Share…")) {
+					t.Fatalf("track actions should open without a second share action: %v", menu)
+				}
+				tt.CloseMenu()
+			}
+			if err := tt.Click(T("Share…")); err != nil {
+				t.Fatal(err)
+			}
+			if a.sharing == nil || a.sharing.track.ID != "1" || !a.sharing.open.Peek() {
+				t.Fatal("more options did not open a share card for the current track")
+			}
+		})
+	}
+}
+
+// The More popover used to enforce a 212px minimum width and center narrow pill buttons inside it.
+func TestPlayerBarMorePopoverCompactAndAligned(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song("1", "Current track", "Artist")})
+	a.pl.SetLyrics(nil)
+	tt := ui.NewTester(a.view, 1200, 800)
+	settled(tt)
+	if err := tt.Click(T("More playback options")); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	share, ok := tt.Find(T("Share…"))
+	if !ok {
+		t.Fatal("missing Share action in More popover")
+	}
+	cover, ok := tt.Find(T("Save Cover"))
+	if !ok {
+		t.Fatal("missing Save Cover action in More popover")
+	}
+	actions, ok := tt.Find(T("Track Actions"))
+	if !ok {
+		t.Fatal("missing Track Actions in More popover")
+	}
+	if share.X != cover.X || share.X != actions.X || share.W != cover.W || share.W != actions.W {
+		t.Fatalf("menu rows not aligned to the same width: share=%v cover=%v actions=%v", share, cover, actions)
+	}
+	if share.W > 168 {
+		t.Fatalf("More popover row too wide: %.1fpx (want <= 168)", share.W)
+	}
+}
+
 // The blank part of the bar must not activate a track underneath it.
 func TestPlayerBarBlankBlocksClick(t *testing.T) {
 	a := newTestApp()

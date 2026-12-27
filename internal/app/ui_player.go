@@ -475,12 +475,11 @@ func (a *app) playerBar() {
 	}
 	fb := pl.Feedback()
 	recovery := tr != nil && (fb.Failure != "" || tr.Unavailable)
-	// 进度条优先收窄，两侧各留出封面、八字歌名、版本和喜欢按钮所需的宽度。
-	infoWidth, controlsWidth := float32(0), min(450, w*0.47, max(300, w-2*(pad+gap+244)))
+	// 剩余宽度平分给歌曲信息与右侧操作，让播控居中。
+	infoWidth, controlsWidth := float32(0), min(280, w*0.33)
 	if recovery {
-		// 窄窗下收短进度条，给错误摘要、恢复按钮和右侧音量控件留位。
 		infoWidth = min(300, w*0.42)
-		controlsWidth = min(controlsWidth, max(210, w-2*(pad+gap)-infoWidth-210))
+		controlsWidth = min(controlsWidth, max(180, w-2*(pad+gap)-infoWidth-180))
 	}
 	fill := p.subtle
 	if open {
@@ -488,14 +487,16 @@ func (a *app) playerBar() {
 	} else if !p.dark {
 		fill = white
 	}
-	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(0, pad), style.Gap(gap), style.Align(style.Center), style.Background(fill))
+	bar := ui.Row().Key("player-bar").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(playerBarHeight), style.Padding(12, pad, 0, pad), style.Gap(gap), style.Align(style.Center), style.Background(fill))
 	// The bar covers the list, including the gaps between its controls.
 	bar.OnPointer(func(ui.PointerEvent) {})
 	if open && pane == paneStage {
 		stageControlFade(bar)
 	}
 	bar.Children(func() {
-		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(1), style.Background(p.hairline)).PassThrough(true)
+		a.scrubber(&a.barScrub, p.press, p.accent, 14, p.accent).Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+		)
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(infoWidth), style.Align(style.Center)).Children(func() {
 			if tr == nil {
 				if a.local != nil && w >= 600 {
@@ -570,21 +571,14 @@ func (a *app) playerBar() {
 			}
 		})
 
-		ui.Column().Style(style.Width(controlsWidth), style.NoShrink(true), style.Gap(3), style.Align(style.Stretch)).Children(func() {
+		ui.Column().Style(style.Width(controlsWidth), style.NoShrink(true), style.Gap(3), style.Align(style.Center)).Children(func() {
 			a.transport(p.text, p.muted, p.accent, 18, p.bg)
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				ui.Text(func() string { return clock(a.ps.pos.Get()) }).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.Width(36), style.TextAlign(style.End))
-				a.scrubber(&a.barScrub, p.press, p.text, 15, p.accent).Style(style.Grow(1))
-				ui.Text(func() string { return clock(a.ps.dur.Get()) }).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.Width(36))
-			})
+			ui.Text(func() string { return clock(a.ps.pos.Get()) + " / " + clock(a.ps.dur.Get()) }).Style(
+				style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(p.muted), style.SingleLine(true),
+			)
 		})
 
 		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(2)).Children(func() {
-			if tr != nil && tr.ShowID == "" && w >= 720 {
-				barButton(iconButton(iconShare, 16, p.muted, T("Share…"))).Key("bar-share").Tooltip(T("Share…")).OnClick(func() {
-					a.openShare(*tr)
-				})
-			}
 			ink := p.muted
 			if open && regularPlayingPane(pane) {
 				ink = p.accent
@@ -630,7 +624,14 @@ func (a *app) playerOptions(tr *music.Track, p palette, narrow bool) {
 	a.holdStageControls(open)
 	button := barButton(iconButton(iconMore, 16, p.muted, label)).Key("playback-options").Tooltip(label).OnClick(func() { open.Set(!open.Peek()) })
 	ui.PopoverBase(button, open, func(panel ui.Element) {
-		panel.Key("player-options").Style(style.Padding(10), style.Gap(4), style.Background(p.subtle), style.Radius(12), style.BorderWidth(1), style.BorderColor(p.hairline))
+		panel.Key("player-options").Style(
+			style.Padding(6), style.Gap(2), style.Align(style.Stretch),
+			style.Background(p.subtle), style.Radius(12), style.BorderWidth(1), style.BorderColor(p.hairline),
+			style.Shadow(style.BoxShadow{Y: 6, Blur: 20, Color: style.RGBA(0, 0, 0, 0.18)}),
+		)
+		if tr != nil {
+			panel.Style(style.MinWidth(144), style.MaxWidth(196))
+		}
 		ui.OnCleanup(func() {
 			if !open.Peek() {
 				if a.sleep.anchor == "bar" {
@@ -641,21 +642,54 @@ func (a *app) playerOptions(tr *music.Track, p palette, narrow bool) {
 				}
 			}
 		})
-		ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
+		if tr != nil {
+			row := func(icon *ui.SVG, label string) ui.Element {
+				b := ui.ButtonBase().Label(label).Style(
+					style.Width(style.Fill), style.Height(30), style.Padding(0, 10), style.Gap(8),
+					style.Radius(7), style.Align(style.Center), style.Justify(style.Start),
+					style.TextColor(p.text), style.Background(style.Transparent),
+					style.Hover(style.Background(p.hover)),
+					style.Pressed(style.Scale(0.98)),
+					pillBtnTransition,
+				)
+				b.Children(func() {
+					if icon != nil {
+						ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(p.muted), style.NoShrink(true))
+					}
+					ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true))
+				})
+				return b
+			}
+			if tr.ShowID == "" {
+				row(iconShare, T("Share…")).Key("bar-options-share").OnClick(func() {
+					open.Set(false)
+					a.openShare(*tr)
+				})
+			}
+			if a.canDownload(tr) {
+				row(iconDownload, T("Download…")).Key("bar-options-download").OnClick(func() {
+					open.Set(false)
+					a.download(*tr)
+				})
+			}
+			cover := row(iconSaveCover, T("Save Cover")).Key("bar-options-cover")
+			if tr.Album.ImageURL == "" {
+				cover.Disabled(true).Tooltip(T("This song has no cover"))
+			} else {
+				cover.OnClick(func() {
+					open.Set(false)
+					a.saveCover(tr)
+				})
+			}
+			more := row(iconMore, T("Track Actions")).Key("bar-options-track-actions")
+			a.trackActionMenu(more, a.trackItems(tr, "", false))
+			ui.Box().Style(style.Height(1), style.Background(p.hairline), style.Margin(3, 4))
+		}
+		ui.Row().Style(style.Align(style.Center), style.Gap(4), style.Padding(0, 2)).Children(func() {
 			a.speedButton("bar", p.muted, p.dark, false)
 			a.sleepTimerButton("bar", p.muted, p.dark, false)
-			if tr != nil {
-				if narrow {
-					a.likeButton(tr, 16, p.muted)
-					if tr.ShowID == "" {
-						iconButton(iconShare, 16, p.muted, T("Share…")).Key("bar-options-share").Tooltip(T("Share…")).OnClick(func() {
-							open.Set(false)
-							a.openShare(*tr)
-						})
-					}
-				}
-				a.saveCoverButton("bar-options-cover", tr, 16, p.muted)
-				a.songMenu(tr, 16, p.muted)
+			if tr != nil && narrow {
+				a.likeButton(tr, 16, p.muted)
 			}
 		})
 		if tr != nil && !a.nowPlaying.Peek() {

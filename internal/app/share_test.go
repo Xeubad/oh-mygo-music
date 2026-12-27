@@ -270,7 +270,7 @@ func TestShareSaveRemembersOnlySuccessfulDirectory(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(&track, 22, a.pal.text)
+		a.songMoreButton(&track, "", 22, a.pal.text, T("More"))
 		a.shareDialog()
 	}, 1200, 800)
 	tester.Frame()
@@ -332,7 +332,7 @@ func TestShareImageExportRetriesWithChosenSize(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(&track, 22, a.pal.text)
+		a.songMoreButton(&track, "", 22, a.pal.text, T("More"))
 		a.shareDialog()
 	}, 1200, 800)
 	tester.Frame()

@@ -31,7 +31,10 @@ func TestShareTokenSingleClick(t *testing.T) {
 	posted := posts(a)
 	key := shareTokenKey(a.settings.ShareServerURL)
 	stored := map[string]string{"other": "untouched"}
-	getShareServiceSecret = func(string) ([]byte, error) { return nil, mygo.ErrSecretNotFound }
+	getShareServiceSecret = func(string) ([]byte, error) {
+		t.Error("opening settings, saving or removing asked to read the keychain")
+		return nil, mygo.ErrSecretNotFound
+	}
 	setShareServiceSecret = func(k string, v []byte) error { stored[k] = string(v); return nil }
 	deleteShareServiceSecret = func(k string) error { delete(stored, k); return nil }
 	tt := shareSettingsTester(a)
@@ -61,20 +64,16 @@ func TestShareTokenSingleClick(t *testing.T) {
 	}
 }
 
-// An old credential lookup must not enable removal or carry the typed token over to another address.
+// Editing the server must clear the typed token without reading either server's credentials.
 func TestShareTokenAddressSwitch(t *testing.T) {
 	oldGet := getShareServiceSecret
 	defer func() { getShareServiceSecret = oldGet }()
-	a := newTestApp()
-	a.settings.ShareServerURL = "https://one.example"
-	posted := posts(a)
-	first := shareTokenKey(a.settings.ShareServerURL)
-	getShareServiceSecret = func(key string) ([]byte, error) {
-		if key == first {
-			return []byte("stored"), nil
-		}
+	getShareServiceSecret = func(string) ([]byte, error) {
+		t.Error("editing the address asked to read the keychain")
 		return nil, mygo.ErrSecretNotFound
 	}
+	a := newTestApp()
+	a.settings.ShareServerURL = "https://one.example"
 	tt := shareSettingsTester(a)
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Token")
 	tt.Type("private")
@@ -84,12 +83,6 @@ func TestShareTokenAddressSwitch(t *testing.T) {
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Token")
 	if a.shareTokenDraft != "" || a.settings.ShareServerURL != "https://one.example" {
 		t.Fatal("editing the server carried over a token or changed the configured server")
-	}
-	runPost(t, posted)
-	runPost(t, posted)
-	tt.Frame()
-	if b, ok := tt.AccessByRole(ui.RoleButton, "Remove Saved Token"); !ok || !b.Disabled || a.shareSettingsStatus == "" {
-		t.Fatal("old credential lookup enabled removal for an unconfigured server")
 	}
 	clickSettingRole(t, tt, ui.RoleButton, "Save Address")
 	if a.settings.ShareServerURL != "https://two.example" {
@@ -109,18 +102,16 @@ func TestShareTokenSessionRemoval(t *testing.T) {
 	a := newTestApp()
 	a.settings.ShareServerURL = "https://one.example"
 	key := shareTokenKey(a.settings.ShareServerURL)
-	a.shareTokenTemp = map[string]string{"other": "untouched"}
+	a.shareTokens.remember("other", shareTokenEntry{value: "untouched"})
 	posted := posts(a)
 	tt := shareSettingsTester(a)
-	runPost(t, posted)
-	tt.Frame()
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Token")
 	tt.Type("session")
 	clickSettingRole(t, tt, ui.RoleButton, "Save Token Securely")
 	until(t, posted, func() bool { return !a.shareTokenSaving })
 	tt.Frame()
-	if a.shareTokenTemp[key] != "session" || a.shareTokenDraft != "" {
-		t.Fatalf("credential store fallback did not keep a session token (active=%v, saved=%v, state=%s)", a.shareTokenSaving, a.shareTokenSaved, a.shareSettingsStatus)
+	if a.shareTokens.tokens[key].value != "session" || a.shareTokenDraft != "" {
+		t.Fatalf("credential store fallback did not keep a session token (active=%v, saved=%v, state=%s)", a.shareTokenSaving, a.shareTokens.tokens[key].sessionOnly, a.shareSettingsStatus)
 	}
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Address")
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -136,7 +127,7 @@ func TestShareTokenSessionRemoval(t *testing.T) {
 	clickSettingRole(t, tt, ui.RoleButton, "Remove Saved Token")
 	until(t, posted, func() bool { return !a.shareTokenSaving })
 	tt.Frame()
-	if len(a.shareTokenTemp) != 1 || a.shareTokenTemp["other"] != "untouched" || a.shareTokenSaved {
+	if len(a.shareTokens.tokens) != 1 || a.shareTokens.tokens["other"].value != "untouched" {
 		t.Fatal("session-only token removal affected the wrong address or failed")
 	}
 }
@@ -152,7 +143,9 @@ func TestShareConnectionDraft(t *testing.T) {
 		getShareServiceSecret, setShareServiceSecret, defaultShareHTTPClient = oldGet, oldSet, oldHTTP
 	}()
 	const one, two = "https://one.example", "https://two.example"
+	var reads int
 	getShareServiceSecret = func(key string) ([]byte, error) {
+		reads++
 		if key == shareTokenKey(two) {
 			return []byte("two"), nil
 		}
@@ -183,8 +176,6 @@ func TestShareConnectionDraft(t *testing.T) {
 	a.settings.ShareServerURL = one
 	posted := posts(a)
 	tt := shareSettingsTester(a)
-	runPost(t, posted)
-	tt.Frame()
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Token")
 	tt.Type(" draft ")
 	clickSettingRole(t, tt, ui.RoleButton, "Test Share Connection")
@@ -193,17 +184,22 @@ func TestShareConnectionDraft(t *testing.T) {
 	}
 	until(t, posted, func() bool { return !a.shareTesting })
 	tt.Frame()
-	if strings.TrimSpace(a.shareTokenDraft) != "draft" || len(a.shareTokenTemp) != 0 {
+	if strings.TrimSpace(a.shareTokenDraft) != "draft" || len(a.shareTokens.tokens) != 0 {
 		t.Fatal("checking a token changed its draft or session")
 	}
 	clickSettingRole(t, tt, ui.RoleTextField, "Share Service Address")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(two)
 	clickSettingRole(t, tt, ui.RoleButton, "Test Share Connection")
-	until(t, posted, func() bool { return !a.shareTesting && a.shareTokenSaved })
+	until(t, posted, func() bool { return !a.shareTesting })
 	tt.Frame()
-	if a.settings.ShareServerURL != one || strings.Join(calls, " ") != one+"/healthz "+one+"/api/shares "+two+"/healthz "+two+"/api/shares" {
+	clickSettingRole(t, tt, ui.RoleButton, "Test Share Connection")
+	until(t, posted, func() bool { return !a.shareTesting })
+	if a.settings.ShareServerURL != one || strings.Join(calls, " ") != one+"/healthz "+one+"/api/shares "+two+"/healthz "+two+"/api/shares "+two+"/healthz "+two+"/api/shares" {
 		t.Fatal("checking the draft saved the address or missed a health or permissions check")
+	}
+	if reads != 1 {
+		t.Fatalf("connection tests read the credential store %d times, want one", reads)
 	}
 }
 
@@ -250,7 +246,7 @@ func TestShareConnectionFailures(t *testing.T) {
 		if tc.name == "no token" {
 			token = ""
 		}
-		status := probeShareConnection(t.Context(), "https://one.example", token)
+		status := probeShareConnection(t.Context(), "https://one.example", token, loadShareServiceToken)
 		if status == "" || strings.Contains(status, "private") || calls != tc.calls {
 			t.Errorf("%s: unsafe or missing result, or unexpected request count (%d)", tc.name, calls)
 		}
@@ -264,15 +260,10 @@ func TestShareConnectionFailures(t *testing.T) {
 // With MM_FRAMES set, inspect the connection feedback beside the local credential actions.
 func TestShareConnectionFrame(t *testing.T) {
 	dir := framesDir(t)
-	old := getShareServiceSecret
-	defer func() { getShareServiceSecret = old }()
-	getShareServiceSecret = func(string) ([]byte, error) { return nil, mygo.ErrSecretNotFound }
 	a := newTestApp()
 	a.settings.ShareServerURL = "https://one.example"
 	a.shareTestStatus = T("Share service is reachable. Enter a token to check access.")
-	posted := posts(a)
 	tt := shareSettingsTester(a)
-	until(t, posted, func() bool { return a.shareSettingsStatus == T("No token saved for this address") })
 	tt.Resize(780, 580)
 	settled(tt)
 	saveFrame(t, dir, "share-connection.png", tt.Image())

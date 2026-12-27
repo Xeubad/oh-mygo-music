@@ -27,35 +27,54 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	if draft.onlinePublishing || a.quitting {
 		return
 	}
-	a.stopSharePreview(draft)
-	client, err := a.shareClientForSettings()
-	if draft.onlineURL != "" && draft.activeOrigin == "" {
-		draft.activeOrigin = a.settings.ShareServerURL
-	}
-	if draft.publishedOrigin == "" && draft.editRevision == "" {
-		draft.activeOrigin = a.settings.ShareServerURL
+	serverURL := a.settings.ShareServerURL
+	origin, err := normalizeShareServerURL(serverURL)
+	if err != nil {
+		a.failSharePreparation(draft, err, T("Enter a valid HTTPS share address"))
+		return
 	}
 	if draft.onlineURL != "" {
-		if err != nil {
-			draft.status = T("Could not connect to share service")
-			return
-		}
-		if draft.publishedOrigin != "" && draft.publishedOrigin != client.baseURL {
+		if draft.publishedOrigin != "" && draft.publishedOrigin != origin {
 			draft.status = T("Open this link from its original share server.")
-			a.shareChanged(draft)
 			return
 		}
 		if !draft.usesPublishedAudio() {
 			draft.status = T("Create a new link for changed audio or clip settings; the existing link will remain active.")
-			a.shareChanged(draft)
 			return
 		}
 	}
-	if err != nil {
-		draft.onlineError = err
-		draft.status = T("Could not connect to share service")
-		return
+	a.stopSharePreview(draft)
+	if draft.publishedOrigin == "" && draft.editRevision == "" || draft.onlineURL != "" && draft.activeOrigin == "" {
+		draft.activeOrigin = serverURL
 	}
+	epoch := a.shareTokenEpoch
+	draft.onlinePublishing, draft.onlineError, draft.status = true, nil, T("Reading share service token…")
+	go func() {
+		client, err := a.shareClientFor(serverURL)
+		a.post(func() {
+			draft.onlinePublishing = false
+			defer a.shareChanged(draft)
+			if a.quitting || a.settings.ShareServerURL != serverURL || a.shareTokenEpoch != epoch {
+				a.failSharePreparation(draft, nil, T("Share settings changed. Try again."))
+				return
+			}
+			if err != nil {
+				a.failSharePreparation(draft, err, err.Error())
+				return
+			}
+			a.publishOnlineShareWithClient(draft, client)
+		})
+	}()
+}
+
+func (a *app) failSharePreparation(draft *shareDraft, err error, message string) {
+	draft.onlineError, draft.status = err, message
+	if task := draft.backgroundTask; task != nil && task.state == backgroundTaskRunning {
+		task.state, task.status = backgroundTaskFailed, message
+	}
+}
+
+func (a *app) publishOnlineShareWithClient(draft *shareDraft, client *shareClient) {
 	// 草稿在上次发布后被编辑过时，旧快照已不能代表本次发布，必须重新生成。
 	if !a.onlineLinkMatchesDraft(draft) {
 		draft.metadata, draft.shareCover = nil, nil
@@ -68,8 +87,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	}
 	cover, err := encodeShareCover(draft.cover)
 	if err != nil {
-		draft.onlineError = err
-		draft.status = T("Could not prepare cover")
+		a.failSharePreparation(draft, err, T("Could not prepare cover"))
 		return
 	}
 	lib := a.trackLib(&draft.track)
@@ -80,8 +98,7 @@ func (a *app) publishOnlineShare(draft *shareDraft) {
 	canDownload := a.canDownload(&draft.track)
 	requestSnapshot, err := shareRequestSnapshot(metadata, cover)
 	if err != nil {
-		draft.onlineError = err
-		draft.status = T("Could not prepare online share")
+		a.failSharePreparation(draft, err, T("Could not prepare online share"))
 		return
 	}
 	// 同一服务和凭据下重复提交相同快照，复用在途任务，避免并行重复下载与上传。

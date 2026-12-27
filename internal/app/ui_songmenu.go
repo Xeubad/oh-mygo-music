@@ -48,17 +48,16 @@ func (a *app) copyTrackList(tracks []music.Track) {
 	ui.Current().Toast(Tf("Copied %d tracks", len(lines)))
 }
 
-func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element {
-	return a.songMoreButton(tr, "", size, color, T("More"))
-}
-
 // songMoreButton 的三点入口和曲目的右键一致，弹原生菜单，不打开侧栏。
 func (a *app) songMoreButton(tr *music.Track, pid string, size float32, color s.Color, label string) ui.Element {
-	button := iconButton(iconMore, size, color, label)
+	return a.trackActionMenu(iconButton(iconMore, size, color, label), a.songItems(tr, pid))
+}
+
+func (a *app) trackActionMenu(button ui.Element, build func(*ui.Menu)) ui.Element {
 	if a.nowPlaying.Peek() && a.npPane.Peek() == paneStage {
-		return a.stageControlMenu(button, a.songItems(tr, pid))
+		return a.stageControlMenu(button, build)
 	}
-	return button.Menu(a.songItems(tr, pid))
+	return button.Menu(build)
 }
 
 // songItems builds the menu of what can be done with tr, behind its dots
@@ -67,6 +66,11 @@ func (a *app) songMoreButton(tr *music.Track, pid string, size float32, color s.
 // album's or show's, and adding it to a playlist or taking it out of pid, the
 // playlist it is listed in, if set; as far as its source can.
 func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
+	return a.trackItems(tr, pid, true)
+}
+
+// Playback menus already offer these actions in the bar's More popover.
+func (a *app) trackItems(tr *music.Track, pid string, includeBarActions bool) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		lib := a.trackLib(tr)
 		m.Item(T("Play Next")).Icon(menuIcon(iconNext)).Disabled(tr.Unavailable || lib == nil).OnClick(func() {
@@ -99,7 +103,7 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 				a.openSimilar(lib, *tr)
 			})
 		}
-		if tr.ShowID == "" {
+		if includeBarActions && tr.ShowID == "" {
 			m.Item(T("Share…")).Icon(menuIcon(iconShare)).OnClick(func() {
 				a.openShare(*tr)
 			})
@@ -131,14 +135,16 @@ func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 				copyText(tr.URL)
 			})
 		}
-		// 下载与保存封面都是存到本机，排在一起；封面不依赖能不能取流。
-		m.Separator()
-		if a.canDownload(tr) {
-			m.Item(T("Download…")).Icon(menuIcon(iconDownload)).OnClick(func() {
-				a.download(*tr)
-			})
+		if includeBarActions {
+			// 下载与保存封面都是存到本机，排在一起；封面不依赖能不能取流。
+			m.Separator()
+			if a.canDownload(tr) {
+				m.Item(T("Download…")).Icon(menuIcon(iconDownload)).OnClick(func() {
+					a.download(*tr)
+				})
+			}
+			a.saveCoverItem(m, tr)
 		}
-		a.saveCoverItem(m, tr)
 		// Its artists', album's and show's pages, those the source has.
 		linked := tr.Album.ID != "" && lib.can("album") || tr.ShowID != "" && lib.can("show")
 		for _, ar := range tr.Artists {

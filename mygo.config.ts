@@ -3,6 +3,7 @@ import release from "./internal/buildinfo/release.json";
 // The development app opens links of its own scheme, leaving installed links alone.
 export default ({ command }: { command: string }) => ({
   name: "MyGo Music by XEU",
+  // Keep the installed app's identity and credential namespace across upgrades.
   identifier: "dev.egoist.music",
   // slug 决定发行包与更新资源文件名前缀；保留应用 URL scheme 不变。
   slug: "mygo-music-xeu",

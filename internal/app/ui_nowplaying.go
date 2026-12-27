@@ -951,12 +951,6 @@ func (a *app) playingCredits(tr *music.Track, titleSize float32) {
 	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(6)).Children(func() {
 		a.artistLinks(tr, white.Alpha(0.8), white, true).Style(mygostyle.FontSize(15), mygostyle.SingleLine(true), mygostyle.MinWidth(0), mygostyle.Grow(1), mygostyle.Shrink(1))
 		a.likeButton(tr, 21, white.Alpha(0.86)).Style(mygostyle.NoShrink(true))
-		if tr.ShowID == "" {
-			iconButton(iconShare, 19, white.Alpha(0.84), T("Share…")).Key("np-share").Tooltip(T("Share…")).Style(mygostyle.NoShrink(true)).OnClick(func() {
-				a.openShare(*tr)
-			})
-		}
-		a.songMenu(tr, 19, white.Alpha(0.84)).Style(mygostyle.NoShrink(true))
 	})
 	// 来源链接与音质/播放详情从顶栏下移至此，保持顶栏简洁并完整保留所有功能。
 	ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(8), mygostyle.Margin(2, 0, 0, 0)).Children(func() {

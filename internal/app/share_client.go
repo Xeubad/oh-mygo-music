@@ -17,6 +17,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -60,10 +61,69 @@ func loadShareServiceToken(serverURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(string(token)) == "" {
-		return "", errors.New("the saved share service token is empty")
+	value := strings.TrimSpace(string(token))
+	clear(token)
+	if value == "" {
+		return "", mygo.ErrSecretNotFound
 	}
-	return string(token), nil
+	return value, nil
+}
+
+type shareTokenEntry struct {
+	value       string
+	sessionOnly bool
+}
+
+// A successful authorization is reused for this process. Serialize credential
+// store calls so concurrent online actions neither prompt in parallel nor reuse
+// a cached token after a successful save or removal. Call only on workers.
+type shareTokenStore struct {
+	mu     sync.Mutex
+	tokens map[string]shareTokenEntry
+}
+
+func (s *shareTokenStore) load(serverURL string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := shareTokenKey(serverURL)
+	if entry := s.tokens[key]; entry.value != "" {
+		return entry.value, nil
+	}
+	token, err := loadShareServiceToken(serverURL)
+	if err == nil {
+		s.remember(key, shareTokenEntry{value: token})
+	}
+	return token, err
+}
+
+func (s *shareTokenStore) save(serverURL, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token = strings.TrimSpace(token)
+	err := saveShareServiceToken(serverURL, token)
+	sessionOnly := errors.Is(err, errors.ErrUnsupported)
+	if err == nil || sessionOnly {
+		s.remember(shareTokenKey(serverURL), shareTokenEntry{value: token, sessionOnly: sessionOnly})
+	}
+	return err
+}
+
+func (s *shareTokenStore) remove(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := deleteShareServiceSecret(key)
+	if err != nil && !missingShareToken(err) && !(s.tokens[key].sessionOnly && errors.Is(err, errors.ErrUnsupported)) {
+		return err
+	}
+	delete(s.tokens, key)
+	return nil
+}
+
+func (s *shareTokenStore) remember(key string, entry shareTokenEntry) {
+	if s.tokens == nil {
+		s.tokens = make(map[string]shareTokenEntry)
+	}
+	s.tokens[key] = entry
 }
 
 type shareMetadata struct {
@@ -269,21 +329,22 @@ func newShareClient(baseURL, token string, client *http.Client) (*shareClient, e
 	return &shareClient{baseURL: origin, token: token, http: client}, nil
 }
 
-func (a *app) shareClientForSettings() (*shareClient, error) {
-	key := shareTokenKey(a.settings.ShareServerURL)
-	if key == "" {
-		return nil, errors.New("set a valid share service address in Settings first")
-	}
+type shareCredentialError string
 
-	token := a.shareTokenTemp[key]
-	if token == "" {
-		var err error
-		token, err = loadShareServiceToken(a.settings.ShareServerURL)
-		if err != nil {
-			return nil, err
-		}
+func (e shareCredentialError) Error() string { return string(e) }
+
+func (a *app) shareClientFor(serverURL string) (*shareClient, error) {
+	if shareTokenKey(serverURL) == "" {
+		return nil, errors.New(T("Enter a valid HTTPS share address"))
 	}
-	return newShareClient(a.settings.ShareServerURL, token, defaultShareHTTPClient())
+	token, err := a.shareTokens.load(serverURL)
+	if missingShareToken(err) || errors.Is(err, errors.ErrUnsupported) {
+		return nil, shareCredentialError(T("No token saved for this address"))
+	}
+	if err != nil {
+		return nil, shareCredentialError(T("Could not read saved token"))
+	}
+	return newShareClient(serverURL, token, defaultShareHTTPClient())
 }
 
 func (c *shareClient) create(

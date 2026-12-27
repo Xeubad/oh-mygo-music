@@ -86,6 +86,10 @@ func (c *shareClient) edition(ctx context.Context, id string, change *shareChang
 }
 
 func shareEditError(err error) string {
+	var credential shareCredentialError
+	if errors.As(err, &credential) {
+		return credential.Error()
+	}
 	if errors.Is(err, errShareUnavailable) {
 		return T("This share is no longer available.")
 	}
@@ -141,27 +145,26 @@ func (a *app) editListedShare(item shareListItem) {
 	if a.shareListLoading || item.Status != "ready" {
 		return
 	}
-	client, err := a.shareClientForSettings()
-	if err != nil {
-		a.shareListError = T("Could not connect to share service")
-		bump(a.settingsRev)
-		return
-	}
+	serverURL := a.settings.ShareServerURL
 	a.shareListLoading, a.shareListError = true, ""
 	bump(a.settingsRev)
 	previous, epoch := a.sharing, a.shareTokenEpoch
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		edition, err := client.edition(ctx, item.ID, nil)
+		var edition shareEdition
 		var cover image.Image
-		if err == nil && edition.HasCover {
-			cover, err = client.editionCover(ctx, item.ID)
+		if err == nil {
+			edition, err = client.edition(ctx, item.ID, nil)
+			if err == nil && edition.HasCover {
+				cover, err = client.editionCover(ctx, item.ID)
+			}
 		}
 		a.post(func() {
 			a.shareListLoading = false
 			defer bump(a.settingsRev)
-			if a.quitting || a.sharing != previous || a.shareTokenEpoch != epoch || a.settings.ShareServerURL != client.baseURL {
+			if a.quitting || a.sharing != previous || a.shareTokenEpoch != epoch || a.settings.ShareServerURL != serverURL {
 				return
 			}
 			if err != nil {
@@ -231,8 +234,8 @@ func (a *app) updateShareLink(d *shareDraft) {
 		d.status = shareEditError(errShareEditUnsupported)
 		return
 	}
-	client, err := a.shareClientForSettings()
-	if err != nil || client.baseURL != d.publishedOrigin {
+	serverURL := a.settings.ShareServerURL
+	if origin, err := normalizeShareServerURL(serverURL); err != nil || origin != d.publishedOrigin {
 		d.status = T("Open this link from its original share server.")
 		return
 	}
@@ -269,15 +272,19 @@ func (a *app) updateShareLink(d *shareDraft) {
 	d.onlinePublishing, d.onlineError, d.status = true, nil, T("Updating original link…")
 	id, revision, cover, changed := d.onlineID, d.editRevision, d.cover, d.coverChanged
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
 		change := shareChange{Revision: revision, Metadata: metadata}
 		var result shareEdition
 		var err error
 		if changed {
 			change.Cover, err = encodeShareCover(cover)
 		}
+		var client *shareClient
 		if err == nil {
+			client, err = a.shareClientFor(serverURL)
+		}
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
 			result, err = client.edition(ctx, id, &change)
 		}
 		a.post(func() {
@@ -317,17 +324,21 @@ func (a *app) deliverExistingLink(d *shareDraft, output shareOutput) {
 		return
 	}
 	defer a.shareChanged(d)
-	client, err := a.shareClientForSettings()
-	if err != nil || client.baseURL != d.publishedOrigin {
+	serverURL := a.settings.ShareServerURL
+	if origin, err := normalizeShareServerURL(serverURL); err != nil || origin != d.publishedOrigin {
 		d.status = T("Open this link from its original share server.")
 		return
 	}
 	id, link, task := d.onlineID, d.onlineURL, d.backgroundTask
 	d.exporting = true
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		result, err := client.get(ctx, id)
+		var result *shareResult
+		if err == nil {
+			result, err = client.get(ctx, id)
+		}
 		a.post(func() {
 			d.exporting = false
 			defer a.shareChanged(d)
