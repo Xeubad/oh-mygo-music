@@ -38,6 +38,7 @@ func (a *app) checkWhatsNew() {
 	if last == "" && !oldInstall() {
 		return
 	}
+	a.ensureReleaseNotes()
 	entries := releaseNotesSince(a.releaseNotes, version, last)
 	if len(entries) == 0 {
 		return
@@ -101,6 +102,7 @@ func (a *app) whatsNewDialogView() {
 // releaseNotesPage 是设置里的「更新日志」：每个版本一行，点开看具体变化。
 // 默认只展开最新的一个，整份历史才不用一口气画完。
 func (a *app) releaseNotesPage(block settingsBlock) {
+	a.ensureReleaseNotes()
 	if len(a.releaseNotes) == 0 {
 		block(T("Release Notes"), func() {
 			ui.Text(T("The release notes aren't included in this build.")).Style(style.Padding(16, 12), style.FontSize(12.5), style.TextColor(appPalette.muted))
