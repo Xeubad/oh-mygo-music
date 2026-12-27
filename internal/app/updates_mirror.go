@@ -1,14 +1,19 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,11 +69,119 @@ func (m mirrorSource) baseURL() string {
 	return "https://github.com"
 }
 
-// Manifest 取当前平台的最新正式版清单。latest/download 会稳定指向最新
-// 正式版的同名资产，省掉一次 GitHub API 请求，也让所有镜像都能直接代理。
-func (m mirrorSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
+// Manifest leaves the installed-version check and signature verification to MyGo.
+func (m mirrorSource) Manifest(ctx context.Context, prereleases bool) (io.ReadCloser, error) {
 	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
-	return m.get(ctx, m.baseURL()+"/"+m.repo+"/releases/latest/download/"+name, orderBySpeed)
+	root := m.baseURL() + "/" + m.repo + "/releases/"
+	// Stable checks and API outages both use GitHub's non-prerelease alias.
+	path := root + "latest/download/" + name
+	var tag string
+	if prereleases {
+		tag = m.newestRelease(ctx, name)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if tag != "" {
+			// Never follow a download URL supplied by the listing.
+			path = root + "download/" + tag + "/" + name
+		}
+	}
+	body, err := m.get(ctx, path, orderBySpeed)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	const maxManifest = 1 << 20 // MyGo's MaxManifestSize
+	data, err := io.ReadAll(io.LimitReader(body, maxManifest+1))
+	if err != nil {
+		return nil, err
+	}
+	var manifest struct {
+		Version string `json:"version"`
+		URL     string `json:"url"`
+	}
+	if len(data) > maxManifest || json.Unmarshal(data, &manifest) != nil || manifest.Version == "" {
+		return nil, fmt.Errorf("invalid update manifest from %s", path)
+	}
+	versionTag := "v" + manifest.Version
+	if tag != "" && versionTag != tag {
+		return nil, fmt.Errorf("update manifest does not match release %s", tag)
+	}
+	// MyGo publishes the archive under the versioned tag even for /latest.
+	// MyGo itself rejects missing URLs, signatures and non-newer versions.
+	if manifest.URL != "" {
+		prefix := "https://github.com/" + m.repo + "/releases/download/" + versionTag + "/"
+		file, ok := strings.CutPrefix(manifest.URL, prefix)
+		if !clientTag.MatchString(versionTag) || !ok || file == "" || strings.ContainsAny(file, "/?#") {
+			return nil, fmt.Errorf("update archive does not match release %s", versionTag)
+		}
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+var clientTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-0\.0\.(0|[1-9][0-9]*)$`)
+
+type clientRelease struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
+	Assets []struct {
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
+// Preview subscribers accept both GitHub prerelease values. Both channels
+// share a numeric sequence; neither publication order nor '-' identifies it.
+func (m mirrorSource) newestRelease(ctx context.Context, name string) string {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	api := "https://api.github.com"
+	if m.base != "" {
+		api = m.baseURL()
+	}
+	var best string
+	var highest [4]int
+	for page := 1; ; page++ {
+		url := fmt.Sprintf("%s/repos/%s/releases?per_page=100&page=%d", api, m.repo, page)
+		body, err := openBody(ctx, url, 0)
+		if err != nil {
+			return ""
+		}
+		const maxPage = 16 << 20
+		data, err := io.ReadAll(io.LimitReader(body, maxPage+1))
+		body.Close()
+		var releases []clientRelease
+		if err != nil || len(data) > maxPage || json.Unmarshal(data, &releases) != nil {
+			return ""
+		}
+		for _, release := range releases {
+			if release.Draft {
+				continue
+			}
+			fields := clientTag.FindStringSubmatch(release.Tag)
+			if fields == nil {
+				continue
+			}
+			var version [4]int
+			for i := range version {
+				version[i], err = strconv.Atoi(fields[i+1])
+				if err != nil {
+					break
+				}
+			}
+			if err != nil || (best != "" && slices.Compare(version[:], highest[:]) <= 0) {
+				continue
+			}
+			for _, asset := range release.Assets {
+				if asset.Name == name {
+					best, highest = release.Tag, version
+					break
+				}
+			}
+		}
+		if len(releases) < 100 {
+			return best
+		}
+	}
 }
 
 // Open 取清单里点名的安装包或增量包，同样逐路重试。清单可能经过镜像，

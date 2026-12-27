@@ -61,6 +61,8 @@ type settings struct {
 	// start, and PluginUpdates the versions found, by plugin.
 	PluginsChecked time.Time         `json:"pluginsChecked,omitzero"`
 	PluginUpdates  map[string]string `json:"pluginUpdates,omitempty"`
+	// nil follows the build channel; false explicitly opts out even on preview builds.
+	PreviewUpdates *bool `json:"previewUpdates,omitempty"`
 	// PluginAutoUpdateOff 关闭插件的后台自动更新。反向存储：旧配置没有这项时
 	// 保持默认开启，听众明确关闭后才跨重启保留。
 	PluginAutoUpdateOff bool `json:"pluginAutoUpdateOff,omitempty"`

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -206,6 +207,71 @@ func TestMirrorBodyRefreshesWhenCandidatesRunOut(t *testing.T) {
 	}
 	if string(data) != "AAAAAAAAAABBBBBBBBBB" {
 		t.Fatalf("got %q, want the refreshed mirror to continue from the byte it stopped at", data)
+	}
+}
+
+// Preview checks rank both channels by version and reject a mirror serving another tag.
+func TestMirrorPreviewManifest(t *testing.T) {
+	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
+	asset := `"assets":[{"name":"` + name + `","browser_download_url":"https://invalid.example/file"}]`
+	preview := `{"tag_name":"v1.0.0-0.0.19","prerelease":true,` + asset + `}`
+	stable := `{"tag_name":"v1.0.0-0.0.20","prerelease":false,` + asset + `}`
+	filtered := `{"tag_name":"v1.0.0-0.0.99","draft":true,` + asset + `},
+		{"tag_name":"v1.0.0-0.0.98","assets":[{"name":"other.json"}]},
+		{"tag_name":"v9.0.0-beta.8",` + asset + `},
+		{"tag_name":"v9.0.0",` + asset + `}`
+	for _, tc := range []struct {
+		name, list, tag, version string
+		fail                     bool
+	}{
+		{"preview", `[{"tag_name":"v1.0.0-0.0.9",` + asset + `},` + filtered + `,` + preview + `]`, "v1.0.0-0.0.19", "1.0.0-0.0.19", false},
+		{"higher stable", `[` + preview + `,` + stable + `]`, "v1.0.0-0.0.20", "1.0.0-0.0.20", false},
+		{"mismatch", `[` + preview + `]`, "v1.0.0-0.0.19", "1.0.0-0.0.20", true},
+		{"wrong repository", `[` + preview + `]`, "v1.0.0-0.0.19", "1.0.0-0.0.19", true},
+		{"unavailable", "", "", "1.0.0-0.0.18", false},
+		{"invalid", "not JSON", "", "1.0.0-0.0.18", false},
+		{"no match", `[` + filtered + `]`, "", "1.0.0-0.0.18", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "/o/n/releases/download/" + tc.tag + "/" + name
+			if tc.tag == "" {
+				path = "/o/n/releases/latest/download/" + name
+			}
+			repo := "o/n"
+			if tc.name == "wrong repository" {
+				repo = "other/repo"
+			}
+			archive := "https://github.com/" + repo + "/releases/download/v" + tc.version + "/client.zip"
+			manifest := fmt.Sprintf(`{"version":%q,"url":%q,"notes":"untouched"}`, tc.version, archive)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/o/n/releases":
+					if tc.list == "" {
+						w.WriteHeader(http.StatusTooManyRequests)
+						return
+					}
+					io.WriteString(w, tc.list)
+				case path:
+					io.WriteString(w, manifest)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			body, err := mirrorSource{repo: "o/n", base: server.URL}.Manifest(t.Context(), true)
+			if err != nil {
+				if tc.fail {
+					return
+				}
+				t.Fatal(err)
+			}
+			defer body.Close()
+			data, err := io.ReadAll(body)
+			if tc.fail || err != nil || string(data) != manifest {
+				t.Fatalf("unexpected manifest %s, error %v", data, err)
+			}
+		})
 	}
 }
 

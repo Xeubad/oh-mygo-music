@@ -1,11 +1,52 @@
 package app
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+// Switching channels changes the next check and persists even an explicit opt-out.
+func TestSwitchPreviewUpdates(t *testing.T) {
+	checks, downloads, checked := false, false, 0
+	defer fakeUpdater(&checks, &downloads, &checked)()
+	defer mygo.Updater.SetPrereleases(mygo.Updater.Prereleases())
+	a := newTestApp()
+	a.updates = true
+	a.settingsPage = "updates"
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	start := a.settings.receivePreviews()
+	mygo.Updater.SetPrereleases(start)
+	tt := ui.NewTester(a.settingsView, 760, 2000)
+	tt.Frame()
+	for _, want := range []bool{!start, start} {
+		row, ok := tt.Find("Receive Preview Updates")
+		if !ok {
+			t.Fatal("preview switch missing")
+		}
+		tt.ClickAt(ui.Point{X: 760 - 28 - 16 - 12, Y: row.Y + row.H/2})
+		tt.Frame()
+		if mygo.Updater.Prereleases() != want || checks || downloads || checked != 0 {
+			t.Fatalf("switch to %v changed the wrong updater preferences", want)
+		}
+		data, err := os.ReadFile(a.settings.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored settings
+		if err := json.Unmarshal(data, &restored); err != nil {
+			t.Fatal(err)
+		}
+		if restored.PreviewUpdates == nil || restored.receivePreviews() != want {
+			t.Fatalf("lost explicit preview choice %v", want)
+		}
+	}
+}
 
 // fakeUpdater swaps the update plugin's preferences for ones in memory,
 // counting the checks asked for, until the returned function puts them
