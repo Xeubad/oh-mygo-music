@@ -77,6 +77,24 @@ func parseReleaseNotes(text string) []changelogVersion {
 	return versions
 }
 
+// ensureReleaseNotes 按需读取一次更新日志，避免普通启动时同步读盘。
+func (a *app) ensureReleaseNotes() {
+	if a.releaseNotesLoaded || len(a.releaseNotes) > 0 {
+		if a.releaseNotesOpen == nil {
+			a.releaseNotesOpen = map[string]bool{}
+		}
+		return
+	}
+	a.releaseNotesLoaded = true
+	a.releaseNotes = parseReleaseNotes(releaseNotesRead())
+	if a.releaseNotesOpen == nil {
+		a.releaseNotesOpen = map[string]bool{}
+	}
+	if len(a.releaseNotes) > 0 {
+		a.releaseNotesOpen[a.releaseNotes[0].Version] = true
+	}
+}
+
 // releaseNotesSince 返回 current 和它之前到 last（不含）之间的版本，新的在前：
 // 从上次运行的版本跨好几个版本升级时，一次看完中间所有变化。current 不在
 // 日志里（开发版）时没有可显示的；last 不在时只给当前版本，免得把整份历史

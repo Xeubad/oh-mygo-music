@@ -343,11 +343,12 @@ type app struct {
 	stagePreviewRev         *ui.Signal[int]
 	settingEditsRev         *ui.Signal[int]
 	updaterRev              *ui.Signal[int]
-	// releaseNotes 是随应用发布的更新日志；whatsNew 是升级后要弹的变化。
-	releaseNotes     []changelogVersion
-	releaseNotesOpen map[string]bool
-	whatsNew         whatsNewDialog
-	pal              palette
+	// releaseNotes 是随应用发布的更新日志，按需读取；whatsNew 是升级后要弹的变化。
+	releaseNotes       []changelogVersion
+	releaseNotesLoaded bool
+	releaseNotesOpen   map[string]bool
+	whatsNew           whatsNewDialog
+	pal                palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
 	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
@@ -590,11 +591,11 @@ type app struct {
 	settingsSaveTimer *time.Timer
 	uploadSettingsTab int
 	cacheUsed         int64 // the bytes the song cache takes, -1 until measured
-	updates         bool  // the update plugin is used (useUpdater)
-	shareTokenDraft string
-	aiKeyDraft      *ui.Signal[string]
-	aiStatus        string
-	aiTesting       bool
+	updates           bool  // the update plugin is used (useUpdater)
+	shareTokenDraft   string
+	aiKeyDraft        *ui.Signal[string]
+	aiStatus          string
+	aiTesting         bool
 	// aiPrefDraft is the text of a preference being added by hand in the
 	// settings, and aiPrefOpen whether its input row shows.
 	aiPrefDraft         *ui.Signal[string]
