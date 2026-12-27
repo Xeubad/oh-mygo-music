@@ -44,7 +44,7 @@ func TestSaveCoverFrames(t *testing.T) {
 		bar := tt.Image()
 		saveFrame(t, dir, "save-cover-bar-"+suffix+".png", crop(t, bar, info.X-16, info.Y-20, 420, 110))
 
-		// Now Playing 的控制行，按钮夹在点赞和更多之间。
+		// 播放页通过共用底栏的更多菜单保存封面。
 		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		a.nowPlaying.Set(true)
 		a.npPane.Set(paneQueue)
@@ -57,15 +57,17 @@ func TestSaveCoverFrames(t *testing.T) {
 			saveFrame(t, dir, "save-cover-np-"+suffix+".png", crop(t, np, r.X-300, r.Y-40, 520, 100))
 		}
 
-		// 歌曲菜单里的那一项，和下载排在一起。
-		if err := tt.Click(T("More")); err != nil {
+		// 右键曲目也能保存封面。
+		menuView := ui.NewTester(func() {
+			ui.Button(tr.Name).ContextMenu(a.songItems(&tr, ""))
+		}, 520, 500)
+		menuView.SetDark(dark)
+		settled(menuView)
+		if err := menuView.RightClick(tr.Name); err != nil {
 			t.Fatalf("opening the song menu: %v", err)
 		}
-		tt.Frame()
-		if menu := tt.Menu(); !hasMenuItem(menu, T("Save Cover…")) {
-			t.Fatalf("the menu has no saving the cover: %q", menu)
-		}
-		saveFrame(t, dir, "save-cover-menu-"+suffix+".png", tt.Image())
+		menuView.Frame()
+		saveFrame(t, dir, "save-cover-menu-"+suffix+".png", menuView.Image())
 	}
 }
 

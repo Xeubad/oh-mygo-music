@@ -40,7 +40,7 @@ func TestShareEditExistingLink(t *testing.T) {
 	posted := posts(a)
 	const origin = "https://share.example"
 	a.settings.ShareServerURL = origin
-	a.shareTokenTemp = map[string]string{shareTokenKey(origin): "fixture"}
+	a.shareTokens.remember(shareTokenKey(origin), shareTokenEntry{value: "fixture"})
 	a.shareList = []shareListItem{{ID: "old", Status: "ready", Title: "Song", URL: origin + "/s/old"}}
 	var requests atomic.Int32
 	old := defaultShareHTTPClient

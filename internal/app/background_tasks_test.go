@@ -198,6 +198,7 @@ func TestBackgroundSharesCompleteOutOfOrderWithFrozenCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := a.sharing
+	until(t, posted, func() bool { return first.backgroundTask != nil })
 	if wait(t, started, "first share") != "first" {
 		t.Fatal("wrong first share")
 	}
@@ -208,9 +209,11 @@ func TestBackgroundSharesCompleteOutOfOrderWithFrozenCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := a.sharing
+	until(t, posted, func() bool { return second.backgroundTask != nil })
 	if wait(t, started, "second share") != "second" {
 		t.Fatal("wrong second share")
 	}
+	tester.Frame()
 	if err := tester.Click("Background Tasks (2)"); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +281,9 @@ func TestBackgroundShareCancelRetryRejectsLateResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := a.sharing
+	until(t, posted, func() bool { return draft.backgroundTask != nil })
 	wait(t, started, "share lookup")
+	tester.Frame()
 	generation := draft.backgroundTask.generation
 	if err := tester.Click("Cancel"); err != nil {
 		t.Fatal(err)
@@ -328,6 +333,7 @@ func TestBackgroundShareRepeatedSubmissionUsesOneTask(t *testing.T) {
 	if err := tester.Click("Create Listen Link"); err != nil {
 		t.Fatal(err)
 	}
+	until(t, posted, func() bool { return a.sharing.backgroundTask != nil })
 	wait(t, started, "first audio request")
 	a.openShare(track)
 	until(t, posted, func() bool { tester.Frame(); return len(a.sharing.png) > 0 })

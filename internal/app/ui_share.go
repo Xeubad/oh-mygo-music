@@ -584,7 +584,7 @@ func (a *app) shareLinkControls(draft *shareDraft, disabled bool) {
 				a.requestShareRender()
 			}
 		})
-		menu.Item(T("Original Song Page")).Radio(!draft.cardOnline).Disabled(a.shareServerConfigured()).OnClick(func() {
+		menu.Item(T("Original Song Page")).Radio(!draft.cardOnline).OnClick(func() {
 			if draft.cardOnline {
 				draft.cardOnline = false
 				a.requestShareRender()

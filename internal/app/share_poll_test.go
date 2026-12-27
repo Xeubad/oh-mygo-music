@@ -24,7 +24,7 @@ func TestSharePollLatency(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := newTestApp()
 				a.settings.ShareServerURL = "https://share.example"
-				a.shareTokenTemp = map[string]string{shareTokenKey(a.settings.ShareServerURL): "test"}
+				a.shareTokens.remember(shareTokenKey(a.settings.ShareServerURL), shareTokenEntry{value: "test"})
 				fake(a).stream = func(string, string) (*music.Stream, error) {
 					return &music.Stream{URL: "https://cdn.example/song.wav", Type: "wav"}, nil
 				}

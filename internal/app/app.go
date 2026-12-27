@@ -345,7 +345,7 @@ type app struct {
 	releaseNotes     []changelogVersion
 	releaseNotesOpen map[string]bool
 	whatsNew         whatsNewDialog
-	pal                     palette
+	pal              palette
 	// failure 是构建视图时捕获到的 panic；下一帧改画兜底页，而不是退出进程。
 	failure *appFailure
 	logPath string // 本次运行的日志文件，兜底页可以把目录交给系统打开
@@ -368,7 +368,7 @@ type app struct {
 	installer pluginInstaller // installing and updating plugins
 	// agentSetups are which coding agents have MyGo Music, for the settings.
 	agentSetups agentSetups
-	community communityState  // the plugins others made, for the Plugins page
+	community   communityState // the plugins others made, for the Plugins page
 	// links are the app's links opened before its window was made, macOS
 	// handing over the one it was started with first.
 	links                             []string
@@ -599,12 +599,11 @@ type app struct {
 	aiWebStatus         string
 	shareAddressDraft   *string
 	shareAddressStatus  string
-	shareTokenKey       string
+	shareTokenRemoved   string
 	shareTokenEpoch     uint64
-	shareTokenTemp      map[string]string
+	shareTokens         shareTokenStore
 	shareSettingsStatus string
 	shareTokenSaving    bool
-	shareTokenSaved     bool
 	shareTesting        bool
 	shareTestStatus     string
 	shareList           []shareListItem

@@ -360,7 +360,7 @@ func TestShareCardPublishesListeningLinkFromTheSelectedDownload(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.songMenu(&track, 22, a.pal.text)
+		a.songMoreButton(&track, "", 22, a.pal.text, T("More"))
 		a.shareDialog()
 		a.backgroundTasksLayer()
 	}, 1200, 800)
@@ -378,6 +378,7 @@ func TestShareCardPublishesListeningLinkFromTheSelectedDownload(t *testing.T) {
 	if a.sharing == nil || (!a.sharing.onlinePublishing && a.sharing.onlineURL == "") {
 		t.Fatalf("online publishing did not start: status=%q error=%v", a.sharing.status, a.sharing.onlineError)
 	}
+	until(t, posts, func() bool { return a.sharing.backgroundTask != nil })
 	select {
 	case <-streamRequest:
 	case <-time.After(2 * time.Second):

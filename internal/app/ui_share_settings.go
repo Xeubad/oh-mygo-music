@@ -17,10 +17,6 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 			in := ui.TextInput(address).Placeholder("https://share.example.com").Key("share-server-url").
 				Label(T("Share Service Address")).Style(s.FontSize(13)).Disabled(a.shareTokenSaving)
 			in.OnChange(func() { a.editShareAddress(address.Peek()) })
-			in.OnFocusLeave(func() {
-				a.checkShareToken()
-				bump(a.settingEditsRev)
-			})
 			ui.Button(T("Save Address")).Key("save-share-server").Disabled(a.shareTokenSaving).OnClick(a.saveShareAddress)
 			ui.Dynamic(func() {
 				a.settingEditsRev.Get()
@@ -32,7 +28,6 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 	})
 	row(T("Share Service Token"), T("Stored in the operating system credential store, not settings.json."), func() {
 		ui.Column().Style(s.Width(320), s.MaxWidth(s.Percent(100)), s.Gap(6)).Children(func() {
-			a.checkShareToken()
 			ui.DynamicOn(func() uint64 { a.settingEditsRev.Get(); return a.shareTokenEpoch }, func(uint64) {
 				draftInput(&a.shareTokenDraft).
 					OnChange(func() {
@@ -51,7 +46,8 @@ func (a *app) onlineShareSettings(p palette, row settingsRow, block settingsBloc
 				ui.Button(T("Remove Saved Token")).Key("remove-share-token").
 					Disabled(func() bool {
 						a.settingEditsRev.Get()
-						return a.shareTokenSaving || !a.shareTokenSaved
+						key := shareTokenKey(a.shareAddress())
+						return a.shareTokenSaving || key == "" || key == a.shareTokenRemoved
 					}).OnClick(a.removeShareServiceToken)
 			})
 			ui.Text(func() string {
@@ -147,28 +143,22 @@ func (a *app) saveShareServiceToken() {
 	a.shareSettingsStatus = T("Saving token…")
 	bump(a.settingsRev)
 	go func() {
-		err := saveShareServiceToken(serverURL, token)
+		err := a.shareTokens.save(serverURL, token)
 		a.post(func() {
 			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if a.shareTokenEpoch != epoch || key != shareTokenKey(a.shareAddress()) {
 				return
 			}
-			if err == nil {
-				delete(a.shareTokenTemp, key)
-				a.shareTokenSaved = true
+			if err == nil || errors.Is(err, errors.ErrUnsupported) {
+				if a.shareTokenRemoved == key {
+					a.shareTokenRemoved = ""
+				}
 				a.shareTokenDraft = ""
 				a.shareSettingsStatus = T("Token saved securely")
-				return
-			}
-			if errors.Is(err, errors.ErrUnsupported) {
-				if a.shareTokenTemp == nil {
-					a.shareTokenTemp = make(map[string]string)
+				if err != nil {
+					a.shareSettingsStatus = T("Credential store unavailable; token is kept for this session only")
 				}
-				a.shareTokenTemp[key] = token
-				a.shareTokenSaved = true
-				a.shareTokenDraft = ""
-				a.shareSettingsStatus = T("Credential store unavailable; token is kept for this session only")
 				return
 			}
 			a.shareSettingsStatus = T("Could not save token")
@@ -182,7 +172,7 @@ func (a *app) removeShareServiceToken() {
 		a.shareSettingsStatus = T("Enter a valid share address")
 		return
 	}
-	if a.shareTokenSaving || !a.shareTokenSaved || key != a.shareTokenKey {
+	if a.shareTokenSaving || key == a.shareTokenRemoved {
 		return
 	}
 	a.shareTestStatus = ""
@@ -192,20 +182,18 @@ func (a *app) removeShareServiceToken() {
 	a.shareSettingsStatus = T("Removing token…")
 	bump(a.settingsRev)
 	go func() {
-		err := deleteShareServiceSecret(key)
+		err := a.shareTokens.remove(key)
 		a.post(func() {
 			defer bump(a.settingsRev)
 			a.shareTokenSaving = false
 			if a.shareTokenEpoch != epoch || key != shareTokenKey(a.shareAddress()) {
 				return
 			}
-			sessionOnly := a.shareTokenTemp[key] != "" && errors.Is(err, errors.ErrUnsupported)
-			if err != nil && !sessionOnly && !missingShareToken(err) {
+			if err != nil {
 				a.shareSettingsStatus = T("Could not remove token")
 				return
 			}
-			delete(a.shareTokenTemp, key)
-			a.shareTokenSaved = false
+			a.shareTokenRemoved = key
 			a.shareSettingsStatus = T("Saved token removed")
 		})
 	}()
@@ -218,11 +206,10 @@ func (a *app) loadShareList() {
 	a.shareListLoading, a.shareListError = true, ""
 	bump(a.settingsRev)
 	serverURL := a.settings.ShareServerURL
-	client, clientErr := a.shareClientForSettings()
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := clientErr
 		var shares []shareListItem
 		if err == nil {
 			shares, err = client.list(ctx)
@@ -249,12 +236,11 @@ func (a *app) revokeShare(id string) {
 	if id == "" {
 		return
 	}
-	client, clientErr := a.shareClientForSettings()
 	serverURL := a.settings.ShareServerURL
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := clientErr
 		if err == nil {
 			err = client.revoke(ctx, id)
 		}
@@ -278,12 +264,11 @@ func (a *app) deleteShare(id string) {
 	if id == "" {
 		return
 	}
-	client, clientErr := a.shareClientForSettings()
 	serverURL := a.settings.ShareServerURL
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := clientErr
 		if err == nil {
 			err = client.deleteShare(ctx, id)
 		}
@@ -311,12 +296,11 @@ func (a *app) deleteShare(id string) {
 }
 
 func (a *app) cleanupInactiveShares() {
-	client, clientErr := a.shareClientForSettings()
 	serverURL := a.settings.ShareServerURL
 	go func() {
+		client, err := a.shareClientFor(serverURL)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := clientErr
 		removed := 0
 		if err == nil {
 			removed, err = client.cleanupInactive(ctx)

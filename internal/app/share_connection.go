@@ -24,8 +24,7 @@ func (a *app) shareAddress() string {
 func (a *app) editShareAddress(address string) {
 	if shareTokenKey(address) != shareTokenKey(a.shareAddress()) {
 		a.shareTokenEpoch++
-		a.shareTokenDraft, a.shareTokenKey = "", ""
-		a.shareTokenSaved, a.shareSettingsStatus = false, ""
+		a.shareTokenDraft, a.shareSettingsStatus = "", ""
 		a.shareTestStatus = ""
 	}
 	a.shareAddressDraft = &address
@@ -49,42 +48,6 @@ func (a *app) saveShareAddress() {
 	a.changed()
 }
 
-// Probe only once on entering the token row or finishing an address edit, not on each keystroke.
-func (a *app) checkShareToken() {
-	key := shareTokenKey(a.shareAddress())
-	if key == "" || key == a.shareTokenKey || a.shareTokenSaving {
-		return
-	}
-	a.shareTokenKey = key
-	if a.shareTokenTemp[key] != "" {
-		a.shareTokenSaved = true
-		a.shareSettingsStatus = T("Credential store unavailable; token is kept for this session only")
-		return
-	}
-	a.shareTokenSaved = false
-	a.shareSettingsStatus = T("Checking saved token…")
-	epoch, get := a.shareTokenEpoch, getShareServiceSecret
-	go func() {
-		value, err := get(key)
-		saved := err == nil && strings.TrimSpace(string(value)) != ""
-		a.post(func() {
-			if epoch != a.shareTokenEpoch || key != shareTokenKey(a.shareAddress()) {
-				return
-			}
-			a.shareTokenSaved = saved
-			switch {
-			case saved:
-				a.shareSettingsStatus = T("Token saved securely")
-			case err == nil || missingShareToken(err) || errors.Is(err, errors.ErrUnsupported):
-				a.shareSettingsStatus = T("No token saved for this address")
-			default:
-				a.shareSettingsStatus = T("Could not read saved token")
-			}
-			bump(a.settingEditsRev)
-		})
-	}()
-}
-
 func missingShareToken(err error) bool {
 	return errors.Is(err, mygo.ErrSecretNotFound) || errors.Is(err, os.ErrNotExist)
 }
@@ -101,16 +64,11 @@ func (a *app) testShareConnection() {
 	}
 	key := shareTokenKey(origin)
 	token := strings.TrimSpace(a.shareTokenDraft)
-	if token == "" {
-		token = a.shareTokenTemp[key]
-	}
 	a.shareTesting = true
 	a.shareTestStatus = T("Testing…")
 	bump(a.settingsRev)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		status := probeShareConnection(ctx, origin, token)
+		status := probeShareConnection(context.Background(), origin, token, a.shareTokens.load)
 		a.post(func() {
 			a.shareTesting = false
 			// Editing either field or replacing the credential invalidates this result.
@@ -124,10 +82,12 @@ func (a *app) testShareConnection() {
 
 // Check the public endpoint before sending a token to the authenticated, read-only endpoint.
 // Never echo error bodies, raw network or credential-store errors into the settings UI.
-func probeShareConnection(ctx context.Context, origin, token string) string {
+func probeShareConnection(ctx context.Context, origin, token string, loadToken func(string) (string, error)) string {
 	client := *defaultShareHTTPClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/healthz", nil)
+	healthCtx, cancelHealth := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelHealth()
+	req, err := http.NewRequestWithContext(healthCtx, http.MethodGet, origin+"/healthz", nil)
 	if err != nil {
 		return T("Enter a valid HTTPS share address")
 	}
@@ -144,11 +104,11 @@ func probeShareConnection(ctx context.Context, origin, token string) string {
 		return T("Unexpected share service response")
 	}
 	if token == "" {
-		stored, err := getShareServiceSecret(shareTokenKey(origin))
+		stored, err := loadToken(origin)
 		if err != nil && !missingShareToken(err) && !errors.Is(err, errors.ErrUnsupported) {
 			return T("Could not read saved token")
 		}
-		token = strings.TrimSpace(string(stored))
+		token = stored
 		if err != nil || token == "" {
 			return T("Share service is reachable. Enter a token to check access.")
 		}
@@ -157,7 +117,9 @@ func probeShareConnection(ctx context.Context, origin, token string) string {
 	if err != nil {
 		return T("Enter a valid share address and token")
 	}
-	shares, err := service.list(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	shares, err := service.list(listCtx)
 	if err != nil {
 		return shareConnectionFailure(err)
 	}
